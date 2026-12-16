@@ -1,0 +1,626 @@
+"use client";
+
+import React, { useState } from "react";
+import { useRouter } from "next/navigation";
+import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
+import {
+  useAppPreferences,
+  type ThemePreference,
+} from "@/components/AppPreferencesProvider";
+import {
+  LANGUAGE_LABELS,
+  SUPPORTED_LANGUAGES,
+  type SupportedLanguage,
+} from "@/i18n/dictionaries";
+import type { EffectiveQuotaSummary } from "@/lib/quota";
+
+interface CorpUserRow {
+  id: string;
+  email: string;
+  displayName: string;
+  tenantRole: "ADMIN_AND_USER" | "CAD_USER" | "ADMIN_ONLY";
+  isBillableSeat: boolean;
+  isActive: boolean;
+  allocatedMaxDrawings: number | null;
+  allocatedMaxDbMb: number | null;
+  usedDrawingCount: number;
+  usedDbMb: number;
+}
+
+const ROLE_LABELS: Record<CorpUserRow["tenantRole"], string> = {
+  ADMIN_AND_USER: "管理者兼務ユーザ（管理＋CAD利用 / 課金対象）",
+  CAD_USER: "利用ユーザ（CAD利用のみ / 課金対象）",
+  ADMIN_ONLY: "管理者ユーザ（管理設定のみ / 課金対象外）",
+};
+
+export function SettingsClient({
+  navUser,
+  profile,
+  tenant,
+  quota,
+  initialCorpUsers,
+}: {
+  navUser: NavUserSummary;
+  profile: {
+    id: string;
+    displayName: string;
+    email: string;
+    tenantRole: "ADMIN_AND_USER" | "CAD_USER" | "ADMIN_ONLY";
+    preferredLanguage: string;
+    preferredTheme: string;
+  };
+  tenant: {
+    id: string;
+    tenantCode: string;
+    appCode: string;
+    tenantNumber: string;
+    name: string;
+    tenantType: "PERSONAL" | "CORPORATE";
+    planType: string;
+    defaultLanguage: string;
+    allowsDesktopExe: boolean;
+    showsAds: boolean;
+    isTenantAdmin: boolean;
+    featureFlags: Record<string, unknown>;
+    brandSettings: Record<string, unknown>;
+    externalIntegration: Record<string, unknown>;
+  };
+  quota: EffectiveQuotaSummary;
+  initialCorpUsers: CorpUserRow[];
+}) {
+  const { t, setLanguage, setTheme } = useAppPreferences();
+  const router = useRouter();
+
+  const [displayName, setDisplayName] = useState(profile.displayName);
+  const [prefLang, setPrefLang] = useState<SupportedLanguage>(
+    (profile.preferredLanguage as SupportedLanguage) || "ja"
+  );
+  const [prefTheme, setPrefTheme] = useState<ThemePreference>(
+    (profile.preferredTheme as ThemePreference) || "system"
+  );
+
+  const [tenantName, setTenantName] = useState(tenant.name);
+  const [tenantLang, setTenantLang] = useState(tenant.defaultLanguage);
+  const [ooicpRef, setOoicpRef] = useState(
+    String(tenant.externalIntegration.ooicpTenantRef || "")
+  );
+  const [brandTitle, setBrandTitle] = useState(
+    String(tenant.brandSettings.productTitle || "FitCAD")
+  );
+
+  const [corpUsers, setCorpUsers] = useState<CorpUserRow[]>(initialCorpUsers);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteName, setInviteName] = useState("");
+  const [inviteRole, setInviteRole] =
+    useState<CorpUserRow["tenantRole"]>("CAD_USER");
+  const [inviteMaxDrawings, setInviteMaxDrawings] = useState("");
+  const [inviteMaxDbMb, setInviteMaxDbMb] = useState("");
+
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const saveProfile = async () => {
+    setStatusMsg(null);
+    const res = await fetch("/api/settings/profile", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        displayName,
+        preferredLanguage: prefLang,
+        preferredTheme: prefTheme,
+      }),
+    });
+    if (res.ok) {
+      setLanguage(prefLang);
+      setTheme(prefTheme);
+      setStatusMsg("個人設定を保存しました。");
+      router.refresh();
+    }
+  };
+
+  const saveTenantSettings = async () => {
+    setStatusMsg(null);
+    const res = await fetch("/api/settings/tenant", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: tenantName,
+        defaultLanguage: tenantLang,
+        brandSettings: {
+          ...tenant.brandSettings,
+          productTitle: brandTitle,
+        },
+        externalIntegration: {
+          ...tenant.externalIntegration,
+          ooicpPortalLinked: Boolean(ooicpRef.trim()),
+          ooicpTenantRef: ooicpRef.trim(),
+        },
+      }),
+    });
+    if (res.ok) {
+      setStatusMsg("テナント設定・外部連携設定を保存しました。");
+      router.refresh();
+    }
+  };
+
+  const handleInviteUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusMsg(null);
+    const res = await fetch("/api/settings/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: inviteEmail,
+        displayName: inviteName,
+        tenantRole: inviteRole,
+        allocatedMaxDrawings: inviteMaxDrawings
+          ? Number(inviteMaxDrawings)
+          : null,
+        allocatedMaxDbMb: inviteMaxDbMb ? Number(inviteMaxDbMb) : null,
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      setStatusMsg(data.error || "招待登録に失敗しました");
+      return;
+    }
+    setInviteEmail("");
+    setInviteName("");
+    setInviteMaxDrawings("");
+    setInviteMaxDbMb("");
+    setStatusMsg("法人メンバーを追加しました。");
+    const listRes = await fetch("/api/settings/users");
+    if (listRes.ok) {
+      const listData = (await listRes.json()) as {
+        users: Array<{
+          id: string;
+          email: string;
+          displayName: string;
+          tenantRole: CorpUserRow["tenantRole"];
+          isBillableSeat: boolean;
+          isActive: boolean;
+          allocatedMaxDrawings: number | null;
+          allocatedMaxDbMb: number | null;
+          usedDrawingCount: number;
+          usedDbBytes: number;
+        }>;
+      };
+      setCorpUsers(
+        listData.users.map((u) => ({
+          ...u,
+          usedDbMb: Number((u.usedDbBytes / (1024 * 1024)).toFixed(2)),
+        }))
+      );
+    }
+    router.refresh();
+  };
+
+  const handleUpdateCorpUser = async (
+    userId: string,
+    patch: {
+      tenantRole?: CorpUserRow["tenantRole"];
+      isActive?: boolean;
+      allocatedMaxDrawings?: number | null;
+      allocatedMaxDbMb?: number | null;
+    }
+  ) => {
+    setStatusMsg(null);
+    const res = await fetch(`/api/settings/users/${userId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      setStatusMsg(data.error || "更新に失敗しました");
+      return;
+    }
+    setStatusMsg("ユーザー権限・上限配分を更新しました。");
+    router.refresh();
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <MemberHeader user={navUser} activeRoute="settings" />
+
+      <main className="mx-auto max-w-6xl px-4 py-8 space-y-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold">{t("settings.title")}</h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              8桁テナントコード: <span className="font-mono font-bold">{tenant.tenantCode}</span>（アプリ番号 {tenant.appCode} + テナント番号 {tenant.tenantNumber}）
+            </p>
+          </div>
+          {statusMsg && (
+            <div className="rounded-lg bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 px-3.5 py-2 text-xs font-medium text-blue-800 dark:text-blue-200">
+              {statusMsg}
+            </div>
+          )}
+        </div>
+
+        {/* 3-Layer Quota Overview */}
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+          <h2 className="font-bold text-base">
+            契約プランおよび3層クォータ管理状況
+          </h2>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500">契約プラン種別</div>
+              <div className="font-bold text-sm mt-1">{tenant.planType}</div>
+              <div className="mt-1 text-slate-500">
+                デスクトップ(.exe):{" "}
+                {tenant.allowsDesktopExe ? "利用可（差分同期対応）" : "対象外（有料プラン限定）"}
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500">課金対象CAD利用シート数</div>
+              <div className="font-bold text-sm mt-1">
+                {quota.billableSeatCount} / {quota.maxBillableSeats} ID
+              </div>
+              <div className="mt-1 text-slate-500">
+                ※管理設定専用ロールは課金対象外
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500">テナント登録図面数</div>
+              <div className="font-bold text-sm mt-1">
+                {quota.tenantUsedDrawings} / {quota.tenantMaxDrawings.toLocaleString()} 枚
+              </div>
+              <div className="mt-1 text-slate-500">
+                あなたの有効上限: {quota.userEffectiveMaxDrawings.toLocaleString()} 枚
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500">DB使用容量</div>
+              <div className="font-bold text-sm mt-1">
+                {(quota.tenantUsedDbBytes / (1024 * 1024)).toFixed(2)} MB /{" "}
+                {Math.round(quota.tenantMaxDbBytes / (1024 * 1024)).toLocaleString()} MB
+              </div>
+              <div className="mt-1 text-slate-500">
+                あなたの有効上限:{" "}
+                {Math.round(
+                  quota.userEffectiveMaxDbBytes / (1024 * 1024)
+                ).toLocaleString()}{" "}
+                MB
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Personal Profile */}
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+          <h2 className="font-bold text-base">{t("settings.profileTab")}</h2>
+          <div className="grid sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-medium mb-1">表示名</label>
+              <input
+                type="text"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                ユーザー個別表示言語（9言語）
+              </label>
+              <select
+                value={prefLang}
+                onChange={(e) =>
+                  setPrefLang(e.target.value as SupportedLanguage)
+                }
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+              >
+                {SUPPORTED_LANGUAGES.map((code) => (
+                  <option key={code} value={code}>
+                    {LANGUAGE_LABELS[code]} ({code})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                カラーテーマ設定
+              </label>
+              <select
+                value={prefTheme}
+                onChange={(e) =>
+                  setPrefTheme(e.target.value as ThemePreference)
+                }
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+              >
+                <option value="system">システム連動</option>
+                <option value="light">ライトモード</option>
+                <option value="dark">ダークモード</option>
+              </select>
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={saveProfile}
+              className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 text-xs font-bold text-white"
+            >
+              {t("settings.save")}
+            </button>
+          </div>
+        </section>
+
+        {/* Workspace / OEM / ooicp Settings */}
+        {tenant.isTenantAdmin && (
+          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+            <h2 className="font-bold text-base">
+              ワークスペース基本設定・OEMブランド・基幹ポータル（ooicp）連携
+            </h2>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div>
+                <label className="block text-xs font-medium mb-1">
+                  テナント名称
+                </label>
+                <input
+                  type="text"
+                  value={tenantName}
+                  onChange={(e) => setTenantName(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">
+                  テナント規定言語
+                </label>
+                <select
+                  value={tenantLang}
+                  onChange={(e) => setTenantLang(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                >
+                  {SUPPORTED_LANGUAGES.map((code) => (
+                    <option key={code} value={code}>
+                      {LANGUAGE_LABELS[code]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">
+                  ブランド表示タイトル（OEM用）
+                </label>
+                <input
+                  type="text"
+                  value={brandTitle}
+                  onChange={(e) => setBrandTitle(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">
+                  基幹ポータル（ooicp）連携識別子
+                </label>
+                <input
+                  type="text"
+                  placeholder="例: ooicp-main"
+                  value={ooicpRef}
+                  onChange={(e) => setOoicpRef(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={saveTenantSettings}
+                className="rounded-lg bg-slate-800 dark:bg-slate-700 hover:bg-slate-900 px-4 py-2 text-xs font-bold text-white"
+              >
+                テナント設定を保存
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* Corporate Only: User Invitation, 3 Roles, Layer 3 Quota Allocation */}
+        {tenant.tenantType === "CORPORATE" && tenant.isTenantAdmin && (
+          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+            <div>
+              <h2 className="font-bold text-base">
+                法人メンバー招待・3種ロール管理・ユーザー別上限配分（第3層クォータ）
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                法人契約限定機能です。「管理者兼務ユーザ」と「利用ユーザ」のみが課金ID数にカウントされ、「管理者ユーザ（管理設定のみ）」は課金対象外です。
+              </p>
+            </div>
+
+            <form
+              onSubmit={handleInviteUser}
+              className="grid sm:grid-cols-2 lg:grid-cols-6 gap-3 rounded-lg bg-slate-50 dark:bg-slate-950 p-4 border border-slate-200 dark:border-slate-800"
+            >
+              <input
+                type="email"
+                required
+                placeholder="メールアドレス"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
+              />
+              <input
+                type="text"
+                required
+                placeholder="氏名"
+                value={inviteName}
+                onChange={(e) => setInviteName(e.target.value)}
+                className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
+              />
+              <select
+                value={inviteRole}
+                onChange={(e) =>
+                  setInviteRole(e.target.value as CorpUserRow["tenantRole"])
+                }
+                className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
+              >
+                <option value="CAD_USER">利用ユーザ（課金対象）</option>
+                <option value="ADMIN_AND_USER">管理者兼務ユーザ（課金対象）</option>
+                <option value="ADMIN_ONLY">管理者ユーザ（課金対象外）</option>
+              </select>
+              <input
+                type="number"
+                min={1}
+                placeholder="図面上限枚数(任意)"
+                value={inviteMaxDrawings}
+                onChange={(e) => setInviteMaxDrawings(e.target.value)}
+                className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
+              />
+              <input
+                type="number"
+                min={1}
+                placeholder="容量上限MB(任意)"
+                value={inviteMaxDbMb}
+                onChange={(e) => setInviteMaxDbMb(e.target.value)}
+                className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
+              />
+              <button
+                type="submit"
+                className="rounded-md bg-blue-600 hover:bg-blue-700 px-3 py-1.5 text-xs font-bold text-white"
+              >
+                ユーザー追加
+              </button>
+            </form>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                    <th className="py-2 pr-3">氏名 / メール</th>
+                    <th className="py-2 pr-3">法人ロール</th>
+                    <th className="py-2 pr-3">課金カウント</th>
+                    <th className="py-2 pr-3">図面配分上限(枚)</th>
+                    <th className="py-2 pr-3">容量配分上限(MB)</th>
+                    <th className="py-2 pr-3">利用実績</th>
+                    <th className="py-2">状態</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {corpUsers.map((u) => (
+                    <tr key={u.id}>
+                      <td className="py-2.5 pr-3">
+                        <div className="font-semibold">{u.displayName}</div>
+                        <div className="text-slate-500">{u.email}</div>
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <select
+                          value={u.tenantRole}
+                          onChange={(e) => {
+                            const nextRole = e.target
+                              .value as CorpUserRow["tenantRole"];
+                            setCorpUsers((prev) =>
+                              prev.map((item) =>
+                                item.id === u.id
+                                  ? {
+                                      ...item,
+                                      tenantRole: nextRole,
+                                      isBillableSeat:
+                                        item.isActive &&
+                                        nextRole !== "ADMIN_ONLY",
+                                    }
+                                  : item
+                              )
+                            );
+                            void handleUpdateCorpUser(u.id, {
+                              tenantRole: nextRole,
+                            });
+                          }}
+                          className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs"
+                        >
+                          <option value="ADMIN_AND_USER">
+                            {ROLE_LABELS.ADMIN_AND_USER}
+                          </option>
+                          <option value="CAD_USER">{ROLE_LABELS.CAD_USER}</option>
+                          <option value="ADMIN_ONLY">
+                            {ROLE_LABELS.ADMIN_ONLY}
+                          </option>
+                        </select>
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        {u.isBillableSeat ? (
+                          <span className="rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 px-2 py-0.5 font-semibold">
+                            課金対象 (1 ID)
+                          </span>
+                        ) : (
+                          <span className="rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-2 py-0.5">
+                            対象外 (0 ID)
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="テナント上限継承"
+                          defaultValue={u.allocatedMaxDrawings ?? ""}
+                          onBlur={(e) => {
+                            const val = e.target.value
+                              ? Number(e.target.value)
+                              : null;
+                            void handleUpdateCorpUser(u.id, {
+                              allocatedMaxDrawings: val,
+                            });
+                          }}
+                          className="w-28 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs"
+                        />
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="テナント上限継承"
+                          defaultValue={u.allocatedMaxDbMb ?? ""}
+                          onBlur={(e) => {
+                            const val = e.target.value
+                              ? Number(e.target.value)
+                              : null;
+                            void handleUpdateCorpUser(u.id, {
+                              allocatedMaxDbMb: val,
+                            });
+                          }}
+                          className="w-28 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs"
+                        />
+                      </td>
+                      <td className="py-2.5 pr-3 text-slate-500">
+                        {u.usedDrawingCount} 枚 / {u.usedDbMb} MB
+                      </td>
+                      <td className="py-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = !u.isActive;
+                            setCorpUsers((prev) =>
+                              prev.map((item) =>
+                                item.id === u.id
+                                  ? {
+                                      ...item,
+                                      isActive: next,
+                                      isBillableSeat:
+                                        next &&
+                                        item.tenantRole !== "ADMIN_ONLY",
+                                    }
+                                  : item
+                              )
+                            );
+                            void handleUpdateCorpUser(u.id, { isActive: next });
+                          }}
+                          className={`rounded px-2.5 py-1 font-semibold ${
+                            u.isActive
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                              : "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300"
+                          }`}
+                        >
+                          {u.isActive ? "有効" : "停止中"}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}

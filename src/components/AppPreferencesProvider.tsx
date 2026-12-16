@@ -1,0 +1,167 @@
+"use client";
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import {
+  isSupportedLanguage,
+  LANGUAGE_LABELS,
+  SUPPORTED_LANGUAGES,
+  translate,
+  type SupportedLanguage,
+  type TranslationKey,
+} from "@/i18n/dictionaries";
+
+export type ThemePreference = "light" | "dark" | "system";
+
+interface PreferencesContextValue {
+  language: SupportedLanguage;
+  setLanguage: (lang: SupportedLanguage) => void;
+  t: (key: TranslationKey) => string;
+  theme: ThemePreference;
+  resolvedDark: boolean;
+  setTheme: (theme: ThemePreference) => void;
+}
+
+const PreferencesContext = createContext<PreferencesContextValue>({
+  language: "ja",
+  setLanguage: () => {},
+  t: (key) => translate("ja", key),
+  theme: "system",
+  resolvedDark: false,
+  setTheme: () => {},
+});
+
+const LANG_STORAGE_KEY = "fitcad_lang";
+const THEME_STORAGE_KEY = "fitcad_theme";
+
+export function AppPreferencesProvider({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const [language, setLanguageState] = useState<SupportedLanguage>("ja");
+  const [theme, setThemeState] = useState<ThemePreference>("system");
+  const [systemDark, setSystemDark] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const savedLang = window.localStorage.getItem(LANG_STORAGE_KEY);
+    const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+
+    queueMicrotask(() => {
+      if (isSupportedLanguage(savedLang)) {
+        setLanguageState(savedLang);
+      }
+      if (
+        savedTheme === "light" ||
+        savedTheme === "dark" ||
+        savedTheme === "system"
+      ) {
+        setThemeState(savedTheme);
+      }
+      setSystemDark(mq.matches);
+    });
+
+    const listener = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener("change", listener);
+    return () => mq.removeEventListener("change", listener);
+  }, []);
+
+  const resolvedDark = theme === "dark" || (theme === "system" && systemDark);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (resolvedDark) {
+      root.classList.add("dark");
+      root.dataset.theme = "dark";
+    } else {
+      root.classList.remove("dark");
+      root.dataset.theme = "light";
+    }
+  }, [resolvedDark]);
+
+  const setLanguage = useCallback((lang: SupportedLanguage) => {
+    setLanguageState(lang);
+    window.localStorage.setItem(LANG_STORAGE_KEY, lang);
+  }, []);
+
+  const setTheme = useCallback((nextTheme: ThemePreference) => {
+    setThemeState(nextTheme);
+    window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+  }, []);
+
+  const t = useCallback(
+    (key: TranslationKey) => translate(language, key),
+    [language]
+  );
+
+  const value = useMemo(
+    () => ({
+      language,
+      setLanguage,
+      t,
+      theme,
+      resolvedDark,
+      setTheme,
+    }),
+    [language, setLanguage, t, theme, resolvedDark, setTheme]
+  );
+
+  return (
+    <PreferencesContext.Provider value={value}>
+      {children}
+    </PreferencesContext.Provider>
+  );
+}
+
+export function useAppPreferences() {
+  return useContext(PreferencesContext);
+}
+
+export function LanguageThemeControls() {
+  const { language, setLanguage, theme, setTheme, t } = useAppPreferences();
+
+  return (
+    <div className="flex items-center gap-2">
+      <select
+        aria-label="Language selector"
+        value={language}
+        onChange={(e) => setLanguage(e.target.value as SupportedLanguage)}
+        className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+      >
+        {SUPPORTED_LANGUAGES.map((code) => (
+          <option key={code} value={code}>
+            {LANGUAGE_LABELS[code]}
+          </option>
+        ))}
+      </select>
+
+      <div className="inline-flex rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
+        {(["light", "dark", "system"] as const).map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            onClick={() => setTheme(mode)}
+            className={`rounded px-2 py-0.5 font-medium transition ${
+              theme === mode
+                ? "bg-blue-600 text-white"
+                : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+            }`}
+          >
+            {mode === "light"
+              ? t("theme.light")
+              : mode === "dark"
+                ? t("theme.dark")
+                : t("theme.system")}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

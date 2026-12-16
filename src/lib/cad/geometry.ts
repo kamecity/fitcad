@@ -1,0 +1,628 @@
+import type {
+  CadDocument,
+  CadEntity,
+  CadLayer,
+  Point2D,
+} from "./types";
+
+export interface SnapCandidate {
+  point: Point2D;
+  kind: "endpoint" | "midpoint" | "intersection" | "perpendicular" | "gridAxis" | "grid";
+  label: string;
+}
+
+export interface BoundingBox2D {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export function dist2D(a: Point2D, b: Point2D): number {
+  return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+export function midpoint2D(a: Point2D, b: Point2D): Point2D {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+export function applyOrthoLock(anchor: Point2D, cursor: Point2D): Point2D {
+  const dx = cursor.x - anchor.x;
+  const dy = cursor.y - anchor.y;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return { x: cursor.x, y: anchor.y };
+  }
+  return { x: anchor.x, y: cursor.y };
+}
+
+export function projectPointToSegment(
+  p: Point2D,
+  a: Point2D,
+  b: Point2D
+): { point: Point2D; t: number; distance: number } {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-9) {
+    return { point: { ...a }, t: 0, distance: dist2D(p, a) };
+  }
+  const rawT = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq;
+  const t = Math.max(0, Math.min(1, rawT));
+  const proj = { x: a.x + t * dx, y: a.y + t * dy };
+  return { point: proj, t, distance: dist2D(p, proj) };
+}
+
+export function segmentIntersection(
+  a1: Point2D,
+  a2: Point2D,
+  b1: Point2D,
+  b2: Point2D,
+  infinite = false
+): Point2D | null {
+  const d1x = a2.x - a1.x;
+  const d1y = a2.y - a1.y;
+  const d2x = b2.x - b1.x;
+  const d2y = b2.y - b1.y;
+
+  const denom = d1x * d2y - d1y * d2x;
+  if (Math.abs(denom) < 1e-9) return null;
+
+  const t = ((b1.x - a1.x) * d2y - (b1.y - a1.y) * d2x) / denom;
+  const u = ((b1.x - a1.x) * d1y - (b1.y - a1.y) * d1x) / denom;
+
+  if (!infinite) {
+    if (t < -1e-6 || t > 1 + 1e-6 || u < -1e-6 || u > 1 + 1e-6) {
+      return null;
+    }
+  }
+  return {
+    x: a1.x + t * d1x,
+    y: a1.y + t * d1y,
+  };
+}
+
+export function extractEntitySegments(
+  ent: CadEntity
+): Array<{ a: Point2D; b: Point2D; isAxis?: boolean; axisLabel?: string }> {
+  if (ent.type === "line") {
+    return [{ a: ent.p1, b: ent.p2 }];
+  }
+  if (ent.type === "gridAxis") {
+    return [
+      { a: ent.p1, b: ent.p2, isAxis: true, axisLabel: ent.label },
+    ];
+  }
+  if (ent.type === "rect" || ent.type === "cloud" || ent.type === "hatch") {
+    const p1 = { x: ent.x, y: ent.y };
+    const p2 = { x: ent.x + ent.width, y: ent.y };
+    const p3 = { x: ent.x + ent.width, y: ent.y + ent.height };
+    const p4 = { x: ent.x, y: ent.y + ent.height };
+    return [
+      { a: p1, b: p2 },
+      { a: p2, b: p3 },
+      { a: p3, b: p4 },
+      { a: p4, b: p1 },
+    ];
+  }
+  if (ent.type === "polyline") {
+    const segs: Array<{ a: Point2D; b: Point2D }> = [];
+    for (let i = 0; i < ent.points.length - 1; i++) {
+      segs.push({ a: ent.points[i], b: ent.points[i + 1] });
+    }
+    if (ent.closed && ent.points.length > 2) {
+      segs.push({
+        a: ent.points[ent.points.length - 1],
+        b: ent.points[0],
+      });
+    }
+    return segs;
+  }
+  if (ent.type === "polygon") {
+    const pts: Point2D[] = [];
+    for (let i = 0; i < ent.sides; i++) {
+      const ang = (Math.PI * 2 * i) / ent.sides;
+      pts.push({
+        x: ent.center.x + Math.cos(ang) * ent.radius,
+        y: ent.center.y + Math.sin(ang) * ent.radius,
+      });
+    }
+    return pts.map((pt, idx) => ({
+      a: pt,
+      b: pts[(idx + 1) % pts.length],
+    }));
+  }
+  if (ent.type === "leader") {
+    return [
+      { a: ent.arrowTip, b: ent.elbow },
+      { a: ent.elbow, b: ent.landing },
+    ];
+  }
+  return [];
+}
+
+export function getEntityBoundingBox(ent: CadEntity): BoundingBox2D {
+  if (ent.type === "line" || ent.type === "gridAxis" || ent.type === "dimension") {
+    return {
+      minX: Math.min(ent.p1.x, ent.p2.x),
+      minY: Math.min(ent.p1.y, ent.p2.y),
+      maxX: Math.max(ent.p1.x, ent.p2.x),
+      maxY: Math.max(ent.p1.y, ent.p2.y),
+    };
+  }
+  if (ent.type === "rect" || ent.type === "cloud" || ent.type === "hatch") {
+    return {
+      minX: Math.min(ent.x, ent.x + ent.width),
+      minY: Math.min(ent.y, ent.y + ent.height),
+      maxX: Math.max(ent.x, ent.x + ent.width),
+      maxY: Math.max(ent.y, ent.y + ent.height),
+    };
+  }
+  if (ent.type === "circle" || ent.type === "arc" || ent.type === "polygon") {
+    return {
+      minX: ent.center.x - ent.radius,
+      minY: ent.center.y - ent.radius,
+      maxX: ent.center.x + ent.radius,
+      maxY: ent.center.y + ent.radius,
+    };
+  }
+  if (ent.type === "polyline") {
+    const xs = ent.points.map((p) => p.x);
+    const ys = ent.points.map((p) => p.y);
+    return {
+      minX: Math.min(...xs),
+      minY: Math.min(...ys),
+      maxX: Math.max(...xs),
+      maxY: Math.max(...ys),
+    };
+  }
+  if (ent.type === "leader") {
+    const xs = [ent.arrowTip.x, ent.elbow.x, ent.landing.x];
+    const ys = [ent.arrowTip.y, ent.elbow.y, ent.landing.y];
+    return {
+      minX: Math.min(...xs),
+      minY: Math.min(...ys),
+      maxX: Math.max(...xs),
+      maxY: Math.max(...ys),
+    };
+  }
+  return {
+    minX: ent.position.x,
+    minY: ent.position.y - ent.fontSize,
+    maxX: ent.position.x + ent.text.length * ent.fontSize * 0.7,
+    maxY: ent.position.y + ent.fontSize * 0.3,
+  };
+}
+
+export function findBestSnapPoint(
+  doc: CadDocument,
+  cursorWorld: Point2D,
+  toleranceWorld: number,
+  referencePoint?: Point2D | null,
+  enableSnaps = true
+): SnapCandidate | null {
+  if (!enableSnaps) return null;
+
+  const visibleLayerIds = new Set(
+    doc.layers.filter((l) => l.visible).map((l) => l.id)
+  );
+  const visibleEntities = doc.entities.filter((e) =>
+    visibleLayerIds.has(e.layerId)
+  );
+
+  const candidates: Array<SnapCandidate & { dist: number; priority: number }> =
+    [];
+
+  const allSegments: Array<{
+    a: Point2D;
+    b: Point2D;
+    isAxis?: boolean;
+    axisLabel?: string;
+  }> = [];
+
+  for (const ent of visibleEntities) {
+    const segs = extractEntitySegments(ent);
+    allSegments.push(...segs);
+
+    for (const seg of segs) {
+      // Endpoint
+      for (const ep of [seg.a, seg.b]) {
+        const d = dist2D(cursorWorld, ep);
+        if (d <= toleranceWorld) {
+          candidates.push({
+            point: ep,
+            kind: seg.isAxis ? "gridAxis" : "endpoint",
+            label: seg.isAxis ? `通り芯端 (${seg.axisLabel})` : "端点",
+            dist: d,
+            priority: 1,
+          });
+        }
+      }
+      // Midpoint
+      const mid = midpoint2D(seg.a, seg.b);
+      const dm = dist2D(cursorWorld, mid);
+      if (dm <= toleranceWorld) {
+        candidates.push({
+          point: mid,
+          kind: "midpoint",
+          label: "中点",
+          dist: dm,
+          priority: 2,
+        });
+      }
+
+      // Grid Axis line snap
+      if (seg.isAxis) {
+        const proj = projectPointToSegment(cursorWorld, seg.a, seg.b);
+        if (proj.distance <= toleranceWorld) {
+          candidates.push({
+            point: proj.point,
+            kind: "gridAxis",
+            label: `通り芯 (${seg.axisLabel})`,
+            dist: proj.distance,
+            priority: 3,
+          });
+        }
+      }
+
+      // Perpendicular snap from referencePoint
+      if (referencePoint) {
+        const perp = projectPointToSegment(referencePoint, seg.a, seg.b);
+        if (perp.t > 0 && perp.t < 1) {
+          const dp = dist2D(cursorWorld, perp.point);
+          if (dp <= toleranceWorld) {
+            candidates.push({
+              point: perp.point,
+              kind: "perpendicular",
+              label: "垂線",
+              dist: dp,
+              priority: 2,
+            });
+          }
+        }
+      }
+    }
+
+    if (ent.type === "circle" || ent.type === "arc" || ent.type === "polygon") {
+      const dc = dist2D(cursorWorld, ent.center);
+      if (dc <= toleranceWorld) {
+        candidates.push({
+          point: ent.center,
+          kind: "endpoint",
+          label: "中心点",
+          dist: dc,
+          priority: 1,
+        });
+      }
+    }
+  }
+
+  // Segment intersections (including Grid Axis intersections!)
+  for (let i = 0; i < allSegments.length; i++) {
+    for (let j = i + 1; j < allSegments.length; j++) {
+      const pt = segmentIntersection(
+        allSegments[i].a,
+        allSegments[i].b,
+        allSegments[j].a,
+        allSegments[j].b
+      );
+      if (pt) {
+        const d = dist2D(cursorWorld, pt);
+        if (d <= toleranceWorld) {
+          const bothAxis = allSegments[i].isAxis && allSegments[j].isAxis;
+          candidates.push({
+            point: pt,
+            kind: bothAxis ? "gridAxis" : "intersection",
+            label: bothAxis
+              ? `通り芯交点 (${allSegments[i].axisLabel}-${allSegments[j].axisLabel})`
+              : "交点",
+            dist: d,
+            priority: 0,
+          });
+        }
+      }
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) =>
+    a.priority !== b.priority ? a.priority - b.priority : a.dist - b.dist
+  );
+  return {
+    point: {
+      x: Math.round(candidates[0].point.x * 100) / 100,
+      y: Math.round(candidates[0].point.y * 100) / 100,
+    },
+    kind: candidates[0].kind,
+    label: candidates[0].label,
+  };
+}
+
+export function hitTestEntity(
+  ent: CadEntity,
+  pt: Point2D,
+  tolerance: number
+): boolean {
+  const segs = extractEntitySegments(ent);
+  for (const s of segs) {
+    if (projectPointToSegment(pt, s.a, s.b).distance <= tolerance) {
+      return true;
+    }
+  }
+  if (ent.type === "circle") {
+    const d = Math.abs(dist2D(pt, ent.center) - ent.radius);
+    return d <= tolerance;
+  }
+  if (ent.type === "arc") {
+    const d = Math.abs(dist2D(pt, ent.center) - ent.radius);
+    return d <= tolerance * 1.3;
+  }
+  if (ent.type === "dimension") {
+    const a = { x: ent.p1.x, y: ent.p1.y + ent.offset };
+    const b = { x: ent.p2.x, y: ent.p2.y + ent.offset };
+    return projectPointToSegment(pt, a, b).distance <= tolerance * 1.5;
+  }
+  const bb = getEntityBoundingBox(ent);
+  return (
+    pt.x >= bb.minX - tolerance &&
+    pt.x <= bb.maxX + tolerance &&
+    pt.y >= bb.minY - tolerance &&
+    pt.y <= bb.maxY + tolerance
+  );
+}
+
+export function translateEntity(
+  ent: CadEntity,
+  dx: number,
+  dy: number
+): CadEntity {
+  switch (ent.type) {
+    case "line":
+    case "gridAxis":
+    case "dimension":
+      return {
+        ...ent,
+        p1: { x: ent.p1.x + dx, y: ent.p1.y + dy },
+        p2: { x: ent.p2.x + dx, y: ent.p2.y + dy },
+      };
+    case "rect":
+    case "cloud":
+    case "hatch":
+      return { ...ent, x: ent.x + dx, y: ent.y + dy };
+    case "circle":
+    case "arc":
+    case "polygon":
+      return {
+        ...ent,
+        center: { x: ent.center.x + dx, y: ent.center.y + dy },
+      };
+    case "polyline":
+      return {
+        ...ent,
+        points: ent.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+      };
+    case "leader":
+      return {
+        ...ent,
+        arrowTip: { x: ent.arrowTip.x + dx, y: ent.arrowTip.y + dy },
+        elbow: { x: ent.elbow.x + dx, y: ent.elbow.y + dy },
+        landing: { x: ent.landing.x + dx, y: ent.landing.y + dy },
+      };
+    case "text":
+      return {
+        ...ent,
+        position: { x: ent.position.x + dx, y: ent.position.y + dy },
+      };
+  }
+}
+
+export function rotatePointAround(
+  pt: Point2D,
+  pivot: Point2D,
+  angleDeg: number
+): Point2D {
+  const rad = (angleDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = pt.x - pivot.x;
+  const dy = pt.y - pivot.y;
+  return {
+    x: Math.round((pivot.x + dx * cos - dy * sin) * 100) / 100,
+    y: Math.round((pivot.y + dx * sin + dy * cos) * 100) / 100,
+  };
+}
+
+export function rotateEntity(
+  ent: CadEntity,
+  pivot: Point2D,
+  angleDeg: number
+): CadEntity {
+  switch (ent.type) {
+    case "line":
+    case "gridAxis":
+    case "dimension":
+      return {
+        ...ent,
+        p1: rotatePointAround(ent.p1, pivot, angleDeg),
+        p2: rotatePointAround(ent.p2, pivot, angleDeg),
+      };
+    case "polyline":
+      return {
+        ...ent,
+        points: ent.points.map((p) => rotatePointAround(p, pivot, angleDeg)),
+      };
+    case "circle":
+    case "polygon":
+      return {
+        ...ent,
+        center: rotatePointAround(ent.center, pivot, angleDeg),
+      };
+    case "arc": {
+      const rad = (angleDeg * Math.PI) / 180;
+      return {
+        ...ent,
+        center: rotatePointAround(ent.center, pivot, angleDeg),
+        startAngle: ent.startAngle + rad,
+        endAngle: ent.endAngle + rad,
+      };
+    }
+    case "rect": {
+      // Convert rotated rect to closed polyline so geometry stays exact
+      const corners = [
+        { x: ent.x, y: ent.y },
+        { x: ent.x + ent.width, y: ent.y },
+        { x: ent.x + ent.width, y: ent.y + ent.height },
+        { x: ent.x, y: ent.y + ent.height },
+      ].map((c) => rotatePointAround(c, pivot, angleDeg));
+      return {
+        id: ent.id,
+        type: "polyline",
+        layerId: ent.layerId,
+        color: ent.color,
+        lineStyle: ent.lineStyle,
+        lineWidth: ent.lineWidth,
+        points: corners,
+        closed: true,
+      };
+    }
+    case "leader":
+      return {
+        ...ent,
+        arrowTip: rotatePointAround(ent.arrowTip, pivot, angleDeg),
+        elbow: rotatePointAround(ent.elbow, pivot, angleDeg),
+        landing: rotatePointAround(ent.landing, pivot, angleDeg),
+      };
+    case "text":
+      return {
+        ...ent,
+        position: rotatePointAround(ent.position, pivot, angleDeg),
+        rotation: ((ent.rotation || 0) + angleDeg) % 360,
+      };
+    default:
+      return ent;
+  }
+}
+
+/**
+ * ダークモード時のキャンバス線色自動反転表示（出力データの実色は変更しない表示専用変換）
+ */
+export function resolveEntityDisplayColor(
+  ent: CadEntity,
+  layer: CadLayer | undefined,
+  darkCanvas: boolean
+): string {
+  const raw =
+    ent.color === "BYLAYER" || !ent.color
+      ? layer?.color || "#0f172a"
+      : ent.color;
+
+  if (!darkCanvas) {
+    // Light canvas: convert pure white lines to dark slate so they stay visible
+    if (
+      raw.toLowerCase() === "#ffffff" ||
+      raw.toLowerCase() === "#f8fafc" ||
+      raw.toLowerCase() === "#f1f5f9"
+    ) {
+      return "#0f172a";
+    }
+    return raw;
+  }
+
+  // Dark canvas: invert dark / black strokes to crisp light slate while preserving chromatic colors
+  const hex = raw.replace("#", "");
+  if (hex.length === 6) {
+    const r = Number.parseInt(hex.slice(0, 2), 16);
+    const g = Number.parseInt(hex.slice(2, 4), 16);
+    const b = Number.parseInt(hex.slice(4, 6), 16);
+    const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+    const maxDiff = Math.max(Math.abs(r - g), Math.abs(g - b), Math.abs(r - b));
+    if (luminance < 75 && maxDiff < 40) {
+      return "#f1f5f9";
+    }
+    if (luminance < 85) {
+      // Lighten dark chromatic colors slightly for dark canvas contrast
+      return `rgb(${Math.min(255, r + 95)}, ${Math.min(255, g + 95)}, ${Math.min(255, b + 95)})`;
+    }
+  }
+  return raw;
+}
+
+/**
+ * 干渉チェック（2つの指定レイヤー間の線分交差・近接・包含衝突ポイントを検出）
+ */
+export function detectLayerInterferences(doc: CadDocument): Point2D[] {
+  if (!doc.interference?.enabled || !doc.interference.highlightCollisions) {
+    return [];
+  }
+  const { primaryLayerId, secondaryLayerId, toleranceMm } = doc.interference;
+  if (!primaryLayerId || !secondaryLayerId || primaryLayerId === secondaryLayerId) {
+    return [];
+  }
+
+  const primaryEnts = doc.entities.filter((e) => e.layerId === primaryLayerId);
+  const secondaryEnts = doc.entities.filter(
+    (e) => e.layerId === secondaryLayerId
+  );
+
+  const collisions: Point2D[] = [];
+  const tol = Math.max(5, toleranceMm || 10);
+
+  for (const a of primaryEnts) {
+    const bbA = getEntityBoundingBox(a);
+    const segsA = extractEntitySegments(a);
+
+    for (const b of secondaryEnts) {
+      const bbB = getEntityBoundingBox(b);
+      if (
+        bbA.maxX + tol < bbB.minX ||
+        bbB.maxX + tol < bbA.minX ||
+        bbA.maxY + tol < bbB.minY ||
+        bbB.maxY + tol < bbA.minY
+      ) {
+        continue;
+      }
+
+      const segsB = extractEntitySegments(b);
+      let foundPair = false;
+
+      for (const sa of segsA) {
+        for (const sb of segsB) {
+          const hit = segmentIntersection(sa.a, sa.b, sb.a, sb.b);
+          if (hit) {
+            collisions.push(hit);
+            foundPair = true;
+          }
+        }
+      }
+
+      // Circle (e.g. MEP sleeve) vs structural wall segment clash
+      if (!foundPair && b.type === "circle") {
+        for (const sa of segsA) {
+          const proj = projectPointToSegment(b.center, sa.a, sa.b);
+          if (proj.distance <= b.radius + tol) {
+            collisions.push(b.center);
+            foundPair = true;
+            break;
+          }
+        }
+      }
+      if (!foundPair && a.type === "circle") {
+        for (const sb of segsB) {
+          const proj = projectPointToSegment(a.center, sb.a, sb.b);
+          if (proj.distance <= a.radius + tol) {
+            collisions.push(a.center);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // Deduplicate close collision markers
+  const unique: Point2D[] = [];
+  for (const pt of collisions) {
+    if (!unique.some((u) => dist2D(u, pt) < 80)) {
+      unique.push(pt);
+    }
+  }
+  return unique;
+}

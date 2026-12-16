@@ -1,0 +1,270 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TenantType {
+  PERSONAL
+  CORPORATE
+}
+
+enum PlanType {
+  PERSONAL_FREE
+  PERSONAL_PAID
+  CORPORATE_FREE
+  CORPORATE_PAID
+}
+
+enum TenantRole {
+  ADMIN_AND_USER // 管理者兼務ユーザ: 管理設定 + CAD利用権あり（課金IDカウント対象）
+  CAD_USER       // 利用ユーザ: CAD利用権のみ（課金IDカウント対象）
+  ADMIN_ONLY     // 管理者ユーザ: 管理設定のみ・CAD利用権なし（課金IDカウント対象外）
+}
+
+enum SystemRole {
+  NONE
+  SYSADMIN
+}
+
+enum BillingStatus {
+  UNBILLED
+  PENDING
+  PAID
+  OVERDUE
+}
+
+model SystemConfig {
+  id                       String   @id @default("default")
+  appCode                  String   @default("24") // 2-digit app prefix for 8-digit tenant code
+  personalFreeMaxDrawings  Int      @default(100)
+  personalFreeMaxDbBytes   BigInt   @default(104857600) // 100 MB (100 * 1024 * 1024)
+  corporateFreeMaxDrawings Int      @default(1000)
+  corporateFreeMaxDbBytes  BigInt   @default(1048576000) // 1,000 MB (1000 * 1024 * 1024)
+  personalPaidMaxDrawings  Int      @default(5000)
+  personalPaidMaxDbBytes   BigInt   @default(10737418240) // 10 GB
+  corporatePaidMaxDrawings Int      @default(50000)
+  corporatePaidMaxDbBytes  BigInt   @default(107374182400) // 100 GB
+  defaultLanguage          String   @default("ja")
+  updatedAt                DateTime @updatedAt
+}
+
+model AdminApprovedDevice {
+  id          String   @id @default(cuid())
+  deviceId    String   @unique
+  label       String
+  approvedBy  String?
+  isActive    Boolean  @default(true)
+  lastUsedAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model AdCampaign {
+  id          String     @id @default(cuid())
+  title       String
+  sponsorName String
+  bannerText  String
+  targetUrl   String
+  placement   String     @default("DASHBOARD_TOP") // DASHBOARD_TOP | EDITOR_SIDEBAR
+  targetPlans PlanType[]
+  isActive    Boolean    @default(true)
+  priority    Int        @default(10)
+  impressions Int        @default(0)
+  clicks      Int        @default(0)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+}
+
+model Tenant {
+  id                    String        @id @default(cuid())
+  appCode               String        @default("24") // 2 digits
+  tenantNumber          String        // 6 digits
+  tenantCode            String        @unique // 8 digits = appCode(2) + tenantNumber(6)
+  name                  String
+  tenantType            TenantType    @default(PERSONAL)
+  planType              PlanType      @default(PERSONAL_FREE)
+  defaultLanguage       String        @default("ja")
+  isActive              Boolean       @default(true)
+
+  // Billing & seat limit
+  maxBillableSeats      Int           @default(1)
+  billingStatus         BillingStatus @default(UNBILLED)
+  lastPaymentConfirmedAt DateTime?
+  billingNote           String?
+
+  // Layer 2 Quota Overrides (Sysadmin override; null falls back to SystemConfig plan defaults)
+  quotaMaxDrawings      Int?
+  quotaMaxDbBytes       BigInt?
+
+  // Real-time metered usage cache (recalculated transactionally)
+  usedDrawingCount      Int           @default(0)
+  usedDbBytes           BigInt        @default(0)
+
+  // Future OEM / White-label / ooicp portal integration configs
+  featureFlags          Json          @default("{}")
+  brandSettings         Json          @default("{}")
+  externalIntegration   Json          @default("{}")
+
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  users                 User[]
+  folders               Folder[]
+  drawings              Drawing[]
+  billingRecords        CorporateBillingRecord[]
+  syncChanges           SyncChangeLog[]
+
+  @@unique([appCode, tenantNumber])
+}
+
+model CorporateBillingRecord {
+  id             String        @id @default(cuid())
+  tenantId       String
+  billingMonth   String        // YYYY-MM
+  billableSeats  Int
+  amountYen      Int
+  status         BillingStatus @default(PENDING)
+  paidAt         DateTime?
+  confirmedBy    String?
+  note           String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  tenant         Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, billingMonth])
+}
+
+model User {
+  id                    String     @id @default(cuid())
+  tenantId              String
+  email                 String
+  firebaseUid           String?
+  displayName           String
+  tenantRole            TenantRole @default(ADMIN_AND_USER)
+  systemRole            SystemRole @default(NONE)
+  preferredLanguage     String     @default("ja")
+  preferredTheme        String     @default("system") // light | dark | system
+  isActive              Boolean    @default(true)
+
+  // Layer 3 Quota Allocation (Tenant admin per-user limit inside corporate tenant)
+  allocatedMaxDrawings  Int?
+  allocatedMaxDbBytes   BigInt?
+
+  usedDrawingCount      Int        @default(0)
+  usedDbBytes           BigInt     @default(0)
+
+  lastLoginAt           DateTime?
+  createdAt             DateTime   @default(now())
+  updatedAt             DateTime   @updatedAt
+
+  tenant                Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdDrawings       Drawing[]  @relation("DrawingCreator")
+  revisions             DrawingRevision[]
+
+  @@unique([tenantId, email])
+  @@index([email])
+}
+
+model Folder {
+  id          String    @id @default(cuid())
+  tenantId    String
+  parentId    String?
+  name        String
+  sortOrder   Int       @default(0)
+  syncVersion Int       @default(1)
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  parent      Folder?   @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children    Folder[]  @relation("FolderHierarchy")
+  drawings    Drawing[]
+
+  @@index([tenantId, parentId])
+}
+
+model Drawing {
+  id                String    @id @default(cuid())
+  tenantId          String
+  folderId          String?
+  createdByUserId   String
+  title             String
+  drawingNumber     String    @default("A-01")
+  scale             String    @default("1:50")
+  paperSize         String    @default("A3")
+  unit              String    @default("mm")
+  currentRevisionNo Int       @default(1)
+  cadData           Json      // Full 2D CAD document payload (layers, entities, gridAxes, titleBlock, interferenceConfig)
+  dataSizeBytes     Int       @default(0)
+
+  // Offline Desktop (.exe Tauri + SQLite) delta sync metadata
+  syncVersion       Int       @default(1)
+  contentHash       String    @default("")
+  clientUpdatedAt   DateTime  @default(now())
+  deletedAt         DateTime?
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  tenant            Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  folder            Folder?   @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  createdBy         User      @relation("DrawingCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  revisions         DrawingRevision[]
+  shareLinks        ShareLink[]
+
+  @@index([tenantId, folderId])
+  @@index([tenantId, syncVersion])
+}
+
+model DrawingRevision {
+  id            String   @id @default(cuid())
+  drawingId     String
+  revisionNo    Int
+  comment       String   @default("")
+  cadData       Json
+  dataSizeBytes Int      @default(0)
+  createdById   String?
+  createdAt     DateTime @default(now())
+
+  drawing       Drawing  @relation(fields: [drawingId], references: [id], onDelete: Cascade)
+  createdBy     User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([drawingId, revisionNo])
+}
+
+model ShareLink {
+  id            String    @id @default(cuid())
+  drawingId     String
+  token         String    @unique
+  label         String    @default("")
+  passcodeHash  String?
+  expiresAt     DateTime?
+  isActive      Boolean   @default(true)
+  accessCount   Int       @default(0)
+  lastAccessedAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  drawing       Drawing   @relation(fields: [drawingId], references: [id], onDelete: Cascade)
+}
+
+model SyncChangeLog {
+  id          BigInt   @id @default(autoincrement())
+  tenantId    String
+  entityType  String   // FOLDER | DRAWING | REVISION
+  entityId    String
+  operation   String   // UPSERT | DELETE
+  syncVersion Int
+  deviceId    String?
+  changedAt   DateTime @default(now())
+
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, id])
+}

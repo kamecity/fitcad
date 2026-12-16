@@ -1,0 +1,2658 @@
+"use client";
+
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import Link from "next/link";
+import {
+  LanguageThemeControls,
+  useAppPreferences,
+} from "@/components/AppPreferencesProvider";
+import type {
+  CadDocument,
+  CadEntity,
+  CadLayer,
+  LineEntity,
+  LineStyle,
+  Point2D,
+} from "@/lib/cad/types";
+import {
+  applyOrthoLock,
+  detectLayerInterferences,
+  dist2D,
+  findBestSnapPoint,
+  getEntityBoundingBox,
+  hitTestEntity,
+  rotateEntity,
+  translateEntity,
+  type SnapCandidate,
+} from "@/lib/cad/geometry";
+import {
+  alignEntities,
+  applyFilletBetweenLines,
+  applyWallEnvelopeClean,
+  createOffsetEntity,
+  trimLineEntityAtClick,
+} from "@/lib/cad/operations";
+import {
+  renderCadScene,
+  screenToWorld,
+  worldToScreen,
+  type ViewportTransform,
+} from "@/lib/cad/renderer";
+
+type InputModeSetting = "auto" | "pc" | "tablet";
+
+type CadTool =
+  | "select"
+  | "line"
+  | "polyline"
+  | "rect"
+  | "circle"
+  | "arc"
+  | "polygon"
+  | "gridAxis"
+  | "offset"
+  | "trim"
+  | "fillet"
+  | "envelope"
+  | "dimension"
+  | "leader"
+  | "cloud"
+  | "hatch"
+  | "text"
+  | "measure"
+  | "pasteBase";
+
+const TOOL_ITEMS: Array<{
+  id: CadTool;
+  label: string;
+  shortcut: string; // Browser/OS safe single-letter or Alt shortcut (NO Ctrl+W / Ctrl+T / Ctrl+N / Ctrl+Tab)
+}> = [
+  { id: "select", label: "選択", shortcut: "V" },
+  { id: "line", label: "線分", shortcut: "L" },
+  { id: "polyline", label: "ポリライン", shortcut: "P" },
+  { id: "rect", label: "矩形", shortcut: "R" },
+  { id: "circle", label: "円", shortcut: "C" },
+  { id: "arc", label: "円弧", shortcut: "A" },
+  { id: "polygon", label: "多角形", shortcut: "G" },
+  { id: "gridAxis", label: "通り芯", shortcut: "X" },
+  { id: "offset", label: "オフセット", shortcut: "O" },
+  { id: "trim", label: "トリム", shortcut: "T" },
+  { id: "fillet", label: "フィレット", shortcut: "F" },
+  { id: "envelope", label: "包絡処理", shortcut: "E" },
+  { id: "dimension", label: "寸法線", shortcut: "D" },
+  { id: "leader", label: "引出線", shortcut: "K" },
+  { id: "cloud", label: "雲マーク", shortcut: "U" },
+  { id: "hatch", label: "ハッチング", shortcut: "H" },
+  { id: "text", label: "文字配置", shortcut: "M" },
+  { id: "measure", label: "距離計測", shortcut: "Q" },
+];
+
+export function CadEditorClient({
+  drawingId,
+  initialTitle,
+  initialDrawingNumber,
+  initialRevisionNo,
+  initialDocument,
+  showsAds,
+  tenantCode,
+}: {
+  drawingId: string;
+  initialTitle: string;
+  initialDrawingNumber: string;
+  initialRevisionNo: number;
+  initialDocument: CadDocument;
+  showsAds: boolean;
+  tenantCode: string;
+}) {
+  const { t, resolvedDark } = useAppPreferences();
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Document & Undo/Redo History
+  const [doc, setDoc] = useState<CadDocument>(initialDocument);
+  const [undoStack, setUndoStack] = useState<CadDocument[]>([]);
+  const [redoStack, setRedoStack] = useState<CadDocument[]>([]);
+  const [title, setTitle] = useState(initialTitle);
+  const [drawingNumber, setDrawingNumber] = useState(initialDrawingNumber);
+  const [revisionNo, setRevisionNo] = useState(initialRevisionNo);
+
+  // PC / Tablet Mode Separation (Auto-detect + Manual Switch)
+  const [modeSetting, setModeSetting] = useState<InputModeSetting>("auto");
+  const [detectedTouch, setDetectedTouch] = useState(false);
+  const effectiveMode: "pc" | "tablet" =
+    modeSetting === "auto"
+      ? detectedTouch
+        ? "tablet"
+        : "pc"
+      : modeSetting;
+
+  // Shortcut master toggle + auto-suspension when input focused
+  const [shortcutsEnabled, setShortcutsEnabled] = useState(true);
+  const [isInputFocused, setIsInputFocused] = useState(false);
+
+  // Viewport & Active Tool
+  const [vp, setVp] = useState<ViewportTransform>({
+    panX: 280,
+    panY: 540,
+    zoom: 0.065,
+  });
+  const [tool, setTool] = useState<CadTool>("select");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [orthoToggle, setOrthoToggle] = useState(false);
+
+  // Interactive drafting state
+  const [draftPoints, setDraftPoints] = useState<Point2D[]>([]);
+  const [cursorWorld, setCursorWorld] = useState<Point2D>({ x: 0, y: 0 });
+  const [cursorScreen, setCursorScreen] = useState<Point2D>({ x: 0, y: 0 });
+  const [activeSnap, setActiveSnap] = useState<SnapCandidate | null>(null);
+  const [filletFirstLineId, setFilletFirstLineId] = useState<string | null>(
+    null
+  );
+  const [offsetSourceId, setOffsetSourceId] = useState<string | null>(null);
+  const [measurePts, setMeasurePts] = useState<Point2D[]>([]);
+
+  // Tool parameters
+  const [numericBuffer, setNumericBuffer] = useState("");
+  const [offsetDistMm, setOffsetDistMm] = useState(150);
+  const [filletRadiusMm, setFilletRadiusMm] = useState(200);
+  const [polygonSides, setPolygonSides] = useState(6);
+  const [axisLabelInput, setAxisLabelInput] = useState("X3");
+  const [dimMode, setDimMode] = useState<"aligned" | "horizontal" | "vertical">(
+    "horizontal"
+  );
+  const [textContentInput, setTextContentInput] = useState("現場実測確認 FL±0");
+  const [textSizeInput, setTextSizeInput] = useState(160);
+  const [hatchPattern, setHatchPattern] = useState<
+    "diagonal" | "cross" | "concrete"
+  >("diagonal");
+
+  // Selection Copy / Base-point Paste Clipboard
+  const [clipboard, setClipboard] = useState<{
+    basePoint: Point2D;
+    entities: CadEntity[];
+  } | null>(null);
+  const [awaitingCopyBasePoint, setAwaitingCopyBasePoint] = useState(false);
+
+  // Numeric Move / Rotate / Benchmark Coordinate Placement
+  const [moveDx, setMoveDx] = useState("100");
+  const [moveDy, setMoveDy] = useState("0");
+  const [rotateDeg, setRotateDeg] = useState("90");
+  const [benchmarkX, setBenchmarkX] = useState("0");
+  const [benchmarkY, setBenchmarkY] = useState("0");
+  const [copyTargetLayerId, setCopyTargetLayerId] = useState<string>(
+    initialDocument.activeLayerId
+  );
+
+  // Right Inspector Tab
+  const [rightTab, setRightTab] = useState<
+    "layers" | "transform" | "titleBlock" | "interference"
+  >("layers");
+
+  // Tablet Touch Loupe & On-Screen Numpad
+  const [loupeActive, setLoupeActive] = useState(false);
+  const [showTabletNumpad, setShowTabletNumpad] = useState(false);
+
+  // Save Status
+  const [saving, setSaving] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  // Panning / Multi-touch refs
+  const spacePressedRef = useRef(false);
+  const panDragRef = useRef<{
+    active: boolean;
+    lastX: number;
+    lastY: number;
+  }>({ active: false, lastX: 0, lastY: 0 });
+  const touchStateRef = useRef<{
+    activeCount: number;
+    startTime: number;
+    moved: boolean;
+    pinchDist?: number;
+    midX?: number;
+    midY?: number;
+    liftPoint?: Point2D;
+  }>({ activeCount: 0, startTime: 0, moved: false });
+
+  // Detect pointer: coarse / touch capability automatically
+  useEffect(() => {
+    const mq = window.matchMedia("(pointer: coarse)");
+    queueMicrotask(() => {
+      setDetectedTouch(mq.matches || navigator.maxTouchPoints > 1);
+    });
+    const handler = (e: MediaQueryListEvent) => setDetectedTouch(e.matches);
+    mq.addEventListener("change", handler);
+    return () => mq.removeEventListener("change", handler);
+  }, []);
+
+  // Track input focus globally so keyboard shortcuts auto-suspend while typing
+  useEffect(() => {
+    const checkFocus = () => {
+      const el = document.activeElement;
+      const isField =
+        el instanceof HTMLInputElement ||
+        el instanceof HTMLTextAreaElement ||
+        el instanceof HTMLSelectElement ||
+        (el instanceof HTMLElement && el.isContentEditable);
+      setIsInputFocused(Boolean(isField));
+    };
+    window.addEventListener("focusin", checkFocus);
+    window.addEventListener("focusout", checkFocus);
+    return () => {
+      window.removeEventListener("focusin", checkFocus);
+      window.removeEventListener("focusout", checkFocus);
+    };
+  }, []);
+
+  const commitDocUpdate = useCallback(
+    (updater: (prev: CadDocument) => CadDocument) => {
+      setDoc((prev) => {
+        setUndoStack((u) => [...u.slice(-39), prev]);
+        setRedoStack([]);
+        return updater(prev);
+      });
+    },
+    []
+  );
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setDoc((cur) => {
+        setRedoStack((r) => [...r, cur]);
+        return last;
+      });
+      return prev.slice(0, -1);
+    });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev[prev.length - 1];
+      setDoc((cur) => {
+        setUndoStack((u) => [...u, cur]);
+        return next;
+      });
+      return prev.slice(0, -1);
+    });
+  }, []);
+
+  const activeLayer = useMemo(
+    () =>
+      doc.layers.find((l) => l.id === doc.activeLayerId) || doc.layers[0],
+    [doc.layers, doc.activeLayerId]
+  );
+
+  const clashesCount = useMemo(
+    () => detectLayerInterferences(doc).length,
+    [doc]
+  );
+
+  // Build live preview entity during drafting
+  const previewEntity: CadEntity | null = useMemo(() => {
+    if (draftPoints.length === 0) return null;
+    const p1 = draftPoints[0];
+    const p2 = cursorWorld;
+    const layerId = activeLayer?.id || "layer-wall";
+
+    if (tool === "line") {
+      return {
+        id: "__preview",
+        type: "line",
+        layerId,
+        color: "BYLAYER",
+        lineStyle: "BYLAYER",
+        lineWidth: 0,
+        p1,
+        p2,
+      };
+    }
+    if (tool === "gridAxis") {
+      return {
+        id: "__preview",
+        type: "gridAxis",
+        layerId,
+        color: "BYLAYER",
+        lineStyle: "BYLAYER",
+        lineWidth: 0,
+        p1,
+        p2,
+        label: axisLabelInput || "X1",
+      };
+    }
+    if (tool === "rect") {
+      return {
+        id: "__preview",
+        type: "rect",
+        layerId,
+        color: "BYLAYER",
+        lineStyle: "BYLAYER",
+        lineWidth: 0,
+        x: Math.min(p1.x, p2.x),
+        y: Math.min(p1.y, p2.y),
+        width: Math.abs(p2.x - p1.x),
+        height: Math.abs(p2.y - p1.y),
+      };
+    }
+    if (tool === "cloud") {
+      return {
+        id: "__preview",
+        type: "cloud",
+        layerId,
+        color: "#ea580c",
+        lineStyle: "solid",
+        lineWidth: 1.5,
+        x: Math.min(p1.x, p2.x),
+        y: Math.min(p1.y, p2.y),
+        width: Math.abs(p2.x - p1.x),
+        height: Math.abs(p2.y - p1.y),
+        note: "確認",
+      };
+    }
+    if (tool === "hatch") {
+      return {
+        id: "__preview",
+        type: "hatch",
+        layerId,
+        color: "BYLAYER",
+        lineStyle: "BYLAYER",
+        lineWidth: 0,
+        x: Math.min(p1.x, p2.x),
+        y: Math.min(p1.y, p2.y),
+        width: Math.abs(p2.x - p1.x),
+        height: Math.abs(p2.y - p1.y),
+        pattern: hatchPattern,
+        pitch: 200,
+      };
+    }
+    if (tool === "circle") {
+      return {
+        id: "__preview",
+        type: "circle",
+        layerId,
+        color: "BYLAYER",
+        lineStyle: "BYLAYER",
+        lineWidth: 0,
+        center: p1,
+        radius: Math.max(5, dist2D(p1, p2)),
+      };
+    }
+    if (tool === "polygon") {
+      return {
+        id: "__preview",
+        type: "polygon",
+        layerId,
+        color: "BYLAYER",
+        lineStyle: "BYLAYER",
+        lineWidth: 0,
+        center: p1,
+        radius: Math.max(10, dist2D(p1, p2)),
+        sides: Math.max(3, polygonSides),
+      };
+    }
+    if (tool === "polyline") {
+      return {
+        id: "__preview",
+        type: "polyline",
+        layerId,
+        color: "BYLAYER",
+        lineStyle: "BYLAYER",
+        lineWidth: 0,
+        points: [...draftPoints, p2],
+      };
+    }
+    if (tool === "dimension" && draftPoints.length >= 1) {
+      return {
+        id: "__preview",
+        type: "dimension",
+        layerId,
+        color: "BYLAYER",
+        lineStyle: "BYLAYER",
+        lineWidth: 0,
+        dimMode,
+        p1: draftPoints[0],
+        p2: draftPoints.length >= 2 ? draftPoints[1] : p2,
+        offset:
+          draftPoints.length >= 2
+            ? p2.y - draftPoints[0].y
+            : -400,
+      };
+    }
+    if (tool === "leader") {
+      const elbow = draftPoints.length >= 2 ? draftPoints[1] : p2;
+      const landing =
+        draftPoints.length >= 2
+          ? p2
+          : { x: p2.x + 800, y: p2.y };
+      return {
+        id: "__preview",
+        type: "leader",
+        layerId,
+        color: "BYLAYER",
+        lineStyle: "BYLAYER",
+        lineWidth: 0,
+        arrowTip: draftPoints[0],
+        elbow,
+        landing,
+        text: textContentInput,
+      };
+    }
+    return null;
+  }, [
+    draftPoints,
+    cursorWorld,
+    tool,
+    activeLayer,
+    axisLabelInput,
+    hatchPattern,
+    polygonSides,
+    dimMode,
+    textContentInput,
+  ]);
+
+  // Resolve world coordinate with Snap + Shift Ortho Lock
+  const computeSnappedWorldPoint = useCallback(
+    (screenX: number, screenY: number, shiftOrtho: boolean): Point2D => {
+      let worldPt = screenToWorld({ x: screenX, y: screenY }, vp);
+      const refPt =
+        draftPoints.length > 0
+          ? draftPoints[draftPoints.length - 1]
+          : null;
+
+      const snap = findBestSnapPoint(
+        doc,
+        worldPt,
+        16 / vp.zoom,
+        refPt,
+        snapEnabled
+      );
+      setActiveSnap(snap);
+
+      if (snap) {
+        worldPt = snap.point;
+      } else if ((shiftOrtho || orthoToggle) && refPt) {
+        worldPt = applyOrthoLock(refPt, worldPt);
+      }
+
+      return {
+        x: Math.round(worldPt.x * 10) / 10,
+        y: Math.round(worldPt.y * 10) / 10,
+      };
+    },
+    [vp, draftPoints, doc, snapEnabled, orthoToggle]
+  );
+
+  // Execute point commit (called on click in PC mode or Lift-to-Commit in Tablet mode)
+  const commitCanvasPoint = useCallback(
+    (pt: Point2D, additiveSelect = false) => {
+      if (activeLayer?.locked && tool !== "select" && tool !== "measure") {
+        setStatusNotice(
+          `アクティブレイヤー「${activeLayer.name}」がロックされています。`
+        );
+        return;
+      }
+
+      // Base-point Copy capture
+      if (awaitingCopyBasePoint) {
+        const chosen = doc.entities.filter((e) => selectedIds.has(e.id));
+        if (chosen.length > 0) {
+          setClipboard({ basePoint: pt, entities: chosen });
+          setAwaitingCopyBasePoint(false);
+          setTool("pasteBase");
+          setStatusNotice(
+            `${chosen.length}要素を基準点 (${pt.x}, ${pt.y}) でコピーしました。貼り付け先をクリックしてください。`
+          );
+        }
+        return;
+      }
+
+      // Base-point Paste placement
+      if (tool === "pasteBase" && clipboard) {
+        const dx = pt.x - clipboard.basePoint.x;
+        const dy = pt.y - clipboard.basePoint.y;
+        const pasted = clipboard.entities.map((ent, idx) => ({
+          ...translateEntity(ent, dx, dy),
+          id: `pst-${Date.now()}-${idx}`,
+          layerId: doc.activeLayerId,
+        }));
+        commitDocUpdate((prev) => ({
+          ...prev,
+          entities: [...prev.entities, ...pasted],
+        }));
+        setStatusNotice(`${pasted.length}要素を基準点指定貼り付けしました。`);
+        return;
+      }
+
+      if (tool === "measure") {
+        setMeasurePts((prev) => (prev.length >= 2 ? [pt] : [...prev, pt]));
+        return;
+      }
+
+      const layerMap = new Map(doc.layers.map((l) => [l.id, l]));
+      const pickEntity = (): CadEntity | undefined => {
+        const tol = 14 / vp.zoom;
+        for (let i = doc.entities.length - 1; i >= 0; i--) {
+          const e = doc.entities[i];
+          const l = layerMap.get(e.layerId);
+          if (l && !l.visible) continue;
+          if (hitTestEntity(e, pt, tol)) return e;
+        }
+        return undefined;
+      };
+
+      if (tool === "select") {
+        const hit = pickEntity();
+        if (!hit) {
+          if (!additiveSelect) setSelectedIds(new Set());
+          return;
+        }
+        setSelectedIds((prev) => {
+          const next = new Set(additiveSelect ? prev : []);
+          if (next.has(hit.id)) next.delete(hit.id);
+          else next.add(hit.id);
+          return next;
+        });
+        return;
+      }
+
+      if (tool === "trim") {
+        const hit = pickEntity();
+        if (!hit || hit.type !== "line") {
+          setStatusNotice("トリム対象の線分をクリックしてください。");
+          return;
+        }
+        const layer = layerMap.get(hit.layerId);
+        if (layer?.locked) return;
+        const pieces = trimLineEntityAtClick(hit, pt, doc.entities);
+        commitDocUpdate((prev) => ({
+          ...prev,
+          entities: [
+            ...prev.entities.filter((e) => e.id !== hit.id),
+            ...pieces,
+          ],
+        }));
+        return;
+      }
+
+      if (tool === "offset") {
+        if (!offsetSourceId) {
+          const hit = pickEntity();
+          if (!hit) {
+            setStatusNotice("オフセット元の要素（線分・矩形・円）を選択してください。");
+            return;
+          }
+          setOffsetSourceId(hit.id);
+          setStatusNotice("オフセット配置する側をクリックしてください。");
+          return;
+        }
+        const src = doc.entities.find((e) => e.id === offsetSourceId);
+        setOffsetSourceId(null);
+        if (!src) return;
+        const created = createOffsetEntity(
+          src,
+          offsetDistMm,
+          pt,
+          `ofs-${Date.now()}`,
+          doc.activeLayerId
+        );
+        if (created) {
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: [...prev.entities, created],
+          }));
+        }
+        return;
+      }
+
+      if (tool === "fillet") {
+        const hit = pickEntity();
+        if (!hit || hit.type !== "line") {
+          setStatusNotice("フィレットする2本の線分を順にクリックしてください。");
+          return;
+        }
+        if (!filletFirstLineId) {
+          setFilletFirstLineId(hit.id);
+          setStatusNotice("2本目の線分をクリックしてください。");
+          return;
+        }
+        const first = doc.entities.find(
+          (e) => e.id === filletFirstLineId && e.type === "line"
+        ) as LineEntity | undefined;
+        setFilletFirstLineId(null);
+        if (!first || first.id === hit.id) return;
+        const res = applyFilletBetweenLines(
+          first,
+          hit,
+          filletRadiusMm,
+          `flt-${Date.now()}`
+        );
+        if (!res) {
+          setStatusNotice("平行またはフィレット半径が大きすぎます。");
+          return;
+        }
+        commitDocUpdate((prev) => ({
+          ...prev,
+          entities: [
+            ...prev.entities.map((e) =>
+              e.id === first.id
+                ? res.updatedA
+                : e.id === hit.id
+                  ? res.updatedB
+                  : e
+            ),
+            ...(res.filletArc ? [res.filletArc] : []),
+          ],
+        }));
+        return;
+      }
+
+      if (tool === "envelope") {
+        // Envelope acts on currently selected wall lines
+        const chosenLines = doc.entities.filter(
+          (e): e is LineEntity => selectedIds.has(e.id) && e.type === "line"
+        );
+        if (chosenLines.length < 4) {
+          setStatusNotice(
+            "包絡処理は選択ツールで交差する平行壁線（4本以上）を選択してから実行してください。"
+          );
+          return;
+        }
+        const cleaned = applyWallEnvelopeClean(chosenLines);
+        const chosenIds = new Set(chosenLines.map((l) => l.id));
+        commitDocUpdate((prev) => ({
+          ...prev,
+          entities: [
+            ...prev.entities.filter((e) => !chosenIds.has(e.id)),
+            ...cleaned,
+          ],
+        }));
+        setStatusNotice("交差壁の包絡中抜き処理を適用しました。");
+        return;
+      }
+
+      const newId = `ent-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+      const layerId = doc.activeLayerId;
+
+      if (tool === "text") {
+        commitDocUpdate((prev) => ({
+          ...prev,
+          entities: [
+            ...prev.entities,
+            {
+              id: newId,
+              type: "text",
+              layerId,
+              color: "BYLAYER",
+              lineStyle: "BYLAYER",
+              lineWidth: 0,
+              position: pt,
+              text: textContentInput || "TEXT",
+              fontSize: Math.max(40, textSizeInput),
+            },
+          ],
+        }));
+        return;
+      }
+
+      if (tool === "line" || tool === "gridAxis") {
+        if (draftPoints.length === 0) {
+          setDraftPoints([pt]);
+        } else {
+          const p1 = draftPoints[0];
+          setDraftPoints([]);
+          if (dist2D(p1, pt) < 1) return;
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: [
+              ...prev.entities,
+              tool === "line"
+                ? {
+                    id: newId,
+                    type: "line",
+                    layerId,
+                    color: "BYLAYER",
+                    lineStyle: "BYLAYER",
+                    lineWidth: 0,
+                    p1,
+                    p2: pt,
+                  }
+                : {
+                    id: newId,
+                    type: "gridAxis",
+                    layerId,
+                    color: "BYLAYER",
+                    lineStyle: "BYLAYER",
+                    lineWidth: 0,
+                    p1,
+                    p2: pt,
+                    label: axisLabelInput || "X1",
+                  },
+            ],
+          }));
+        }
+        return;
+      }
+
+      if (tool === "rect" || tool === "cloud" || tool === "hatch") {
+        if (draftPoints.length === 0) {
+          setDraftPoints([pt]);
+        } else {
+          const p1 = draftPoints[0];
+          setDraftPoints([]);
+          const x = Math.min(p1.x, pt.x);
+          const y = Math.min(p1.y, pt.y);
+          const width = Math.abs(pt.x - p1.x);
+          const height = Math.abs(pt.y - p1.y);
+          if (width < 2 || height < 2) return;
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: [
+              ...prev.entities,
+              tool === "rect"
+                ? {
+                    id: newId,
+                    type: "rect",
+                    layerId,
+                    color: "BYLAYER",
+                    lineStyle: "BYLAYER",
+                    lineWidth: 0,
+                    x,
+                    y,
+                    width,
+                    height,
+                  }
+                : tool === "cloud"
+                  ? {
+                      id: newId,
+                      type: "cloud",
+                      layerId,
+                      color: "#ea580c",
+                      lineStyle: "solid",
+                      lineWidth: 1.5,
+                      x,
+                      y,
+                      width,
+                      height,
+                      note: "変更確認",
+                    }
+                  : {
+                      id: newId,
+                      type: "hatch",
+                      layerId,
+                      color: "BYLAYER",
+                      lineStyle: "BYLAYER",
+                      lineWidth: 0,
+                      x,
+                      y,
+                      width,
+                      height,
+                      pattern: hatchPattern,
+                      pitch: 200,
+                    },
+            ],
+          }));
+        }
+        return;
+      }
+
+      if (tool === "circle" || tool === "polygon") {
+        if (draftPoints.length === 0) {
+          setDraftPoints([pt]);
+        } else {
+          const center = draftPoints[0];
+          setDraftPoints([]);
+          const radius = Math.round(dist2D(center, pt) * 10) / 10;
+          if (radius < 2) return;
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: [
+              ...prev.entities,
+              tool === "circle"
+                ? {
+                    id: newId,
+                    type: "circle",
+                    layerId,
+                    color: "BYLAYER",
+                    lineStyle: "BYLAYER",
+                    lineWidth: 0,
+                    center,
+                    radius,
+                  }
+                : {
+                    id: newId,
+                    type: "polygon",
+                    layerId,
+                    color: "BYLAYER",
+                    lineStyle: "BYLAYER",
+                    lineWidth: 0,
+                    center,
+                    radius,
+                    sides: Math.max(3, polygonSides),
+                  },
+            ],
+          }));
+        }
+        return;
+      }
+
+      if (tool === "arc") {
+        if (draftPoints.length < 2) {
+          setDraftPoints((prev) => [...prev, pt]);
+          if (draftPoints.length === 0) {
+            setStatusNotice("円弧の始点をクリックしてください（中心→始点→終点）。");
+          } else {
+            setStatusNotice("円弧の終点方向をクリックしてください。");
+          }
+        } else {
+          const center = draftPoints[0];
+          const startPt = draftPoints[1];
+          setDraftPoints([]);
+          const radius = Math.max(10, dist2D(center, startPt));
+          const startAngle = Math.atan2(
+            startPt.y - center.y,
+            startPt.x - center.x
+          );
+          const endAngle = Math.atan2(pt.y - center.y, pt.x - center.x);
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: [
+              ...prev.entities,
+              {
+                id: newId,
+                type: "arc",
+                layerId,
+                color: "BYLAYER",
+                lineStyle: "BYLAYER",
+                lineWidth: 0,
+                center,
+                radius,
+                startAngle,
+                endAngle,
+              },
+            ],
+          }));
+        }
+        return;
+      }
+
+      if (tool === "polyline") {
+        setDraftPoints((prev) => [...prev, pt]);
+        return;
+      }
+
+      if (tool === "dimension") {
+        if (draftPoints.length < 2) {
+          setDraftPoints((prev) => [...prev, pt]);
+        } else {
+          const [p1, p2] = draftPoints;
+          setDraftPoints([]);
+          const offset =
+            dimMode === "vertical" ? pt.x - p1.x : pt.y - p1.y;
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: [
+              ...prev.entities,
+              {
+                id: newId,
+                type: "dimension",
+                layerId,
+                color: "BYLAYER",
+                lineStyle: "BYLAYER",
+                lineWidth: 0,
+                dimMode,
+                p1,
+                p2,
+                offset: offset || -450,
+              },
+            ],
+          }));
+        }
+        return;
+      }
+
+      if (tool === "leader") {
+        if (draftPoints.length < 2) {
+          setDraftPoints((prev) => [...prev, pt]);
+        } else {
+          const [arrowTip, elbow] = draftPoints;
+          setDraftPoints([]);
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: [
+              ...prev.entities,
+              {
+                id: newId,
+                type: "leader",
+                layerId,
+                color: "BYLAYER",
+                lineStyle: "BYLAYER",
+                lineWidth: 0,
+                arrowTip,
+                elbow,
+                landing: pt,
+                text: textContentInput || "施工注記",
+              },
+            ],
+          }));
+        }
+      }
+    },
+    [
+      activeLayer,
+      tool,
+      awaitingCopyBasePoint,
+      doc,
+      selectedIds,
+      clipboard,
+      commitDocUpdate,
+      vp.zoom,
+      offsetSourceId,
+      offsetDistMm,
+      filletFirstLineId,
+      filletRadiusMm,
+      textContentInput,
+      textSizeInput,
+      draftPoints,
+      axisLabelInput,
+      hatchPattern,
+      polygonSides,
+      dimMode,
+    ]
+  );
+
+  // Direct Numeric Input commit (e.g. length "3600", relative "@1200,800", or absolute "0,4800")
+  const executeNumericInput = useCallback(
+    (rawInput: string) => {
+      const val = rawInput.trim();
+      if (!val) return;
+
+      if (val.startsWith("@") && val.includes(",") && draftPoints.length > 0) {
+        const [dxStr, dyStr] = val.slice(1).split(",");
+        const base = draftPoints[draftPoints.length - 1];
+        const target = {
+          x: base.x + (Number(dxStr) || 0),
+          y: base.y + (Number(dyStr) || 0),
+        };
+        commitCanvasPoint(target);
+        setNumericBuffer("");
+        return;
+      }
+
+      if (val.includes(",")) {
+        const [xStr, yStr] = val.split(",");
+        const target = {
+          x: Number(xStr) || 0,
+          y: Number(yStr) || 0,
+        };
+        commitCanvasPoint(target);
+        setNumericBuffer("");
+        return;
+      }
+
+      // Single distance value along current cursor vector from last draft point
+      const dist = Number(val);
+      if (!Number.isNaN(dist) && dist > 0 && draftPoints.length > 0) {
+        const base = draftPoints[draftPoints.length - 1];
+        const dx = cursorWorld.x - base.x;
+        const dy = cursorWorld.y - base.y;
+        const len = Math.hypot(dx, dy);
+        const ux = len > 1e-4 ? dx / len : 1;
+        const uy = len > 1e-4 ? dy / len : 0;
+        commitCanvasPoint({
+          x: Math.round((base.x + ux * dist) * 10) / 10,
+          y: Math.round((base.y + uy * dist) * 10) / 10,
+        });
+        setNumericBuffer("");
+      }
+    },
+    [draftPoints, cursorWorld, commitCanvasPoint]
+  );
+
+  // PC Keyboard Shortcuts (Never overrides OS/Browser Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab; auto-suspends on input focus)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === "Space" && !isInputFocused) {
+        spacePressedRef.current = true;
+      }
+      if (!shortcutsEnabled || isInputFocused) return;
+
+      // Never intercept browser/OS reserved Ctrl/Meta shortcuts except standard Undo/Redo/Delete
+      if (e.ctrlKey || e.metaKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === "z" && !e.shiftKey) {
+          e.preventDefault();
+          handleUndo();
+        } else if (lower === "y" || (lower === "z" && e.shiftKey)) {
+          e.preventDefault();
+          handleRedo();
+        }
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (
+          tool === "polyline" &&
+          draftPoints.length >= 2
+        ) {
+          const pts = [...draftPoints];
+          setDraftPoints([]);
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: [
+              ...prev.entities,
+              {
+                id: `pl-${Date.now()}`,
+                type: "polyline",
+                layerId: prev.activeLayerId,
+                color: "BYLAYER",
+                lineStyle: "BYLAYER",
+                lineWidth: 0,
+                points: pts,
+              },
+            ],
+          }));
+        } else {
+          setDraftPoints([]);
+          setOffsetSourceId(null);
+          setFilletFirstLineId(null);
+          setAwaitingCopyBasePoint(false);
+          setNumericBuffer("");
+        }
+        return;
+      }
+
+      if (e.key === "Enter") {
+        if (numericBuffer.trim()) {
+          e.preventDefault();
+          executeNumericInput(numericBuffer);
+          return;
+        }
+        if (tool === "polyline" && draftPoints.length >= 2) {
+          const pts = [...draftPoints];
+          setDraftPoints([]);
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: [
+              ...prev.entities,
+              {
+                id: `pl-${Date.now()}`,
+                type: "polyline",
+                layerId: prev.activeLayerId,
+                color: "BYLAYER",
+                lineStyle: "BYLAYER",
+                lineWidth: 0,
+                points: pts,
+              },
+            ],
+          }));
+          return;
+        }
+      }
+
+      if (e.key === "Delete" || (e.key === "Backspace" && !numericBuffer)) {
+        if (selectedIds.size > 0) {
+          e.preventDefault();
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: prev.entities.filter((ent) => !selectedIds.has(ent.id)),
+          }));
+          setSelectedIds(new Set());
+        }
+        return;
+      }
+
+      // Direct numeric keystrokes while drafting
+      if (/^[0-9.,@-]$/.test(e.key)) {
+        setNumericBuffer((prev) => prev + e.key);
+        return;
+      }
+      if (e.key === "Backspace" && numericBuffer) {
+        setNumericBuffer((prev) => prev.slice(0, -1));
+        return;
+      }
+
+      // Single-letter tool hotkeys
+      const upper = e.key.toUpperCase();
+      const matched = TOOL_ITEMS.find((item) => item.shortcut === upper);
+      if (matched) {
+        e.preventDefault();
+        setTool(matched.id);
+        setDraftPoints([]);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") {
+        spacePressedRef.current = false;
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [
+    shortcutsEnabled,
+    isInputFocused,
+    handleUndo,
+    handleRedo,
+    tool,
+    draftPoints,
+    commitDocUpdate,
+    numericBuffer,
+    executeNumericInput,
+    selectedIds,
+  ]);
+
+  // Main Canvas + Tablet Offset Loupe Rendering
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const parent = canvas.parentElement;
+    if (!parent) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const w = parent.clientWidth;
+    const h = parent.clientHeight;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    renderCadScene(ctx, w, h, doc, vp, {
+      darkCanvas: resolvedDark,
+      selectedIds,
+      previewEntity,
+      measurePoints: measurePts,
+    });
+
+    // Draw Snap Indicator Marker
+    if (activeSnap) {
+      const sp = worldToScreen(activeSnap.point, vp);
+      ctx.save();
+      ctx.strokeStyle = "#10b981";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sp.x - 6, sp.y - 6, 12, 12);
+      ctx.fillStyle = "#10b981";
+      ctx.font = "bold 11px sans-serif";
+      ctx.fillText(activeSnap.label, sp.x + 10, sp.y - 8);
+      ctx.restore();
+    }
+
+    // Draw Offset Magnifier Loupe in Tablet Mode while finger is down
+    if (effectiveMode === "tablet" && loupeActive && loupeCanvasRef.current) {
+      const lCanvas = loupeCanvasRef.current;
+      const lSize = 136;
+      lCanvas.width = lSize * dpr;
+      lCanvas.height = lSize * dpr;
+      const lCtx = lCanvas.getContext("2d");
+      if (lCtx) {
+        lCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const magZoom = vp.zoom * 2.4;
+        const loupeVp: ViewportTransform = {
+          zoom: magZoom,
+          panX: lSize / 2 - cursorWorld.x * magZoom,
+          panY: lSize / 2 + cursorWorld.y * magZoom,
+        };
+        renderCadScene(lCtx, lSize, lSize, doc, loupeVp, {
+          darkCanvas: resolvedDark,
+          selectedIds,
+          previewEntity,
+          measurePoints: measurePts,
+        });
+        // Precision crosshair inside loupe
+        lCtx.strokeStyle = "#10b981";
+        lCtx.lineWidth = 1.4;
+        lCtx.beginPath();
+        lCtx.moveTo(lSize / 2 - 16, lSize / 2);
+        lCtx.lineTo(lSize / 2 + 16, lSize / 2);
+        lCtx.moveTo(lSize / 2, lSize / 2 - 16);
+        lCtx.lineTo(lSize / 2, lSize / 2 + 16);
+        lCtx.stroke();
+      }
+    }
+  }, [
+    doc,
+    vp,
+    resolvedDark,
+    selectedIds,
+    previewEntity,
+    measurePts,
+    activeSnap,
+    effectiveMode,
+    loupeActive,
+    cursorWorld,
+  ]);
+
+  // Save Drawing / Create Revision
+  const handleSaveDrawing = async (asNewRevision: boolean) => {
+    setSaving(true);
+    setStatusNotice(null);
+    const comment = asNewRevision
+      ? window.prompt("版更新コメントを入力してください", `第${revisionNo + 1}版 更新`) ||
+        `第${revisionNo + 1}版 更新`
+      : undefined;
+
+    const syncedDoc: CadDocument = {
+      ...doc,
+      titleBlock: {
+        ...doc.titleBlock,
+        drawingTitle: title,
+        drawingNumber,
+      },
+    };
+
+    const res = await fetch(`/api/drawings/${drawingId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title,
+        drawingNumber,
+        cadData: syncedDoc,
+        saveAsNewRevision: asNewRevision,
+        revisionComment: comment,
+      }),
+    });
+    const out = (await res.json()) as {
+      ok?: boolean;
+      currentRevisionNo?: number;
+      error?: string;
+    };
+    setSaving(false);
+    if (!res.ok) {
+      setStatusNotice(out.error || "保存に失敗しました");
+      return;
+    }
+    if (out.currentRevisionNo) {
+      setRevisionNo(out.currentRevisionNo);
+    }
+    setStatusNotice(
+      asNewRevision
+        ? `Rev.${out.currentRevisionNo} として版履歴を保存しました。`
+        : "上書き保存しました。"
+    );
+  };
+
+  // Numeric Move / Rotate / Benchmark Coordinate Placement / Copy to Layer
+  const handleNumericMove = () => {
+    const dx = Number(moveDx) || 0;
+    const dy = Number(moveDy) || 0;
+    if (selectedIds.size === 0) return;
+    commitDocUpdate((prev) => ({
+      ...prev,
+      entities: prev.entities.map((e) =>
+        selectedIds.has(e.id) ? translateEntity(e, dx, dy) : e
+      ),
+    }));
+  };
+
+  const handleNumericRotate = () => {
+    const deg = Number(rotateDeg) || 0;
+    if (selectedIds.size === 0) return;
+    const chosen = doc.entities.filter((e) => selectedIds.has(e.id));
+    const boxes = chosen.map(getEntityBoundingBox);
+    const pivot = {
+      x:
+        (Math.min(...boxes.map((b) => b.minX)) +
+          Math.max(...boxes.map((b) => b.maxX))) /
+        2,
+      y:
+        (Math.min(...boxes.map((b) => b.minY)) +
+          Math.max(...boxes.map((b) => b.maxY))) /
+        2,
+    };
+    commitDocUpdate((prev) => ({
+      ...prev,
+      entities: prev.entities.map((e) =>
+        selectedIds.has(e.id) ? rotateEntity(e, pivot, deg) : e
+      ),
+    }));
+  };
+
+  const handlePlaceAtBenchmarkCoord = () => {
+    if (selectedIds.size === 0) return;
+    const targetX = Number(benchmarkX) || 0;
+    const targetY = Number(benchmarkY) || 0;
+    const chosen = doc.entities.filter((e) => selectedIds.has(e.id));
+    const boxes = chosen.map(getEntityBoundingBox);
+    const curMinX = Math.min(...boxes.map((b) => b.minX));
+    const curMinY = Math.min(...boxes.map((b) => b.minY));
+    const dx = targetX - curMinX;
+    const dy = targetY - curMinY;
+    commitDocUpdate((prev) => ({
+      ...prev,
+      entities: prev.entities.map((e) =>
+        selectedIds.has(e.id) ? translateEntity(e, dx, dy) : e
+      ),
+    }));
+    setStatusNotice(
+      `選択要素の基準左下を座標 (${targetX}, ${targetY}) に配置しました。`
+    );
+  };
+
+  const handleCopySelectedToLayer = () => {
+    if (selectedIds.size === 0) return;
+    const copies = doc.entities
+      .filter((e) => selectedIds.has(e.id))
+      .map((e, idx) => ({
+        ...e,
+        id: `lycp-${Date.now()}-${idx}`,
+        layerId: copyTargetLayerId,
+      }));
+    commitDocUpdate((prev) => ({
+      ...prev,
+      entities: [...prev.entities, ...copies],
+    }));
+    setStatusNotice(`${copies.length}要素を指定レイヤーへコピーしました。`);
+  };
+
+  const handleAlignSelected = (
+    mode: "left" | "right" | "top" | "bottom" | "centerX" | "centerY"
+  ) => {
+    const chosen = doc.entities.filter((e) => selectedIds.has(e.id));
+    if (chosen.length < 2) return;
+    const aligned = alignEntities(chosen, mode);
+    const map = new Map(aligned.map((a) => [a.id, a]));
+    commitDocUpdate((prev) => ({
+      ...prev,
+      entities: prev.entities.map((e) => map.get(e.id) ?? e),
+    }));
+  };
+
+  return (
+    <div className="h-screen flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 select-none">
+      {/* Top CAD Header Bar */}
+      <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/projects"
+            className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            ← {t("nav.projects")}
+          </Link>
+          <input
+            type="text"
+            value={drawingNumber}
+            onChange={(e) => setDrawingNumber(e.target.value)}
+            className="w-20 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 font-mono font-bold"
+          />
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            className="w-52 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 font-bold"
+          />
+          <span className="rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 px-2 py-0.5 font-semibold">
+            Rev.{revisionNo}
+          </span>
+        </div>
+
+        {/* PC / Tablet Mode Separation + One-Click Shortcut Master Switch */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5">
+            {(
+              [
+                ["auto", `${t("editor.autoMode")}(${effectiveMode.toUpperCase()})`],
+                ["pc", t("editor.pcMode")],
+                ["tablet", t("editor.tabletMode")],
+              ] as const
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setModeSetting(m)}
+                className={`rounded-md px-2.5 py-1 font-semibold transition ${
+                  modeSetting === m
+                    ? "bg-blue-600 text-white"
+                    : "text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {effectiveMode === "pc" && (
+            <button
+              type="button"
+              onClick={() => setShortcutsEnabled((v) => !v)}
+              className={`rounded-lg px-2.5 py-1.5 font-bold border transition ${
+                shortcutsEnabled && !isInputFocused
+                  ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300"
+                  : "border-slate-300 dark:border-slate-700 bg-slate-200 dark:bg-slate-800 text-slate-500"
+              }`}
+            >
+              ⌨ {t("editor.shortcutToggle")}:{" "}
+              {!shortcutsEnabled
+                ? "OFF"
+                : isInputFocused
+                  ? "一時停止(入力中)"
+                  : "ON"}
+            </button>
+          )}
+
+          {effectiveMode === "tablet" && (
+            <button
+              type="button"
+              onClick={() => setShowTabletNumpad((v) => !v)}
+              className={`rounded-lg px-2.5 py-1.5 font-bold border ${
+                showTabletNumpad
+                  ? "bg-indigo-600 text-white border-indigo-600"
+                  : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              }`}
+            >
+              🔢 画面テンキー
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={undoStack.length === 0}
+            className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 disabled:opacity-40"
+          >
+            Undo
+          </button>
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={redoStack.length === 0}
+            className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 disabled:opacity-40"
+          >
+            Redo
+          </button>
+
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => handleSaveDrawing(false)}
+            className="rounded-lg border border-blue-600 text-blue-700 dark:text-blue-300 px-3 py-1.5 font-bold hover:bg-blue-50 dark:hover:bg-blue-950"
+          >
+            上書き保存
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => handleSaveDrawing(true)}
+            className="rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1.5 font-bold text-white"
+          >
+            {t("editor.saveRevision")}
+          </button>
+
+          <LanguageThemeControls />
+        </div>
+      </header>
+
+      {/* Secondary Parameter & Snap Bar */}
+      <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSnapEnabled((v) => !v)}
+            className={`rounded px-2.5 py-1 font-semibold ${
+              snapEnabled
+                ? "bg-emerald-600 text-white"
+                : "bg-slate-200 dark:bg-slate-800 text-slate-600"
+            }`}
+          >
+            吸着スナップ(端点・中点・交点・垂線・通り芯): {snapEnabled ? "ON" : "OFF"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setOrthoToggle((v) => !v)}
+            className={`rounded px-2.5 py-1 font-semibold ${
+              orthoToggle
+                ? "bg-blue-600 text-white"
+                : "bg-slate-200 dark:bg-slate-800 text-slate-600"
+            }`}
+          >
+            直交ロック(Shift): {orthoToggle ? "常時ON" : "Shift押下時"}
+          </button>
+
+          <button
+            type="button"
+            disabled={selectedIds.size === 0}
+            onClick={() => {
+              setAwaitingCopyBasePoint(true);
+              setStatusNotice("コピー基準点をクリックしてください。");
+            }}
+            className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 font-medium disabled:opacity-40"
+          >
+            基準点コピー
+          </button>
+          {clipboard && (
+            <button
+              type="button"
+              onClick={() => setTool("pasteBase")}
+              className="rounded bg-amber-500 text-white px-2.5 py-1 font-bold"
+            >
+              基準点貼付 ({clipboard.entities.length})
+            </button>
+          )}
+
+          {/* Dynamic tool parameter inputs */}
+          {tool === "offset" && (
+            <label className="flex items-center gap-1">
+              オフセット距離(mm):
+              <input
+                type="number"
+                value={offsetDistMm}
+                onChange={(e) => setOffsetDistMm(Number(e.target.value))}
+                className="w-20 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5"
+              />
+            </label>
+          )}
+          {tool === "fillet" && (
+            <label className="flex items-center gap-1">
+              フィレット半径R(mm):
+              <input
+                type="number"
+                min={0}
+                value={filletRadiusMm}
+                onChange={(e) => setFilletRadiusMm(Number(e.target.value))}
+                className="w-20 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5"
+              />
+            </label>
+          )}
+          {tool === "polygon" && (
+            <label className="flex items-center gap-1">
+              角数:
+              <input
+                type="number"
+                min={3}
+                max={24}
+                value={polygonSides}
+                onChange={(e) => setPolygonSides(Number(e.target.value))}
+                className="w-14 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5"
+              />
+            </label>
+          )}
+          {tool === "gridAxis" && (
+            <label className="flex items-center gap-1">
+              通り芯記号:
+              <input
+                type="text"
+                value={axisLabelInput}
+                onChange={(e) => setAxisLabelInput(e.target.value)}
+                className="w-16 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5"
+              />
+            </label>
+          )}
+          {tool === "dimension" && (
+            <select
+              value={dimMode}
+              onChange={(e) =>
+                setDimMode(
+                  e.target.value as "aligned" | "horizontal" | "vertical"
+                )
+              }
+              className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5"
+            >
+              <option value="horizontal">水平寸法</option>
+              <option value="vertical">垂直寸法</option>
+              <option value="aligned">平行寸法</option>
+            </select>
+          )}
+          {(tool === "text" || tool === "leader") && (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={textContentInput}
+                onChange={(e) => setTextContentInput(e.target.value)}
+                placeholder="多言語テキスト・建築記号(⌀/±/㎡)"
+                className="w-48 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5"
+              />
+              {tool === "text" && (
+                <input
+                  type="number"
+                  value={textSizeInput}
+                  onChange={(e) => setTextSizeInput(Number(e.target.value))}
+                  className="w-16 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5"
+                />
+              )}
+            </div>
+          )}
+          {tool === "hatch" && (
+            <select
+              value={hatchPattern}
+              onChange={(e) =>
+                setHatchPattern(
+                  e.target.value as "diagonal" | "cross" | "concrete"
+                )
+              }
+              className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5"
+            >
+              <option value="diagonal">斜線ハッチング</option>
+              <option value="cross">クロスハッチング</option>
+              <option value="concrete">RC躯体ハッチング</option>
+            </select>
+          )}
+          {tool === "polyline" && draftPoints.length >= 2 && (
+            <button
+              type="button"
+              onClick={() => {
+                const pts = [...draftPoints];
+                setDraftPoints([]);
+                commitDocUpdate((prev) => ({
+                  ...prev,
+                  entities: [
+                    ...prev.entities,
+                    {
+                      id: `pl-${Date.now()}`,
+                      type: "polyline",
+                      layerId: prev.activeLayerId,
+                      color: "BYLAYER",
+                      lineStyle: "BYLAYER",
+                      lineWidth: 0,
+                      points: pts,
+                    },
+                  ],
+                }));
+              }}
+              className="rounded bg-emerald-600 text-white px-2.5 py-0.5 font-bold"
+            >
+              ポリライン確定 ({draftPoints.length}点)
+            </button>
+          )}
+        </div>
+
+        {/* Direct Numeric Input Box */}
+        <div className="flex items-center gap-1.5">
+          <span className="text-slate-500">数値ダイレクト入力:</span>
+          <input
+            type="text"
+            value={numericBuffer}
+            onChange={(e) => setNumericBuffer(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                executeNumericInput(numericBuffer);
+              }
+            }}
+            placeholder="距離 例:3600 / 相対 @1200,0"
+            className="w-44 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 font-mono"
+          />
+          <button
+            type="button"
+            onClick={() => executeNumericInput(numericBuffer)}
+            className="rounded bg-slate-800 text-white px-2 py-0.5 font-bold"
+          >
+            確定
+          </button>
+        </div>
+      </div>
+
+      {/* Main 3-Pane CAD Workspace */}
+      <div className="flex-1 flex overflow-hidden">
+        {/* Left Tool Palette */}
+        <aside
+          className={`${
+            effectiveMode === "tablet" ? "w-24" : "w-20"
+          } border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1.5 overflow-y-auto space-y-1`}
+        >
+          {TOOL_ITEMS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                if (item.id === "envelope") {
+                  // Execute envelope immediately if 4+ lines selected, otherwise switch tool
+                  const chosenLines = doc.entities.filter(
+                    (e): e is LineEntity =>
+                      selectedIds.has(e.id) && e.type === "line"
+                  );
+                  if (chosenLines.length >= 4) {
+                    const cleaned = applyWallEnvelopeClean(chosenLines);
+                    const chosenIds = new Set(chosenLines.map((l) => l.id));
+                    commitDocUpdate((prev) => ({
+                      ...prev,
+                      entities: [
+                        ...prev.entities.filter((e) => !chosenIds.has(e.id)),
+                        ...cleaned,
+                      ],
+                    }));
+                    setStatusNotice("選択壁線の包絡処理を実行しました。");
+                    return;
+                  }
+                }
+                setTool(item.id);
+                setDraftPoints([]);
+              }}
+              className={`w-full rounded-lg px-1.5 ${
+                effectiveMode === "tablet" ? "py-2.5 text-xs" : "py-1.5 text-[11px]"
+              } font-semibold flex flex-col items-center justify-center transition ${
+                tool === item.id
+                  ? "bg-blue-600 text-white shadow"
+                  : "text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              }`}
+            >
+              <span>{item.label}</span>
+              {effectiveMode === "pc" && (
+                <span className="text-[9px] opacity-70 font-mono">
+                  [{item.shortcut}]
+                </span>
+              )}
+            </button>
+          ))}
+        </aside>
+
+        {/* Center 2D CAD Canvas */}
+        <div className="flex-1 relative overflow-hidden bg-white dark:bg-slate-950">
+          <canvas
+            ref={canvasRef}
+            className="touch-none cursor-crosshair"
+            onContextMenu={(e) => e.preventDefault()}
+            onWheel={(e) => {
+              e.preventDefault();
+              const rect = e.currentTarget.getBoundingClientRect();
+              const sx = e.clientX - rect.left;
+              const sy = e.clientY - rect.top;
+              const worldBefore = screenToWorld({ x: sx, y: sy }, vp);
+              const factor = e.deltaY < 0 ? 1.15 : 0.87;
+              const nextZoom = Math.max(0.006, Math.min(5, vp.zoom * factor));
+              setVp({
+                zoom: nextZoom,
+                panX: sx - worldBefore.x * nextZoom,
+                panY: sy + worldBefore.y * nextZoom,
+              });
+            }}
+            onMouseDown={(e) => {
+              if (effectiveMode === "tablet") return;
+              // Middle mouse button OR Space+LeftDrag -> Pan
+              if (
+                e.button === 1 ||
+                (e.button === 0 && spacePressedRef.current)
+              ) {
+                panDragRef.current = {
+                  active: true,
+                  lastX: e.clientX,
+                  lastY: e.clientY,
+                };
+                return;
+              }
+              if (e.button === 0) {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const pt = computeSnappedWorldPoint(
+                  e.clientX - rect.left,
+                  e.clientY - rect.top,
+                  e.shiftKey
+                );
+                commitCanvasPoint(pt, e.shiftKey);
+              }
+            }}
+            onMouseMove={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const sx = e.clientX - rect.left;
+              const sy = e.clientY - rect.top;
+              setCursorScreen({ x: sx, y: sy });
+
+              if (panDragRef.current.active) {
+                const dx = e.clientX - panDragRef.current.lastX;
+                const dy = e.clientY - panDragRef.current.lastY;
+                panDragRef.current.lastX = e.clientX;
+                panDragRef.current.lastY = e.clientY;
+                setVp((prev) => ({
+                  ...prev,
+                  panX: prev.panX + dx,
+                  panY: prev.panY + dy,
+                }));
+                return;
+              }
+
+              const pt = computeSnappedWorldPoint(sx, sy, e.shiftKey);
+              setCursorWorld(pt);
+            }}
+            onMouseUp={() => {
+              panDragRef.current.active = false;
+            }}
+            // Tablet Multi-Touch: Pinch Zoom, 2-Finger Pan, 2-Finger Tap Undo, Offset Loupe + Lift-to-Commit
+            onTouchStart={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (e.touches.length === 2) {
+                setLoupeActive(false);
+                const t0 = e.touches[0];
+                const t1 = e.touches[1];
+                const dist = Math.hypot(
+                  t1.clientX - t0.clientX,
+                  t1.clientY - t0.clientY
+                );
+                touchStateRef.current = {
+                  activeCount: 2,
+                  startTime: Date.now(),
+                  moved: false,
+                  pinchDist: dist,
+                  midX: (t0.clientX + t1.clientX) / 2,
+                  midY: (t0.clientY + t1.clientY) / 2,
+                };
+                return;
+              }
+
+              if (e.touches.length === 1) {
+                const t0 = e.touches[0];
+                const sx = t0.clientX - rect.left;
+                const sy = t0.clientY - rect.top;
+                setCursorScreen({ x: sx, y: sy });
+                const pt = computeSnappedWorldPoint(sx, sy, false);
+                setCursorWorld(pt);
+                setLoupeActive(true);
+                touchStateRef.current = {
+                  activeCount: 1,
+                  startTime: Date.now(),
+                  moved: false,
+                  liftPoint: pt,
+                };
+              }
+            }}
+            onTouchMove={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (e.touches.length === 2 && touchStateRef.current.pinchDist) {
+                const t0 = e.touches[0];
+                const t1 = e.touches[1];
+                const dist = Math.hypot(
+                  t1.clientX - t0.clientX,
+                  t1.clientY - t0.clientY
+                );
+                const midX = (t0.clientX + t1.clientX) / 2;
+                const midY = (t0.clientY + t1.clientY) / 2;
+
+                const dMidX = midX - (touchStateRef.current.midX ?? midX);
+                const dMidY = midY - (touchStateRef.current.midY ?? midY);
+                if (
+                  Math.hypot(dMidX, dMidY) > 6 ||
+                  Math.abs(dist - touchStateRef.current.pinchDist) > 6
+                ) {
+                  touchStateRef.current.moved = true;
+                }
+
+                const ratio = dist / touchStateRef.current.pinchDist;
+                touchStateRef.current.pinchDist = dist;
+                touchStateRef.current.midX = midX;
+                touchStateRef.current.midY = midY;
+
+                setVp((prev) => ({
+                  zoom: Math.max(0.006, Math.min(5, prev.zoom * ratio)),
+                  panX: prev.panX + dMidX,
+                  panY: prev.panY + dMidY,
+                }));
+                return;
+              }
+
+              if (
+                e.touches.length === 1 &&
+                touchStateRef.current.activeCount === 1
+              ) {
+                const t0 = e.touches[0];
+                const sx = t0.clientX - rect.left;
+                const sy = t0.clientY - rect.top;
+                setCursorScreen({ x: sx, y: sy });
+                const pt = computeSnappedWorldPoint(sx, sy, false);
+                setCursorWorld(pt);
+                touchStateRef.current.liftPoint = pt;
+              }
+            }}
+            onTouchEnd={(e) => {
+              // 2-Finger Quick Tap -> Undo
+              if (
+                touchStateRef.current.activeCount === 2 &&
+                e.touches.length === 0
+              ) {
+                const elapsed = Date.now() - touchStateRef.current.startTime;
+                if (!touchStateRef.current.moved && elapsed < 320) {
+                  handleUndo();
+                  setStatusNotice("2本指タップ: Undo を実行しました。");
+                }
+                touchStateRef.current.activeCount = 0;
+                return;
+              }
+
+              // Lift-to-Commit (指離し確定) on single finger release
+              if (
+                touchStateRef.current.activeCount === 1 &&
+                e.touches.length === 0
+              ) {
+                setLoupeActive(false);
+                if (touchStateRef.current.liftPoint) {
+                  commitCanvasPoint(touchStateRef.current.liftPoint);
+                }
+                touchStateRef.current.activeCount = 0;
+              }
+            }}
+          />
+
+          {/* Tablet Offset Magnifier Loupe (Positioned above-left of touch finger so finger never hides target) */}
+          {effectiveMode === "tablet" && loupeActive && (
+            <div
+              style={{
+                left: `${Math.max(12, cursorScreen.x - 150)}px`,
+                top: `${Math.max(12, cursorScreen.y - 160)}px`,
+              }}
+              className="pointer-events-none absolute z-30 rounded-full border-4 border-emerald-500 shadow-2xl overflow-hidden bg-slate-900"
+            >
+              <canvas
+                ref={loupeCanvasRef}
+                className="h-[136px] w-[136px] block"
+              />
+            </div>
+          )}
+
+          {/* Tablet On-Screen Numeric Keypad */}
+          {effectiveMode === "tablet" && showTabletNumpad && (
+            <div className="absolute bottom-12 right-4 z-30 w-56 rounded-2xl border border-slate-300 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur p-3 shadow-2xl space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold">
+                <span>画面内テンキー</span>
+                <span className="font-mono text-blue-600 dark:text-blue-400">
+                  {numericBuffer || "0"}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5 text-sm font-bold">
+                {[
+                  "7",
+                  "8",
+                  "9",
+                  "@",
+                  "4",
+                  "5",
+                  "6",
+                  ",",
+                  "1",
+                  "2",
+                  "3",
+                  "-",
+                  "0",
+                  ".",
+                  "BS",
+                  "OK",
+                ].map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => {
+                      if (k === "BS") {
+                        setNumericBuffer((p) => p.slice(0, -1));
+                      } else if (k === "OK") {
+                        executeNumericInput(numericBuffer);
+                      } else {
+                        setNumericBuffer((p) => p + k);
+                      }
+                    }}
+                    className={`rounded-lg py-2 ${
+                      k === "OK"
+                        ? "bg-blue-600 text-white"
+                        : k === "BS"
+                          ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-200"
+                          : "bg-slate-100 dark:bg-slate-800"
+                    }`}
+                  >
+                    {k}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Bottom Coordinate & Status HUD */}
+          <div className="absolute bottom-2 left-2 right-2 pointer-events-none flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="rounded-lg bg-slate-900/85 text-slate-100 px-3 py-1 font-mono">
+              X: {cursorWorld.x.toFixed(1)} mm | Y: {cursorWorld.y.toFixed(1)}{" "}
+              mm | Zoom: {(vp.zoom * 100).toFixed(1)}% | 選択:{" "}
+              {selectedIds.size}件 | 干渉検知: {clashesCount}箇所
+            </div>
+            {statusNotice && (
+              <div className="rounded-lg bg-blue-700 text-white px-3 py-1 font-semibold shadow">
+                {statusNotice}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right Inspector Panel (Layers, Transform/Align, Title Block & Params, Clash Check) */}
+        <aside className="w-80 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col text-xs">
+          <div className="grid grid-cols-4 border-b border-slate-200 dark:border-slate-800 font-bold text-[11px]">
+            {(
+              [
+                ["layers", "レイヤー"],
+                ["transform", "座標配置"],
+                ["titleBlock", "図面枠表"],
+                ["interference", "干渉確認"],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setRightTab(k)}
+                className={`py-2.5 border-b-2 transition ${
+                  rightTab === k
+                    ? "border-blue-600 text-blue-600 dark:text-blue-400"
+                    : "border-transparent text-slate-500"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+            {/* Tab 1: Layer Management */}
+            {rightTab === "layers" && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold">レイヤー管理 (ByLayer対応)</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const name = window.prompt(
+                        "新規レイヤー名",
+                        `0${doc.layers.length + 1}_追加作図`
+                      );
+                      if (!name?.trim()) return;
+                      const id = `layer-${Date.now()}`;
+                      commitDocUpdate((prev) => ({
+                        ...prev,
+                        activeLayerId: id,
+                        layers: [
+                          ...prev.layers,
+                          {
+                            id,
+                            name: name.trim(),
+                            color: "#0284c7",
+                            lineStyle: "solid",
+                            lineWidth: 1.5,
+                            visible: true,
+                            locked: false,
+                          },
+                        ],
+                      }));
+                    }}
+                    className="rounded bg-blue-600 text-white px-2.5 py-1 font-bold"
+                  >
+                    + 追加
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {doc.layers.map((layer) => (
+                    <div
+                      key={layer.id}
+                      className={`rounded-lg border p-2 space-y-1.5 ${
+                        doc.activeLayerId === layer.id
+                          ? "border-blue-500 bg-blue-50/50 dark:bg-blue-950/30"
+                          : "border-slate-200 dark:border-slate-800"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDoc((prev) => ({
+                              ...prev,
+                              activeLayerId: layer.id,
+                            }))
+                          }
+                          className="flex items-center gap-1.5 font-bold truncate text-left flex-1"
+                        >
+                          <input
+                            type="color"
+                            value={layer.color}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => {
+                              const nextColor = e.target.value;
+                              commitDocUpdate((prev) => ({
+                                ...prev,
+                                layers: prev.layers.map((l) =>
+                                  l.id === layer.id
+                                    ? { ...l, color: nextColor }
+                                    : l
+                                ),
+                              }));
+                            }}
+                            className="h-4 w-4 rounded cursor-pointer border-0 p-0"
+                          />
+                          <span className="truncate">{layer.name}</span>
+                        </button>
+
+                        <div className="flex items-center gap-1 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              commitDocUpdate((prev) => ({
+                                ...prev,
+                                layers: prev.layers.map((l) =>
+                                  l.id === layer.id
+                                    ? { ...l, visible: !l.visible }
+                                    : l
+                                ),
+                              }))
+                            }
+                            className={`rounded px-1.5 py-0.5 ${
+                              layer.visible
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-slate-200 text-slate-500"
+                            }`}
+                          >
+                            {layer.visible ? "表示" : "非表示"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              commitDocUpdate((prev) => ({
+                                ...prev,
+                                layers: prev.layers.map((l) =>
+                                  l.id === layer.id
+                                    ? { ...l, locked: !l.locked }
+                                    : l
+                                ),
+                              }))
+                            }
+                            className={`rounded px-1.5 py-0.5 ${
+                              layer.locked
+                                ? "bg-red-100 text-red-700"
+                                : "bg-slate-100 text-slate-600"
+                            }`}
+                          >
+                            {layer.locked ? "ロック" : "編集可"}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1 text-[11px]">
+                        <select
+                          value={layer.lineStyle}
+                          onChange={(e) => {
+                            const ls = e.target.value as LineStyle;
+                            commitDocUpdate((prev) => ({
+                              ...prev,
+                              layers: prev.layers.map((l) =>
+                                l.id === layer.id ? { ...l, lineStyle: ls } : l
+                              ),
+                            }));
+                          }}
+                          className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5"
+                        >
+                          <option value="solid">実線</option>
+                          <option value="dashed">破線</option>
+                          <option value="center">一点鎖線</option>
+                          <option value="dotted">点線</option>
+                        </select>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextName = window.prompt(
+                                "レイヤー名称変更",
+                                layer.name
+                              );
+                              if (!nextName?.trim()) return;
+                              commitDocUpdate((prev) => ({
+                                ...prev,
+                                layers: prev.layers.map((l) =>
+                                  l.id === layer.id
+                                    ? { ...l, name: nextName.trim() }
+                                    : l
+                                ),
+                              }));
+                            }}
+                            className="text-slate-500 hover:underline"
+                          >
+                            名称変更
+                          </button>
+                          {doc.layers.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                commitDocUpdate((prev) => {
+                                  const rem = prev.layers.filter(
+                                    (l) => l.id !== layer.id
+                                  );
+                                  return {
+                                    ...prev,
+                                    activeLayerId: rem[0].id,
+                                    layers: rem,
+                                    entities: prev.entities.filter(
+                                      (e) => e.layerId !== layer.id
+                                    ),
+                                  };
+                                });
+                              }}
+                              className="text-red-600 hover:underline ml-1"
+                            >
+                              削除
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Copy selected elements to same or another layer */}
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-2">
+                  <div className="font-bold">
+                    選択要素の同一/別レイヤーコピー ({selectedIds.size}件)
+                  </div>
+                  <div className="flex gap-1.5">
+                    <select
+                      value={copyTargetLayerId}
+                      onChange={(e) => setCopyTargetLayerId(e.target.value)}
+                      className="flex-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                    >
+                      {doc.layers.map((l: CadLayer) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={selectedIds.size === 0}
+                      onClick={handleCopySelectedToLayer}
+                      className="rounded bg-slate-800 text-white px-2.5 py-1 font-bold disabled:opacity-40"
+                    >
+                      コピー
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Tab 2: Alignment, X/Y Move, Rotate, Benchmark Placement */}
+            {rightTab === "transform" && (
+              <div className="space-y-4">
+                <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-2.5 border border-slate-200 dark:border-slate-800">
+                  選択中の要素数: <b>{selectedIds.size}</b> 件
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="font-bold">整列（アライン・2要素以上選択）</div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ["left", "左揃え"],
+                        ["centerX", "左右中央"],
+                        ["right", "右揃え"],
+                        ["top", "上揃え"],
+                        ["centerY", "上下中央"],
+                        ["bottom", "下揃え"],
+                      ] as const
+                    ).map(([m, label]) => (
+                      <button
+                        key={m}
+                        type="button"
+                        disabled={selectedIds.size < 2}
+                        onClick={() => handleAlignSelected(m)}
+                        className="rounded border border-slate-300 dark:border-slate-700 py-1.5 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 border-t border-slate-200 dark:border-slate-800 pt-3">
+                  <div className="font-bold">数値指定 X/Y 移動 (mm)</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      value={moveDx}
+                      onChange={(e) => setMoveDx(e.target.value)}
+                      placeholder="ΔX"
+                      className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                    />
+                    <input
+                      type="number"
+                      value={moveDy}
+                      onChange={(e) => setMoveDy(e.target.value)}
+                      placeholder="ΔY"
+                      className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={selectedIds.size === 0}
+                    onClick={handleNumericMove}
+                    className="w-full rounded bg-blue-600 text-white py-1.5 font-bold disabled:opacity-40"
+                  >
+                    X/Y 移動を適用
+                  </button>
+                </div>
+
+                <div className="space-y-1.5 border-t border-slate-200 dark:border-slate-800 pt-3">
+                  <div className="font-bold">数値指定 回転 (度)</div>
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      value={rotateDeg}
+                      onChange={(e) => setRotateDeg(e.target.value)}
+                      className="flex-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                    />
+                    <button
+                      type="button"
+                      disabled={selectedIds.size === 0}
+                      onClick={handleNumericRotate}
+                      className="rounded bg-blue-600 text-white px-3 py-1 font-bold disabled:opacity-40"
+                    >
+                      回転
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 border-t border-slate-200 dark:border-slate-800 pt-3">
+                  <div className="font-bold">
+                    現場実測 基準座標配置 (絶対座標 mm)
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      value={benchmarkX}
+                      onChange={(e) => setBenchmarkX(e.target.value)}
+                      placeholder="基準X"
+                      className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                    />
+                    <input
+                      type="number"
+                      value={benchmarkY}
+                      onChange={(e) => setBenchmarkY(e.target.value)}
+                      placeholder="基準Y"
+                      className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={selectedIds.size === 0}
+                    onClick={handlePlaceAtBenchmarkCoord}
+                    className="w-full rounded bg-slate-800 text-white py-1.5 font-bold disabled:opacity-40"
+                  >
+                    基準座標へ配置
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Tab 3: Title Block Frame & Linked Parameter Input Table */}
+            {rightTab === "titleBlock" && (
+              <div className="space-y-3">
+                <label className="flex items-center gap-2 font-bold">
+                  <input
+                    type="checkbox"
+                    checked={doc.titleBlock.enabled}
+                    onChange={(e) =>
+                      commitDocUpdate((prev) => ({
+                        ...prev,
+                        titleBlock: {
+                          ...prev.titleBlock,
+                          enabled: e.target.checked,
+                        },
+                      }))
+                    }
+                  />
+                  図面枠フレーム・パラメータ表を表示
+                </label>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block mb-0.5 text-slate-500">用紙</label>
+                    <select
+                      value={doc.titleBlock.paperSize}
+                      onChange={(e) =>
+                        commitDocUpdate((prev) => ({
+                          ...prev,
+                          titleBlock: {
+                            ...prev.titleBlock,
+                            paperSize: e.target.value as
+                              | "A1"
+                              | "A2"
+                              | "A3"
+                              | "A4",
+                          },
+                        }))
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                    >
+                      <option value="A1">A1</option>
+                      <option value="A2">A2</option>
+                      <option value="A3">A3</option>
+                      <option value="A4">A4</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block mb-0.5 text-slate-500">縮尺</label>
+                    <select
+                      value={doc.titleBlock.scale}
+                      onChange={(e) =>
+                        commitDocUpdate((prev) => ({
+                          ...prev,
+                          titleBlock: {
+                            ...prev.titleBlock,
+                            scale: e.target.value,
+                          },
+                        }))
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                    >
+                      <option value="1:20">1:20</option>
+                      <option value="1:50">1:50</option>
+                      <option value="1:100">1:100</option>
+                      <option value="1:200">1:200</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block mb-0.5 text-slate-500">工事名称</label>
+                  <input
+                    type="text"
+                    value={doc.titleBlock.projectName}
+                    onChange={(e) =>
+                      commitDocUpdate((prev) => ({
+                        ...prev,
+                        titleBlock: {
+                          ...prev.titleBlock,
+                          projectName: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                  />
+                </div>
+
+                <div>
+                  <label className="block mb-0.5 text-slate-500">
+                    現場基準墨メモ
+                  </label>
+                  <input
+                    type="text"
+                    value={doc.titleBlock.siteBenchmarkNote}
+                    onChange={(e) =>
+                      commitDocUpdate((prev) => ({
+                        ...prev,
+                        titleBlock: {
+                          ...prev.titleBlock,
+                          siteBenchmarkNote: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                  />
+                </div>
+
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-2 space-y-2">
+                  <div className="font-bold">
+                    図面枠連動パラメータ入力表（キャンバス即時反映）
+                  </div>
+                  {doc.titleBlock.parameters.map((row, idx) => (
+                    <div key={row.key} className="grid grid-cols-5 gap-1">
+                      <input
+                        type="text"
+                        value={row.label}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          commitDocUpdate((prev) => ({
+                            ...prev,
+                            titleBlock: {
+                              ...prev.titleBlock,
+                              parameters: prev.titleBlock.parameters.map(
+                                (p, i) => (i === idx ? { ...p, label: v } : p)
+                              ),
+                            },
+                          }));
+                        }}
+                        className="col-span-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1"
+                      />
+                      <input
+                        type="text"
+                        value={row.value}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          commitDocUpdate((prev) => ({
+                            ...prev,
+                            titleBlock: {
+                              ...prev.titleBlock,
+                              parameters: prev.titleBlock.parameters.map(
+                                (p, i) => (i === idx ? { ...p, value: v } : p)
+                              ),
+                            },
+                          }));
+                        }}
+                        className="col-span-3 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Tab 4: Interference Check Layer Overlay */}
+            {rightTab === "interference" && (
+              <div className="space-y-3">
+                <label className="flex items-center gap-2 font-bold">
+                  <input
+                    type="checkbox"
+                    checked={doc.interference.enabled}
+                    onChange={(e) =>
+                      commitDocUpdate((prev) => ({
+                        ...prev,
+                        interference: {
+                          ...prev.interference,
+                          enabled: e.target.checked,
+                        },
+                      }))
+                    }
+                  />
+                  干渉チェックレイヤー重ね合わせを有効化
+                </label>
+
+                <div>
+                  <label className="block mb-1 text-slate-500">
+                    基準レイヤー（躯体壁・柱・梁など）
+                  </label>
+                  <select
+                    value={doc.interference.primaryLayerId}
+                    onChange={(e) =>
+                      commitDocUpdate((prev) => ({
+                        ...prev,
+                        interference: {
+                          ...prev.interference,
+                          primaryLayerId: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                  >
+                    {doc.layers.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block mb-1 text-slate-500">
+                    検証対象レイヤー（設備スリーブ・配管など）
+                  </label>
+                  <select
+                    value={doc.interference.secondaryLayerId}
+                    onChange={(e) =>
+                      commitDocUpdate((prev) => ({
+                        ...prev,
+                        interference: {
+                          ...prev.interference,
+                          secondaryLayerId: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                  >
+                    {doc.layers.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block mb-1 text-slate-500">
+                    クリアランス許容クリア値 (mm)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={doc.interference.toleranceMm}
+                    onChange={(e) =>
+                      commitDocUpdate((prev) => ({
+                        ...prev,
+                        interference: {
+                          ...prev.interference,
+                          toleranceMm: Number(e.target.value),
+                        },
+                      }))
+                    }
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                  />
+                </div>
+
+                <div
+                  className={`rounded-xl p-3 font-bold ${
+                    clashesCount > 0
+                      ? "bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300 border border-red-300 dark:border-red-800"
+                      : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                  }`}
+                >
+                  現在の干渉検知ポイント: {clashesCount} 箇所
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Free Plan Sidebar Ad */}
+          {showsAds && (
+            <div className="border-t border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 p-2.5 text-[11px]">
+              <div className="font-bold text-amber-800 dark:text-amber-200">
+                [AD] FitCAD 有料プラン案内 (ID: {tenantCode})
+              </div>
+              <div className="text-slate-600 dark:text-slate-300 mt-0.5">
+                広告非表示＋現場オフライン .exe 同期機能は有料プランで利用可能です。
+              </div>
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}

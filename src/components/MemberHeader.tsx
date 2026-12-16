@@ -1,0 +1,137 @@
+"use client";
+
+import React from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  LanguageThemeControls,
+  useAppPreferences,
+} from "@/components/AppPreferencesProvider";
+
+export interface NavUserSummary {
+  displayName: string;
+  email: string;
+  tenantName: string;
+  tenantCode: string;
+  planType: string;
+  systemRole: string;
+  impersonatedByUserId?: string | null;
+}
+
+export function MemberHeader({
+  user,
+  activeRoute,
+}: {
+  user: NavUserSummary;
+  activeRoute: "projects" | "settings" | "sysadmin";
+}) {
+  const { t } = useAppPreferences();
+  const router = useRouter();
+
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.push("/login");
+    router.refresh();
+  };
+
+  const handleStopImpersonate = async () => {
+    const res = await fetch("/api/sysadmin/stop-impersonate", {
+      method: "POST",
+    });
+    if (res.ok) {
+      router.push("/sysadmin");
+      router.refresh();
+    }
+  };
+
+  return (
+    <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+      {user.impersonatedByUserId && (
+        <div className="bg-amber-600 text-white px-4 py-1.5 text-xs flex items-center justify-between">
+          <span>
+            システム管理者による代理ログイン中: {user.tenantName} (
+            {user.tenantCode}) / {user.displayName} ({user.email})
+          </span>
+          <button
+            type="button"
+            onClick={handleStopImpersonate}
+            className="rounded bg-white px-2.5 py-0.5 text-amber-800 font-semibold hover:bg-amber-50"
+          >
+            代理ログイン終了
+          </button>
+        </div>
+      )}
+      <div className="mx-auto max-w-7xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-6">
+          <Link href="/projects" className="flex items-center gap-2">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white font-bold text-sm">
+              FC
+            </span>
+            <div>
+              <div className="font-bold text-base leading-tight text-slate-900 dark:text-white">
+                {t("app.title")}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                ID: {user.tenantCode} ({user.planType})
+              </div>
+            </div>
+          </Link>
+
+          <nav className="flex items-center gap-1 text-sm">
+            <Link
+              href="/projects"
+              className={`rounded-md px-3 py-1.5 font-medium transition ${
+                activeRoute === "projects"
+                  ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              }`}
+            >
+              {t("nav.projects")}
+            </Link>
+            <Link
+              href="/settings"
+              className={`rounded-md px-3 py-1.5 font-medium transition ${
+                activeRoute === "settings"
+                  ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              }`}
+            >
+              {t("nav.settings")}
+            </Link>
+            {user.systemRole === "SYSADMIN" && (
+              <Link
+                href="/sysadmin"
+                className={`rounded-md px-3 py-1.5 font-medium transition ${
+                  activeRoute === "sysadmin"
+                    ? "bg-purple-50 text-purple-700 dark:bg-purple-950 dark:text-purple-300"
+                    : "text-purple-600 dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-slate-800"
+                }`}
+              >
+                {t("nav.sysadmin")}
+              </Link>
+            )}
+          </nav>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <LanguageThemeControls />
+          <div className="hidden sm:block text-right text-xs">
+            <div className="font-semibold text-slate-800 dark:text-slate-100">
+              {user.displayName}
+            </div>
+            <div className="text-slate-500 dark:text-slate-400">
+              {user.tenantName}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="rounded-md border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            {t("nav.logout")}
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}

@@ -1,0 +1,214 @@
+import crypto from "node:crypto";
+import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { getAuthenticatedContext } from "@/lib/auth-guard";
+import {
+  computeEffectiveQuota,
+  hasCadLicenseRole,
+  recalculateTenantAndUserUsage,
+} from "@/lib/quota";
+import type { CadDocument } from "@/lib/cad/types";
+import { createStealth404Response } from "@/lib/stealth-404";
+
+export async function GET(
+  _request: NextRequest,
+  context: { params: Promise<{ drawingId: string }> }
+) {
+  const ctx = await getAuthenticatedContext();
+  if (!ctx) return createStealth404Response();
+
+  const { drawingId } = await context.params;
+  const drawing = await prisma.drawing.findFirst({
+    where: { id: drawingId, tenantId: ctx.tenant.id, deletedAt: null },
+    include: {
+      revisions: {
+        include: { createdBy: { select: { displayName: true } } },
+        orderBy: { revisionNo: "desc" },
+      },
+      shareLinks: {
+        orderBy: { createdAt: "desc" },
+      },
+    },
+  });
+  if (!drawing) return createStealth404Response();
+
+  return NextResponse.json({
+    drawing: {
+      id: drawing.id,
+      folderId: drawing.folderId,
+      title: drawing.title,
+      drawingNumber: drawing.drawingNumber,
+      scale: drawing.scale,
+      paperSize: drawing.paperSize,
+      currentRevisionNo: drawing.currentRevisionNo,
+      cadData: drawing.cadData,
+      syncVersion: drawing.syncVersion,
+      updatedAt: drawing.updatedAt,
+      revisions: drawing.revisions.map((r) => ({
+        id: r.id,
+        revisionNo: r.revisionNo,
+        comment: r.comment,
+        dataSizeBytes: r.dataSizeBytes,
+        authorName: r.createdBy?.displayName ?? "",
+        createdAt: r.createdAt,
+      })),
+      shareLinks: drawing.shareLinks.map((s) => ({
+        id: s.id,
+        token: s.token,
+        label: s.label,
+        hasPasscode: Boolean(s.passcodeHash),
+        expiresAt: s.expiresAt,
+        isActive: s.isActive,
+        accessCount: s.accessCount,
+      })),
+    },
+  });
+}
+
+export async function PATCH(
+  request: NextRequest,
+  context: { params: Promise<{ drawingId: string }> }
+) {
+  const ctx = await getAuthenticatedContext();
+  if (!ctx || !hasCadLicenseRole(ctx.user.tenantRole)) {
+    return createStealth404Response();
+  }
+
+  const { drawingId } = await context.params;
+  const drawing = await prisma.drawing.findFirst({
+    where: { id: drawingId, tenantId: ctx.tenant.id, deletedAt: null },
+  });
+  if (!drawing) return createStealth404Response();
+
+  const body = (await request.json()) as {
+    title?: string;
+    drawingNumber?: string;
+    folderId?: string | null;
+    cadData?: CadDocument;
+    saveAsNewRevision?: boolean;
+    revisionComment?: string;
+  };
+
+  const nextCad = (body.cadData ?? (drawing.cadData as unknown as CadDocument));
+  const nextBytes = Buffer.byteLength(JSON.stringify(nextCad), "utf8");
+
+  const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
+  const deltaBytes = body.saveAsNewRevision
+    ? nextBytes * 2 - drawing.dataSizeBytes
+    : nextBytes - drawing.dataSizeBytes;
+
+  if (deltaBytes > 0 && quota.tenantUsedDbBytes + deltaBytes > quota.tenantMaxDbBytes) {
+    return NextResponse.json(
+      { error: "DB保存容量のクォータ上限を超過します。" },
+      { status: 400 }
+    );
+  }
+
+  const contentHash = crypto
+    .createHash("sha256")
+    .update(JSON.stringify(nextCad))
+    .digest("hex");
+
+  const nextRevNo = body.saveAsNewRevision
+    ? drawing.currentRevisionNo + 1
+    : drawing.currentRevisionNo;
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const d = await tx.drawing.update({
+      where: { id: drawing.id },
+      data: {
+        ...(body.title ? { title: body.title.trim() } : {}),
+        ...(body.drawingNumber
+          ? { drawingNumber: body.drawingNumber.trim() }
+          : {}),
+        ...(body.folderId !== undefined ? { folderId: body.folderId } : {}),
+        ...(body.cadData
+          ? {
+              cadData: nextCad as unknown as object,
+              scale: nextCad.titleBlock?.scale || drawing.scale,
+              paperSize: nextCad.titleBlock?.paperSize || drawing.paperSize,
+              dataSizeBytes: nextBytes,
+              contentHash,
+            }
+          : {}),
+        currentRevisionNo: nextRevNo,
+        syncVersion: { increment: 1 },
+        clientUpdatedAt: new Date(),
+      },
+    });
+
+    if (body.saveAsNewRevision && body.cadData) {
+      await tx.drawingRevision.create({
+        data: {
+          drawingId: d.id,
+          revisionNo: nextRevNo,
+          comment: (body.revisionComment || `第${nextRevNo}版 保存`).trim(),
+          cadData: nextCad as unknown as object,
+          dataSizeBytes: nextBytes,
+          createdById: ctx.user.id,
+        },
+      });
+    }
+
+    await tx.syncChangeLog.create({
+      data: {
+        tenantId: ctx.tenant.id,
+        entityType: "DRAWING",
+        entityId: d.id,
+        operation: "UPSERT",
+        syncVersion: d.syncVersion,
+      },
+    });
+
+    return d;
+  });
+
+  await recalculateTenantAndUserUsage(ctx.tenant.id, ctx.user.id);
+
+  return NextResponse.json({
+    ok: true,
+    currentRevisionNo: updated.currentRevisionNo,
+    syncVersion: updated.syncVersion,
+    updatedAt: updated.updatedAt,
+  });
+}
+
+export async function DELETE(
+  _request: NextRequest,
+  context: { params: Promise<{ drawingId: string }> }
+) {
+  const ctx = await getAuthenticatedContext();
+  if (!ctx || !hasCadLicenseRole(ctx.user.tenantRole)) {
+    return createStealth404Response();
+  }
+
+  const { drawingId } = await context.params;
+  const drawing = await prisma.drawing.findFirst({
+    where: { id: drawingId, tenantId: ctx.tenant.id, deletedAt: null },
+  });
+  if (!drawing) return createStealth404Response();
+
+  await prisma.$transaction(async (tx) => {
+    const d = await tx.drawing.update({
+      where: { id: drawing.id },
+      data: {
+        deletedAt: new Date(),
+        syncVersion: { increment: 1 },
+      },
+    });
+    await tx.syncChangeLog.create({
+      data: {
+        tenantId: ctx.tenant.id,
+        entityType: "DRAWING",
+        entityId: d.id,
+        operation: "DELETE",
+        syncVersion: d.syncVersion,
+      },
+    });
+  });
+
+  await recalculateTenantAndUserUsage(ctx.tenant.id, ctx.user.id);
+
+  return NextResponse.json({ ok: true });
+}
