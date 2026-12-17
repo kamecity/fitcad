@@ -19,6 +19,8 @@ interface SharedDrawingPayload {
   scale: string;
   paperSize: string;
   currentRevisionNo: number;
+  isPinnedRevision?: boolean;
+  pinnedRevisionNo?: number | null;
   companyName: string;
   cadData: Record<string, unknown>;
 }
@@ -147,6 +149,17 @@ export function PublicQrViewerClient({
         <div className="flex items-center gap-3">
           <span className="rounded bg-emerald-600 text-white px-2 py-0.5 text-xs font-bold">
             {t("viewer.readonlyBadge")}
+          </span>
+          <span
+            className={`rounded px-2 py-0.5 text-[11px] font-bold ${
+              drawing.isPinnedRevision
+                ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                : "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300"
+            }`}
+          >
+            {drawing.isPinnedRevision
+              ? `版固定 (Rev.${drawing.pinnedRevisionNo})`
+              : `最新版追従 (現在 Rev.${drawing.currentRevisionNo})`}
           </span>
           <div>
             <div className="font-bold text-sm">

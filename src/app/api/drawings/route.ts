@@ -8,7 +8,12 @@ import {
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
-import { createDefaultCadDocument } from "@/lib/cad/types";
+import {
+  createInitialCadDocument,
+  type NewDrawingInitialState,
+  type PaperOrientation,
+  type PaperSize,
+} from "@/lib/cad/types";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function POST(request: NextRequest) {
@@ -34,24 +39,31 @@ export async function POST(request: NextRequest) {
     title?: string;
     drawingNumber?: string;
     scale?: string;
-    paperSize?: "A1" | "A2" | "A3" | "A4";
+    paperSize?: PaperSize;
+    orientation?: PaperOrientation;
     folderId?: string | null;
+    initialState?: NewDrawingInitialState;
     emptyTemplate?: boolean;
   };
 
   const title = (body.title || "新規施工図").trim();
   const drawingNumber = (body.drawingNumber || "A-01").trim();
   const scale = body.scale || "1:50";
-  const paperSize = body.paperSize || "A3";
+  const paperSize: PaperSize = body.paperSize || "A3";
+  const orientation: PaperOrientation = body.orientation || "landscape";
+  const initialState: NewDrawingInitialState =
+    body.initialState || (body.emptyTemplate ? "blank" : "framed");
 
-  const cadDoc = createDefaultCadDocument(title, drawingNumber);
-  cadDoc.titleBlock.scale = scale;
-  cadDoc.titleBlock.paperSize = paperSize;
-  cadDoc.titleBlock.companyName = ctx.tenant.name;
-  cadDoc.titleBlock.authorName = ctx.user.displayName;
-  if (body.emptyTemplate) {
-    cadDoc.entities = [];
-  }
+  const cadDoc = createInitialCadDocument({
+    title,
+    drawingNumber,
+    paperSize,
+    orientation,
+    scale,
+    initialState,
+    companyName: ctx.tenant.name,
+    authorName: ctx.user.displayName,
+  });
 
   const dataSizeBytes = Buffer.byteLength(JSON.stringify(cadDoc), "utf8");
   if (
@@ -68,6 +80,13 @@ export async function POST(request: NextRequest) {
     .createHash("sha256")
     .update(JSON.stringify(cadDoc))
     .digest("hex");
+
+  const initialComment =
+    initialState === "blank"
+      ? "初版作成（白紙）"
+      : initialState === "framed"
+        ? `初版作成（図面枠 ${paperSize} ${orientation === "landscape" ? "横" : "縦"} ${scale}）`
+        : "初版作成";
 
   const created = await prisma.$transaction(async (tx) => {
     const d = await tx.drawing.create({
@@ -90,7 +109,7 @@ export async function POST(request: NextRequest) {
       data: {
         drawingId: d.id,
         revisionNo: 1,
-        comment: "初版作成",
+        comment: initialComment,
         cadData: cadDoc as unknown as object,
         dataSizeBytes,
         createdById: ctx.user.id,

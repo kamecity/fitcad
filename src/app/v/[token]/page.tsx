@@ -30,7 +30,24 @@ export default async function PublicShareViewerPage(context: {
     notFound();
   }
 
-  // If no passcode is required, increment accessCount and pass initial drawing immediately
+  let targetCadData = share.drawing.cadData as Record<string, unknown>;
+  let displayRevNo = share.drawing.currentRevisionNo;
+
+  if (!share.passcodeHash && share.pinnedRevisionNo !== null) {
+    const rev = await prisma.drawingRevision.findUnique({
+      where: {
+        drawingId_revisionNo: {
+          drawingId: share.drawingId,
+          revisionNo: share.pinnedRevisionNo,
+        },
+      },
+    });
+    if (rev) {
+      targetCadData = rev.cadData as Record<string, unknown>;
+      displayRevNo = rev.revisionNo;
+    }
+  }
+
   if (!share.passcodeHash) {
     await prisma.shareLink.update({
       where: { id: share.id },
@@ -53,9 +70,11 @@ export default async function PublicShareViewerPage(context: {
               drawingNumber: share.drawing.drawingNumber,
               scale: share.drawing.scale,
               paperSize: share.drawing.paperSize,
-              currentRevisionNo: share.drawing.currentRevisionNo,
+              currentRevisionNo: displayRevNo,
+              isPinnedRevision: share.pinnedRevisionNo !== null,
+              pinnedRevisionNo: share.pinnedRevisionNo,
               companyName: share.drawing.tenant.name,
-              cadData: share.drawing.cadData as Record<string, unknown>,
+              cadData: targetCadData,
             }
       }
     />

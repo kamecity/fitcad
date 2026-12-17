@@ -239,19 +239,20 @@ model DrawingRevision {
 }
 
 model ShareLink {
-  id            String    @id @default(cuid())
-  drawingId     String
-  token         String    @unique
-  label         String    @default("")
-  passcodeHash  String?
-  expiresAt     DateTime?
-  isActive      Boolean   @default(true)
-  accessCount   Int       @default(0)
-  lastAccessedAt DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id               String    @id @default(cuid())
+  drawingId        String
+  token            String    @unique
+  label            String    @default("")
+  pinnedRevisionNo Int?      // null = 最新版に自動追従, 数値 = 指定リビジョン（Rev）で固定表示
+  passcodeHash     String?
+  expiresAt        DateTime?
+  isActive         Boolean   @default(true)
+  accessCount      Int       @default(0)
+  lastAccessedAt   DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
-  drawing       Drawing   @relation(fields: [drawingId], references: [id], onDelete: Cascade)
+  drawing          Drawing   @relation(fields: [drawingId], references: [id], onDelete: Cascade)
 }
 
 model SyncChangeLog {

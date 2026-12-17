@@ -90,6 +90,9 @@ export async function proxy(request: NextRequest) {
   const qrPageMatch = path.match(/^\/v\/([A-Za-z0-9_-]{8,128})$/);
   const qrApiMatch = path.match(/^\/api\/public\/share\/([A-Za-z0-9_-]{8,128})$/);
   if (qrPageMatch || qrApiMatch) {
+    if (qrApiMatch && request.method !== "POST") {
+      return createStealth404Response();
+    }
     const token = (qrPageMatch ? qrPageMatch[1] : qrApiMatch![1]);
     const share = await prisma.shareLink.findUnique({
       where: { token },

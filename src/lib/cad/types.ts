@@ -5,6 +5,9 @@ export interface Point2D {
 
 export type LineStyle = "solid" | "dashed" | "center" | "dotted";
 
+export type PaperSize = "A1" | "A2" | "A3" | "A4";
+export type PaperOrientation = "landscape" | "portrait";
+
 export interface CadLayer {
   id: string;
   name: string;
@@ -153,9 +156,31 @@ export interface TitleBlockParamRow {
   value: string;
 }
 
+export type QrEmbedPlacement = "titleBlock" | "topRight" | "bottomLeft" | "custom";
+
+export interface QrEmbedConfig {
+  enabled: boolean;
+  shareToken: string;
+  mode: "latest" | "pinned";
+  pinnedRevisionNo?: number | null;
+  placement: QrEmbedPlacement;
+  customPosMm?: Point2D;
+  sizeMm: number; // Paper mm size when printed (e.g. 22 mm)
+}
+
+export interface PrintConfig {
+  paperSize: PaperSize;
+  orientation: PaperOrientation;
+  scaleMode: "fixed" | "fit";
+  scale: string; // "1:20" | "1:50" | "1:100" | "1:200" | "1:500"
+  includeTitleFrame: boolean;
+  includeQrCode: boolean;
+}
+
 export interface TitleBlockFrame {
   enabled: boolean;
-  paperSize: "A1" | "A2" | "A3" | "A4";
+  paperSize: PaperSize;
+  orientation?: PaperOrientation;
   scale: string; // e.g. "1:50", "1:100"
   projectName: string;
   drawingTitle: string;
@@ -166,6 +191,7 @@ export interface TitleBlockFrame {
   issueDate: string;
   siteBenchmarkNote: string;
   parameters: TitleBlockParamRow[];
+  qrEmbed?: QrEmbedConfig;
 }
 
 export interface InterferenceConfig {
@@ -185,65 +211,174 @@ export interface CadDocument {
   activeLayerId: string;
   entities: CadEntity[];
   titleBlock: TitleBlockFrame;
+  printConfig?: PrintConfig;
   interference: InterferenceConfig;
 }
 
-export function createDefaultCadDocument(title = "1階 躯体納まり施工図", drawingNumber = "S-101"): CadDocument {
+export type NewDrawingInitialState = "blank" | "framed" | "sample";
+
+export const PAPER_DIMENSIONS_MM: Record<PaperSize, { longMm: number; shortMm: number }> = {
+  A1: { longMm: 841, shortMm: 594 },
+  A2: { longMm: 594, shortMm: 420 },
+  A3: { longMm: 420, shortMm: 297 },
+  A4: { longMm: 297, shortMm: 210 },
+};
+
+export function getPaperSheetMm(
+  paperSize: PaperSize,
+  orientation: PaperOrientation = "landscape"
+): { widthMm: number; heightMm: number } {
+  const spec = PAPER_DIMENSIONS_MM[paperSize] || PAPER_DIMENSIONS_MM.A3;
+  return orientation === "landscape"
+    ? { widthMm: spec.longMm, heightMm: spec.shortMm }
+    : { widthMm: spec.shortMm, heightMm: spec.longMm };
+}
+
+export function createBaseLayers(): CadLayer[] {
+  return [
+    {
+      id: "layer-axis",
+      name: "01_通り芯",
+      color: "#dc2626",
+      lineStyle: "center",
+      lineWidth: 1,
+      visible: true,
+      locked: false,
+    },
+    {
+      id: "layer-wall",
+      name: "02_躯体壁柱",
+      color: "#0f172a",
+      lineStyle: "solid",
+      lineWidth: 2,
+      visible: true,
+      locked: false,
+    },
+    {
+      id: "layer-finish",
+      name: "03_建具仕上げ",
+      color: "#2563eb",
+      lineStyle: "solid",
+      lineWidth: 1.4,
+      visible: true,
+      locked: false,
+    },
+    {
+      id: "layer-mep",
+      name: "04_設備配管",
+      color: "#16a34a",
+      lineStyle: "dashed",
+      lineWidth: 1.5,
+      visible: true,
+      locked: false,
+      isInterferenceOverlay: true,
+      overlayOpacity: 0.85,
+    },
+    {
+      id: "layer-dim",
+      name: "05_寸法注記",
+      color: "#7c3aed",
+      lineStyle: "solid",
+      lineWidth: 1,
+      visible: true,
+      locked: false,
+    },
+  ];
+}
+
+export function createInitialCadDocument(options: {
+  title?: string;
+  drawingNumber?: string;
+  paperSize?: PaperSize;
+  orientation?: PaperOrientation;
+  scale?: string;
+  initialState?: NewDrawingInitialState;
+  companyName?: string;
+  authorName?: string;
+}): CadDocument {
+  const title = options.title || "新規施工図";
+  const drawingNumber = options.drawingNumber || "A-01";
+  const paperSize = options.paperSize || "A3";
+  const orientation = options.orientation || "landscape";
+  const scale = options.scale || "1:50";
+  const initialState = options.initialState || "framed";
+
+  if (initialState === "sample") {
+    const sample = createDefaultCadDocument(title, drawingNumber);
+    sample.titleBlock.paperSize = paperSize;
+    sample.titleBlock.orientation = orientation;
+    sample.titleBlock.scale = scale;
+    if (options.companyName) sample.titleBlock.companyName = options.companyName;
+    if (options.authorName) sample.titleBlock.authorName = options.authorName;
+    return sample;
+  }
+
   return {
     schemaVersion: 1,
     unit: "mm",
     gridStepMm: 100,
     originOffset: { x: 0, y: 0 },
     activeLayerId: "layer-wall",
-    layers: [
-      {
-        id: "layer-axis",
-        name: "01_通り芯",
-        color: "#dc2626",
-        lineStyle: "center",
-        lineWidth: 1,
-        visible: true,
-        locked: false,
+    layers: createBaseLayers(),
+    // 白紙および図面枠ありの双方ともサンプル躯体図形は一切入れない
+    entities: [],
+    titleBlock: {
+      // 白紙は外枠・表題欄フレーム非表示、図面枠ありは選択した用紙サイズ・向き・縮尺のフレームのみ配置
+      enabled: initialState === "framed",
+      paperSize,
+      orientation,
+      scale,
+      projectName: "",
+      drawingTitle: title,
+      drawingNumber,
+      companyName: options.companyName || "",
+      authorName: options.authorName || "",
+      checkedBy: "",
+      issueDate: new Date().toISOString().slice(0, 10),
+      siteBenchmarkNote: "基準墨 FL±0",
+      parameters: [
+        { key: "concreteStrength", label: "設計基準強度", value: "" },
+        { key: "wallThickness", label: "壁厚", value: "" },
+        { key: "columnSize", label: "柱断面", value: "" },
+        { key: "floorHeight", label: "階高基準", value: "" },
+      ],
+      qrEmbed: {
+        enabled: false,
+        shareToken: "",
+        mode: "latest",
+        placement: "titleBlock",
+        sizeMm: 22,
       },
-      {
-        id: "layer-wall",
-        name: "02_躯体壁・柱",
-        color: "#0f172a",
-        lineStyle: "solid",
-        lineWidth: 2,
-        visible: true,
-        locked: false,
-      },
-      {
-        id: "layer-finish",
-        name: "03_建具・仕上げ",
-        color: "#2563eb",
-        lineStyle: "solid",
-        lineWidth: 1.4,
-        visible: true,
-        locked: false,
-      },
-      {
-        id: "layer-mep",
-        name: "04_設備スリーブ・配管",
-        color: "#16a34a",
-        lineStyle: "dashed",
-        lineWidth: 1.5,
-        visible: true,
-        locked: false,
-        isInterferenceOverlay: true,
-        overlayOpacity: 0.85,
-      },
-      {
-        id: "layer-dim",
-        name: "05_寸法・注記",
-        color: "#7c3aed",
-        lineStyle: "solid",
-        lineWidth: 1,
-        visible: true,
-        locked: false,
-      },
-    ],
+    },
+    printConfig: {
+      paperSize,
+      orientation,
+      scaleMode: "fixed",
+      scale,
+      includeTitleFrame: initialState === "framed",
+      includeQrCode: true,
+    },
+    interference: {
+      enabled: true,
+      primaryLayerId: "layer-wall",
+      secondaryLayerId: "layer-mep",
+      highlightCollisions: true,
+      toleranceMm: 10,
+    },
+  };
+}
+
+export function createDefaultCadDocument(
+  title = "1階 躯体納まり施工図",
+  drawingNumber = "S-101"
+): CadDocument {
+  return {
+    schemaVersion: 1,
+    unit: "mm",
+    gridStepMm: 100,
+    originOffset: { x: 0, y: 0 },
+    activeLayerId: "layer-wall",
+    layers: createBaseLayers(),
     entities: [
       {
         id: "ent-axis-x1",
@@ -464,6 +599,7 @@ export function createDefaultCadDocument(title = "1階 躯体納まり施工図"
     titleBlock: {
       enabled: true,
       paperSize: "A3",
+      orientation: "landscape",
       scale: "1:50",
       projectName: "大井町RC5階建 新築工事",
       drawingTitle: title,
@@ -477,8 +613,23 @@ export function createDefaultCadDocument(title = "1階 躯体納まり施工図"
         { key: "concreteStrength", label: "設計基準強度", value: "Fc=27N/mm2" },
         { key: "wallThickness", label: "外壁厚", value: "250mm" },
         { key: "columnSize", label: "柱断面", value: "700×700" },
-        { key: "floorHeight", label: "階高 / FL基準", value: "3,450mm / 1FL±0" },
+        { key: "floorHeight", label: "階高基準", value: "3,450mm / 1FL±0" },
       ],
+      qrEmbed: {
+        enabled: true,
+        shareToken: "demo-site-qr-s101-token",
+        mode: "latest",
+        placement: "titleBlock",
+        sizeMm: 22,
+      },
+    },
+    printConfig: {
+      paperSize: "A3",
+      orientation: "landscape",
+      scaleMode: "fixed",
+      scale: "1:50",
+      includeTitleFrame: true,
+      includeQrCode: true,
     },
     interference: {
       enabled: true,

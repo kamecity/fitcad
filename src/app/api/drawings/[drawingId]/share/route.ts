@@ -35,12 +35,13 @@ export async function GET(
       const url = `${origin}/v/${s.token}`;
       const qrDataUrl = await QRCode.toDataURL(url, {
         margin: 1,
-        width: 220,
+        width: 240,
       });
       return {
         id: s.id,
         token: s.token,
         label: s.label,
+        pinnedRevisionNo: s.pinnedRevisionNo,
         url,
         qrDataUrl,
         hasPasscode: Boolean(s.passcodeHash),
@@ -51,7 +52,10 @@ export async function GET(
     })
   );
 
-  return NextResponse.json({ links });
+  return NextResponse.json({
+    currentRevisionNo: drawing.currentRevisionNo,
+    links,
+  });
 }
 
 export async function POST(
@@ -73,7 +77,28 @@ export async function POST(
     label?: string;
     passcode?: string;
     expiresInDays?: number | null;
+    revisionMode?: "latest" | "pinned";
+    pinnedRevisionNo?: number | null;
   };
+
+  let pinnedRevisionNo: number | null = null;
+  if (body.revisionMode === "pinned") {
+    const targetRev =
+      typeof body.pinnedRevisionNo === "number" && body.pinnedRevisionNo > 0
+        ? body.pinnedRevisionNo
+        : drawing.currentRevisionNo;
+
+    const revExists = await prisma.drawingRevision.findUnique({
+      where: {
+        drawingId_revisionNo: {
+          drawingId: drawing.id,
+          revisionNo: targetRev,
+        },
+      },
+      select: { id: true },
+    });
+    pinnedRevisionNo = revExists ? targetRev : drawing.currentRevisionNo;
+  }
 
   const token = crypto.randomBytes(16).toString("base64url");
   const expiresAt =
@@ -84,11 +109,17 @@ export async function POST(
     ? hashPasscode(body.passcode.trim())
     : null;
 
+  const defaultLabel =
+    pinnedRevisionNo !== null
+      ? `${drawing.title} (Rev.${pinnedRevisionNo} 版固定)`
+      : `${drawing.title} (最新版追従)`;
+
   const created = await prisma.shareLink.create({
     data: {
       drawingId: drawing.id,
       token,
-      label: (body.label || `${drawing.title} 共有リンク`).trim(),
+      label: (body.label || defaultLabel).trim(),
+      pinnedRevisionNo,
       passcodeHash,
       expiresAt,
       isActive: true,
@@ -96,7 +127,7 @@ export async function POST(
   });
 
   const url = `${request.nextUrl.origin}/v/${created.token}`;
-  const qrDataUrl = await QRCode.toDataURL(url, { margin: 1, width: 220 });
+  const qrDataUrl = await QRCode.toDataURL(url, { margin: 1, width: 240 });
 
   return NextResponse.json({
     ok: true,
@@ -104,6 +135,7 @@ export async function POST(
       id: created.id,
       token: created.token,
       label: created.label,
+      pinnedRevisionNo: created.pinnedRevisionNo,
       url,
       qrDataUrl,
       hasPasscode: Boolean(created.passcodeHash),

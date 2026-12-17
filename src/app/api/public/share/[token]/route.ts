@@ -51,6 +51,24 @@ export async function POST(
     }
   }
 
+  // 版固定QRの場合は該当リビジョンのcadDataを参照、最新版追従の場合は現在のdrawing.cadDataを参照
+  let targetCadData = share.drawing.cadData;
+  let displayRevNo = share.drawing.currentRevisionNo;
+  if (share.pinnedRevisionNo !== null) {
+    const rev = await prisma.drawingRevision.findUnique({
+      where: {
+        drawingId_revisionNo: {
+          drawingId: share.drawingId,
+          revisionNo: share.pinnedRevisionNo,
+        },
+      },
+    });
+    if (rev) {
+      targetCadData = rev.cadData;
+      displayRevNo = rev.revisionNo;
+    }
+  }
+
   await prisma.shareLink.update({
     where: { id: share.id },
     data: {
@@ -67,10 +85,12 @@ export async function POST(
       drawingNumber: share.drawing.drawingNumber,
       scale: share.drawing.scale,
       paperSize: share.drawing.paperSize,
-      currentRevisionNo: share.drawing.currentRevisionNo,
+      currentRevisionNo: displayRevNo,
+      isPinnedRevision: share.pinnedRevisionNo !== null,
+      pinnedRevisionNo: share.pinnedRevisionNo,
       companyName: share.drawing.tenant.name,
       updatedAt: share.drawing.updatedAt,
-      cadData: share.drawing.cadData,
+      cadData: targetCadData,
     },
   });
 }

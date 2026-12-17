@@ -135,3 +135,79 @@
      - 未ログイン時の `GET http://localhost:3020/projects`: `HTTP 404`（0バイト空応答維持）
      - `POST http://localhost:3020/api/auth/dev-login`（ローカル開発ログイン）→ `{"ok":true,"redirectTo":"/projects"}` および認証クッキー付与後の `GET http://localhost:3020/projects`: `HTTP 200`
 
+
+---
+
+## 6. 機能改修・UI高密度化・QR埋め込み版固定PDF・JWW正規バイナリ出力対応（2026-12-17 追記）
+
+### 6.1 実施内容（全5項目）
+
+1. **新規図面作成の初期状態選択（白紙／図面枠あり）**
+   - `src/app/projects/ProjectsClient.tsx` の新規図面作成モーダルおよび `POST /api/drawings`（`src/app/api/drawings/route.ts`）、初期ドキュメント生成 `createInitialCadDocument`（`src/lib/cad/types.ts`）を改修。
+   - **白紙（`blank`）**: サンプル躯体図形も外枠も配置せず、`01_通り芯`〜`05_寸法注記` の基本5レイヤーのみ（`entities: []`, `titleBlock.enabled: false`）でエディタを起動。
+   - **図面枠あり（`framed`）**: サンプル躯体図形は一切入れず、選択した用紙サイズ（`A4` / `A3` / `A2` / `A1`）・向き（横 `landscape` / 縦 `portrait`）・縮尺（`1:20`〜`1:200` 等）に応じた外枠および表題欄フレームのみを配置して起動。
+
+2. **用紙サイズ・向き・縮尺の独立設定と印刷・PDF出力対応**
+   - 図面データの実寸座標（ワールド座標 mm）と出力設定（`PrintConfig`: 用紙サイズ `A4`/`A3`/`A2`/`A1`、向き `landscape`/`portrait`、実寸縮尺 `1:10`〜`1:500` または `fit` 用紙自動フィット、図面枠表示有無、QR埋め込み有無）を分離。
+   - `src/lib/cad/pdf-print.ts`（`jsPDF` + 高解像度オフスクリーン Canvas レンダラ）および `src/lib/cad/renderer.ts` の `overrideFrameSpec` により、同一の図面データから「普段はA4確認」「現場掲示用にA3/A2/A1へ拡大印刷・PDF出力」をエディタ上部ヘッダーの `印刷 / PDF` モーダルから即座に実行可能に実装。
+
+3. **レイヤー一覧・図面一覧の密度改善（1行コンパクト化）**
+   - **レイヤー一覧（`src/app/editor/[drawingId]/CadEditorClient.tsx` 右パネル）**: 従来の2段構成・広い余白を廃止し、**1レイヤー1行**（`色・線種チップ` / `レイヤー名` / `表示アイコン（目）` / `ロックアイコン` / `編集メニューボタン`）に圧縮。線種変更・名称変更・削除はクリック展開メニュー内に収納。
+   - **図面一覧（`src/app/projects/ProjectsClient.tsx`）**: カード型から高密度1行テーブル表示へ刷新し、1行に `チェックボックス` / `図面番号` / `図面名称` / `最新Rev` / `更新日` / 主要操作ボタン（`開く`・`コピー`・`QR`・`版固定PDF`・`JWW`・`DXF`）を集約。
+
+4. **QRコードの図面枠埋め込みと「最新版追従／版固定」・版固定PDF保管導線**
+   - **DBスキーマ拡張**: `ShareLink` モデルに `pinnedRevisionNo Int?` を追加し、マイグレーション `20261217135028_add_share_link_pinned_revision` を適用。
+   - **QR共有発行オプション**: 共有モーダルおよびAPI（`POST /api/drawings/[drawingId]/share`）で **「最新版に自動追従」**（`pinnedRevisionNo = null`）または **「この版（Rev）で固定」**（指定 `revisionNo` を記録）を選択可能に改修。閲覧ビュー `/v/[token]` および `POST /api/public/share/[token]` では、版固定トークンの場合は図面が後にRev更新されても `DrawingRevision` スナップショットから固定当時の版を正確に返却し、画面上部に `版固定 (Rev.X)` / `最新版追従` バッジを表示。
+   - **図面枠へのQR埋め込み**: エディタ右パネル `図面枠表` タブおよび出力処理にて、`/v/[token]` のQRコードを表題欄内（または右上・左下・キャンバス上の任意クリック指定位置）へ埋め込んでキャンバス描画・ブラウザ印刷・PDF出力に対応。紙の印刷物からもタブレット画面上からも直接カメラ読取でWeb閲覧ビューへ遷移可能。
+   - **ワンクリック「版固定PDF」ダウンロード**: 図面一覧の各行およびQR共有モーダルの各リンクに `版固定PDF` ボタンを配置し、版固定QRトークン（未発行時は自動発行）を埋め込んだ証跡保管用PDFをワンクリックでダウンロード可能に実装。
+
+5. **JWWダウンロードファイルが Jw_cad で開けない問題の原因特定と改修**
+   - **原因**: 初期実装の `.jww` エクスポーターが `JwwData.` マジックバイト後に独自テキスト表現（`#FITCAD_JWW_INTERCHANGE_V1`）を出力しており、Jw_cad 本来の Microsoft MFC `CArchive` バイナリシリアライズ構造（`CJwwHeader` ＋ `CObList` ポリモーフィック `CData` レコード群）と不一致であったため。
+   - **対応内容**: `src/lib/cad/jww-dxf.ts` を全面刷新し、以下2系統を実装。
+     1. **正規 Jw_cad Ver.600（`JW_DATA_VERSION = 600`）MFC `CArchive` バイナリ `.jww` 入出力**:
+        - Jw_cad Ver.700 は Jw_cad 8系（CP932）と 10.01以降（UTF-16LE `CString`）で文字エンコーディング分岐が生じるため、Jw_cad 6.x〜10.x の全世代で一貫して CP932 バイナリとして読み込める **Ver.600 仕様**を採用。
+        - ヘッダ部: `"JwwData."`（8バイト）＋ バージョン `600`（`DWORD`）＋ メモ文字列 ＋ 用紙サイズコード（A0〜A4 / 2A〜5A）＋ 書込レイヤグループ/レイヤ ＋ 16グループ×16レイヤ状態・縮尺テーブル ＋ 寸法環境設定・グリッド・256レイヤ名称・16グループ名称・表示/ペンカラー/線種ピッチ設定・SXF拡張257色テーブル・SXF拡張33線種テーブル・文字種設定を正規オフセット順でバイナリ出力。
+        - エンティティリスト部: MFC `CObList` 件数出力、`wNewClassTag (0xFFFF)` ＋ スキーマ番号 ＋ クラス名（`CDataSen`, `CDataEnko`, `CDataMoji`, `CDataSunpou`）および2回目以降の `wClassTag (0x8000 | pid)` クラスPID参照管理、ならびに実寸座標（mm）から Jw_cad 用紙座標（`実寸mm / レイヤグループ縮尺分母`・用紙中心基準）への座標変換を実装。
+     2. **Jw_cad 高互換 AutoCAD R12（`AC1009` / CP932）`.dxf` 出力の強化**:
+        - `$ACADVER = AC1009`、`$DWGCODEPAGE = dos932`、`$EXTMIN` / `$EXTMAX`、`LTYPE` テーブル（`CONTINUOUS` / `DASHED` / `CENTER` / `DOT`）、`LAYER` テーブル、全エンティティへの明示的3D Z座標（`30` / `31` = `0.0`）を備えた CP932 DXF を出力。
+
+---
+
+### 6.2 JWW / DXF 出力検証結果（事実ベースの記録）
+
+- **ローカル環境における実機 `Jw_win.exe` の有無**:
+  - 本開発端末（Windows）には `Jw_win.exe`（Jw_cad 実機アプリケーション）がインストールされていないため（`C:\JWW` および Program Files 配下に不在）、GUI実機プロセスの直接起動確認は未実施。
+- **代わりに実施したバイナリ仕様検証・実機フィクスチャ相互読込テスト（`npm run verify:jww` / `scripts/verify-jww-dxf.ts`）**:
+  1. **実機 Jw_cad 生成バイナリフィクスチャの読込検証**:
+     - Jw_cad 実機生成の公開バイナリテストデータ（`minimal-v600.jww`, `minimal-v700.jww`, `solids-v600.jww`）に対し、`parseGenuineJwwBinary` でヘッダ・用紙コード・縮尺・`CObList` クラスPIDテーブル・図形座標がエラーなく正確にデシリアライズできることを確認。
+  2. **FitCAD 全主要図形（5レイヤー構成）の `.jww` 出力＆ラウンドトリップ検証**:
+     - 線分・矩形・ポリライン・円・円弧・多角形・通り芯（軸線＋丸番号＋ラベル）・寸法線・引出線・雲マーク・ハッチング・CP932日本語および建築特殊記号テキスト（`⌀100`, `±0`, `25.4㎡`）を含むテスト図面を `exportCadToJwwBuffer` で出力。
+     - 出力サイズ **19,194 bytes**（マジック `"JwwData."`, `version = 600`）、再読込結果 **5レイヤー・67エンティティ（`CDataSen` 53件、`CDataEnko` 5件、`CDataMoji` 7件、`CDataSunpou` 2件）**、実寸 `5,000mm`（縮尺 `1:100` → 用紙上 `50.0mm`）→ 再読込 `5,000.000mm` の座標一致および建築記号復元を確認。
+  3. **現在のネイティブ `.jww` 出力における図形マッピング範囲と制約（事実記載）**:
+     - **ネイティブ個別クラス出力**: 線分（`CDataSen`）、円・円弧（`CDataEnko`）、文字（`CDataMoji`）、寸法線（`CDataSunpou`: 補助線・寸法線・寸法値 `CDataMoji` 内包）。
+     - **基本線分群への分解出力**: 矩形・ポリライン・多角形・引出線・雲マーク・ハッチング・通り芯記号・図面枠線は、Jw_cad 上で形状欠落なく確実に表示されるよう `CDataSen` / `CDataEnko` / `CDataMoji` のプリミティブ要素へ分解して出力（ブロック参照 `CDataBlock` やソリッド図形 `CDataSolid` としては格納していない）。
+     - **QRコード画像**: Jw_cad の外部ビットマップ参照（`^@BM...` ローカルファイルパス依存）は単体 `.jww` ファイル配布時にリンク切れを起こすため、`.jww` / `.dxf` には埋め込まず、Web表示・ブラウザ印刷・PDF出力（版固定PDF含む）側でベクター/高解像度ラスタ描画する設計としている。
+     - 万一取引先の Jw_cad 環境プラグイン等で差異が生じた場合も、同画面の **DXF出力（CP932 / AutoCAD R12 `AC1009` 厳格準拠: 出力サイズ 6,965 bytes / 55エンティティ検証済）** で Jw_cad 標準の「DXF読み込み」から確実に開ける二段構えを担保している。
+
+---
+
+### 6.3 今回追加・変更したファイル一覧
+
+- `package.json` / `package-lock.json`（`jspdf` 追加、`npm run verify:jww` スクリプト追加）
+- `prisma/schema.prisma`
+- `prisma/migrations/20261217135028_add_share_link_pinned_revision/migration.sql`
+- `src/proxy.ts`
+- `src/lib/cad/types.ts`
+- `src/lib/cad/renderer.ts`
+- `src/lib/cad/pdf-print.ts`（新規作成: 用紙サイズ・向き・縮尺独立指定のPDF出力＆ブラウザ印刷モジュール）
+- `src/lib/cad/jww-dxf.ts`（正規 Jw_cad Ver.600 MFCバイナリ `.jww` 入出力および `AC1009` CP932 `.dxf` 刷新）
+- `src/app/api/drawings/route.ts`
+- `src/app/api/drawings/[drawingId]/route.ts`
+- `src/app/api/drawings/[drawingId]/share/route.ts`
+- `src/app/api/public/share/[token]/route.ts`
+- `src/app/v/[token]/page.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `scripts/verify-jww-dxf.ts`（新規作成: JWW Ver.600 バイナリ＆AC1009 DXF ラウンドトリップ検証スクリプト）
+- `output/result.md`

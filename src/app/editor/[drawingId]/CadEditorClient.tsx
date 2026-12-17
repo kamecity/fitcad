@@ -8,6 +8,15 @@ import React, {
   useState,
 } from "react";
 import Link from "next/link";
+import QRCode from "qrcode";
+import {
+  Eye,
+  EyeOff,
+  Lock,
+  MoreHorizontal,
+  Printer,
+  Unlock,
+} from "lucide-react";
 import {
   LanguageThemeControls,
   useAppPreferences,
@@ -18,8 +27,16 @@ import type {
   CadLayer,
   LineEntity,
   LineStyle,
+  PaperOrientation,
+  PaperSize,
   Point2D,
+  PrintConfig,
+  QrEmbedPlacement,
 } from "@/lib/cad/types";
+import {
+  exportCadDocumentToPdf,
+  openBrowserPrintDialog,
+} from "@/lib/cad/pdf-print";
 import {
   applyOrthoLock,
   detectLayerInterferences,
@@ -191,10 +208,49 @@ export function CadEditorClient({
     initialDocument.activeLayerId
   );
 
-  // Right Inspector Tab
+  // Right Inspector Tab & Layer Compact Edit Menu
   const [rightTab, setRightTab] = useState<
     "layers" | "transform" | "titleBlock" | "interference"
   >("layers");
+  const [expandedLayerMenuId, setExpandedLayerMenuId] = useState<string | null>(
+    null
+  );
+
+  // Independent Print / PDF Export Modal & Live QR Image for Frame Embedding
+  const [showPrintModal, setShowPrintModal] = useState(false);
+  const [printBusy, setPrintBusy] = useState(false);
+  const [printCfg, setPrintCfg] = useState<PrintConfig>(() => ({
+    paperSize:
+      initialDocument.printConfig?.paperSize ||
+      initialDocument.titleBlock?.paperSize ||
+      "A3",
+    orientation:
+      initialDocument.printConfig?.orientation ||
+      initialDocument.titleBlock?.orientation ||
+      "landscape",
+    scaleMode: initialDocument.printConfig?.scaleMode || "fixed",
+    scale:
+      initialDocument.printConfig?.scale ||
+      initialDocument.titleBlock?.scale ||
+      "1:50",
+    includeTitleFrame:
+      initialDocument.printConfig?.includeTitleFrame ??
+      Boolean(initialDocument.titleBlock?.enabled),
+    includeQrCode: initialDocument.printConfig?.includeQrCode ?? true,
+  }));
+
+  const [shareLinks, setShareLinks] = useState<
+    Array<{
+      id: string;
+      token: string;
+      label: string;
+      url: string;
+      pinnedRevisionNo: number | null;
+      isActive: boolean;
+    }>
+  >([]);
+  const [qrCanvasImg, setQrCanvasImg] = useState<HTMLImageElement | null>(null);
+  const [placingCustomQrPos, setPlacingCustomQrPos] = useState(false);
 
   // Tablet Touch Loupe & On-Screen Numpad
   const [loupeActive, setLoupeActive] = useState(false);
@@ -231,6 +287,84 @@ export function CadEditorClient({
     mq.addEventListener("change", handler);
     return () => mq.removeEventListener("change", handler);
   }, []);
+
+  // Load drawing share links for QR frame embedding & PDF export
+  const refreshShareLinks = useCallback(async () => {
+    const res = await fetch(`/api/drawings/${drawingId}/share`);
+    if (!res.ok) return;
+    const json = (await res.json()) as {
+      links: Array<{
+        id: string;
+        token: string;
+        label: string;
+        url: string;
+        pinnedRevisionNo: number | null;
+        isActive: boolean;
+      }>;
+    };
+    const activeLinks = json.links.filter((l) => l.isActive);
+    setShareLinks(activeLinks);
+  }, [drawingId]);
+
+  useEffect(() => {
+    let mounted = true;
+    void fetch(`/api/drawings/${drawingId}/share`).then(async (res) => {
+      if (!mounted || !res.ok) return;
+      const json = (await res.json()) as {
+        links: Array<{
+          id: string;
+          token: string;
+          label: string;
+          url: string;
+          pinnedRevisionNo: number | null;
+          isActive: boolean;
+        }>;
+      };
+      setShareLinks(json.links.filter((l) => l.isActive));
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [drawingId]);
+
+  // Generate live HTMLImageElement whenever embedded QR token changes
+  const activeQrShareUrl = useMemo(() => {
+    const token = doc.titleBlock?.qrEmbed?.shareToken;
+    if (token && typeof window !== "undefined") {
+      return `${window.location.origin}/v/${token}`;
+    }
+    if (shareLinks.length > 0) {
+      return shareLinks[0].url;
+    }
+    return "";
+  }, [doc.titleBlock?.qrEmbed?.shareToken, shareLinks]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!doc.titleBlock?.qrEmbed?.enabled || !activeQrShareUrl) {
+      queueMicrotask(() => {
+        if (!cancelled) setQrCanvasImg(null);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    void QRCode.toDataURL(activeQrShareUrl, {
+      margin: 1,
+      width: 240,
+      errorCorrectionLevel: "M",
+    }).then((dataUrl) => {
+      if (cancelled) return;
+      const img = new Image();
+      img.onload = () => {
+        if (!cancelled) setQrCanvasImg(img);
+      };
+      img.src = dataUrl;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [doc.titleBlock?.qrEmbed?.enabled, activeQrShareUrl]);
 
   // Track input focus globally so keyboard shortcuts auto-suspend while typing
   useEffect(() => {
@@ -494,6 +628,29 @@ export function CadEditorClient({
   // Execute point commit (called on click in PC mode or Lift-to-Commit in Tablet mode)
   const commitCanvasPoint = useCallback(
     (pt: Point2D, additiveSelect = false) => {
+      if (placingCustomQrPos) {
+        setPlacingCustomQrPos(false);
+        commitDocUpdate((prev) => ({
+          ...prev,
+          titleBlock: {
+            ...prev.titleBlock,
+            qrEmbed: {
+              enabled: true,
+              shareToken: prev.titleBlock.qrEmbed?.shareToken || "",
+              mode: prev.titleBlock.qrEmbed?.mode || "latest",
+              pinnedRevisionNo: prev.titleBlock.qrEmbed?.pinnedRevisionNo ?? null,
+              placement: "custom",
+              customPosMm: pt,
+              sizeMm: prev.titleBlock.qrEmbed?.sizeMm || 22,
+            },
+          },
+        }));
+        setStatusNotice(
+          `QRコード埋め込み位置を (${pt.x}, ${pt.y}) に指定しました。`
+        );
+        return;
+      }
+
       if (activeLayer?.locked && tool !== "select" && tool !== "measure") {
         setStatusNotice(
           `アクティブレイヤー「${activeLayer.name}」がロックされています。`
@@ -948,6 +1105,7 @@ export function CadEditorClient({
     },
     [
       activeLayer,
+      placingCustomQrPos,
       tool,
       awaitingCopyBasePoint,
       doc,
@@ -1179,6 +1337,7 @@ export function CadEditorClient({
       selectedIds,
       previewEntity,
       measurePoints: measurePts,
+      qrImageElement: qrCanvasImg,
     });
 
     // Draw Snap Indicator Marker
@@ -1237,6 +1396,7 @@ export function CadEditorClient({
     effectiveMode,
     loupeActive,
     cursorWorld,
+    qrCanvasImg,
   ]);
 
   // Save Drawing / Create Revision
@@ -1250,6 +1410,7 @@ export function CadEditorClient({
 
     const syncedDoc: CadDocument = {
       ...doc,
+      printConfig: printCfg,
       titleBlock: {
         ...doc.titleBlock,
         drawingTitle: title,
@@ -1475,6 +1636,16 @@ export function CadEditorClient({
             className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 disabled:opacity-40"
           >
             Redo
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowPrintModal(true)}
+            className="inline-flex items-center gap-1 rounded-lg border border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 px-2.5 py-1.5 font-bold hover:bg-amber-100 dark:hover:bg-amber-900/50"
+            title="用紙サイズ・向き・縮尺の独立出力設定およびPDF出力"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            <span>印刷 / PDF</span>
           </button>
 
           <button
@@ -2047,11 +2218,13 @@ export function CadEditorClient({
           </div>
 
           <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
-            {/* Tab 1: Layer Management */}
+            {/* Tab 1: Compact 1-Row Layer Management */}
             {rightTab === "layers" && (
-              <div className="space-y-3">
+              <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold">レイヤー管理 (ByLayer対応)</span>
+                  <span className="font-bold text-[11px] text-slate-600 dark:text-slate-300">
+                    レイヤー一覧 ({doc.layers.length})
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
@@ -2078,56 +2251,83 @@ export function CadEditorClient({
                         ],
                       }));
                     }}
-                    className="rounded bg-blue-600 text-white px-2.5 py-1 font-bold"
+                    className="rounded bg-blue-600 hover:bg-blue-700 text-white px-2 py-0.5 text-[11px] font-bold"
                   >
                     + 追加
                   </button>
                 </div>
 
-                <div className="space-y-2">
-                  {doc.layers.map((layer) => (
-                    <div
-                      key={layer.id}
-                      className={`rounded-lg border p-2 space-y-1.5 ${
-                        doc.activeLayerId === layer.id
-                          ? "border-blue-500 bg-blue-50/50 dark:bg-blue-950/30"
-                          : "border-slate-200 dark:border-slate-800"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDoc((prev) => ({
-                              ...prev,
-                              activeLayerId: layer.id,
-                            }))
-                          }
-                          className="flex items-center gap-1.5 font-bold truncate text-left flex-1"
-                        >
-                          <input
-                            type="color"
-                            value={layer.color}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => {
-                              const nextColor = e.target.value;
-                              commitDocUpdate((prev) => ({
-                                ...prev,
-                                layers: prev.layers.map((l) =>
-                                  l.id === layer.id
-                                    ? { ...l, color: nextColor }
-                                    : l
-                                ),
-                              }));
-                            }}
-                            className="h-4 w-4 rounded cursor-pointer border-0 p-0"
-                          />
-                          <span className="truncate">{layer.name}</span>
-                        </button>
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
+                  {doc.layers.map((layer) => {
+                    const isActive = doc.activeLayerId === layer.id;
+                    const menuOpen = expandedLayerMenuId === layer.id;
+                    const lineChipLabel =
+                      layer.lineStyle === "dashed"
+                        ? "破"
+                        : layer.lineStyle === "center"
+                          ? "鎖"
+                          : layer.lineStyle === "dotted"
+                            ? "点"
+                            : "実";
 
-                        <div className="flex items-center gap-1 text-[10px]">
+                    return (
+                      <div
+                        key={layer.id}
+                        className={`${
+                          isActive
+                            ? "bg-blue-50/80 dark:bg-blue-950/40"
+                            : "bg-white dark:bg-slate-900"
+                        }`}
+                      >
+                        {/* 1レイヤー1行の高密度行: 色線種チップ / レイヤー名 / 表示アイコン / ロックアイコン / 編集メニュー */}
+                        <div className="flex items-center gap-1.5 px-2 py-1">
+                          <label
+                            className="relative inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                            title="レイヤー色と線種"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="color"
+                              value={layer.color}
+                              onChange={(e) => {
+                                const nextColor = e.target.value;
+                                commitDocUpdate((prev) => ({
+                                  ...prev,
+                                  layers: prev.layers.map((l) =>
+                                    l.id === layer.id
+                                      ? { ...l, color: nextColor }
+                                      : l
+                                  ),
+                                }));
+                              }}
+                              className="h-3.5 w-3.5 rounded-xs cursor-pointer border-0 p-0"
+                            />
+                            <span className="rounded bg-slate-100 dark:bg-slate-800 px-1 text-[9px] font-mono text-slate-600 dark:text-slate-300">
+                              {lineChipLabel}
+                            </span>
+                          </label>
+
                           <button
                             type="button"
+                            onClick={() =>
+                              setDoc((prev) => ({
+                                ...prev,
+                                activeLayerId: layer.id,
+                              }))
+                            }
+                            className={`flex-1 truncate text-left text-xs ${
+                              isActive
+                                ? "font-bold text-blue-700 dark:text-blue-300"
+                                : "font-medium text-slate-800 dark:text-slate-200"
+                            }`}
+                            title={layer.name}
+                          >
+                            {layer.name}
+                          </button>
+
+                          <button
+                            type="button"
+                            title={layer.visible ? "非表示にする" : "表示する"}
                             onClick={() =>
                               commitDocUpdate((prev) => ({
                                 ...prev,
@@ -2138,16 +2338,22 @@ export function CadEditorClient({
                                 ),
                               }))
                             }
-                            className={`rounded px-1.5 py-0.5 ${
+                            className={`rounded p-1 transition ${
                               layer.visible
-                                ? "bg-emerald-100 text-emerald-800"
-                                : "bg-slate-200 text-slate-500"
+                                ? "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                : "text-slate-400 dark:text-slate-600"
                             }`}
                           >
-                            {layer.visible ? "表示" : "非表示"}
+                            {layer.visible ? (
+                              <Eye className="h-3.5 w-3.5" />
+                            ) : (
+                              <EyeOff className="h-3.5 w-3.5" />
+                            )}
                           </button>
+
                           <button
                             type="button"
+                            title={layer.locked ? "ロック解除" : "ロックする"}
                             onClick={() =>
                               commitDocUpdate((prev) => ({
                                 ...prev,
@@ -2158,98 +2364,124 @@ export function CadEditorClient({
                                 ),
                               }))
                             }
-                            className={`rounded px-1.5 py-0.5 ${
+                            className={`rounded p-1 transition ${
                               layer.locked
-                                ? "bg-red-100 text-red-700"
-                                : "bg-slate-100 text-slate-600"
+                                ? "text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/50"
+                                : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                             }`}
                           >
-                            {layer.locked ? "ロック" : "編集可"}
+                            {layer.locked ? (
+                              <Lock className="h-3.5 w-3.5" />
+                            ) : (
+                              <Unlock className="h-3.5 w-3.5" />
+                            )}
                           </button>
-                        </div>
-                      </div>
 
-                      <div className="flex items-center justify-between gap-1 text-[11px]">
-                        <select
-                          value={layer.lineStyle}
-                          onChange={(e) => {
-                            const ls = e.target.value as LineStyle;
-                            commitDocUpdate((prev) => ({
-                              ...prev,
-                              layers: prev.layers.map((l) =>
-                                l.id === layer.id ? { ...l, lineStyle: ls } : l
-                              ),
-                            }));
-                          }}
-                          className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5"
-                        >
-                          <option value="solid">実線</option>
-                          <option value="dashed">破線</option>
-                          <option value="center">一点鎖線</option>
-                          <option value="dotted">点線</option>
-                        </select>
-
-                        <div className="flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => {
-                              const nextName = window.prompt(
-                                "レイヤー名称変更",
-                                layer.name
-                              );
-                              if (!nextName?.trim()) return;
-                              commitDocUpdate((prev) => ({
-                                ...prev,
-                                layers: prev.layers.map((l) =>
-                                  l.id === layer.id
-                                    ? { ...l, name: nextName.trim() }
-                                    : l
-                                ),
-                              }));
-                            }}
-                            className="text-slate-500 hover:underline"
+                            title="線種変更・名称変更・削除メニュー"
+                            onClick={() =>
+                              setExpandedLayerMenuId(menuOpen ? null : layer.id)
+                            }
+                            className={`rounded p-1 transition ${
+                              menuOpen
+                                ? "bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white"
+                                : "text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            }`}
                           >
-                            名称変更
+                            <MoreHorizontal className="h-3.5 w-3.5" />
                           </button>
-                          {doc.layers.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                commitDocUpdate((prev) => {
-                                  const rem = prev.layers.filter(
-                                    (l) => l.id !== layer.id
-                                  );
-                                  return {
-                                    ...prev,
-                                    activeLayerId: rem[0].id,
-                                    layers: rem,
-                                    entities: prev.entities.filter(
-                                      (e) => e.layerId !== layer.id
-                                    ),
-                                  };
-                                });
-                              }}
-                              className="text-red-600 hover:underline ml-1"
-                            >
-                              削除
-                            </button>
-                          )}
                         </div>
+
+                        {/* クリック展開メニュー内に線種変更・名称変更・削除を収納 */}
+                        {menuOpen && (
+                          <div className="flex items-center justify-between gap-1.5 border-t border-slate-200/70 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-2 py-1.5 text-[11px]">
+                            <select
+                              value={layer.lineStyle}
+                              onChange={(e) => {
+                                const ls = e.target.value as LineStyle;
+                                commitDocUpdate((prev) => ({
+                                  ...prev,
+                                  layers: prev.layers.map((l) =>
+                                    l.id === layer.id
+                                      ? { ...l, lineStyle: ls }
+                                      : l
+                                  ),
+                                }));
+                              }}
+                              className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                            >
+                              <option value="solid">実線</option>
+                              <option value="dashed">破線</option>
+                              <option value="center">一点鎖線</option>
+                              <option value="dotted">点線</option>
+                            </select>
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextName = window.prompt(
+                                    "レイヤー名称変更",
+                                    layer.name
+                                  );
+                                  if (!nextName?.trim()) return;
+                                  commitDocUpdate((prev) => ({
+                                    ...prev,
+                                    layers: prev.layers.map((l) =>
+                                      l.id === layer.id
+                                        ? { ...l, name: nextName.trim() }
+                                        : l
+                                    ),
+                                  }));
+                                  setExpandedLayerMenuId(null);
+                                }}
+                                className="font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                              >
+                                名称変更
+                              </button>
+                              {doc.layers.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    commitDocUpdate((prev) => {
+                                      const rem = prev.layers.filter(
+                                        (l) => l.id !== layer.id
+                                      );
+                                      return {
+                                        ...prev,
+                                        activeLayerId: rem[0].id,
+                                        layers: rem,
+                                        entities: prev.entities.filter(
+                                          (e) => e.layerId !== layer.id
+                                        ),
+                                      };
+                                    });
+                                    setExpandedLayerMenuId(null);
+                                  }}
+                                  className="font-medium text-red-600 hover:underline"
+                                >
+                                  削除
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* Copy selected elements to same or another layer */}
-                <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-2">
-                  <div className="font-bold">
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-2.5 space-y-1.5">
+                  <div className="font-bold text-[11px]">
                     選択要素の同一/別レイヤーコピー ({selectedIds.size}件)
                   </div>
                   <div className="flex gap-1.5">
                     <select
                       value={copyTargetLayerId}
                       onChange={(e) => setCopyTargetLayerId(e.target.value)}
-                      className="flex-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                      className="flex-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[11px]"
                     >
                       {doc.layers.map((l: CadLayer) => (
                         <option key={l.id} value={l.id}>
@@ -2261,7 +2493,7 @@ export function CadEditorClient({
                       type="button"
                       disabled={selectedIds.size === 0}
                       onClick={handleCopySelectedToLayer}
-                      className="rounded bg-slate-800 text-white px-2.5 py-1 font-bold disabled:opacity-40"
+                      className="rounded bg-slate-800 text-white px-2.5 py-1 text-[11px] font-bold disabled:opacity-40"
                     >
                       コピー
                     </button>
@@ -2278,7 +2510,7 @@ export function CadEditorClient({
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="font-bold">整列（アライン・2要素以上選択）</div>
+                  <div className="font-bold">整列（アライン: 2要素以上選択）</div>
                   <div className="grid grid-cols-3 gap-1.5">
                     {(
                       [
@@ -2383,7 +2615,7 @@ export function CadEditorClient({
               </div>
             )}
 
-            {/* Tab 3: Title Block Frame & Linked Parameter Input Table */}
+            {/* Tab 3: Title Block Frame, QR Frame Embed & Linked Parameter Input Table */}
             {rightTab === "titleBlock" && (
               <div className="space-y-3">
                 <label className="flex items-center gap-2 font-bold">
@@ -2400,12 +2632,12 @@ export function CadEditorClient({
                       }))
                     }
                   />
-                  図面枠フレーム・パラメータ表を表示
+                  図面枠フレームと表題欄を表示
                 </label>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-1.5">
                   <div>
-                    <label className="block mb-0.5 text-slate-500">用紙</label>
+                    <label className="block mb-0.5 text-slate-500">基準用紙</label>
                     <select
                       value={doc.titleBlock.paperSize}
                       onChange={(e) =>
@@ -2413,24 +2645,39 @@ export function CadEditorClient({
                           ...prev,
                           titleBlock: {
                             ...prev.titleBlock,
-                            paperSize: e.target.value as
-                              | "A1"
-                              | "A2"
-                              | "A3"
-                              | "A4",
+                            paperSize: e.target.value as PaperSize,
                           },
                         }))
                       }
-                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1"
                     >
-                      <option value="A1">A1</option>
-                      <option value="A2">A2</option>
-                      <option value="A3">A3</option>
                       <option value="A4">A4</option>
+                      <option value="A3">A3</option>
+                      <option value="A2">A2</option>
+                      <option value="A1">A1</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block mb-0.5 text-slate-500">縮尺</label>
+                    <label className="block mb-0.5 text-slate-500">向き</label>
+                    <select
+                      value={doc.titleBlock.orientation || "landscape"}
+                      onChange={(e) =>
+                        commitDocUpdate((prev) => ({
+                          ...prev,
+                          titleBlock: {
+                            ...prev.titleBlock,
+                            orientation: e.target.value as PaperOrientation,
+                          },
+                        }))
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1"
+                    >
+                      <option value="landscape">横</option>
+                      <option value="portrait">縦</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block mb-0.5 text-slate-500">基準縮尺</label>
                     <select
                       value={doc.titleBlock.scale}
                       onChange={(e) =>
@@ -2442,7 +2689,7 @@ export function CadEditorClient({
                           },
                         }))
                       }
-                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1"
                     >
                       <option value="1:20">1:20</option>
                       <option value="1:50">1:50</option>
@@ -2450,6 +2697,198 @@ export function CadEditorClient({
                       <option value="1:200">1:200</option>
                     </select>
                   </div>
+                </div>
+
+                {/* QR Code Embed into Title Block Frame or Custom Position */}
+                <div className="rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/25 p-2.5 space-y-2">
+                  <label className="flex items-center gap-2 font-bold text-emerald-800 dark:text-emerald-300">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(doc.titleBlock.qrEmbed?.enabled)}
+                      onChange={async (e) => {
+                        const checked = e.target.checked;
+                        let token =
+                          doc.titleBlock.qrEmbed?.shareToken ||
+                          shareLinks[0]?.token ||
+                          "";
+                        if (checked && !token) {
+                          const createRes = await fetch(
+                            `/api/drawings/${drawingId}/share`,
+                            {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                label: `${title} 図面枠QR(最新版追従)`,
+                                revisionMode: "latest",
+                                expiresInDays: 0,
+                              }),
+                            }
+                          );
+                          if (createRes.ok) {
+                            const created = (await createRes.json()) as {
+                              link: { token: string };
+                            };
+                            token = created.link.token;
+                            await refreshShareLinks();
+                          }
+                        }
+                        commitDocUpdate((prev) => ({
+                          ...prev,
+                          titleBlock: {
+                            ...prev.titleBlock,
+                            qrEmbed: {
+                              enabled: checked,
+                              shareToken: token,
+                              mode: prev.titleBlock.qrEmbed?.mode || "latest",
+                              pinnedRevisionNo:
+                                prev.titleBlock.qrEmbed?.pinnedRevisionNo ??
+                                null,
+                              placement:
+                                prev.titleBlock.qrEmbed?.placement ||
+                                "titleBlock",
+                              customPosMm: prev.titleBlock.qrEmbed?.customPosMm,
+                              sizeMm: prev.titleBlock.qrEmbed?.sizeMm || 22,
+                            },
+                          },
+                        }));
+                      }}
+                    />
+                    図面枠に閲覧ビューQRを埋め込む
+                  </label>
+
+                  {doc.titleBlock.qrEmbed?.enabled && (
+                    <div className="space-y-2 text-[11px]">
+                      <div>
+                        <label className="block mb-0.5 text-slate-600 dark:text-slate-300">
+                          対象QRリンク（最新版追従 / 版固定）
+                        </label>
+                        <select
+                          value={doc.titleBlock.qrEmbed.shareToken}
+                          onChange={(e) => {
+                            const tok = e.target.value;
+                            const matched = shareLinks.find(
+                              (s) => s.token === tok
+                            );
+                            commitDocUpdate((prev) => ({
+                              ...prev,
+                              titleBlock: {
+                                ...prev.titleBlock,
+                                qrEmbed: {
+                                  ...prev.titleBlock.qrEmbed!,
+                                  shareToken: tok,
+                                  mode:
+                                    matched && matched.pinnedRevisionNo !== null
+                                      ? "pinned"
+                                      : "latest",
+                                  pinnedRevisionNo:
+                                    matched?.pinnedRevisionNo ?? null,
+                                },
+                              },
+                            }));
+                          }}
+                          className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1"
+                        >
+                          {shareLinks.map((s) => (
+                            <option key={s.id} value={s.token}>
+                              {s.pinnedRevisionNo !== null
+                                ? `[Rev.${s.pinnedRevisionNo}固定]`
+                                : "[最新版追従]"}{" "}
+                              {s.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await fetch(
+                              `/api/drawings/${drawingId}/share`,
+                              {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  label: `${title} (Rev.${revisionNo} 版固定QR)`,
+                                  revisionMode: "pinned",
+                                  pinnedRevisionNo: revisionNo,
+                                  expiresInDays: 0,
+                                }),
+                              }
+                            );
+                            if (res.ok) {
+                              const out = (await res.json()) as {
+                                link: { token: string };
+                              };
+                              await refreshShareLinks();
+                              commitDocUpdate((prev) => ({
+                                ...prev,
+                                titleBlock: {
+                                  ...prev.titleBlock,
+                                  qrEmbed: {
+                                    ...prev.titleBlock.qrEmbed!,
+                                    shareToken: out.link.token,
+                                    mode: "pinned",
+                                    pinnedRevisionNo: revisionNo,
+                                  },
+                                },
+                              }));
+                              setStatusNotice(
+                                `現在の版（Rev.${revisionNo}）で固定したQRを発行し図面枠にセットしました。`
+                              );
+                            }
+                          }}
+                          className="flex-1 rounded border border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 py-1 font-bold"
+                        >
+                          現在版(Rev.{revisionNo})固定QRを発行
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5 items-end">
+                        <div>
+                          <label className="block mb-0.5 text-slate-600 dark:text-slate-300">
+                            埋め込み位置
+                          </label>
+                          <select
+                            value={
+                              doc.titleBlock.qrEmbed.placement || "titleBlock"
+                            }
+                            onChange={(e) =>
+                              commitDocUpdate((prev) => ({
+                                ...prev,
+                                titleBlock: {
+                                  ...prev.titleBlock,
+                                  qrEmbed: {
+                                    ...prev.titleBlock.qrEmbed!,
+                                    placement: e.target
+                                      .value as QrEmbedPlacement,
+                                  },
+                                },
+                              }))
+                            }
+                            className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1"
+                          >
+                            <option value="titleBlock">表題欄内</option>
+                            <option value="topRight">図面枠 右上</option>
+                            <option value="bottomLeft">図面枠 左下</option>
+                            <option value="custom">任意座標指定</option>
+                          </select>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPlacingCustomQrPos(true);
+                            setStatusNotice(
+                              "キャンバス上でQRコードを配置する位置をクリックしてください。"
+                            );
+                          }}
+                          className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 py-1 font-semibold hover:bg-slate-100"
+                        >
+                          座標クリック指定
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -2653,6 +3092,299 @@ export function CadEditorClient({
           )}
         </aside>
       </div>
+
+      {/* Modal: Independent Print & PDF Output Settings (Paper A4/A3/A2/A1, Orientation, Fixed Scale vs Fit, Pinned QR PDF) */}
+      {showPrintModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 select-auto">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-bold text-base">
+                  印刷とPDF出力設定（実寸データと独立指定）
+                </h2>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  図面の実寸座標を保持したまま、普段のA4確認用や現場掲示用A3/A2/A1出力へ自在に切り替えられます。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPrintModal(false)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1"
+              >
+                閉じる
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block mb-1 font-semibold">出力用紙サイズ</label>
+                <select
+                  value={printCfg.paperSize}
+                  onChange={(e) =>
+                    setPrintCfg((p) => ({
+                      ...p,
+                      paperSize: e.target.value as PaperSize,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-bold"
+                >
+                  <option value="A4">A4 (297×210 mm)</option>
+                  <option value="A3">A3 (420×297 mm)</option>
+                  <option value="A2">A2 (594×420 mm)</option>
+                  <option value="A1">A1 (841×594 mm)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block mb-1 font-semibold">用紙の向き</label>
+                <select
+                  value={printCfg.orientation}
+                  onChange={(e) =>
+                    setPrintCfg((p) => ({
+                      ...p,
+                      orientation: e.target.value as PaperOrientation,
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-bold"
+                >
+                  <option value="landscape">横 (Landscape)</option>
+                  <option value="portrait">縦 (Portrait)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block font-semibold">縮尺と拡大縮小モード</label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPrintCfg((p) => ({ ...p, scaleMode: "fixed" }))
+                  }
+                  className={`rounded-xl border p-2.5 text-left ${
+                    printCfg.scaleMode === "fixed"
+                      ? "border-blue-600 bg-blue-50 dark:bg-blue-950/60 font-bold"
+                      : "border-slate-300 dark:border-slate-700"
+                  }`}
+                >
+                  <div>実寸縮尺を指定</div>
+                  <div className="text-[10px] text-slate-500 font-normal">
+                    1:20 / 1:50 / 1:100 等の正確な建築縮尺で出力
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPrintCfg((p) => ({ ...p, scaleMode: "fit" }))
+                  }
+                  className={`rounded-xl border p-2.5 text-left ${
+                    printCfg.scaleMode === "fit"
+                      ? "border-blue-600 bg-blue-50 dark:bg-blue-950/60 font-bold"
+                      : "border-slate-300 dark:border-slate-700"
+                  }`}
+                >
+                  <div>用紙にフィット</div>
+                  <div className="text-[10px] text-slate-500 font-normal">
+                    作図範囲全体を選択した用紙サイズへ自動拡大縮小
+                  </div>
+                </button>
+              </div>
+
+              {printCfg.scaleMode === "fixed" && (
+                <div className="pt-1">
+                  <label className="block mb-1 text-slate-500">出力縮尺</label>
+                  <select
+                    value={printCfg.scale}
+                    onChange={(e) =>
+                      setPrintCfg((p) => ({ ...p, scale: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm"
+                  >
+                    <option value="1:10">1:10</option>
+                    <option value="1:20">1:20</option>
+                    <option value="1:30">1:30</option>
+                    <option value="1:50">1:50</option>
+                    <option value="1:100">1:100</option>
+                    <option value="1:200">1:200</option>
+                    <option value="1:500">1:500</option>
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-4 pt-1">
+              <label className="flex items-center gap-1.5 font-medium">
+                <input
+                  type="checkbox"
+                  checked={printCfg.includeTitleFrame}
+                  onChange={(e) =>
+                    setPrintCfg((p) => ({
+                      ...p,
+                      includeTitleFrame: e.target.checked,
+                    }))
+                  }
+                />
+                外枠と表題欄を出力
+              </label>
+              <label className="flex items-center gap-1.5 font-medium">
+                <input
+                  type="checkbox"
+                  checked={printCfg.includeQrCode}
+                  onChange={(e) =>
+                    setPrintCfg((p) => ({
+                      ...p,
+                      includeQrCode: e.target.checked,
+                    }))
+                  }
+                />
+                閲覧ビューQRコードを埋め込む
+              </label>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 dark:border-slate-800 pt-4">
+              <button
+                type="button"
+                disabled={printBusy}
+                onClick={async () => {
+                  setPrintBusy(true);
+                  try {
+                    const synced: CadDocument = {
+                      ...doc,
+                      titleBlock: {
+                        ...doc.titleBlock,
+                        drawingTitle: title,
+                        drawingNumber,
+                      },
+                    };
+                    await openBrowserPrintDialog({
+                      doc: synced,
+                      printConfig: printCfg,
+                      shareUrl: printCfg.includeQrCode
+                        ? activeQrShareUrl || null
+                        : null,
+                      paperSize: printCfg.paperSize,
+                      orientation: printCfg.orientation,
+                    });
+                  } finally {
+                    setPrintBusy(false);
+                  }
+                }}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+              >
+                プリンタ印刷
+              </button>
+
+              <button
+                type="button"
+                disabled={printBusy}
+                onClick={async () => {
+                  setPrintBusy(true);
+                  try {
+                    let url = activeQrShareUrl;
+                    if (printCfg.includeQrCode && !url) {
+                      const res = await fetch(
+                        `/api/drawings/${drawingId}/share`,
+                        {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            label: `${title} 最新版追従QR`,
+                            revisionMode: "latest",
+                            expiresInDays: 0,
+                          }),
+                        }
+                      );
+                      if (res.ok) {
+                        const out = (await res.json()) as {
+                          link: { url: string };
+                        };
+                        url = out.link.url;
+                        await refreshShareLinks();
+                      }
+                    }
+                    const synced: CadDocument = {
+                      ...doc,
+                      titleBlock: {
+                        ...doc.titleBlock,
+                        drawingTitle: title,
+                        drawingNumber,
+                      },
+                    };
+                    await exportCadDocumentToPdf({
+                      doc: synced,
+                      printConfig: printCfg,
+                      shareUrl: printCfg.includeQrCode ? url || null : null,
+                      fileName: `${drawingNumber}_${title}_${printCfg.paperSize}.pdf`,
+                    });
+                    setShowPrintModal(false);
+                  } finally {
+                    setPrintBusy(false);
+                  }
+                }}
+                className="rounded-lg bg-blue-600 hover:bg-blue-700 px-3.5 py-2 font-bold text-white disabled:opacity-50"
+              >
+                PDFダウンロード
+              </button>
+
+              <button
+                type="button"
+                disabled={printBusy}
+                onClick={async () => {
+                  setPrintBusy(true);
+                  try {
+                    let pinnedUrl = shareLinks.find(
+                      (l) => l.pinnedRevisionNo === revisionNo
+                    )?.url;
+                    if (!pinnedUrl) {
+                      const res = await fetch(
+                        `/api/drawings/${drawingId}/share`,
+                        {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            label: `${title} (Rev.${revisionNo} 版固定PDF証跡QR)`,
+                            revisionMode: "pinned",
+                            pinnedRevisionNo: revisionNo,
+                            expiresInDays: 0,
+                          }),
+                        }
+                      );
+                      if (res.ok) {
+                        const out = (await res.json()) as {
+                          link: { url: string };
+                        };
+                        pinnedUrl = out.link.url;
+                        await refreshShareLinks();
+                      }
+                    }
+                    const synced: CadDocument = {
+                      ...doc,
+                      titleBlock: {
+                        ...doc.titleBlock,
+                        drawingTitle: title,
+                        drawingNumber,
+                      },
+                    };
+                    await exportCadDocumentToPdf({
+                      doc: synced,
+                      printConfig: { ...printCfg, includeQrCode: true },
+                      shareUrl: pinnedUrl || null,
+                      qrBadgeLabel: `QR:Rev.${revisionNo}版固定`,
+                      fileName: `${drawingNumber}_${title}_Rev${revisionNo}_固定版.pdf`,
+                    });
+                    setShowPrintModal(false);
+                  } finally {
+                    setPrintBusy(false);
+                  }
+                }}
+                className="rounded-lg bg-amber-600 hover:bg-amber-700 px-3.5 py-2 font-bold text-white disabled:opacity-50"
+              >
+                QR埋込 版固定PDF出力 (Rev.{revisionNo})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

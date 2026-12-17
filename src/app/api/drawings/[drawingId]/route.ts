@@ -57,6 +57,7 @@ export async function GET(
         id: s.id,
         token: s.token,
         label: s.label,
+        pinnedRevisionNo: s.pinnedRevisionNo,
         hasPasscode: Boolean(s.passcodeHash),
         expiresAt: s.expiresAt,
         isActive: s.isActive,

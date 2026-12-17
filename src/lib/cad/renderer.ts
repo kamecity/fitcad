@@ -1,7 +1,16 @@
-import type { CadDocument, CadEntity, LineStyle, Point2D } from "./types";
+import {
+  getPaperSheetMm,
+  type CadDocument,
+  type CadEntity,
+  type LineStyle,
+  type PaperOrientation,
+  type PaperSize,
+  type Point2D,
+} from "./types";
 import {
   detectLayerInterferences,
   dist2D,
+  getEntityBoundingBox,
   resolveEntityDisplayColor,
 } from "./geometry";
 
@@ -11,20 +20,14 @@ export interface ViewportTransform {
   zoom: number; // pixels per mm
 }
 
-export function worldToScreen(
-  pt: Point2D,
-  vp: ViewportTransform
-): Point2D {
+export function worldToScreen(pt: Point2D, vp: ViewportTransform): Point2D {
   return {
     x: vp.panX + pt.x * vp.zoom,
-    y: vp.panY - pt.y * vp.zoom, // CAD Y-axis points UP, screen Y points DOWN
+    y: vp.panY - pt.y * vp.zoom,
   };
 }
 
-export function screenToWorld(
-  pt: Point2D,
-  vp: ViewportTransform
-): Point2D {
+export function screenToWorld(pt: Point2D, vp: ViewportTransform): Point2D {
   return {
     x: (pt.x - vp.panX) / vp.zoom,
     y: (vp.panY - pt.y) / vp.zoom,
@@ -52,6 +55,84 @@ export interface RenderOptions {
   selectedIds: Set<string>;
   previewEntity?: CadEntity | null;
   measurePoints?: Point2D[];
+  qrImageElement?: HTMLImageElement | HTMLCanvasElement | null;
+  qrBadgeLabel?: string;
+  hideBackgroundGrid?: boolean;
+  hideClashMarkers?: boolean;
+  overrideFrameSpec?: {
+    enabled: boolean;
+    paperSize: PaperSize;
+    orientation: PaperOrientation;
+    scale: string;
+    worldBounds?: { fx: number; fy: number; frameW: number; frameH: number };
+  };
+}
+
+export function getTitleFrameWorldRect(
+  doc: CadDocument,
+  override?: {
+    paperSize?: PaperSize;
+    orientation?: PaperOrientation;
+    scale?: string;
+  }
+): { fx: number; fy: number; frameW: number; frameH: number; scaleDenom: number } {
+  const tb = doc.titleBlock;
+  const paperSize = override?.paperSize || tb.paperSize || "A3";
+  const orientation = override?.orientation || tb.orientation || "landscape";
+  const scaleStr = override?.scale || tb.scale || "1:50";
+  const scaleDenom = Math.max(1, Number(scaleStr.split(":")[1]) || 50);
+  const sheet = getPaperSheetMm(paperSize, orientation);
+  const frameW = sheet.widthMm * scaleDenom;
+  const frameH = sheet.heightMm * scaleDenom;
+  return {
+    fx: -2200,
+    fy: -1800,
+    frameW,
+    frameH,
+    scaleDenom,
+  };
+}
+
+export function computeDrawingContentBounds(doc: CadDocument): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} {
+  const visibleLayers = new Set(
+    doc.layers.filter((l) => l.visible).map((l) => l.id)
+  );
+  const ents = doc.entities.filter((e) => visibleLayers.has(e.layerId));
+
+  if (ents.length === 0) {
+    const f = getTitleFrameWorldRect(doc);
+    return {
+      minX: f.fx,
+      minY: f.fy,
+      maxX: f.fx + f.frameW,
+      maxY: f.fy + f.frameH,
+    };
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const e of ents) {
+    const bb = getEntityBoundingBox(e);
+    if (bb.minX < minX) minX = bb.minX;
+    if (bb.minY < minY) minY = bb.minY;
+    if (bb.maxX > maxX) maxX = bb.maxX;
+    if (bb.maxY > maxY) maxY = bb.maxY;
+  }
+  const padX = Math.max(400, (maxX - minX) * 0.08);
+  const padY = Math.max(400, (maxY - minY) * 0.08);
+  return {
+    minX: minX - padX,
+    minY: minY - padY,
+    maxX: maxX + padX,
+    maxY: maxY + padY,
+  };
 }
 
 export function renderCadScene(
@@ -63,55 +144,61 @@ export function renderCadScene(
   opts: RenderOptions
 ) {
   ctx.save();
-  // Background
   ctx.fillStyle = opts.darkCanvas ? "#090e1a" : "#ffffff";
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle background coordinate grid
-  const rawStep = doc.gridStepMm || 100;
-  let stepMm = rawStep;
-  while (stepMm * vp.zoom < 18) stepMm *= 5;
-  while (stepMm * vp.zoom > 140) stepMm /= 2;
+  if (!opts.hideBackgroundGrid) {
+    const rawStep = doc.gridStepMm || 100;
+    let stepMm = rawStep;
+    while (stepMm * vp.zoom < 18) stepMm *= 5;
+    while (stepMm * vp.zoom > 140) stepMm /= 2;
 
-  const topLeft = screenToWorld({ x: 0, y: 0 }, vp);
-  const bottomRight = screenToWorld({ x: width, y: height }, vp);
-  const minX = Math.floor(Math.min(topLeft.x, bottomRight.x) / stepMm) * stepMm;
-  const maxX = Math.ceil(Math.max(topLeft.x, bottomRight.x) / stepMm) * stepMm;
-  const minY = Math.floor(Math.min(topLeft.y, bottomRight.y) / stepMm) * stepMm;
-  const maxY = Math.ceil(Math.max(topLeft.y, bottomRight.y) / stepMm) * stepMm;
+    const topLeft = screenToWorld({ x: 0, y: 0 }, vp);
+    const bottomRight = screenToWorld({ x: width, y: height }, vp);
+    const minX =
+      Math.floor(Math.min(topLeft.x, bottomRight.x) / stepMm) * stepMm;
+    const maxX =
+      Math.ceil(Math.max(topLeft.x, bottomRight.x) / stepMm) * stepMm;
+    const minY =
+      Math.floor(Math.min(topLeft.y, bottomRight.y) / stepMm) * stepMm;
+    const maxY =
+      Math.ceil(Math.max(topLeft.y, bottomRight.y) / stepMm) * stepMm;
 
-  ctx.strokeStyle = opts.darkCanvas
-    ? "rgba(148, 163, 184, 0.11)"
-    : "rgba(15, 23, 42, 0.07)";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let gx = minX; gx <= maxX; gx += stepMm) {
-    const sx = vp.panX + gx * vp.zoom;
-    ctx.moveTo(sx, 0);
-    ctx.lineTo(sx, height);
+    ctx.strokeStyle = opts.darkCanvas
+      ? "rgba(148, 163, 184, 0.11)"
+      : "rgba(15, 23, 42, 0.07)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let gx = minX; gx <= maxX; gx += stepMm) {
+      const sx = vp.panX + gx * vp.zoom;
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, height);
+    }
+    for (let gy = minY; gy <= maxY; gy += stepMm) {
+      const sy = vp.panY - gy * vp.zoom;
+      ctx.moveTo(0, sy);
+      ctx.lineTo(width, sy);
+    }
+    ctx.stroke();
+
+    const originScr = worldToScreen({ x: 0, y: 0 }, vp);
+    ctx.strokeStyle = opts.darkCanvas
+      ? "rgba(56, 189, 248, 0.35)"
+      : "rgba(37, 99, 235, 0.25)";
+    ctx.beginPath();
+    ctx.moveTo(originScr.x - 16, originScr.y);
+    ctx.lineTo(originScr.x + 16, originScr.y);
+    ctx.moveTo(originScr.x, originScr.y - 16);
+    ctx.lineTo(originScr.x, originScr.y + 16);
+    ctx.stroke();
   }
-  for (let gy = minY; gy <= maxY; gy += stepMm) {
-    const sy = vp.panY - gy * vp.zoom;
-    ctx.moveTo(0, sy);
-    ctx.lineTo(width, sy);
-  }
-  ctx.stroke();
 
-  // Origin axes (0,0)
-  const originScr = worldToScreen({ x: 0, y: 0 }, vp);
-  ctx.strokeStyle = opts.darkCanvas
-    ? "rgba(56, 189, 248, 0.35)"
-    : "rgba(37, 99, 235, 0.25)";
-  ctx.beginPath();
-  ctx.moveTo(originScr.x - 16, originScr.y);
-  ctx.lineTo(originScr.x + 16, originScr.y);
-  ctx.moveTo(originScr.x, originScr.y - 16);
-  ctx.lineTo(originScr.x, originScr.y + 16);
-  ctx.stroke();
+  const showFrame = opts.overrideFrameSpec
+    ? opts.overrideFrameSpec.enabled
+    : Boolean(doc.titleBlock?.enabled);
 
-  // Title Block Frame & Parameter Table
-  if (doc.titleBlock?.enabled) {
-    drawTitleBlockFrame(ctx, doc, vp, opts.darkCanvas);
+  if (showFrame) {
+    drawTitleBlockFrame(ctx, doc, vp, opts);
   }
 
   const layerMap = new Map(doc.layers.map((l) => [l.id, l]));
@@ -161,7 +248,6 @@ export function renderCadScene(
       ctx.lineTo(s2.x, s2.y);
       ctx.stroke();
 
-      // Axis bubble symbol at p1
       ctx.setLineDash([]);
       const angle = Math.atan2(s1.y - s2.y, s1.x - s2.x);
       const bx = s1.x + Math.cos(angle) * 16;
@@ -175,12 +261,7 @@ export function renderCadScene(
       ctx.fillText(ent.label, bx, by);
     } else if (ent.type === "rect") {
       const s1 = worldToScreen({ x: ent.x, y: ent.y + ent.height }, vp);
-      ctx.strokeRect(
-        s1.x,
-        s1.y,
-        ent.width * vp.zoom,
-        ent.height * vp.zoom
-      );
+      ctx.strokeRect(s1.x, s1.y, ent.width * vp.zoom, ent.height * vp.zoom);
     } else if (ent.type === "polyline") {
       if (ent.points.length >= 2) {
         ctx.beginPath();
@@ -200,7 +281,6 @@ export function renderCadScene(
       ctx.stroke();
     } else if (ent.type === "arc") {
       const sc = worldToScreen(ent.center, vp);
-      // Convert world CCW angles to screen CW angles
       ctx.beginPath();
       ctx.arc(
         sc.x,
@@ -274,7 +354,6 @@ export function renderCadScene(
       ctx.lineTo(sLand.x, sLand.y);
       ctx.stroke();
 
-      // Arrowhead
       const ang = Math.atan2(sElbow.y - sTip.y, sElbow.x - sTip.x);
       ctx.beginPath();
       ctx.moveTo(sTip.x, sTip.y);
@@ -293,7 +372,7 @@ export function renderCadScene(
       ctx.fillText(ent.text, Math.min(sElbow.x, sLand.x) + 4, sElbow.y - 5);
     } else if (ent.type === "text") {
       const sp = worldToScreen(ent.position, vp);
-      const px = Math.max(10, Math.min(48, ent.fontSize * vp.zoom));
+      const px = Math.max(10, Math.min(60, ent.fontSize * vp.zoom));
       ctx.save();
       ctx.translate(sp.x, sp.y);
       if (ent.rotation) {
@@ -314,27 +393,33 @@ export function renderCadScene(
     drawSingleEntity(opts.previewEntity, true);
   }
 
-  // Interference Collision Highlight Markers
-  const clashes = detectLayerInterferences(doc);
-  if (clashes.length > 0) {
-    ctx.save();
-    for (const pt of clashes) {
-      const sp = worldToScreen(pt, vp);
-      ctx.fillStyle = "rgba(239, 68, 68, 0.22)";
-      ctx.strokeStyle = "#ef4444";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, 16, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = "#ef4444";
-      ctx.font = "bold 10px sans-serif";
-      ctx.fillText("干渉", sp.x + 19, sp.y + 3);
-    }
-    ctx.restore();
+  // If frame is hidden but QR embed is enabled with custom position, still render embedded QR
+  if (!showFrame && opts.qrImageElement && doc.titleBlock?.qrEmbed?.enabled) {
+    const f = getTitleFrameWorldRect(doc);
+    drawEmbeddedQrOnCanvas(ctx, doc, vp, f, opts);
   }
 
-  // Two-point Measurement Overlay (Editor & QR Viewer)
+  if (!opts.hideClashMarkers) {
+    const clashes = detectLayerInterferences(doc);
+    if (clashes.length > 0) {
+      ctx.save();
+      for (const pt of clashes) {
+        const sp = worldToScreen(pt, vp);
+        ctx.fillStyle = "rgba(239, 68, 68, 0.22)";
+        ctx.strokeStyle = "#ef4444";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#ef4444";
+        ctx.font = "bold 10px sans-serif";
+        ctx.fillText("干渉", sp.x + 19, sp.y + 3);
+      }
+      ctx.restore();
+    }
+  }
+
   if (opts.measurePoints && opts.measurePoints.length > 0) {
     ctx.save();
     ctx.strokeStyle = "#ec4899";
@@ -412,7 +497,6 @@ function drawDimensionEntity(
   const sD1 = worldToScreen(d1, vp);
   const sD2 = worldToScreen(d2, vp);
 
-  // Extension lines
   ctx.save();
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -420,12 +504,10 @@ function drawDimensionEntity(
   ctx.lineTo(sD1.x, sD1.y);
   ctx.moveTo(sP2.x, sP2.y);
   ctx.lineTo(sD2.x, sD2.y);
-  // Dimension line
   ctx.moveTo(sD1.x, sD1.y);
   ctx.lineTo(sD2.x, sD2.y);
   ctx.stroke();
 
-  // Architectural tick marks
   for (const pt of [sD1, sD2]) {
     ctx.beginPath();
     ctx.moveTo(pt.x - 4, pt.y + 4);
@@ -479,63 +561,195 @@ function drawTitleBlockFrame(
   ctx: CanvasRenderingContext2D,
   doc: CadDocument,
   vp: ViewportTransform,
-  darkCanvas: boolean
+  opts: RenderOptions
 ) {
   const tb = doc.titleBlock;
-  const scaleDenom = Number(tb.scale.split(":")[1]) || 50;
-  const paperMm: Record<string, { w: number; h: number }> = {
-    A1: { w: 841, h: 594 },
-    A2: { w: 594, h: 420 },
-    A3: { w: 420, h: 297 },
-    A4: { w: 297, h: 210 },
-  };
-  const paper = paperMm[tb.paperSize] || paperMm.A3;
-  const frameW = paper.w * scaleDenom;
-  const frameH = paper.h * scaleDenom;
-  const fx = -2200;
-  const fy = -1800;
+  const spec = opts.overrideFrameSpec;
+  const paperSize = spec?.paperSize || tb.paperSize || "A3";
+  const orientation = spec?.orientation || tb.orientation || "landscape";
+  const scaleLabel = spec?.scale || tb.scale || "1:50";
 
-  const topLeft = worldToScreen({ x: fx, y: fy + frameH }, vp);
-  const wPx = frameW * vp.zoom;
-  const hPx = frameH * vp.zoom;
+  const rect = spec?.worldBounds
+    ? {
+        ...spec.worldBounds,
+        scaleDenom: Math.max(1, Number(scaleLabel.split(":")[1]) || 50),
+      }
+    : getTitleFrameWorldRect(doc, {
+        paperSize,
+        orientation,
+        scale: scaleLabel,
+      });
+
+  const topLeft = worldToScreen(
+    { x: rect.fx, y: rect.fy + rect.frameH },
+    vp
+  );
+  const wPx = rect.frameW * vp.zoom;
+  const hPx = rect.frameH * vp.zoom;
+
+  // Inner margin border (10mm paper margin)
+  const marginWorld = 10 * rect.scaleDenom;
+  const innerTopLeft = worldToScreen(
+    {
+      x: rect.fx + marginWorld,
+      y: rect.fy + rect.frameH - marginWorld,
+    },
+    vp
+  );
+  const innerW = Math.max(10, (rect.frameW - marginWorld * 2) * vp.zoom);
+  const innerH = Math.max(10, (rect.frameH - marginWorld * 2) * vp.zoom);
 
   ctx.save();
-  ctx.strokeStyle = darkCanvas ? "#64748b" : "#334155";
-  ctx.fillStyle = darkCanvas ? "#cbd5e1" : "#1e293b";
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = opts.darkCanvas ? "#475569" : "#94a3b8";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([5, 4]);
   ctx.strokeRect(topLeft.x, topLeft.y, wPx, hPx);
 
-  // Inner Title Block Box (bottom-right)
-  const boxW = Math.min(wPx * 0.42, 340);
-  const boxH = Math.min(hPx * 0.28, 150);
-  if (boxW > 90 && boxH > 45) {
-    const bx = topLeft.x + wPx - boxW;
-    const by = topLeft.y + hPx - boxH;
+  ctx.setLineDash([]);
+  ctx.strokeStyle = opts.darkCanvas ? "#94a3b8" : "#1e293b";
+  ctx.fillStyle = opts.darkCanvas ? "#cbd5e1" : "#0f172a";
+  ctx.lineWidth = 1.8;
+  ctx.strokeRect(innerTopLeft.x, innerTopLeft.y, innerW, innerH);
+
+  // Title Block Table at bottom-right of inner frame
+  const boxW = Math.min(innerW * 0.46, 390);
+  const boxH = Math.min(innerH * 0.28, 152);
+  if (boxW > 95 && boxH > 48) {
+    const bx = innerTopLeft.x + innerW - boxW;
+    const by = innerTopLeft.y + innerH - boxH;
+    ctx.fillStyle = opts.darkCanvas
+      ? "rgba(15, 23, 42, 0.85)"
+      : "rgba(255, 255, 255, 0.94)";
+    ctx.fillRect(bx, by, boxW, boxH);
     ctx.strokeRect(bx, by, boxW, boxH);
+
+    ctx.fillStyle = opts.darkCanvas ? "#e2e8f0" : "#0f172a";
+    const textMaxWidth =
+      opts.qrImageElement &&
+      tb.qrEmbed?.enabled &&
+      (tb.qrEmbed.placement || "titleBlock") === "titleBlock"
+        ? Math.max(60, boxW - 102)
+        : boxW - 14;
+
     ctx.font = "bold 11px sans-serif";
-    ctx.fillText(`${tb.projectName}`, bx + 8, by + 16);
+    ctx.fillText(
+      tb.projectName || "（工事名称未設定）",
+      bx + 8,
+      by + 17,
+      textMaxWidth
+    );
     ctx.font = "bold 12px sans-serif";
     ctx.fillText(
-      `[${tb.drawingNumber}] ${tb.drawingTitle} (${tb.paperSize} / ${tb.scale})`,
+      `[${tb.drawingNumber}] ${tb.drawingTitle} (${paperSize}${orientation === "portrait" ? "縦" : "横"} / ${scaleLabel})`,
       bx + 8,
-      by + 34
+      by + 35,
+      textMaxWidth
     );
     ctx.font = "10px sans-serif";
     ctx.fillText(
-      `${tb.companyName} | 担当: ${tb.authorName} | 検図: ${tb.checkedBy} | ${tb.issueDate}`,
+      `${tb.companyName} | 担当: ${tb.authorName} | 検図: ${tb.checkedBy || "-"} | ${tb.issueDate}`,
       bx + 8,
-      by + 50
+      by + 51,
+      textMaxWidth
     );
-    ctx.fillText(`基準: ${tb.siteBenchmarkNote}`, bx + 8, by + 66);
+    ctx.fillText(
+      `基準: ${tb.siteBenchmarkNote}`,
+      bx + 8,
+      by + 67,
+      textMaxWidth
+    );
 
-    // Linked Parameter Specification Table
     let py = by + 84;
     for (const row of tb.parameters.slice(0, 4)) {
-      if (py < by + boxH - 4) {
-        ctx.fillText(`■ ${row.label}: ${row.value}`, bx + 8, py);
+      if (row.value && py < by + boxH - 5) {
+        ctx.fillText(`■ ${row.label}: ${row.value}`, bx + 8, py, textMaxWidth);
         py += 15;
       }
     }
   }
+
+  if (opts.qrImageElement && tb.qrEmbed?.enabled) {
+    drawEmbeddedQrOnCanvas(ctx, doc, vp, rect, opts, {
+      innerX: innerTopLeft.x,
+      innerY: innerTopLeft.y,
+      innerW,
+      innerH,
+      boxW,
+      boxH,
+    });
+  }
+
+  ctx.restore();
+}
+
+function drawEmbeddedQrOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  doc: CadDocument,
+  vp: ViewportTransform,
+  frameRect: {
+    fx: number;
+    fy: number;
+    frameW: number;
+    frameH: number;
+    scaleDenom: number;
+  },
+  opts: RenderOptions,
+  framePixels?: {
+    innerX: number;
+    innerY: number;
+    innerW: number;
+    innerH: number;
+    boxW: number;
+    boxH: number;
+  }
+) {
+  if (!opts.qrImageElement || !doc.titleBlock?.qrEmbed) return;
+  const qrCfg = doc.titleBlock.qrEmbed;
+  const paperMm = Math.max(14, Math.min(45, qrCfg.sizeMm || 22));
+  const worldQrSize = paperMm * frameRect.scaleDenom;
+  const qrPx = Math.max(44, Math.min(130, worldQrSize * vp.zoom));
+
+  let drawX = 0;
+  let drawY = 0;
+
+  if (qrCfg.placement === "custom" && qrCfg.customPosMm) {
+    const sp = worldToScreen(qrCfg.customPosMm, vp);
+    drawX = sp.x;
+    drawY = sp.y - qrPx;
+  } else if (framePixels && qrCfg.placement === "topRight") {
+    drawX = framePixels.innerX + framePixels.innerW - qrPx - 10;
+    drawY = framePixels.innerY + 10;
+  } else if (framePixels && qrCfg.placement === "bottomLeft") {
+    drawX = framePixels.innerX + 10;
+    drawY = framePixels.innerY + framePixels.innerH - qrPx - 20;
+  } else if (framePixels) {
+    // Default: inside Title Block right side
+    drawX = framePixels.innerX + framePixels.innerW - qrPx - 8;
+    drawY =
+      framePixels.innerY +
+      framePixels.innerH -
+      Math.max(framePixels.boxH - 8, qrPx + 20);
+  } else {
+    const sp = worldToScreen({ x: 0, y: 0 }, vp);
+    drawX = sp.x;
+    drawY = sp.y;
+  }
+
+  ctx.save();
+  ctx.fillStyle = "#ffffff";
+  ctx.strokeStyle = "#334155";
+  ctx.lineWidth = 1;
+  ctx.fillRect(drawX - 3, drawY - 3, qrPx + 6, qrPx + 18);
+  ctx.strokeRect(drawX - 3, drawY - 3, qrPx + 6, qrPx + 18);
+  ctx.drawImage(opts.qrImageElement, drawX, drawY, qrPx, qrPx);
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 9px sans-serif";
+  ctx.textAlign = "center";
+  const badge =
+    opts.qrBadgeLabel ||
+    (qrCfg.mode === "pinned" && qrCfg.pinnedRevisionNo
+      ? `QR:Rev.${qrCfg.pinnedRevisionNo}固定`
+      : "QR:最新版閲覧");
+  ctx.fillText(badge, drawX + qrPx / 2, drawY + qrPx + 11, qrPx + 4);
   ctx.restore();
 }
