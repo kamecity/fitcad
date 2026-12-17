@@ -5,9 +5,14 @@ import {
   type CadEntity,
   type CadLayer,
   type LineStyle,
+  type PaperOrientation,
   type PaperSize,
   type Point2D,
 } from "./types";
+import {
+  computeBottomTitleStripWorldLayout,
+  getTitleFrameWorldRect,
+} from "./renderer";
 
 /**
  * CP932（Windows-31J）およびDXF/JWW特殊建築記号の双方向正規化
@@ -670,10 +675,21 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
     });
   });
 
-  // Compute drawing center so entities sit neatly near paper center (0,0 in Jw_cad paper mm)
+  // Compute drawing center so entities / sheet frame sit neatly centered at (0,0) in Jw_cad paper mm
+  const orientation: PaperOrientation =
+    doc.printConfig?.orientation || doc.titleBlock?.orientation || "landscape";
+  const frameRect = getTitleFrameWorldRect(doc, {
+    paperSize,
+    orientation,
+    scale: scaleStr,
+  });
+
   let centerOffsetX = 0;
   let centerOffsetY = 0;
-  if (doc.entities.length > 0) {
+  if (doc.titleBlock?.enabled) {
+    centerOffsetX = frameRect.fx + frameRect.frameW / 2;
+    centerOffsetY = frameRect.fy + frameRect.frameH / 2;
+  } else if (doc.entities.length > 0) {
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -1009,6 +1025,84 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
           pushLine(pts[0], pts[1]);
         }
       }
+    }
+  }
+
+  // 9.5 Dynamic Bottom-Strip Title Frame (外枠四角＋下端1行帯状表題欄の動的出力: entitiesには固定焼き込みしない)
+  if (doc.titleBlock?.enabled) {
+    const stripLayout = computeBottomTitleStripWorldLayout(doc, frameRect, {
+      paperSize,
+      scaleLabel: scaleStr,
+      hasStripQr: false,
+    });
+    const frameBase: JwwEntityBaseProps = {
+      penStyle: 1,
+      penColor: 2, // 黒
+      penWidth: 0,
+      layer: 0,
+      layerGroup: 0,
+    };
+    const pushFrameSeg = (ax: number, ay: number, bx: number, by: number) => {
+      records.push({
+        kind: "sen",
+        base: frameBase,
+        x1: toPaperX(ax),
+        y1: toPaperY(ay),
+        x2: toPaperX(bx),
+        y2: toPaperY(by),
+      });
+    };
+    // 外枠4辺
+    pushFrameSeg(stripLayout.ix0, stripLayout.iy0, stripLayout.ix1, stripLayout.iy0);
+    pushFrameSeg(stripLayout.ix1, stripLayout.iy0, stripLayout.ix1, stripLayout.iy1);
+    pushFrameSeg(stripLayout.ix1, stripLayout.iy1, stripLayout.ix0, stripLayout.iy1);
+    pushFrameSeg(stripLayout.ix0, stripLayout.iy1, stripLayout.ix0, stripLayout.iy0);
+    // 下端帯の上境界線
+    const stripTopWorldY = stripLayout.iy0 + stripLayout.stripH;
+    pushFrameSeg(stripLayout.ix0, stripTopWorldY, stripLayout.ix1, stripTopWorldY);
+
+    for (let i = 0; i < stripLayout.cells.length; i++) {
+      const cell = stripLayout.cells[i];
+      if (i < stripLayout.cells.length - 1) {
+        pushFrameSeg(cell.x1, stripLayout.iy0, cell.x1, stripTopWorldY);
+      }
+      const padWorld = 1.6 * scaleDenom;
+      const capPaperSize = 2.0;
+      const valPaperSize = 3.2;
+      const capStr = normalizeUnicodeToCp932Safe(cell.caption);
+      const valStr = normalizeUnicodeToCp932Safe(cell.value);
+      const cxPaper = toPaperX(cell.x0 + padWorld);
+      const capYPaper = toPaperY(stripLayout.iy0 + stripLayout.stripH * 0.68);
+      const valYPaper = toPaperY(stripLayout.iy0 + stripLayout.stripH * 0.18);
+
+      records.push({
+        kind: "moji",
+        base: { ...frameBase, penColor: 9 },
+        x1: cxPaper,
+        y1: capYPaper,
+        x2: cxPaper + Math.max(1, capStr.length) * capPaperSize,
+        y2: capYPaper,
+        sizeX: capPaperSize,
+        sizeY: capPaperSize,
+        spacing: 0.1,
+        angleDeg: 0,
+        fontName: "ＭＳ ゴシック",
+        text: capStr,
+      });
+      records.push({
+        kind: "moji",
+        base: frameBase,
+        x1: cxPaper,
+        y1: valYPaper,
+        x2: cxPaper + Math.max(1, valStr.length) * valPaperSize,
+        y2: valYPaper,
+        sizeX: valPaperSize,
+        sizeY: valPaperSize,
+        spacing: 0.2,
+        angleDeg: 0,
+        fontName: "ＭＳ ゴシック",
+        text: valStr,
+      });
     }
   }
 
@@ -1620,15 +1714,33 @@ export function exportCadToDxfBuffer(
   };
 
   // Compute extents for $EXTMIN / $EXTMAX (required by Jw_cad DXF reader for initial zoom)
+  const scaleStr = doc.printConfig?.scale || doc.titleBlock?.scale || "1:50";
+  const scaleDenom = Math.max(1, Number(scaleStr.split(":")[1]) || 50);
+  const paperSize: PaperSize =
+    doc.printConfig?.paperSize || doc.titleBlock?.paperSize || "A3";
+  const orientation: PaperOrientation =
+    doc.printConfig?.orientation || doc.titleBlock?.orientation || "landscape";
+  const frameRect = getTitleFrameWorldRect(doc, {
+    paperSize,
+    orientation,
+    scale: scaleStr,
+  });
+
   let minX = -1000;
   let minY = -1000;
   let maxX = 10000;
   let maxY = 7000;
-  if (doc.entities.length > 0) {
+  if (doc.entities.length > 0 || doc.titleBlock?.enabled) {
     minX = Infinity;
     minY = Infinity;
     maxX = -Infinity;
     maxY = -Infinity;
+    if (doc.titleBlock?.enabled) {
+      minX = Math.min(minX, frameRect.fx);
+      minY = Math.min(minY, frameRect.fy);
+      maxX = Math.max(maxX, frameRect.fx + frameRect.frameW);
+      maxY = Math.max(maxY, frameRect.fy + frameRect.frameH);
+    }
     for (const e of doc.entities) {
       if ("p1" in e && "p2" in e) {
         minX = Math.min(minX, e.p1.x, e.p2.x);
@@ -1661,9 +1773,6 @@ export function exportCadToDxfBuffer(
       maxY += padY;
     }
   }
-
-  const scaleStr = doc.printConfig?.scale || doc.titleBlock?.scale || "1:50";
-  const scaleDenom = Math.max(1, Number(scaleStr.split(":")[1]) || 50);
 
   // 1. HEADER (Strict AutoCAD R12 AC1009 for maximum Jw_cad compatibility)
   push(0, "SECTION");
@@ -2017,6 +2126,43 @@ export function exportCadToDxfBuffer(
         (d1.y + d2.y) / 2 + 50,
         140,
         ent.overrideText || Math.round(distVal).toLocaleString()
+      );
+    }
+  }
+
+  // Dynamic Bottom-Strip Title Frame in DXF (外枠四角＋下端1行帯状表題欄の動的出力)
+  if (doc.titleBlock?.enabled) {
+    const stripLayout = computeBottomTitleStripWorldLayout(doc, frameRect, {
+      paperSize,
+      scaleLabel: scaleStr,
+      hasStripQr: false,
+    });
+    const stripTopY = stripLayout.iy0 + stripLayout.stripH;
+    pushLine3D("0", stripLayout.ix0, stripLayout.iy0, stripLayout.ix1, stripLayout.iy0, "CONTINUOUS");
+    pushLine3D("0", stripLayout.ix1, stripLayout.iy0, stripLayout.ix1, stripLayout.iy1, "CONTINUOUS");
+    pushLine3D("0", stripLayout.ix1, stripLayout.iy1, stripLayout.ix0, stripLayout.iy1, "CONTINUOUS");
+    pushLine3D("0", stripLayout.ix0, stripLayout.iy1, stripLayout.ix0, stripLayout.iy0, "CONTINUOUS");
+    pushLine3D("0", stripLayout.ix0, stripTopY, stripLayout.ix1, stripTopY, "CONTINUOUS");
+
+    for (let i = 0; i < stripLayout.cells.length; i++) {
+      const cell = stripLayout.cells[i];
+      if (i < stripLayout.cells.length - 1) {
+        pushLine3D("0", cell.x1, stripLayout.iy0, cell.x1, stripTopY, "CONTINUOUS");
+      }
+      const padWorld = 1.6 * scaleDenom;
+      pushText3D(
+        "0",
+        cell.x0 + padWorld,
+        stripLayout.iy0 + stripLayout.stripH * 0.68,
+        2.0 * scaleDenom,
+        cell.caption
+      );
+      pushText3D(
+        "0",
+        cell.x0 + padWorld,
+        stripLayout.iy0 + stripLayout.stripH * 0.18,
+        3.2 * scaleDenom,
+        cell.value
       );
     }
   }

@@ -3,6 +3,11 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createStealth404Response } from "@/lib/stealth-404";
+import {
+  applyDynamicFrameMetadata,
+  type CadDocument,
+  type PaperSize,
+} from "@/lib/cad/types";
 
 function hashPasscode(passcode: string): string {
   return crypto
@@ -20,7 +25,12 @@ export async function POST(
     where: { token },
     include: {
       drawing: {
-        include: { tenant: { select: { isActive: true, name: true } } },
+        include: {
+          createdBy: { select: { displayName: true } },
+          tenant: {
+            select: { isActive: true, name: true, brandSettings: true },
+          },
+        },
       },
     },
   });
@@ -52,8 +62,11 @@ export async function POST(
   }
 
   // 版固定QRの場合は該当リビジョンのcadDataを参照、最新版追従の場合は現在のdrawing.cadDataを参照
-  let targetCadData = share.drawing.cadData;
+  let rawCadData = share.drawing.cadData as unknown as CadDocument;
   let displayRevNo = share.drawing.currentRevisionNo;
+  let effectiveDate: Date = share.drawing.updatedAt;
+  let effectiveAuthor = share.drawing.createdBy?.displayName || "";
+
   if (share.pinnedRevisionNo !== null) {
     const rev = await prisma.drawingRevision.findUnique({
       where: {
@@ -62,12 +75,28 @@ export async function POST(
           revisionNo: share.pinnedRevisionNo,
         },
       },
+      include: { createdBy: { select: { displayName: true } } },
     });
     if (rev) {
-      targetCadData = rev.cadData;
+      rawCadData = rev.cadData as unknown as CadDocument;
       displayRevNo = rev.revisionNo;
+      effectiveDate = rev.createdAt;
+      effectiveAuthor = rev.createdBy?.displayName || effectiveAuthor;
     }
   }
+
+  const brand =
+    (share.drawing.tenant.brandSettings as Record<string, unknown>) || {};
+  const targetCadData = applyDynamicFrameMetadata(rawCadData, {
+    drawingTitle: share.drawing.title,
+    drawingNumber: share.drawing.drawingNumber,
+    scale: share.drawing.scale,
+    paperSize: (share.drawing.paperSize as PaperSize) || "A3",
+    companyName: share.drawing.tenant.name,
+    defaultProjectName: String(brand.defaultProjectName || "").trim(),
+    authorName: effectiveAuthor,
+    updatedAt: effectiveDate,
+  });
 
   await prisma.shareLink.update({
     where: { id: share.id },
@@ -89,7 +118,7 @@ export async function POST(
       isPinnedRevision: share.pinnedRevisionNo !== null,
       pinnedRevisionNo: share.pinnedRevisionNo,
       companyName: share.drawing.tenant.name,
-      updatedAt: share.drawing.updatedAt,
+      updatedAt: effectiveDate,
       cadData: targetCadData,
     },
   });

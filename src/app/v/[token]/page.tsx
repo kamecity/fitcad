@@ -1,6 +1,19 @@
+import type { Viewport } from "next";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import {
+  applyDynamicFrameMetadata,
+  type CadDocument,
+  type PaperSize,
+} from "@/lib/cad/types";
 import { PublicQrViewerClient } from "./PublicQrViewerClient";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+};
 
 export default async function PublicShareViewerPage(context: {
   params: Promise<{ token: string }>;
@@ -15,7 +28,12 @@ export default async function PublicShareViewerPage(context: {
     },
     include: {
       drawing: {
-        include: { tenant: { select: { isActive: true, name: true } } },
+        include: {
+          createdBy: { select: { displayName: true } },
+          tenant: {
+            select: { isActive: true, name: true, brandSettings: true },
+          },
+        },
       },
     },
   });
@@ -30,8 +48,10 @@ export default async function PublicShareViewerPage(context: {
     notFound();
   }
 
-  let targetCadData = share.drawing.cadData as Record<string, unknown>;
+  let rawCadData = share.drawing.cadData as unknown as CadDocument;
   let displayRevNo = share.drawing.currentRevisionNo;
+  let effectiveDate: Date = share.drawing.updatedAt;
+  let effectiveAuthor = share.drawing.createdBy?.displayName || "";
 
   if (!share.passcodeHash && share.pinnedRevisionNo !== null) {
     const rev = await prisma.drawingRevision.findUnique({
@@ -41,12 +61,28 @@ export default async function PublicShareViewerPage(context: {
           revisionNo: share.pinnedRevisionNo,
         },
       },
+      include: { createdBy: { select: { displayName: true } } },
     });
     if (rev) {
-      targetCadData = rev.cadData as Record<string, unknown>;
+      rawCadData = rev.cadData as unknown as CadDocument;
       displayRevNo = rev.revisionNo;
+      effectiveDate = rev.createdAt;
+      effectiveAuthor = rev.createdBy?.displayName || effectiveAuthor;
     }
   }
+
+  const brand =
+    (share.drawing.tenant.brandSettings as Record<string, unknown>) || {};
+  const targetCadData = applyDynamicFrameMetadata(rawCadData, {
+    drawingTitle: share.drawing.title,
+    drawingNumber: share.drawing.drawingNumber,
+    scale: share.drawing.scale,
+    paperSize: (share.drawing.paperSize as PaperSize) || "A3",
+    companyName: share.drawing.tenant.name,
+    defaultProjectName: String(brand.defaultProjectName || "").trim(),
+    authorName: effectiveAuthor,
+    updatedAt: effectiveDate,
+  }) as unknown as Record<string, unknown>;
 
   if (!share.passcodeHash) {
     await prisma.shareLink.update({

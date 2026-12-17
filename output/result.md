@@ -254,3 +254,43 @@
 - `src/lib/cad/jww-dxf.ts`
 - `scripts/verify-jww-dxf.ts`
 - `output/result.md`
+
+---
+
+## 8. ピンチズーム限定化・描画領域最大化・初期1レイヤー化・下端帯状動的連動フレーム改修（2026-12-18 追記）
+
+### 8.1 実施内容（全4項目）
+
+1. **2本指ピンチズーム・パンを図面キャンバス領域のみに限定（ブラウザ全体ズーム禁止）**
+   - `src/app/editor/[drawingId]/page.tsx` および `src/app/v/[token]/page.tsx` に `viewport` 設定（`maximumScale: 1, userScalable: false`）を付与。
+   - `src/app/editor/[drawingId]/CadEditorClient.tsx` および `src/app/v/[token]/PublicQrViewerClient.tsx` にて、`document` レベルで `gesturestart` / `gesturechange` / `gestureend`、2本指以上の `touchmove`、およびトラックパッドピンチ（`ctrlKey` 付き `wheel`）を `{ passive: false }` で `preventDefault()` することにより、上部ツールバー・左ツール・右パネルを含むページ全体のブラウザズームを完全抑止（UIは常時100%等倍固定）。
+   - `canvas` 要素には `touch-action: none` および `{ passive: false }` のネイティブリスナーを適用し、**2本指の中心点（Midpoint）を基準座標として維持**したまま FitCAD キャンバス内のズーム倍率・パン座標のみを更新する変換式へ刷新。
+
+2. **描画領域の最大化（全体表示・フルスクリーン・右パネル初期折りたたみ）**
+   - **全体表示（ズームフィット）ボタン**: `computeFitViewport`（`src/lib/cad/renderer.ts`）を追加し、エディタ上部バー（およびQR閲覧ビュー上部バー）に `全体表示` ボタンを配置。初期起動時にも自動フィットを実行し、外枠または全図形がキャンバス内に一発で収まるよう対応。
+   - **フルスクリーン表示トグル**: Fullscreen API（`requestFullscreen` / `exitFullscreen` ＋ `fullscreenchange` 同期）による `全画面` / `全画面解除` トグルボタンをエディタ上部バーに配置し、ブラウザのURLバーやタブバーを隠して描画領域を最大化可能に対応。
+   - **右パネル初期折りたたみ＋オーバーレイ開閉**: エディタ右パネル（レイヤー・座標配置・図面枠・干渉確認）の常時表示を廃止して初期状態を折りたたみ（非表示）に変更し、画面右端の縦型スリムタブおよび上部 `パネル` ボタンから必要なときだけスライドインオーバーレイドロワーとして開閉できる構成に刷新。
+
+3. **新規図面の初期レイヤーを最小構成（1レイヤーのみ）に変更**
+   - `src/lib/cad/types.ts` の `createBaseLayers()` および `createInitialCadDocument()` を改修し、新規図面作成時（白紙／図面枠あり共通）のデフォルトレイヤーを **`0` の1レイヤーのみ** に変更（`src/app/projects/ProjectsClient.tsx` の新規作成モーダル表記およびエディタのレイヤー追加初期名も合わせて調整）。
+   - JWW入出力（`src/lib/cad/jww-dxf.ts`）における 16×16 レイヤグループ／レイヤー番号マッピング互換はそのまま維持（`npm run verify:jww` で公式サンプル15件含め通過確認済）。
+
+4. **図面枠（フレーム）の刷新：下端帯状レイアウトと動的データ連動**
+   - **下端1行帯状レイアウト**: 右下ボックス型の表題欄を廃止し、`computeBottomTitleStripWorldLayout`（`src/lib/cad/renderer.ts`）により「全体を囲う外枠四角」＋「下端いっぱいに伸びる高さの低い1行（帯状）表題欄」へ刷新。帯内に左から **工事名 / 図面番号 / 図面名称 / 縮尺 / 会社名 / 作成者 / 作成・更新日 / QRコード（有効時・右端セル格納）** を横並び1行で配置し、作図有効面積を最大化。
+   - **動的データ連動（設定変更の自動最新反映）**: `applyDynamicFrameMetadata`（`src/lib/cad/types.ts`）および `/settings`（`src/app/settings/SettingsClient.tsx` の会社名・規定工事名・担当者表示名設定）を接続。文字列を図形要素（`entities`）として固定焼き込みせず、エディタ表示・QR閲覧ビュー・ブラウザ印刷・PDF出力（版固定PDF含む）・JWW出力・DXF出力・ZIP一括出力のすべてにおいて、設定画面や図面プロパティの最新値が動的に反映されるよう実装（E2E自動テストにて、既存図面を開き直すだけで設定変更後の会社名・規定工事名が JSON / JWW / DXF すべてに動的反映されることを実測確認済）。
+
+### 8.2 今回変更したファイル一覧
+- `src/lib/cad/types.ts`
+- `src/lib/cad/renderer.ts`
+- `src/lib/cad/jww-dxf.ts`
+- `src/app/editor/[drawingId]/page.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/v/[token]/page.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/api/drawings/[drawingId]/route.ts`
+- `src/app/api/drawings/[drawingId]/export/route.ts`
+- `src/app/api/drawings/export-zip/route.ts`
+- `src/app/api/public/share/[token]/route.ts`
+- `output/result.md`

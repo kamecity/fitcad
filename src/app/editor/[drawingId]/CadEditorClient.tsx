@@ -13,25 +13,33 @@ import {
   Eye,
   EyeOff,
   Lock,
+  Maximize,
+  Maximize2,
+  Minimize,
   MoreHorizontal,
+  PanelRightClose,
+  PanelRightOpen,
   Printer,
   Unlock,
+  X,
 } from "lucide-react";
 import {
   LanguageThemeControls,
   useAppPreferences,
 } from "@/components/AppPreferencesProvider";
-import type {
-  CadDocument,
-  CadEntity,
-  CadLayer,
-  LineEntity,
-  LineStyle,
-  PaperOrientation,
-  PaperSize,
-  Point2D,
-  PrintConfig,
-  QrEmbedPlacement,
+import {
+  applyDynamicFrameMetadata,
+  formatCadDateYmd,
+  type CadDocument,
+  type CadEntity,
+  type CadLayer,
+  type LineEntity,
+  type LineStyle,
+  type PaperOrientation,
+  type PaperSize,
+  type Point2D,
+  type PrintConfig,
+  type QrEmbedPlacement,
 } from "@/lib/cad/types";
 import {
   exportCadDocumentToPdf,
@@ -56,6 +64,7 @@ import {
   trimLineEntityAtClick,
 } from "@/lib/cad/operations";
 import {
+  computeFitViewport,
   renderCadScene,
   screenToWorld,
   worldToScreen,
@@ -118,6 +127,7 @@ export function CadEditorClient({
   initialDocument,
   showsAds,
   tenantCode,
+  liveDynamicMeta,
 }: {
   drawingId: string;
   initialTitle: string;
@@ -126,11 +136,19 @@ export function CadEditorClient({
   initialDocument: CadDocument;
   showsAds: boolean;
   tenantCode: string;
+  liveDynamicMeta: {
+    companyName: string;
+    authorName: string;
+    defaultProjectName: string;
+    updatedDate: string;
+  };
 }) {
   const { t, resolvedDark } = useAppPreferences();
 
+  const editorRootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const initialFitDoneRef = useRef(false);
 
   // Document & Undo/Redo History
   const [doc, setDoc] = useState<CadDocument>(initialDocument);
@@ -139,6 +157,13 @@ export function CadEditorClient({
   const [title, setTitle] = useState(initialTitle);
   const [drawingNumber, setDrawingNumber] = useState(initialDrawingNumber);
   const [revisionNo, setRevisionNo] = useState(initialRevisionNo);
+  const [currentUpdatedDate, setCurrentUpdatedDate] = useState(
+    liveDynamicMeta.updatedDate
+  );
+
+  // Right Panel is COLLAPSED by default to maximize drawing area; opens on demand as slide-in drawer
+  const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   // PC / Tablet Mode Separation (Auto-detect + Manual Switch)
   const [modeSetting, setModeSetting] = useState<InputModeSetting>("auto");
@@ -272,8 +297,8 @@ export function CadEditorClient({
     startTime: number;
     moved: boolean;
     pinchDist?: number;
-    midX?: number;
-    midY?: number;
+    midSx?: number;
+    midSy?: number;
     liftPoint?: Point2D;
   }>({ activeCount: 0, startTime: 0, moved: false });
 
@@ -418,6 +443,110 @@ export function CadEditorClient({
       });
       return prev.slice(0, -1);
     });
+  }, []);
+
+  // Dynamically resolve live Tenant/User/Drawing metadata into TitleBlockFrame (never baked into entities)
+  const effectiveDoc = useMemo(
+    () =>
+      applyDynamicFrameMetadata(doc, {
+        drawingTitle: title,
+        drawingNumber,
+        companyName: liveDynamicMeta.companyName,
+        defaultProjectName: liveDynamicMeta.defaultProjectName,
+        authorName: liveDynamicMeta.authorName,
+        updatedAt: currentUpdatedDate,
+      }),
+    [
+      doc,
+      title,
+      drawingNumber,
+      liveDynamicMeta.companyName,
+      liveDynamicMeta.defaultProjectName,
+      liveDynamicMeta.authorName,
+      currentUpdatedDate,
+    ]
+  );
+
+  // One-click Zoom-Fit (全体表示): Fits outer frame or all visible entities neatly in canvas
+  const handleZoomFit = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !canvas.parentElement) return;
+    const { clientWidth, clientHeight } = canvas.parentElement;
+    if (clientWidth > 20 && clientHeight > 20) {
+      setVp(computeFitViewport(effectiveDoc, clientWidth, clientHeight));
+    }
+  }, [effectiveDoc]);
+
+  // Auto-fit once on initial mount
+  useEffect(() => {
+    if (initialFitDoneRef.current) return;
+    const id = requestAnimationFrame(() => {
+      const canvas = canvasRef.current;
+      if (canvas?.parentElement) {
+        const { clientWidth, clientHeight } = canvas.parentElement;
+        if (clientWidth > 20 && clientHeight > 20) {
+          setVp(computeFitViewport(effectiveDoc, clientWidth, clientHeight));
+          initialFitDoneRef.current = true;
+        }
+      }
+    });
+    return () => cancelAnimationFrame(id);
+  }, [effectiveDoc]);
+
+  // Fullscreen API Toggle & State Sync
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      requestAnimationFrame(() => {
+        // Trigger canvas resize re-paint after entering/exiting fullscreen
+        setVp((prev) => ({ ...prev }));
+      });
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await (editorRootRef.current ?? document.documentElement).requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      setStatusNotice("この環境では全画面表示を利用できません。");
+    }
+  }, []);
+
+  // Block Browser Page-Wide Pinch Zoom everywhere (Toolbar/Panels always stay 100% 1x fixed)
+  useEffect(() => {
+    const preventGesture = (ev: Event) => {
+      ev.preventDefault();
+    };
+    const preventPageMultiTouch = (ev: TouchEvent) => {
+      if (ev.touches.length >= 2) {
+        ev.preventDefault();
+      }
+    };
+    const preventPageCtrlWheel = (ev: WheelEvent) => {
+      if (ev.ctrlKey) {
+        ev.preventDefault();
+      }
+    };
+
+    document.addEventListener("gesturestart", preventGesture, { passive: false });
+    document.addEventListener("gesturechange", preventGesture, { passive: false });
+    document.addEventListener("gestureend", preventGesture, { passive: false });
+    document.addEventListener("touchmove", preventPageMultiTouch, { passive: false });
+    document.addEventListener("wheel", preventPageCtrlWheel, { passive: false });
+
+    return () => {
+      document.removeEventListener("gesturestart", preventGesture);
+      document.removeEventListener("gesturechange", preventGesture);
+      document.removeEventListener("gestureend", preventGesture);
+      document.removeEventListener("touchmove", preventPageMultiTouch);
+      document.removeEventListener("wheel", preventPageCtrlWheel);
+    };
   }, []);
 
   const activeLayer = useMemo(
@@ -1313,6 +1442,85 @@ export function CadEditorClient({
     selectedIds,
   ]);
 
+  // Non-passive Canvas-only Wheel Zoom & 2-Finger Midpoint Pinch-Zoom / Pan
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const stepFactor = e.ctrlKey
+        ? Math.exp(-e.deltaY * 0.01)
+        : e.deltaY < 0
+          ? 1.15
+          : 0.87;
+      setVp((prev) => {
+        const worldX = (sx - prev.panX) / prev.zoom;
+        const worldY = (prev.panY - sy) / prev.zoom;
+        const nextZoom = Math.max(0.003, Math.min(5, prev.zoom * stepFactor));
+        return {
+          zoom: nextZoom,
+          panX: sx - worldX * nextZoom,
+          panY: sy + worldY * nextZoom,
+        };
+      });
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      e.preventDefault();
+      if (e.touches.length >= 2) {
+        e.stopPropagation();
+        const rect = canvas.getBoundingClientRect();
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        const curDist = Math.hypot(
+          t1.clientX - t0.clientX,
+          t1.clientY - t0.clientY
+        );
+        const curMidSx = (t0.clientX + t1.clientX) / 2 - rect.left;
+        const curMidSy = (t0.clientY + t1.clientY) / 2 - rect.top;
+
+        const prevDist = touchStateRef.current.pinchDist || curDist;
+        const prevMidSx = touchStateRef.current.midSx ?? curMidSx;
+        const prevMidSy = touchStateRef.current.midSy ?? curMidSy;
+
+        const dMidX = curMidSx - prevMidSx;
+        const dMidY = curMidSy - prevMidSy;
+        if (Math.hypot(dMidX, dMidY) > 5 || Math.abs(curDist - prevDist) > 5) {
+          touchStateRef.current.moved = true;
+        }
+
+        const ratio = prevDist > 1 ? curDist / prevDist : 1;
+        touchStateRef.current.pinchDist = curDist;
+        touchStateRef.current.midSx = curMidSx;
+        touchStateRef.current.midSy = curMidSy;
+
+        // 2本指の中心点（Midpoint）を基準に FitCAD キャンバス内のズーム倍率・パン座標のみを更新
+        setVp((prev) => {
+          const worldX = (prevMidSx - prev.panX) / prev.zoom;
+          const worldY = (prev.panY - prevMidSy) / prev.zoom;
+          const nextZoom = Math.max(0.003, Math.min(5, prev.zoom * ratio));
+          return {
+            zoom: nextZoom,
+            panX: curMidSx - worldX * nextZoom,
+            panY: curMidSy + worldY * nextZoom,
+          };
+        });
+      }
+    };
+
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    canvas.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => {
+      canvas.removeEventListener("wheel", onWheel);
+      canvas.removeEventListener("touchmove", onTouchMove);
+    };
+  }, []);
+
   // Main Canvas + Tablet Offset Loupe Rendering
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1332,7 +1540,7 @@ export function CadEditorClient({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    renderCadScene(ctx, w, h, doc, vp, {
+    renderCadScene(ctx, w, h, effectiveDoc, vp, {
       darkCanvas: resolvedDark,
       selectedIds,
       previewEntity,
@@ -1368,7 +1576,7 @@ export function CadEditorClient({
           panX: lSize / 2 - cursorWorld.x * magZoom,
           panY: lSize / 2 + cursorWorld.y * magZoom,
         };
-        renderCadScene(lCtx, lSize, lSize, doc, loupeVp, {
+        renderCadScene(lCtx, lSize, lSize, effectiveDoc, loupeVp, {
           darkCanvas: resolvedDark,
           selectedIds,
           previewEntity,
@@ -1386,7 +1594,7 @@ export function CadEditorClient({
       }
     }
   }, [
-    doc,
+    effectiveDoc,
     vp,
     resolvedDark,
     selectedIds,
@@ -1432,6 +1640,7 @@ export function CadEditorClient({
     const out = (await res.json()) as {
       ok?: boolean;
       currentRevisionNo?: number;
+      updatedAt?: string;
       error?: string;
     };
     setSaving(false);
@@ -1442,6 +1651,7 @@ export function CadEditorClient({
     if (out.currentRevisionNo) {
       setRevisionNo(out.currentRevisionNo);
     }
+    setCurrentUpdatedDate(formatCadDateYmd(out.updatedAt || new Date()));
     setStatusNotice(
       asNewRevision
         ? `Rev.${out.currentRevisionNo} として版履歴を保存しました。`
@@ -1536,9 +1746,12 @@ export function CadEditorClient({
   };
 
   return (
-    <div className="h-screen flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 select-none">
+    <div
+      ref={editorRootRef}
+      className="h-screen w-screen overflow-hidden flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 select-none"
+    >
       {/* Top CAD Header Bar */}
-      <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <header className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <Link
             href="/projects"
@@ -1623,9 +1836,37 @@ export function CadEditorClient({
 
           <button
             type="button"
+            onClick={handleZoomFit}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-bold hover:bg-slate-100 dark:hover:bg-slate-700"
+            title="図面枠または全図形が収まる倍率と位置へ戻す"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+            <span>全体表示</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition ${
+              isFullscreen
+                ? "border-indigo-600 bg-indigo-600 text-white"
+                : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700"
+            }`}
+            title="ブラウザの全画面表示を切り替え"
+          >
+            {isFullscreen ? (
+              <Minimize className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize className="h-3.5 w-3.5" />
+            )}
+            <span>{isFullscreen ? "全画面解除" : "全画面"}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleUndo}
             disabled={undoStack.length === 0}
-            className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 disabled:opacity-40"
+            className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1.5 disabled:opacity-40"
           >
             Undo
           </button>
@@ -1633,7 +1874,7 @@ export function CadEditorClient({
             type="button"
             onClick={handleRedo}
             disabled={redoStack.length === 0}
-            className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 disabled:opacity-40"
+            className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1.5 disabled:opacity-40"
           >
             Redo
           </button>
@@ -1652,7 +1893,7 @@ export function CadEditorClient({
             type="button"
             disabled={saving}
             onClick={() => handleSaveDrawing(false)}
-            className="rounded-lg border border-blue-600 text-blue-700 dark:text-blue-300 px-3 py-1.5 font-bold hover:bg-blue-50 dark:hover:bg-blue-950"
+            className="rounded-lg border border-blue-600 text-blue-700 dark:text-blue-300 px-2.5 py-1.5 font-bold hover:bg-blue-50 dark:hover:bg-blue-950"
           >
             上書き保存
           </button>
@@ -1660,9 +1901,27 @@ export function CadEditorClient({
             type="button"
             disabled={saving}
             onClick={() => handleSaveDrawing(true)}
-            className="rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1.5 font-bold text-white"
+            className="rounded-lg bg-blue-600 hover:bg-blue-700 px-2.5 py-1.5 font-bold text-white"
           >
             {t("editor.saveRevision")}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setRightPanelOpen((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition ${
+              rightPanelOpen
+                ? "border-blue-600 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300"
+                : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700"
+            }`}
+            title="右パネル（レイヤー・座標配置・図面枠・干渉確認）の開閉"
+          >
+            {rightPanelOpen ? (
+              <PanelRightClose className="h-3.5 w-3.5" />
+            ) : (
+              <PanelRightOpen className="h-3.5 w-3.5" />
+            )}
+            <span>パネル</span>
           </button>
 
           <LanguageThemeControls />
@@ -1922,26 +2181,13 @@ export function CadEditorClient({
           ))}
         </aside>
 
-        {/* Center 2D CAD Canvas */}
+        {/* Center 2D CAD Canvas (Maximized full width; Right panel opens as overlay drawer) */}
         <div className="flex-1 relative overflow-hidden bg-white dark:bg-slate-950">
           <canvas
             ref={canvasRef}
-            className="touch-none cursor-crosshair"
+            style={{ touchAction: "none" }}
+            className="touch-none block cursor-crosshair"
             onContextMenu={(e) => e.preventDefault()}
-            onWheel={(e) => {
-              e.preventDefault();
-              const rect = e.currentTarget.getBoundingClientRect();
-              const sx = e.clientX - rect.left;
-              const sy = e.clientY - rect.top;
-              const worldBefore = screenToWorld({ x: sx, y: sy }, vp);
-              const factor = e.deltaY < 0 ? 1.15 : 0.87;
-              const nextZoom = Math.max(0.006, Math.min(5, vp.zoom * factor));
-              setVp({
-                zoom: nextZoom,
-                panX: sx - worldBefore.x * nextZoom,
-                panY: sy + worldBefore.y * nextZoom,
-              });
-            }}
             onMouseDown={(e) => {
               if (effectiveMode === "tablet") return;
               // Middle mouse button OR Space+LeftDrag -> Pan
@@ -1991,10 +2237,10 @@ export function CadEditorClient({
             onMouseUp={() => {
               panDragRef.current.active = false;
             }}
-            // Tablet Multi-Touch: Pinch Zoom, 2-Finger Pan, 2-Finger Tap Undo, Offset Loupe + Lift-to-Commit
+            // Multi-Touch: 2-Finger Midpoint Pinch Zoom & Pan (handled by non-passive listener), 2-Finger Tap Undo, Offset Loupe + Lift-to-Commit
             onTouchStart={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
-              if (e.touches.length === 2) {
+              if (e.touches.length >= 2) {
                 setLoupeActive(false);
                 const t0 = e.touches[0];
                 const t1 = e.touches[1];
@@ -2007,8 +2253,8 @@ export function CadEditorClient({
                   startTime: Date.now(),
                   moved: false,
                   pinchDist: dist,
-                  midX: (t0.clientX + t1.clientX) / 2,
-                  midY: (t0.clientY + t1.clientY) / 2,
+                  midSx: (t0.clientX + t1.clientX) / 2 - rect.left,
+                  midSy: (t0.clientY + t1.clientY) / 2 - rect.top,
                 };
                 return;
               }
@@ -2030,43 +2276,11 @@ export function CadEditorClient({
               }
             }}
             onTouchMove={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              if (e.touches.length === 2 && touchStateRef.current.pinchDist) {
-                const t0 = e.touches[0];
-                const t1 = e.touches[1];
-                const dist = Math.hypot(
-                  t1.clientX - t0.clientX,
-                  t1.clientY - t0.clientY
-                );
-                const midX = (t0.clientX + t1.clientX) / 2;
-                const midY = (t0.clientY + t1.clientY) / 2;
-
-                const dMidX = midX - (touchStateRef.current.midX ?? midX);
-                const dMidY = midY - (touchStateRef.current.midY ?? midY);
-                if (
-                  Math.hypot(dMidX, dMidY) > 6 ||
-                  Math.abs(dist - touchStateRef.current.pinchDist) > 6
-                ) {
-                  touchStateRef.current.moved = true;
-                }
-
-                const ratio = dist / touchStateRef.current.pinchDist;
-                touchStateRef.current.pinchDist = dist;
-                touchStateRef.current.midX = midX;
-                touchStateRef.current.midY = midY;
-
-                setVp((prev) => ({
-                  zoom: Math.max(0.006, Math.min(5, prev.zoom * ratio)),
-                  panX: prev.panX + dMidX,
-                  panY: prev.panY + dMidY,
-                }));
-                return;
-              }
-
               if (
                 e.touches.length === 1 &&
                 touchStateRef.current.activeCount === 1
               ) {
+                const rect = e.currentTarget.getBoundingClientRect();
                 const t0 = e.touches[0];
                 const sx = t0.clientX - rect.left;
                 const sy = t0.clientY - rect.top;
@@ -2088,6 +2302,9 @@ export function CadEditorClient({
                   setStatusNotice("2本指タップ: Undo を実行しました。");
                 }
                 touchStateRef.current.activeCount = 0;
+                touchStateRef.current.pinchDist = undefined;
+                touchStateRef.current.midSx = undefined;
+                touchStateRef.current.midSy = undefined;
                 return;
               }
 
@@ -2177,11 +2394,11 @@ export function CadEditorClient({
           )}
 
           {/* Bottom Coordinate & Status HUD */}
-          <div className="absolute bottom-2 left-2 right-2 pointer-events-none flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="absolute bottom-2 left-2 right-10 pointer-events-none flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div className="rounded-lg bg-slate-900/85 text-slate-100 px-3 py-1 font-mono">
               X: {cursorWorld.x.toFixed(1)} mm | Y: {cursorWorld.y.toFixed(1)}{" "}
-              mm | Zoom: {(vp.zoom * 100).toFixed(1)}% | 選択:{" "}
-              {selectedIds.size}件 | 干渉検知: {clashesCount}箇所
+              mm | Zoom: {(vp.zoom * 100).toFixed(1)}% | レイヤー:{" "}
+              {activeLayer?.name || "0"} | 選択: {selectedIds.size}件
             </div>
             {statusNotice && (
               <div className="rounded-lg bg-blue-700 text-white px-3 py-1 font-semibold shadow">
@@ -2189,33 +2406,78 @@ export function CadEditorClient({
               </div>
             )}
           </div>
-        </div>
 
-        {/* Right Inspector Panel (Layers, Transform/Align, Title Block & Params, Clash Check) */}
-        <aside className="w-80 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col text-xs">
-          <div className="grid grid-cols-4 border-b border-slate-200 dark:border-slate-800 font-bold text-[11px]">
+          {/* Right-Edge Slim Vertical Tab Strip (Always accessible, opens overlay drawer on demand) */}
+          <div className="absolute top-3 right-0 z-20 flex flex-col gap-1">
             {(
               [
-                ["layers", "レイヤー"],
+                ["layers", `レイヤー(${doc.layers.length})`],
                 ["transform", "座標配置"],
-                ["titleBlock", "図面枠表"],
+                ["titleBlock", "図面枠"],
                 ["interference", "干渉確認"],
               ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setRightTab(k)}
-                className={`py-2.5 border-b-2 transition ${
-                  rightTab === k
-                    ? "border-blue-600 text-blue-600 dark:text-blue-400"
-                    : "border-transparent text-slate-500"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+            ).map(([k, label]) => {
+              const active = rightPanelOpen && rightTab === k;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => {
+                    if (rightPanelOpen && rightTab === k) {
+                      setRightPanelOpen(false);
+                    } else {
+                      setRightTab(k);
+                      setRightPanelOpen(true);
+                    }
+                  }}
+                  className={`rounded-l-lg border border-r-0 px-2 py-2 text-[11px] font-bold shadow-md transition [writing-mode:vertical-rl] ${
+                    active
+                      ? "border-blue-600 bg-blue-600 text-white"
+                      : "border-slate-300 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
+
+          {/* Collapsible Slide-In Right Inspector Overlay Drawer (Initially Collapsed) */}
+          {rightPanelOpen && (
+            <aside className="absolute top-0 right-8 bottom-0 z-20 w-80 border-l border-slate-200 dark:border-slate-800 bg-white/98 dark:bg-slate-900/98 backdrop-blur shadow-2xl flex flex-col text-xs">
+              <div className="flex items-center border-b border-slate-200 dark:border-slate-800">
+                <div className="flex-1 grid grid-cols-4 font-bold text-[11px]">
+                  {(
+                    [
+                      ["layers", "レイヤー"],
+                      ["transform", "座標配置"],
+                      ["titleBlock", "図面枠"],
+                      ["interference", "干渉確認"],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setRightTab(k)}
+                      className={`py-2.5 border-b-2 transition ${
+                        rightTab === k
+                          ? "border-blue-600 text-blue-600 dark:text-blue-400"
+                          : "border-transparent text-slate-500"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRightPanelOpen(false)}
+                  className="px-2.5 py-2 text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                  title="右パネルを折りたたむ"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
 
           <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
             {/* Tab 1: Compact 1-Row Layer Management */}
@@ -2230,7 +2492,7 @@ export function CadEditorClient({
                     onClick={() => {
                       const name = window.prompt(
                         "新規レイヤー名",
-                        `0${doc.layers.length + 1}_追加作図`
+                        `レイヤー${doc.layers.length}`
                       );
                       if (!name?.trim()) return;
                       const id = `layer-${Date.now()}`;
@@ -2891,10 +3153,43 @@ export function CadEditorClient({
                   )}
                 </div>
 
+                <div className="rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/30 p-2.5 space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between font-bold text-blue-800 dark:text-blue-300">
+                    <span>下端帯状表題欄 動的データ連動中</span>
+                    <Link
+                      href="/settings"
+                      className="underline hover:opacity-80"
+                    >
+                      設定を開く
+                    </Link>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-slate-600 dark:text-slate-300">
+                    <div className="truncate">
+                      会社名: <b>{liveDynamicMeta.companyName || "-"}</b>
+                    </div>
+                    <div className="truncate">
+                      作成者: <b>{liveDynamicMeta.authorName || "-"}</b>
+                    </div>
+                    <div className="truncate">
+                      図番/図名: <b>{drawingNumber} / {title}</b>
+                    </div>
+                    <div className="truncate">
+                      更新日: <b>{currentUpdatedDate}</b>
+                    </div>
+                  </div>
+                </div>
+
                 <div>
-                  <label className="block mb-0.5 text-slate-500">工事名称</label>
+                  <label className="block mb-0.5 text-slate-500">
+                    工事名（空欄時は設定画面の規定工事名を自動適用）
+                  </label>
                   <input
                     type="text"
+                    placeholder={
+                      liveDynamicMeta.defaultProjectName
+                        ? `規定値: ${liveDynamicMeta.defaultProjectName}`
+                        : "工事名称を入力"
+                    }
                     value={doc.titleBlock.projectName}
                     onChange={(e) =>
                       commitDocUpdate((prev) => ({
@@ -3090,7 +3385,9 @@ export function CadEditorClient({
               </div>
             </div>
           )}
-        </aside>
+            </aside>
+          )}
+        </div>
       </div>
 
       {/* Modal: Independent Print & PDF Output Settings (Paper A4/A3/A2/A1, Orientation, Fixed Scale vs Fit, Pinned QR PDF) */}
@@ -3248,16 +3545,8 @@ export function CadEditorClient({
                 onClick={async () => {
                   setPrintBusy(true);
                   try {
-                    const synced: CadDocument = {
-                      ...doc,
-                      titleBlock: {
-                        ...doc.titleBlock,
-                        drawingTitle: title,
-                        drawingNumber,
-                      },
-                    };
                     await openBrowserPrintDialog({
-                      doc: synced,
+                      doc: effectiveDoc,
                       printConfig: printCfg,
                       shareUrl: printCfg.includeQrCode
                         ? activeQrShareUrl || null
@@ -3302,16 +3591,8 @@ export function CadEditorClient({
                         await refreshShareLinks();
                       }
                     }
-                    const synced: CadDocument = {
-                      ...doc,
-                      titleBlock: {
-                        ...doc.titleBlock,
-                        drawingTitle: title,
-                        drawingNumber,
-                      },
-                    };
                     await exportCadDocumentToPdf({
-                      doc: synced,
+                      doc: effectiveDoc,
                       printConfig: printCfg,
                       shareUrl: printCfg.includeQrCode ? url || null : null,
                       fileName: `${drawingNumber}_${title}_${printCfg.paperSize}.pdf`,
@@ -3357,16 +3638,8 @@ export function CadEditorClient({
                         await refreshShareLinks();
                       }
                     }
-                    const synced: CadDocument = {
-                      ...doc,
-                      titleBlock: {
-                        ...doc.titleBlock,
-                        drawingTitle: title,
-                        drawingNumber,
-                      },
-                    };
                     await exportCadDocumentToPdf({
-                      doc: synced,
+                      doc: effectiveDoc,
                       printConfig: { ...printCfg, includeQrCode: true },
                       shareUrl: pinnedUrl || null,
                       qrBadgeLabel: `QR:Rev.${revisionNo}版固定`,

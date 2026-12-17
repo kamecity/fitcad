@@ -4,7 +4,11 @@ import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
-import type { CadDocument } from "@/lib/cad/types";
+import {
+  applyDynamicFrameMetadata,
+  type CadDocument,
+  type PaperSize,
+} from "@/lib/cad/types";
 import { exportCadToDxfBuffer, exportCadToJwwBuffer } from "@/lib/cad/jww-dxf";
 
 export async function POST(request: NextRequest) {
@@ -63,6 +67,7 @@ export async function POST(request: NextRequest) {
           ? { folderId: { in: targetFolderIds } }
           : {}),
     },
+    include: { createdBy: { select: { displayName: true } } },
     orderBy: { drawingNumber: "asc" },
   });
 
@@ -74,9 +79,20 @@ export async function POST(request: NextRequest) {
   }
 
   const zip = new JSZip();
+  const brand = (ctx.tenant.brandSettings as Record<string, unknown>) || {};
+  const defaultProjectName = String(brand.defaultProjectName || "").trim();
 
   for (const d of drawings) {
-    const doc = d.cadData as unknown as CadDocument;
+    const doc = applyDynamicFrameMetadata(d.cadData as unknown as CadDocument, {
+      drawingTitle: d.title,
+      drawingNumber: d.drawingNumber,
+      scale: d.scale,
+      paperSize: (d.paperSize as PaperSize) || "A3",
+      companyName: ctx.tenant.name,
+      defaultProjectName,
+      authorName: d.createdBy?.displayName || ctx.user.displayName,
+      updatedAt: d.updatedAt,
+    });
     const dir = resolveFolderPath(d.folderId);
     const baseName = `${d.drawingNumber}_${d.title}`
       .replace(/[\\/:*?"<>|]/g, "_")

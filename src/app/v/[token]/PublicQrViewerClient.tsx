@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import QRCode from "qrcode";
+import { Maximize2 } from "lucide-react";
 import {
   LanguageThemeControls,
   useAppPreferences,
@@ -8,6 +10,7 @@ import {
 import type { CadDocument, Point2D } from "@/lib/cad/types";
 import { findBestSnapPoint } from "@/lib/cad/geometry";
 import {
+  computeFitViewport,
   renderCadScene,
   screenToWorld,
   type ViewportTransform,
@@ -35,6 +38,7 @@ export function PublicQrViewerClient({
   initialDrawing: SharedDrawingPayload | null;
 }) {
   const { t, resolvedDark } = useAppPreferences();
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [unlocked, setUnlocked] = useState(!requiresPasscode);
@@ -46,6 +50,7 @@ export function PublicQrViewerClient({
   const [doc, setDoc] = useState<CadDocument | null>(
     initialDrawing ? (initialDrawing.cadData as unknown as CadDocument) : null
   );
+  const [qrImg, setQrImg] = useState<HTMLImageElement | null>(null);
 
   const [vp, setVp] = useState<ViewportTransform>({
     panX: 260,
@@ -54,12 +59,186 @@ export function PublicQrViewerClient({
   });
   const [measureActive, setMeasureActive] = useState(false);
   const [measurePts, setMeasurePts] = useState<Point2D[]>([]);
+  const initialFitDoneRef = useRef(false);
+
   const dragRef = useRef<{
     panning: boolean;
     lastX: number;
     lastY: number;
     pinchDist?: number;
+    midSx?: number;
+    midSy?: number;
   }>({ panning: false, lastX: 0, lastY: 0 });
+
+  const handleZoomFit = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !canvas.parentElement || !doc) return;
+    const { clientWidth, clientHeight } = canvas.parentElement;
+    if (clientWidth > 20 && clientHeight > 20) {
+      setVp(computeFitViewport(doc, clientWidth, clientHeight));
+    }
+  }, [doc]);
+
+  // Initial fit once canvas & doc are ready
+  useEffect(() => {
+    if (!unlocked || !doc || initialFitDoneRef.current) return;
+    const id = requestAnimationFrame(() => {
+      const canvas = canvasRef.current;
+      if (canvas?.parentElement) {
+        const { clientWidth, clientHeight } = canvas.parentElement;
+        if (clientWidth > 20 && clientHeight > 20) {
+          setVp(computeFitViewport(doc, clientWidth, clientHeight));
+          initialFitDoneRef.current = true;
+        }
+      }
+    });
+    return () => cancelAnimationFrame(id);
+  }, [unlocked, doc]);
+
+  // Generate QR image if frame embeds QR
+  useEffect(() => {
+    let cancelled = false;
+    if (!doc?.titleBlock?.qrEmbed?.enabled || typeof window === "undefined") {
+      queueMicrotask(() => {
+        if (!cancelled) setQrImg(null);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    const shareTok = doc.titleBlock.qrEmbed.shareToken || token;
+    const url = `${window.location.origin}/v/${shareTok}`;
+    void QRCode.toDataURL(url, {
+      margin: 1,
+      width: 240,
+      errorCorrectionLevel: "M",
+    }).then((dataUrl) => {
+      if (cancelled) return;
+      const img = new Image();
+      img.onload = () => {
+        if (!cancelled) setQrImg(img);
+      };
+      img.src = dataUrl;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [doc?.titleBlock?.qrEmbed?.enabled, doc?.titleBlock?.qrEmbed?.shareToken, token]);
+
+  // Prevent browser page-wide pinch zoom on Safari/iPadOS/Android/Desktop Trackpad
+  useEffect(() => {
+    const preventGesture = (ev: Event) => {
+      ev.preventDefault();
+    };
+    const preventPageMultiTouch = (ev: TouchEvent) => {
+      if (ev.touches.length >= 2) {
+        ev.preventDefault();
+      }
+    };
+    const preventPageCtrlWheel = (ev: WheelEvent) => {
+      if (ev.ctrlKey) {
+        ev.preventDefault();
+      }
+    };
+
+    document.addEventListener("gesturestart", preventGesture, { passive: false });
+    document.addEventListener("gesturechange", preventGesture, { passive: false });
+    document.addEventListener("gestureend", preventGesture, { passive: false });
+    document.addEventListener("touchmove", preventPageMultiTouch, { passive: false });
+    document.addEventListener("wheel", preventPageCtrlWheel, { passive: false });
+
+    return () => {
+      document.removeEventListener("gesturestart", preventGesture);
+      document.removeEventListener("gesturechange", preventGesture);
+      document.removeEventListener("gestureend", preventGesture);
+      document.removeEventListener("touchmove", preventPageMultiTouch);
+      document.removeEventListener("wheel", preventPageCtrlWheel);
+    };
+  }, []);
+
+  // Non-passive Canvas-only Wheel + 2-Finger Midpoint Pinch-Zoom & Pan
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !unlocked || !doc) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const stepFactor = e.ctrlKey
+        ? Math.exp(-e.deltaY * 0.01)
+        : e.deltaY < 0
+          ? 1.15
+          : 0.87;
+      setVp((prev) => {
+        const worldX = (sx - prev.panX) / prev.zoom;
+        const worldY = (prev.panY - sy) / prev.zoom;
+        const nextZoom = Math.max(0.004, Math.min(5, prev.zoom * stepFactor));
+        return {
+          zoom: nextZoom,
+          panX: sx - worldX * nextZoom,
+          panY: sy + worldY * nextZoom,
+        };
+      });
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = canvas.getBoundingClientRect();
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        const curDist = Math.hypot(
+          t1.clientX - t0.clientX,
+          t1.clientY - t0.clientY
+        );
+        const curMidSx = (t0.clientX + t1.clientX) / 2 - rect.left;
+        const curMidSy = (t0.clientY + t1.clientY) / 2 - rect.top;
+
+        const prevDist = dragRef.current.pinchDist || curDist;
+        const prevMidSx = dragRef.current.midSx ?? curMidSx;
+        const prevMidSy = dragRef.current.midSy ?? curMidSy;
+
+        const ratio = prevDist > 1 ? curDist / prevDist : 1;
+        dragRef.current.pinchDist = curDist;
+        dragRef.current.midSx = curMidSx;
+        dragRef.current.midSy = curMidSy;
+
+        setVp((prev) => {
+          const worldX = (prevMidSx - prev.panX) / prev.zoom;
+          const worldY = (prev.panY - prevMidSy) / prev.zoom;
+          const nextZoom = Math.max(0.004, Math.min(5, prev.zoom * ratio));
+          return {
+            zoom: nextZoom,
+            panX: curMidSx - worldX * nextZoom,
+            panY: curMidSy + worldY * nextZoom,
+          };
+        });
+      } else if (e.touches.length === 1 && dragRef.current.panning) {
+        e.preventDefault();
+        const t0 = e.touches[0];
+        const dx = t0.clientX - dragRef.current.lastX;
+        const dy = t0.clientY - dragRef.current.lastY;
+        dragRef.current.lastX = t0.clientX;
+        dragRef.current.lastY = t0.clientY;
+        setVp((prev) => ({
+          ...prev,
+          panX: prev.panX + dx,
+          panY: prev.panY + dy,
+        }));
+      }
+    };
+
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    canvas.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => {
+      canvas.removeEventListener("wheel", onWheel);
+      canvas.removeEventListener("touchmove", onTouchMove);
+    };
+  }, [unlocked, doc]);
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,6 +260,7 @@ export function PublicQrViewerClient({
       setPassError(true);
       return;
     }
+    initialFitDoneRef.current = false;
     setDrawing(json.drawing);
     setDoc(json.drawing.cadData as unknown as CadDocument);
     setUnlocked(true);
@@ -108,8 +288,9 @@ export function PublicQrViewerClient({
       darkCanvas: resolvedDark,
       selectedIds: new Set(),
       measurePoints: measurePts,
+      qrImageElement: qrImg,
     });
-  }, [doc, vp, resolvedDark, measurePts]);
+  }, [doc, vp, resolvedDark, measurePts, qrImg]);
 
   if (!unlocked || !drawing || !doc) {
     return (
@@ -144,9 +325,12 @@ export function PublicQrViewerClient({
   }
 
   return (
-    <div className="h-screen flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+    <div
+      ref={rootRef}
+      className="h-screen w-screen overflow-hidden flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 select-none"
+    >
+      <header className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
           <span className="rounded bg-emerald-600 text-white px-2 py-0.5 text-xs font-bold">
             {t("viewer.readonlyBadge")}
           </span>
@@ -175,6 +359,14 @@ export function PublicQrViewerClient({
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={handleZoomFit}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+            <span>全体表示</span>
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setMeasureActive((v) => !v);
               setMeasurePts([]);
@@ -193,14 +385,14 @@ export function PublicQrViewerClient({
 
       <div className="flex-1 flex overflow-hidden">
         {/* Layer Visibility Toggle Panel */}
-        <aside className="w-56 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 overflow-y-auto space-y-2 text-xs">
-          <div className="font-bold text-slate-500 uppercase tracking-wider">
-            レイヤー表示切替
+        <aside className="w-48 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 overflow-y-auto space-y-1 text-xs">
+          <div className="font-bold text-[11px] text-slate-500 uppercase tracking-wider mb-1">
+            レイヤー表示切替 ({doc.layers.length})
           </div>
           {doc.layers.map((layer) => (
             <label
               key={layer.id}
-              className="flex items-center gap-2 rounded-lg p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
               <input
                 type="checkbox"
@@ -217,7 +409,7 @@ export function PublicQrViewerClient({
                 }}
               />
               <span
-                className="inline-block h-3 w-3 rounded-full border border-slate-400"
+                className="inline-block h-3 w-3 rounded-xs border border-slate-400 shrink-0"
                 style={{ backgroundColor: layer.color }}
               />
               <span className="truncate">{layer.name}</span>
@@ -225,25 +417,12 @@ export function PublicQrViewerClient({
           ))}
         </aside>
 
-        {/* Interactive Read-Only Canvas (Zoom, Pan, 2-Point Measure) */}
+        {/* Interactive Read-Only Canvas (Canvas-Only Pinch-Zoom, Pan, 2-Point Measure) */}
         <div className="flex-1 relative overflow-hidden">
           <canvas
             ref={canvasRef}
-            className="touch-none cursor-grab active:cursor-grabbing"
-            onWheel={(e) => {
-              e.preventDefault();
-              const rect = e.currentTarget.getBoundingClientRect();
-              const sx = e.clientX - rect.left;
-              const sy = e.clientY - rect.top;
-              const worldBefore = screenToWorld({ x: sx, y: sy }, vp);
-              const factor = e.deltaY < 0 ? 1.15 : 0.87;
-              const nextZoom = Math.max(0.008, Math.min(4, vp.zoom * factor));
-              setVp({
-                zoom: nextZoom,
-                panX: sx - worldBefore.x * nextZoom,
-                panY: sy + worldBefore.y * nextZoom,
-              });
-            }}
+            style={{ touchAction: "none" }}
+            className="touch-none block cursor-grab active:cursor-grabbing"
             onMouseDown={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
               const sx = e.clientX - rect.left;
@@ -280,10 +459,10 @@ export function PublicQrViewerClient({
               dragRef.current.panning = false;
             }}
             onTouchStart={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
               if (e.touches.length === 1) {
                 const t0 = e.touches[0];
                 if (measureActive) {
-                  const rect = e.currentTarget.getBoundingClientRect();
                   const rawWorld = screenToWorld(
                     { x: t0.clientX - rect.left, y: t0.clientY - rect.top },
                     vp
@@ -300,42 +479,29 @@ export function PublicQrViewerClient({
                   lastX: t0.clientX,
                   lastY: t0.clientY,
                 };
-              } else if (e.touches.length === 2) {
-                const d = Math.hypot(
-                  e.touches[1].clientX - e.touches[0].clientX,
-                  e.touches[1].clientY - e.touches[0].clientY
-                );
-                dragRef.current.pinchDist = d;
-              }
-            }}
-            onTouchMove={(e) => {
-              if (e.touches.length === 2 && dragRef.current.pinchDist) {
-                const d = Math.hypot(
-                  e.touches[1].clientX - e.touches[0].clientX,
-                  e.touches[1].clientY - e.touches[0].clientY
-                );
-                const ratio = d / dragRef.current.pinchDist;
-                dragRef.current.pinchDist = d;
-                setVp((prev) => ({
-                  ...prev,
-                  zoom: Math.max(0.008, Math.min(4, prev.zoom * ratio)),
-                }));
-              } else if (e.touches.length === 1 && dragRef.current.panning) {
+              } else if (e.touches.length >= 2) {
                 const t0 = e.touches[0];
-                const dx = t0.clientX - dragRef.current.lastX;
-                const dy = t0.clientY - dragRef.current.lastY;
-                dragRef.current.lastX = t0.clientX;
-                dragRef.current.lastY = t0.clientY;
-                setVp((prev) => ({
-                  ...prev,
-                  panX: prev.panX + dx,
-                  panY: prev.panY + dy,
-                }));
+                const t1 = e.touches[1];
+                dragRef.current.panning = false;
+                dragRef.current.pinchDist = Math.hypot(
+                  t1.clientX - t0.clientX,
+                  t1.clientY - t0.clientY
+                );
+                dragRef.current.midSx =
+                  (t0.clientX + t1.clientX) / 2 - rect.left;
+                dragRef.current.midSy =
+                  (t0.clientY + t1.clientY) / 2 - rect.top;
               }
             }}
-            onTouchEnd={() => {
-              dragRef.current.panning = false;
-              dragRef.current.pinchDist = undefined;
+            onTouchEnd={(e) => {
+              if (e.touches.length < 2) {
+                dragRef.current.pinchDist = undefined;
+                dragRef.current.midSx = undefined;
+                dragRef.current.midSy = undefined;
+              }
+              if (e.touches.length === 0) {
+                dragRef.current.panning = false;
+              }
             }}
           />
         </div>

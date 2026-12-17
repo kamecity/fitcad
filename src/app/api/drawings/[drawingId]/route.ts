@@ -8,7 +8,11 @@ import {
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
-import type { CadDocument } from "@/lib/cad/types";
+import {
+  applyDynamicFrameMetadata,
+  type CadDocument,
+  type PaperSize,
+} from "@/lib/cad/types";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function GET(
@@ -22,6 +26,7 @@ export async function GET(
   const drawing = await prisma.drawing.findFirst({
     where: { id: drawingId, tenantId: ctx.tenant.id, deletedAt: null },
     include: {
+      createdBy: { select: { displayName: true } },
       revisions: {
         include: { createdBy: { select: { displayName: true } } },
         orderBy: { revisionNo: "desc" },
@@ -33,6 +38,21 @@ export async function GET(
   });
   if (!drawing) return createStealth404Response();
 
+  const brand = (ctx.tenant.brandSettings as Record<string, unknown>) || {};
+  const hydratedCadData = applyDynamicFrameMetadata(
+    drawing.cadData as unknown as CadDocument,
+    {
+      drawingTitle: drawing.title,
+      drawingNumber: drawing.drawingNumber,
+      scale: drawing.scale,
+      paperSize: (drawing.paperSize as PaperSize) || "A3",
+      companyName: ctx.tenant.name,
+      defaultProjectName: String(brand.defaultProjectName || "").trim(),
+      authorName: drawing.createdBy?.displayName || ctx.user.displayName,
+      updatedAt: drawing.updatedAt,
+    }
+  );
+
   return NextResponse.json({
     drawing: {
       id: drawing.id,
@@ -42,7 +62,7 @@ export async function GET(
       scale: drawing.scale,
       paperSize: drawing.paperSize,
       currentRevisionNo: drawing.currentRevisionNo,
-      cadData: drawing.cadData,
+      cadData: hydratedCadData,
       syncVersion: drawing.syncVersion,
       updatedAt: drawing.updatedAt,
       revisions: drawing.revisions.map((r) => ({

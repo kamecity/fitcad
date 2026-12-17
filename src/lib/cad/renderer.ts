@@ -135,6 +135,188 @@ export function computeDrawingContentBounds(doc: CadDocument): {
   };
 }
 
+export interface BottomStripCellWorld {
+  key: string;
+  caption: string;
+  value: string;
+  x0: number;
+  x1: number;
+}
+
+export interface BottomTitleStripWorldLayout {
+  ix0: number;
+  iy0: number;
+  iw: number;
+  ih: number;
+  ix1: number;
+  iy1: number;
+  stripH: number;
+  qrCellW: number;
+  cells: BottomStripCellWorld[];
+}
+
+/**
+ * 外枠四角および下端いっぱいに伸びる1行帯状表題欄のワールド座標レイアウトを算出する
+ * （キャンバス描画・ブラウザ印刷・PDF・JWW/DXF出力で共通利用）
+ */
+export function computeBottomTitleStripWorldLayout(
+  doc: CadDocument,
+  rect: { fx: number; fy: number; frameW: number; frameH: number; scaleDenom: number },
+  options: {
+    paperSize: PaperSize;
+    scaleLabel: string;
+    hasStripQr: boolean;
+  }
+): BottomTitleStripWorldLayout {
+  const tb = doc.titleBlock;
+  const S = rect.scaleDenom;
+  const marginWorld = 10 * S;
+  const ix0 = rect.fx + marginWorld;
+  const iy0 = rect.fy + marginWorld;
+  const iw = Math.max(40 * S, rect.frameW - marginWorld * 2);
+  const ih = Math.max(30 * S, rect.frameH - marginWorld * 2);
+  const ix1 = ix0 + iw;
+  const iy1 = iy0 + ih;
+
+  const stripPaperMm = options.hasStripQr ? 16 : 11;
+  const stripH = stripPaperMm * S;
+  const qrCellW = options.hasStripQr ? stripPaperMm * S : 0;
+  const textAreaW = Math.max(20 * S, iw - qrCellW);
+
+  const defs: Array<{ key: string; caption: string; ratio: number; value: string }> = [
+    {
+      key: "projectName",
+      caption: "工事名",
+      ratio: 0.22,
+      value: tb.projectName?.trim() || "-",
+    },
+    {
+      key: "drawingNumber",
+      caption: "図面番号",
+      ratio: 0.09,
+      value: tb.drawingNumber?.trim() || "-",
+    },
+    {
+      key: "drawingTitle",
+      caption: "図面名称",
+      ratio: 0.23,
+      value: tb.drawingTitle?.trim() || "-",
+    },
+    {
+      key: "scale",
+      caption: "縮尺",
+      ratio: 0.1,
+      value: `${options.paperSize} / ${options.scaleLabel}`,
+    },
+    {
+      key: "companyName",
+      caption: "会社名",
+      ratio: 0.15,
+      value: tb.companyName?.trim() || "-",
+    },
+    {
+      key: "authorName",
+      caption: "作成者",
+      ratio: 0.11,
+      value: tb.authorName?.trim() || "-",
+    },
+    {
+      key: "issueDate",
+      caption: "作成/更新日",
+      ratio: 0.1,
+      value: tb.issueDate?.trim() || "-",
+    },
+  ];
+
+  const cells: BottomStripCellWorld[] = [];
+  let cursorX = ix0;
+  for (let i = 0; i < defs.length; i++) {
+    const d = defs[i];
+    const nextX =
+      i === defs.length - 1 ? ix0 + textAreaW : cursorX + textAreaW * d.ratio;
+    cells.push({
+      key: d.key,
+      caption: d.caption,
+      value: d.value,
+      x0: cursorX,
+      x1: nextX,
+    });
+    cursorX = nextX;
+  }
+
+  return {
+    ix0,
+    iy0,
+    iw,
+    ih,
+    ix1,
+    iy1,
+    stripH,
+    qrCellW,
+    cells,
+  };
+}
+
+/**
+ * 図面枠または全図形がキャンバス領域内にぴったり収まる「全体表示（ズームフィット）」ビュー変換を算出
+ */
+export function computeFitViewport(
+  doc: CadDocument,
+  canvasWidth: number,
+  canvasHeight: number
+): ViewportTransform {
+  const safeW = Math.max(120, canvasWidth);
+  const safeH = Math.max(120, canvasHeight);
+
+  const visibleLayers = new Set(
+    doc.layers.filter((l) => l.visible).map((l) => l.id)
+  );
+  const ents = doc.entities.filter((e) => visibleLayers.has(e.layerId));
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  if (doc.titleBlock?.enabled) {
+    const f = getTitleFrameWorldRect(doc);
+    minX = Math.min(minX, f.fx);
+    minY = Math.min(minY, f.fy);
+    maxX = Math.max(maxX, f.fx + f.frameW);
+    maxY = Math.max(maxY, f.fy + f.frameH);
+  }
+
+  for (const e of ents) {
+    const bb = getEntityBoundingBox(e);
+    if (bb.minX < minX) minX = bb.minX;
+    if (bb.minY < minY) minY = bb.minY;
+    if (bb.maxX > maxX) maxX = bb.maxX;
+    if (bb.maxY > maxY) maxY = bb.maxY;
+  }
+
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX)) {
+    minX = -1000;
+    minY = -1000;
+    maxX = 11000;
+    maxY = 7500;
+  }
+
+  const worldW = Math.max(500, maxX - minX);
+  const worldH = Math.max(500, maxY - minY);
+  const zoom = Math.max(
+    0.003,
+    Math.min(4, Math.min((safeW * 0.9) / worldW, (safeH * 0.9) / worldH))
+  );
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+
+  return {
+    zoom,
+    panX: safeW / 2 - cx * zoom,
+    panY: safeH / 2 + cy * zoom,
+  };
+}
+
 export function renderCadScene(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -580,102 +762,118 @@ function drawTitleBlockFrame(
         scale: scaleLabel,
       });
 
-  const topLeft = worldToScreen(
+  const hasEmbeddedQr = Boolean(opts.qrImageElement && tb.qrEmbed?.enabled);
+  const hasStripQr =
+    hasEmbeddedQr && (tb.qrEmbed?.placement || "titleBlock") === "titleBlock";
+
+  const layout = computeBottomTitleStripWorldLayout(doc, rect, {
+    paperSize,
+    scaleLabel,
+    hasStripQr,
+  });
+
+  const sheetTopLeft = worldToScreen(
     { x: rect.fx, y: rect.fy + rect.frameH },
     vp
   );
-  const wPx = rect.frameW * vp.zoom;
-  const hPx = rect.frameH * vp.zoom;
+  const sheetWpx = rect.frameW * vp.zoom;
+  const sheetHpx = rect.frameH * vp.zoom;
 
-  // Inner margin border (10mm paper margin)
-  const marginWorld = 10 * rect.scaleDenom;
-  const innerTopLeft = worldToScreen(
-    {
-      x: rect.fx + marginWorld,
-      y: rect.fy + rect.frameH - marginWorld,
-    },
+  const innerTopLeft = worldToScreen({ x: layout.ix0, y: layout.iy1 }, vp);
+  const innerWpx = layout.iw * vp.zoom;
+  const innerHpx = layout.ih * vp.zoom;
+
+  const stripTopLeft = worldToScreen(
+    { x: layout.ix0, y: layout.iy0 + layout.stripH },
     vp
   );
-  const innerW = Math.max(10, (rect.frameW - marginWorld * 2) * vp.zoom);
-  const innerH = Math.max(10, (rect.frameH - marginWorld * 2) * vp.zoom);
+  const stripHpx = layout.stripH * vp.zoom;
 
   ctx.save();
-  ctx.strokeStyle = opts.darkCanvas ? "#475569" : "#94a3b8";
-  ctx.lineWidth = 1;
-  ctx.setLineDash([5, 4]);
-  ctx.strokeRect(topLeft.x, topLeft.y, wPx, hPx);
+  // 1. 用紙外縁ガイド（印刷時は薄グレー破線、キャンバス上は補助ガイド）
+  if (!opts.hideBackgroundGrid) {
+    ctx.strokeStyle = opts.darkCanvas ? "#475569" : "#cbd5e1";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(sheetTopLeft.x, sheetTopLeft.y, sheetWpx, sheetHpx);
+  }
 
+  // 2. 全体を囲う外枠四角
+  const frameStroke = opts.darkCanvas ? "#94a3b8" : "#1e293b";
   ctx.setLineDash([]);
-  ctx.strokeStyle = opts.darkCanvas ? "#94a3b8" : "#1e293b";
-  ctx.fillStyle = opts.darkCanvas ? "#cbd5e1" : "#0f172a";
-  ctx.lineWidth = 1.8;
-  ctx.strokeRect(innerTopLeft.x, innerTopLeft.y, innerW, innerH);
+  ctx.strokeStyle = frameStroke;
+  ctx.lineWidth = Math.max(1.6, Math.min(4, stripHpx * 0.04));
+  ctx.strokeRect(innerTopLeft.x, innerTopLeft.y, innerWpx, innerHpx);
 
-  // Title Block Table at bottom-right of inner frame
-  const boxW = Math.min(innerW * 0.46, 390);
-  const boxH = Math.min(innerH * 0.28, 152);
-  if (boxW > 95 && boxH > 48) {
-    const bx = innerTopLeft.x + innerW - boxW;
-    const by = innerTopLeft.y + innerH - boxH;
+  // 3. 下端いっぱいに伸びる高さの低い1行（帯状）表題欄
+  if (innerWpx > 120 && stripHpx >= 14) {
     ctx.fillStyle = opts.darkCanvas
-      ? "rgba(15, 23, 42, 0.85)"
-      : "rgba(255, 255, 255, 0.94)";
-    ctx.fillRect(bx, by, boxW, boxH);
-    ctx.strokeRect(bx, by, boxW, boxH);
+      ? "rgba(15, 23, 42, 0.88)"
+      : "rgba(255, 255, 255, 0.96)";
+    ctx.fillRect(stripTopLeft.x, stripTopLeft.y, innerWpx, stripHpx);
 
-    ctx.fillStyle = opts.darkCanvas ? "#e2e8f0" : "#0f172a";
-    const textMaxWidth =
-      opts.qrImageElement &&
-      tb.qrEmbed?.enabled &&
-      (tb.qrEmbed.placement || "titleBlock") === "titleBlock"
-        ? Math.max(60, boxW - 102)
-        : boxW - 14;
+    // 帯の上境界線
+    ctx.strokeStyle = frameStroke;
+    ctx.lineWidth = Math.max(1.2, Math.min(3, stripHpx * 0.03));
+    ctx.beginPath();
+    ctx.moveTo(stripTopLeft.x, stripTopLeft.y);
+    ctx.lineTo(stripTopLeft.x + innerWpx, stripTopLeft.y);
+    ctx.stroke();
 
-    ctx.font = "bold 11px sans-serif";
-    ctx.fillText(
-      tb.projectName || "（工事名称未設定）",
-      bx + 8,
-      by + 17,
-      textMaxWidth
-    );
-    ctx.font = "bold 12px sans-serif";
-    ctx.fillText(
-      `[${tb.drawingNumber}] ${tb.drawingTitle} (${paperSize}${orientation === "portrait" ? "縦" : "横"} / ${scaleLabel})`,
-      bx + 8,
-      by + 35,
-      textMaxWidth
-    );
-    ctx.font = "10px sans-serif";
-    ctx.fillText(
-      `${tb.companyName} | 担当: ${tb.authorName} | 検図: ${tb.checkedBy || "-"} | ${tb.issueDate}`,
-      bx + 8,
-      by + 51,
-      textMaxWidth
-    );
-    ctx.fillText(
-      `基準: ${tb.siteBenchmarkNote}`,
-      bx + 8,
-      by + 67,
-      textMaxWidth
-    );
+    const captionFontPx = Math.max(7, Math.min(26, Math.round(stripHpx * 0.22)));
+    const valueFontPx = Math.max(9, Math.min(40, Math.round(stripHpx * 0.36)));
+    const padX = Math.max(4, Math.round(stripHpx * 0.16));
 
-    let py = by + 84;
-    for (const row of tb.parameters.slice(0, 4)) {
-      if (row.value && py < by + boxH - 5) {
-        ctx.fillText(`■ ${row.label}: ${row.value}`, bx + 8, py, textMaxWidth);
-        py += 15;
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+
+    for (let i = 0; i < layout.cells.length; i++) {
+      const cell = layout.cells[i];
+      const cx0 = worldToScreen({ x: cell.x0, y: layout.iy0 }, vp).x;
+      const cx1 = worldToScreen({ x: cell.x1, y: layout.iy0 }, vp).x;
+      const cellW = cx1 - cx0;
+
+      // セル右端の縦区切り線（最終テキストセルはQRセルがある場合のみ描画）
+      if (i < layout.cells.length - 1 || hasStripQr) {
+        ctx.strokeStyle = frameStroke;
+        ctx.lineWidth = Math.max(1, Math.min(2.2, stripHpx * 0.024));
+        ctx.beginPath();
+        ctx.moveTo(cx1, stripTopLeft.y);
+        ctx.lineTo(cx1, stripTopLeft.y + stripHpx);
+        ctx.stroke();
+      }
+
+      if (cellW > padX * 2 + 8) {
+        ctx.fillStyle = opts.darkCanvas ? "#94a3b8" : "#64748b";
+        ctx.font = `600 ${captionFontPx}px sans-serif`;
+        ctx.fillText(
+          cell.caption,
+          cx0 + padX,
+          stripTopLeft.y + Math.max(2, stripHpx * 0.1),
+          cellW - padX * 2
+        );
+
+        ctx.fillStyle = opts.darkCanvas ? "#f1f5f9" : "#0f172a";
+        ctx.font = `bold ${valueFontPx}px sans-serif`;
+        ctx.fillText(
+          cell.value,
+          cx0 + padX,
+          stripTopLeft.y + Math.max(captionFontPx + 2, stripHpx * 0.44),
+          cellW - padX * 2
+        );
       }
     }
   }
 
-  if (opts.qrImageElement && tb.qrEmbed?.enabled) {
+  if (hasEmbeddedQr) {
     drawEmbeddedQrOnCanvas(ctx, doc, vp, rect, opts, {
       innerX: innerTopLeft.x,
       innerY: innerTopLeft.y,
-      innerW,
-      innerH,
-      boxW,
-      boxH,
+      innerW: innerWpx,
+      innerH: innerHpx,
+      stripTopY: stripTopLeft.y,
+      stripH: stripHpx,
+      qrCellW: layout.qrCellW * vp.zoom,
     });
   }
 
@@ -699,36 +897,51 @@ function drawEmbeddedQrOnCanvas(
     innerY: number;
     innerW: number;
     innerH: number;
-    boxW: number;
-    boxH: number;
+    stripTopY: number;
+    stripH: number;
+    qrCellW: number;
   }
 ) {
   if (!opts.qrImageElement || !doc.titleBlock?.qrEmbed) return;
   const qrCfg = doc.titleBlock.qrEmbed;
-  const paperMm = Math.max(14, Math.min(45, qrCfg.sizeMm || 22));
+  const placement = qrCfg.placement || "titleBlock";
+
+  // 下端帯状表題欄の右端セル内に収めるモード
+  if (framePixels && placement === "titleBlock" && framePixels.qrCellW >= 14) {
+    const cellX = framePixels.innerX + framePixels.innerW - framePixels.qrCellW;
+    const cellY = framePixels.stripTopY;
+    const cellW = framePixels.qrCellW;
+    const cellH = framePixels.stripH;
+    const pad = Math.max(1.5, Math.min(8, cellH * 0.08));
+    const imgSize = Math.max(10, Math.min(cellW, cellH) - pad * 2);
+    const imgX = cellX + (cellW - imgSize) / 2;
+    const imgY = cellY + (cellH - imgSize) / 2;
+
+    ctx.save();
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(cellX + 0.5, cellY + 0.5, cellW - 1, cellH - 1);
+    ctx.drawImage(opts.qrImageElement, imgX, imgY, imgSize, imgSize);
+    ctx.restore();
+    return;
+  }
+
+  const paperMm = Math.max(14, Math.min(45, qrCfg.sizeMm || 20));
   const worldQrSize = paperMm * frameRect.scaleDenom;
-  const qrPx = Math.max(44, Math.min(130, worldQrSize * vp.zoom));
+  const qrPx = Math.max(40, Math.min(260, worldQrSize * vp.zoom));
 
   let drawX = 0;
   let drawY = 0;
 
-  if (qrCfg.placement === "custom" && qrCfg.customPosMm) {
+  if (placement === "custom" && qrCfg.customPosMm) {
     const sp = worldToScreen(qrCfg.customPosMm, vp);
     drawX = sp.x;
     drawY = sp.y - qrPx;
-  } else if (framePixels && qrCfg.placement === "topRight") {
+  } else if (framePixels && placement === "topRight") {
     drawX = framePixels.innerX + framePixels.innerW - qrPx - 10;
     drawY = framePixels.innerY + 10;
-  } else if (framePixels && qrCfg.placement === "bottomLeft") {
+  } else if (framePixels && placement === "bottomLeft") {
     drawX = framePixels.innerX + 10;
-    drawY = framePixels.innerY + framePixels.innerH - qrPx - 20;
-  } else if (framePixels) {
-    // Default: inside Title Block right side
-    drawX = framePixels.innerX + framePixels.innerW - qrPx - 8;
-    drawY =
-      framePixels.innerY +
-      framePixels.innerH -
-      Math.max(framePixels.boxH - 8, qrPx + 20);
+    drawY = framePixels.stripTopY - qrPx - 22;
   } else {
     const sp = worldToScreen({ x: 0, y: 0 }, vp);
     drawX = sp.x;

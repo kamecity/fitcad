@@ -87,6 +87,9 @@ export function SettingsClient({
   const [brandTitle, setBrandTitle] = useState(
     String(tenant.brandSettings.productTitle || "FitCAD")
   );
+  const [defaultProjectName, setDefaultProjectName] = useState(
+    String(tenant.brandSettings.defaultProjectName || "")
+  );
 
   const [corpUsers, setCorpUsers] = useState<CorpUserRow[]>(initialCorpUsers);
   const [inviteEmail, setInviteEmail] = useState("");
@@ -128,6 +131,7 @@ export function SettingsClient({
         brandSettings: {
           ...tenant.brandSettings,
           productTitle: brandTitle,
+          defaultProjectName: defaultProjectName.trim(),
         },
         externalIntegration: {
           ...tenant.externalIntegration,
@@ -291,7 +295,9 @@ export function SettingsClient({
           <h2 className="font-bold text-base">{t("settings.profileTab")}</h2>
           <div className="grid sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-medium mb-1">表示名</label>
+              <label className="block text-xs font-medium mb-1">
+                表示名（図面枠の作成者欄に動的連動）
+              </label>
               <input
                 type="text"
                 value={displayName}
@@ -348,18 +354,35 @@ export function SettingsClient({
         {/* Workspace / OEM / ooicp Settings */}
         {tenant.isTenantAdmin && (
           <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
-            <h2 className="font-bold text-base">
-              ワークスペース基本設定・OEMブランド・基幹ポータル（ooicp）連携
-            </h2>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <h2 className="font-bold text-base">
+                ワークスペース基本設定・図面枠連動・OEMブランド・基幹ポータル（ooicp）連携
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                会社名および規定工事名を変更すると、既存図面の下端表題欄（キャンバス・印刷・PDF・JWW/DXF出力）へ自動的に最新反映されます。
+              </p>
+            </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
               <div>
                 <label className="block text-xs font-medium mb-1">
-                  テナント名称
+                  会社名 / テナント名称（図面枠連動）
                 </label>
                 <input
                   type="text"
                   value={tenantName}
                   onChange={(e) => setTenantName(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">
+                  規定工事名（図面枠の工事名既定値）
+                </label>
+                <input
+                  type="text"
+                  placeholder="例: 大井町ビル新築工事"
+                  value={defaultProjectName}
+                  onChange={(e) => setDefaultProjectName(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
                 />
               </div>

@@ -888,7 +888,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                   >
                     <div className="font-bold text-sm">白紙</div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      サンプル図形なし、基本レイヤー構成のみで起動
+                      サンプル図形も外枠もなし、初期1レイヤー（0）のみで起動
                     </div>
                   </button>
                   <button
@@ -902,7 +902,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                   >
                     <div className="font-bold text-sm">図面枠あり</div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      指定用紙と縮尺の外枠と表題欄フレームのみ配置
+                      外枠四角と下端帯状表題欄のみ配置（初期1レイヤー）
                     </div>
                   </button>
                 </div>

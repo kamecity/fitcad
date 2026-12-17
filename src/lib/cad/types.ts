@@ -234,7 +234,89 @@ export function getPaperSheetMm(
     : { widthMm: spec.shortMm, heightMm: spec.longMm };
 }
 
+export interface DynamicFrameMetadataInput {
+  drawingTitle?: string | null;
+  drawingNumber?: string | null;
+  scale?: string | null;
+  paperSize?: PaperSize | null;
+  companyName?: string | null;
+  defaultProjectName?: string | null;
+  authorName?: string | null;
+  updatedAt?: Date | string | null;
+}
+
+export function formatCadDateYmd(input?: Date | string | null): string {
+  if (!input) return new Date().toISOString().slice(0, 10);
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) {
+    return typeof input === "string" && input.length >= 10
+      ? input.slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+  }
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+/**
+ * テナント設定（/settings）および図面メタデータの最新値を、図面枠（下端帯状表題欄）へ動的反映する。
+ * 図形要素（entities）として固定焼き込みせず、表示・印刷・PDF・JWW/DXF出力時に常に最新値を解決する。
+ */
+export function applyDynamicFrameMetadata(
+  doc: CadDocument,
+  meta: DynamicFrameMetadataInput
+): CadDocument {
+  const tb = doc.titleBlock || ({} as TitleBlockFrame);
+  const resolvedProjectName = tb.projectName?.trim()
+    ? tb.projectName
+    : (meta.defaultProjectName || "").trim();
+
+  return {
+    ...doc,
+    titleBlock: {
+      ...tb,
+      projectName: resolvedProjectName,
+      drawingTitle: (meta.drawingTitle ?? tb.drawingTitle ?? "").trim(),
+      drawingNumber: (meta.drawingNumber ?? tb.drawingNumber ?? "").trim(),
+      scale: meta.scale || tb.scale || "1:50",
+      paperSize: meta.paperSize || tb.paperSize || "A3",
+      companyName:
+        meta.companyName !== undefined && meta.companyName !== null
+          ? meta.companyName
+          : tb.companyName || "",
+      authorName:
+        meta.authorName !== undefined && meta.authorName !== null
+          ? meta.authorName
+          : tb.authorName || "",
+      issueDate: meta.updatedAt
+        ? formatCadDateYmd(meta.updatedAt)
+        : tb.issueDate || formatCadDateYmd(),
+    },
+  };
+}
+
+/**
+ * 新規図面作成時（白紙／図面枠あり共通）の最小構成デフォルトレイヤー（1レイヤーのみ）
+ */
 export function createBaseLayers(): CadLayer[] {
+  return [
+    {
+      id: "layer-0",
+      name: "0",
+      color: "#0f172a",
+      lineStyle: "solid",
+      lineWidth: 1.5,
+      visible: true,
+      locked: false,
+    },
+  ];
+}
+
+/**
+ * シード図面およびJWW/DXF多要素互換テスト用の5レイヤーサンプル構成
+ */
+export function createSampleLayers(): CadLayer[] {
   return [
     {
       id: "layer-axis",
@@ -295,6 +377,7 @@ export function createInitialCadDocument(options: {
   initialState?: NewDrawingInitialState;
   companyName?: string;
   authorName?: string;
+  projectName?: string;
 }): CadDocument {
   const title = options.title || "新規施工図";
   const drawingNumber = options.drawingNumber || "A-01";
@@ -310,32 +393,36 @@ export function createInitialCadDocument(options: {
     sample.titleBlock.scale = scale;
     if (options.companyName) sample.titleBlock.companyName = options.companyName;
     if (options.authorName) sample.titleBlock.authorName = options.authorName;
+    if (options.projectName) sample.titleBlock.projectName = options.projectName;
     return sample;
   }
+
+  const baseLayers = createBaseLayers();
+  const firstLayerId = baseLayers[0].id;
 
   return {
     schemaVersion: 1,
     unit: "mm",
     gridStepMm: 100,
     originOffset: { x: 0, y: 0 },
-    activeLayerId: "layer-wall",
-    layers: createBaseLayers(),
-    // 白紙および図面枠ありの双方ともサンプル躯体図形は一切入れない
+    activeLayerId: firstLayerId,
+    layers: baseLayers,
+    // 白紙および図面枠ありの双方ともサンプル図形は一切入れず、初期1レイヤー（0）のみで起動
     entities: [],
     titleBlock: {
-      // 白紙は外枠・表題欄フレーム非表示、図面枠ありは選択した用紙サイズ・向き・縮尺のフレームのみ配置
+      // 白紙は外枠・下端表題欄フレーム非表示、図面枠ありは外枠＋下端帯状フレームのみ表示
       enabled: initialState === "framed",
       paperSize,
       orientation,
       scale,
-      projectName: "",
+      projectName: options.projectName || "",
       drawingTitle: title,
       drawingNumber,
       companyName: options.companyName || "",
       authorName: options.authorName || "",
       checkedBy: "",
-      issueDate: new Date().toISOString().slice(0, 10),
-      siteBenchmarkNote: "基準墨 FL±0",
+      issueDate: formatCadDateYmd(),
+      siteBenchmarkNote: "",
       parameters: [
         { key: "concreteStrength", label: "設計基準強度", value: "" },
         { key: "wallThickness", label: "壁厚", value: "" },
@@ -347,7 +434,7 @@ export function createInitialCadDocument(options: {
         shareToken: "",
         mode: "latest",
         placement: "titleBlock",
-        sizeMm: 22,
+        sizeMm: 14,
       },
     },
     printConfig: {
@@ -359,9 +446,9 @@ export function createInitialCadDocument(options: {
       includeQrCode: true,
     },
     interference: {
-      enabled: true,
-      primaryLayerId: "layer-wall",
-      secondaryLayerId: "layer-mep",
+      enabled: false,
+      primaryLayerId: firstLayerId,
+      secondaryLayerId: firstLayerId,
       highlightCollisions: true,
       toleranceMm: 10,
     },
@@ -378,7 +465,7 @@ export function createDefaultCadDocument(
     gridStepMm: 100,
     originOffset: { x: 0, y: 0 },
     activeLayerId: "layer-wall",
-    layers: createBaseLayers(),
+    layers: createSampleLayers(),
     entities: [
       {
         id: "ent-axis-x1",
