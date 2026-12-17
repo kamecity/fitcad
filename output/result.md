@@ -119,3 +119,19 @@
 ### 今後の残課題（フェーズ2以降）
 - GCP プロジェクト / Cloud SQL / Cloud Run 本番インフラ作成および Firebase Web API キー本番値の設定・GitHub Actions 自動デプロイワークフロー接続
 - 有料プラン向け Tauri + TypeScript + SQLite デスクトップ（`.exe`）クライアント実装と `/api/sync/pull`・`/api/sync/push` 接続
+
+---
+
+## 5. ローカル開発サーバー接続調査・常駐起動対応（2026-12-17 追記）
+
+- **接続不可の原因**:
+  - 前回フェーズの自動テスト完了時に一時検証用サーバープロセスを終了処理（`taskkill`）していたため、ポート `3020` で待機中の Next.js プロセスが存在しない状態となっていた（コードエラー・ポート競合・DB接続エラー・環境変数不備はなし）。
+- **確認・対応内容**:
+  1. **ポート・プロセス確認**: ポート `3020` に他プロセスの占有がないことを確認。
+  2. **PostgreSQL・環境変数確認**: ローカル PostgreSQL（`127.0.0.1:5432`）が稼働中であり、`fitcad` DB への Prisma 接続（シード済みテナント2件）および `.env`・`package.json`（`next dev -H 0.0.0.0 -p 3020`）が正常であることを確認。
+  3. **常駐起動および疎通確認**: `npm run dev` をバックグラウンド常駐デーモン（`0.0.0.0:3020` / PID `33572`）として起動し、停止せず維持している状態で以下を実測確認。
+     - `GET http://localhost:3020/`（公開LP）: `HTTP 200`
+     - `GET http://localhost:3020/login`（ログイン画面）: `HTTP 200`
+     - 未ログイン時の `GET http://localhost:3020/projects`: `HTTP 404`（0バイト空応答維持）
+     - `POST http://localhost:3020/api/auth/dev-login`（ローカル開発ログイン）→ `{"ok":true,"redirectTo":"/projects"}` および認証クッキー付与後の `GET http://localhost:3020/projects`: `HTTP 200`
+
