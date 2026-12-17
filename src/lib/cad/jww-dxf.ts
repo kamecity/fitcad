@@ -72,7 +72,7 @@ const JWW_PEN_COLORS: readonly number[] = [
 ];
 
 const JWW_PRINTER_PENS: ReadonlyArray<readonly [number, number, number]> = [
-  [0xffffff, 1, 0.1],
+  [0xffffff, 1, 1.0],
   [0xffff00, 1, 0.2],
   [0x000000, 2, 0.3],
   [0x00ff00, 3, 0.4],
@@ -81,7 +81,7 @@ const JWW_PRINTER_PENS: ReadonlyArray<readonly [number, number, number]> = [
   [0xff0000, 6, 0.5],
   [0x808000, 7, 0.5],
   [0x0000ff, 8, 0.5],
-  [0xc0c0c0, 1, 0.1],
+  [0xc0c0c0, 1, 1.0],
 ];
 
 const JWW_LINE_TYPES: ReadonlyArray<readonly [number, number]> = [
@@ -435,27 +435,27 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
   // 3. 16 Layer Groups × 16 Layers states & scales
   for (let g = 0; g < 16; g++) {
     const isWriteG = g === writeGroup;
+    const groupWriteLay = isWriteG ? writeLayInGroup : 0;
     w.u32(isWriteG ? 3 : 2); // 3:書込, 2:編集可能
-    w.u32(isWriteG ? writeLayInGroup : 0);
+    w.u32(groupWriteLay);
     w.f64(scaleDenom); // レイヤグループの縮尺分母 (例: 50.0)
     w.u32(0); // protect
     for (let l = 0; l < 16; l++) {
       const globalIdx = g * 16 + l;
       const cadLayer = doc.layers[globalIdx];
-      let state = 2;
+      let state = l === groupWriteLay ? 3 : 2;
       let protect = 0;
       if (cadLayer) {
-        if (!cadLayer.visible) state = 0;
-        else if (cadLayer.locked) {
+        if (l === groupWriteLay) {
+          state = 3;
+        } else if (!cadLayer.visible) {
+          state = 0;
+        } else if (cadLayer.locked) {
           state = 1;
           protect = 1;
-        } else if (isWriteG && l === writeLayInGroup) {
-          state = 3;
         } else {
           state = 2;
         }
-      } else if (isWriteG && l === writeLayInGroup) {
-        state = 3;
       }
       w.u32(state);
       w.u32(protect);
@@ -572,9 +572,9 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
   w.u32(10); // print_display_only (Ver>=600: +10 for 300dpi)
   w.u32(0); // drawing_time
   w.u32(0); // nEyeInit
-  w.u32(0xffffffff);
-  w.u32(0xffffffff);
-  w.u32(0xffffffff);
+  w.i32(-4500); // m_dEye_H_Ichi_1 (Jw_cad Ver.600 既定初期値)
+  w.i32(-4500); // m_dEye_H_Ichi_2
+  w.i32(-4500); // m_dEye_H_Ichi_3
   w.f64(2000.0);
   w.f64(1000000.0);
   w.f64(1000000.0);
@@ -606,7 +606,7 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
     w.cstringCp932(cname);
     w.u32(sxfColorRef(n));
     w.u32(18);
-    w.f64(0.18);
+    w.f64(n === 256 ? 18.0 : 0.18);
   }
   for (let n = 0; n <= 32; n++) {
     if (n < SXF_LINE_TYPES_DEF.length) {
@@ -916,18 +916,72 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
         },
       });
     } else if (ent.type === "cloud") {
-      // Cloud arcs decomposed into Jw_cad CDataEnko arcs along perimeter
+      // Cloud arcs decomposed into scalloped outward Jw_cad CDataEnko arcs along perimeter
+      const x0 = Math.min(ent.x, ent.x + ent.width);
+      const y0 = Math.min(ent.y, ent.y + ent.height);
+      const wBox = Math.abs(ent.width);
+      const hBox = Math.abs(ent.height);
       const corners = [
-        { x: ent.x, y: ent.y },
-        { x: ent.x + ent.width, y: ent.y },
-        { x: ent.x + ent.width, y: ent.y + ent.height },
-        { x: ent.x, y: ent.y + ent.height },
+        { x: x0, y: y0 },
+        { x: x0 + wBox, y: y0 },
+        { x: x0 + wBox, y: y0 + hBox },
+        { x: x0, y: y0 + hBox },
       ];
-      for (let i = 0; i < 4; i++) {
-        pushLine(corners[i], corners[(i + 1) % 4]);
+      // Counter-clockwise perimeter has outward normal to the right (clockwise edge walk = outward normal on left)
+      const cwCorners = [corners[0], corners[3], corners[2], corners[1]];
+      for (let side = 0; side < 4; side++) {
+        const a = cwCorners[side];
+        const b = cwCorners[(side + 1) % 4];
+        const edgeLen = Math.hypot(b.x - a.x, b.y - a.y);
+        const steps = Math.max(2, Math.round(edgeLen / 220));
+        const dx = (b.x - a.x) / steps;
+        const dy = (b.y - a.y) / steps;
+        const chord = Math.hypot(dx, dy);
+        if (chord < 1) continue;
+        const rWorld = chord * 0.58;
+        const hOff = Math.sqrt(Math.max(0, rWorld * rWorld - (chord * 0.5) ** 2));
+        // Left-hand outward normal for CW walk in +Y-up space: (-dy, dx) / chord
+        const nx = -dy / chord;
+        const ny = dx / chord;
+        for (let k = 0; k < steps; k++) {
+          const pA = { x: a.x + dx * k, y: a.y + dy * k };
+          const pB = { x: a.x + dx * (k + 1), y: a.y + dy * (k + 1) };
+          const cx = (pA.x + pB.x) / 2 - nx * hOff;
+          const cy = (pA.y + pB.y) / 2 - ny * hOff;
+          const aStart = Math.atan2(pB.y - cy, pB.x - cx);
+          const aEnd = Math.atan2(pA.y - cy, pA.x - cx);
+          let sweep = aEnd - aStart;
+          while (sweep <= 0) sweep += Math.PI * 2;
+          if (sweep > Math.PI * 1.6) {
+            // Swap so outward ~140-deg puff is drawn
+            let rev = aStart - aEnd;
+            while (rev <= 0) rev += Math.PI * 2;
+            records.push({
+              kind: "enko",
+              base: { ...base, penStyle: 1 },
+              cx: toPaperX(cx),
+              cy: toPaperY(cy),
+              radius: toPaperLen(rWorld),
+              startRad: aEnd,
+              sweepRad: rev,
+              fullCircle: false,
+            });
+          } else {
+            records.push({
+              kind: "enko",
+              base: { ...base, penStyle: 1 },
+              cx: toPaperX(cx),
+              cy: toPaperY(cy),
+              radius: toPaperLen(rWorld),
+              startRad: aStart,
+              sweepRad: sweep,
+              fullCircle: false,
+            });
+          }
+        }
       }
       if (ent.note) {
-        pushText({ x: ent.x, y: ent.y + ent.height + 80 }, ent.note, 140);
+        pushText({ x: x0, y: y0 + hBox + 80 }, ent.note, 140);
       }
     } else if (ent.type === "hatch") {
       // Boundary + clipped diagonal hatch segments as CDataSen
@@ -1598,8 +1652,18 @@ export function exportCadToDxfBuffer(
       minY = -1000;
       maxX = 10000;
       maxY = 7000;
+    } else {
+      const padX = Math.max(600, (maxX - minX) * 0.15);
+      const padY = Math.max(600, (maxY - minY) * 0.15);
+      minX -= padX;
+      minY -= padY;
+      maxX += padX;
+      maxY += padY;
     }
   }
+
+  const scaleStr = doc.printConfig?.scale || doc.titleBlock?.scale || "1:50";
+  const scaleDenom = Math.max(1, Number(scaleStr.split(":")[1]) || 50);
 
   // 1. HEADER (Strict AutoCAD R12 AC1009 for maximum Jw_cad compatibility)
   push(0, "SECTION");
@@ -1608,6 +1672,16 @@ export function exportCadToDxfBuffer(
   push(1, "AC1009");
   push(9, "$DWGCODEPAGE");
   push(3, encoding === "cp932" ? "dos932" : "UTF-8");
+  push(9, "$DIMSCALE");
+  push(40, scaleDenom.toFixed(3));
+  push(9, "$LTSCALE");
+  push(40, scaleDenom.toFixed(3));
+  push(9, "$LIMMIN");
+  push(10, minX.toFixed(3));
+  push(20, minY.toFixed(3));
+  push(9, "$LIMMAX");
+  push(10, maxX.toFixed(3));
+  push(20, maxY.toFixed(3));
   push(9, "$EXTMIN");
   push(10, minX.toFixed(3));
   push(20, minY.toFixed(3));
@@ -1713,9 +1787,12 @@ export function exportCadToDxfBuffer(
     push(31, "0.0");
   };
   const pushText3D = (layer: string, x: number, y: number, h: number, rawStr: string, rotDeg = 0) => {
-    const dxfStr = normalizeUnicodeToDxfText(rawStr);
+    // Jw_cad の DXF リーダーは %%C / %%P を制御コードではなくリテラル "C" / "P" として描画するため、
+    // CP932 出力時は φ / ± / ° / m2 の実文字で直接エンコードする
     const outText =
-      encoding === "cp932" ? normalizeUnicodeToCp932Safe(dxfStr) : dxfStr;
+      encoding === "cp932"
+        ? normalizeUnicodeToCp932Safe(rawStr)
+        : normalizeUnicodeToDxfText(rawStr);
     push(0, "TEXT");
     push(8, layer);
     push(10, x.toFixed(3));
@@ -1738,14 +1815,25 @@ export function exportCadToDxfBuffer(
       pushLine3D(layer, ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, ltype);
     } else if (ent.type === "gridAxis") {
       pushLine3D(layer, ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, "CENTER");
+      const bubbleR = 200;
+      const ang = Math.atan2(ent.p1.y - ent.p2.y, ent.p1.x - ent.p2.x);
+      const bcx = ent.p1.x + Math.cos(ang) * bubbleR;
+      const bcy = ent.p1.y + Math.sin(ang) * bubbleR;
       push(0, "CIRCLE");
       push(8, layer);
-      push(10, ent.p1.x.toFixed(3));
-      push(20, (ent.p1.y - 200).toFixed(3));
+      push(6, "CONTINUOUS");
+      push(10, bcx.toFixed(3));
+      push(20, bcy.toFixed(3));
       push(30, "0.0");
-      push(40, "200.0");
-      pushText3D(layer, ent.p1.x - 110, ent.p1.y - 260, 160, ent.label);
-    } else if (ent.type === "rect" || ent.type === "cloud" || ent.type === "hatch") {
+      push(40, bubbleR.toFixed(3));
+      pushText3D(
+        layer,
+        bcx - bubbleR * 0.55,
+        bcy - bubbleR * 0.45,
+        160,
+        ent.label
+      );
+    } else if (ent.type === "rect") {
       const pts = [
         { x: ent.x, y: ent.y },
         { x: ent.x + ent.width, y: ent.y },
@@ -1757,8 +1845,87 @@ export function exportCadToDxfBuffer(
         const b = pts[(i + 1) % 4];
         pushLine3D(layer, a.x, a.y, b.x, b.y, ltype);
       }
-      if (ent.type === "cloud" && ent.note) {
-        pushText3D(layer, ent.x, ent.y + ent.height + 60, 140, ent.note);
+    } else if (ent.type === "cloud") {
+      const x0 = Math.min(ent.x, ent.x + ent.width);
+      const y0 = Math.min(ent.y, ent.y + ent.height);
+      const wBox = Math.abs(ent.width);
+      const hBox = Math.abs(ent.height);
+      const cwCorners = [
+        { x: x0, y: y0 },
+        { x: x0, y: y0 + hBox },
+        { x: x0 + wBox, y: y0 + hBox },
+        { x: x0 + wBox, y: y0 },
+      ];
+      for (let side = 0; side < 4; side++) {
+        const a = cwCorners[side];
+        const b = cwCorners[(side + 1) % 4];
+        const edgeLen = Math.hypot(b.x - a.x, b.y - a.y);
+        const steps = Math.max(2, Math.round(edgeLen / 220));
+        const dx = (b.x - a.x) / steps;
+        const dy = (b.y - a.y) / steps;
+        const chord = Math.hypot(dx, dy);
+        if (chord < 1) continue;
+        const rWorld = chord * 0.58;
+        const hOff = Math.sqrt(Math.max(0, rWorld * rWorld - (chord * 0.5) ** 2));
+        const nx = -dy / chord;
+        const ny = dx / chord;
+        for (let k = 0; k < steps; k++) {
+          const pA = { x: a.x + dx * k, y: a.y + dy * k };
+          const pB = { x: a.x + dx * (k + 1), y: a.y + dy * (k + 1) };
+          const cx = (pA.x + pB.x) / 2 - nx * hOff;
+          const cy = (pA.y + pB.y) / 2 - ny * hOff;
+          let aStart = Math.atan2(pB.y - cy, pB.x - cx);
+          let aEnd = Math.atan2(pA.y - cy, pA.x - cx);
+          let sweep = aEnd - aStart;
+          while (sweep <= 0) sweep += Math.PI * 2;
+          if (sweep > Math.PI * 1.6) {
+            const tmp = aStart;
+            aStart = aEnd;
+            aEnd = tmp;
+          }
+          let degStart = (aStart * 180) / Math.PI;
+          let degEnd = (aEnd * 180) / Math.PI;
+          if (degStart < 0) degStart += 360;
+          if (degEnd < 0) degEnd += 360;
+          push(0, "ARC");
+          push(8, layer);
+          push(6, "CONTINUOUS");
+          push(10, cx.toFixed(3));
+          push(20, cy.toFixed(3));
+          push(30, "0.0");
+          push(40, rWorld.toFixed(3));
+          push(50, degStart.toFixed(3));
+          push(51, degEnd.toFixed(3));
+        }
+      }
+      if (ent.note) {
+        pushText3D(layer, x0, y0 + hBox + 60, 140, ent.note);
+      }
+    } else if (ent.type === "hatch") {
+      const xMin = Math.min(ent.x, ent.x + ent.width);
+      const yMin = Math.min(ent.y, ent.y + ent.height);
+      const wBox = Math.abs(ent.width);
+      const hBox = Math.abs(ent.height);
+      const xMax = xMin + wBox;
+      const yMax = yMin + hBox;
+      pushLine3D(layer, xMin, yMin, xMax, yMin, ltype);
+      pushLine3D(layer, xMax, yMin, xMax, yMax, ltype);
+      pushLine3D(layer, xMax, yMax, xMin, yMax, ltype);
+      pushLine3D(layer, xMin, yMax, xMin, yMin, ltype);
+      const pitch = Math.max(80, ent.pitch || 200);
+      for (let c = xMin - hBox; c <= xMax; c += pitch) {
+        const pts: Point2D[] = [];
+        const yAtLeft = yMin + (xMin - c);
+        if (yAtLeft >= yMin && yAtLeft <= yMax) pts.push({ x: xMin, y: yAtLeft });
+        const yAtRight = yMin + (xMax - c);
+        if (yAtRight >= yMin && yAtRight <= yMax) pts.push({ x: xMax, y: yAtRight });
+        const xAtBot = c;
+        if (xAtBot > xMin && xAtBot < xMax) pts.push({ x: xAtBot, y: yMin });
+        const xAtTop = c + hBox;
+        if (xAtTop > xMin && xAtTop < xMax) pts.push({ x: xAtTop, y: yMax });
+        if (pts.length >= 2) {
+          pushLine3D(layer, pts[0].x, pts[0].y, pts[1].x, pts[1].y, "CONTINUOUS");
+        }
       }
     } else if (ent.type === "polyline") {
       for (let i = 0; i < ent.points.length - 1; i++) {
