@@ -460,3 +460,51 @@
 - `scripts/verify-jww-dxf.ts`
 - `src/generated/manual-data.json`（自動更新）
 - `output/result.md`
+
+
+---
+
+## 12. ADバナーのデフォルト非表示化（将来広告スロット構造維持）・各動作完了後の「選択」自動復帰と待機時 `Enter` 再実行（2026-12-21 追記）
+
+### 12.1 実施した改修内容（全3タスク）
+
+1. **ADバナーのデフォルト非表示化と非侵襲広告スロット構造への整理**
+   - `src/components/AdSlot.tsx` を新設し、将来の本番リリース時に一般的な外部広告ユニットを差し込むための共通広告スロット構造（`<AdSlot />`）へ一本化。
+   - **開発・検証環境での完全デフォルト非表示（余白ゼロ）**：`NEXT_PUBLIC_ENABLE_ADS="true"` かつ広告クライアントID／ユニットIDが明示設定されていない限り完全に `null` を返却し、DOM要素・マージン・余白を一切残さないよう実装（`.env.example` に `NEXT_PUBLIC_ENABLE_ADS="false"` 等を追記、`src/app/api/ads/route.ts` も同フラグ連動で既定 `showAds: false` を返却）。
+   - **有料プランでの常時非表示保証**：`PERSONAL_PAID` および `CORPORATE_PAID`（または `showsAds === false`）ではフラグ有効時でも常に `null` を返すガードを実装。
+   - **CADエディタからの完全撤去と配置位置限定**：`src/app/editor/[drawingId]/CadEditorClient.tsx`（および `page.tsx`）から従来の `[AD] FitCAD 有料プラン案内` バナーを完全撤去し、CADエディタ内には広告枠を一切置かない構成に統一。`src/app/projects/ProjectsClient.tsx` も画面上部の旧バナーを撤去し、図面一覧下部の作業非干渉位置に `<AdSlot placement="projects-bottom" />`（既定 `null`）のみを配置。
+
+2. **各動作完了後の「選択」モード自動復帰と、待機時 `Enter` での直前コマンド再実行**
+   - **直前コマンドの記録（`lastTool`）**：「選択」以外の全作図・編集ツール（線分、ポリライン、矩形、円、円弧、多角形、通り芯、移動、複写、オフセット、トリム、フィレット、包絡処理、寸法線、引出線、雲マーク、ハッチング、文字配置、距離計測）を実行した際、内部状態 `lastTool` に記録。
+   - **動作完了後の「選択」自動復帰**：1回の作図・編集動作が完了した時点で、アクティブツールを自動的に **「選択」** モード（`tool = "select"`）へ復帰するよう統一。複数頂点を連続指定するポリラインについても、確定操作（右クリック／`Enter`／`Esc`／上部「ポリライン確定」ボタン）完了時点で自動的に「選択」モードへ復帰するよう実装。
+   - **待機時 `Enter`（および `Space`）での即座再実行**：「選択」モードの待機状態（コマンド入力欄・数値入力欄が空）で **`Enter` キー**（または `Space` キー）を押すと、`lastTool` に記録されている直前の動作モードへ即座に復帰。
+   - **最下部1行ステータスガイドへの反映**：「選択」モードかつ `lastTool` が存在するとき、最下部1行ステータスバーの先頭に `選択 [V]: Enter: 直前コマンドを再実行（線分 [L]） / ...` の案内をリアルタイム表示。
+
+3. **操作マニュアルの自動同期**
+   - `npm run generate:manual` を実行し、`src/generated/manual-data.json` および `/manual`（`src/app/manual/ManualClient.tsx`）に「各動作完了後は選択モードへ自動復帰」「待機時に `Enter` で直前コマンド再実行」の仕様を最新反映。
+
+### 12.2 検証結果サマリー
+
+- `npm run generate:manual` : **PASS**（`sig=9779988f7483, tools=20, langs=9`）
+- `npm run verify:i18n` : **PASS**（9言語 × 54キー同期）
+- `npx tsc --noEmit` : **PASS**（型エラー 0件）
+- `npm run lint` : **PASS**（ESLint エラー・警告 0件）
+- `npm run verify:jww` : **PASS**
+- `npm run build` : **PASS**（`prebuild` 自動実行 ＋ Next.js 16.5.0 本番ビルド成功）
+- **ブラウザ実機 E2E 検証（`http://localhost:3020` / Headless Chrome CDP）**:
+  - 個人無料プラン（`PERSONAL_FREE`）ログイン時でも `/projects` および `/editor/[drawingId]`（右パネル展開時含む）に AD バナーや余白が一切表示されないことを確認済
+  - `線分` で1本引き終えた直後に自動で `選択` モードへ戻り、下部1行バーに `Enter: 直前コマンドを再実行（線分 [L]）` が表示されることを確認済
+  - そのまま待機中に `Enter` を押すと即座に `線分` モードへ復帰し、ダイナミック入力作図後や `ポリライン` 右クリック確定後も自動で `選択` モードへ戻ることを確認済
+
+### 12.3 今回変更・追加したファイル一覧
+
+- `src/components/AdSlot.tsx`（新規）
+- `.env.example`
+- `src/app/api/ads/route.ts`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/editor/[drawingId]/page.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/lib/cad/tools-catalog.ts`
+- `src/app/manual/ManualClient.tsx`
+- `src/generated/manual-data.json`（自動更新）
+- `output/result.md`

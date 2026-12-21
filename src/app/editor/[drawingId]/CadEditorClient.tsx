@@ -86,8 +86,6 @@ export function CadEditorClient({
   initialDrawingNumber,
   initialRevisionNo,
   initialDocument,
-  showsAds,
-  tenantCode,
   liveDynamicMeta,
 }: {
   drawingId: string;
@@ -95,8 +93,6 @@ export function CadEditorClient({
   initialDrawingNumber: string;
   initialRevisionNo: number;
   initialDocument: CadDocument;
-  showsAds: boolean;
-  tenantCode: string;
   liveDynamicMeta: {
     companyName: string;
     authorName: string;
@@ -174,10 +170,12 @@ export function CadEditorClient({
   const dynDistInputRef = useRef<HTMLInputElement | null>(null);
   const dynAngleInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Command Alias Bar & Last Command Repeat (Enter / Space while idle)
+  // Command Alias Bar & Last Executed Tool State (Auto-returns to Select after each completed operation; Enter/Space repeats lastTool)
   const [commandInput, setCommandInput] = useState("");
   const commandInputRef = useRef<HTMLInputElement | null>(null);
-  const lastCommandRef = useRef<Exclude<CadTool, "select" | "pasteBase">>("line");
+  const [lastTool, setLastTool] = useState<
+    Exclude<CadTool, "select" | "pasteBase"> | null
+  >(null);
 
   // Window Selection (Left->Right, Blue Solid) & Crossing Selection (Right->Left, Green Dashed)
   const [selectionMarquee, setSelectionMarquee] = useState<{
@@ -889,6 +887,22 @@ export function CadEditorClient({
     [vp, tool, clipboard, measurePts, draftPoints, doc, snapEnabled, orthoToggle]
   );
 
+  const completeOperationAndReturnToSelect = useCallback(
+    (completedTool?: Exclude<CadTool, "select" | "pasteBase">) => {
+      if (completedTool) {
+        setLastTool(completedTool);
+      }
+      setDraftPoints([]);
+      resetDynamicInput();
+      setOffsetSourceId(null);
+      setFilletFirstLineId(null);
+      setAwaitingCopyBasePoint(false);
+      setPlacingCustomQrPos(false);
+      setTool("select");
+    },
+    [resetDynamicInput]
+  );
+
   // Execute point commit (called on click in PC mode or Lift-to-Commit in Tablet mode)
   const commitCanvasPoint = useCallback(
     (pt: Point2D, additiveSelect = false) => {
@@ -909,6 +923,7 @@ export function CadEditorClient({
             },
           },
         }));
+        setTool("select");
         setStatusNotice(
           `QRコード埋め込み位置を (${pt.x}, ${pt.y}) に指定しました。`
         );
@@ -936,7 +951,7 @@ export function CadEditorClient({
         return;
       }
 
-      // Base-point Paste placement
+      // Base-point Paste placement -> auto-return to Select after placement
       if (tool === "pasteBase" && clipboard) {
         const dx = pt.x - clipboard.basePoint.x;
         const dy = pt.y - clipboard.basePoint.y;
@@ -949,12 +964,18 @@ export function CadEditorClient({
           ...prev,
           entities: [...prev.entities, ...pasted],
         }));
+        completeOperationAndReturnToSelect();
         setStatusNotice(`${pasted.length}要素を基準点指定貼り付けしました。`);
         return;
       }
 
       if (tool === "measure") {
-        setMeasurePts((prev) => (prev.length >= 2 ? [pt] : [...prev, pt]));
+        if (measurePts.length !== 1) {
+          setMeasurePts([pt]);
+        } else {
+          setMeasurePts([measurePts[0], pt]);
+          completeOperationAndReturnToSelect("measure");
+        }
         return;
       }
 
@@ -1008,14 +1029,13 @@ export function CadEditorClient({
         const dy = Math.round((pt.y - basePt.y) * 10) / 10;
         resetDynamicInput();
         if (tool === "move") {
-          setDraftPoints([]);
           commitDocUpdate((prev) => ({
             ...prev,
             entities: prev.entities.map((ent) =>
               selectedIds.has(ent.id) ? translateEntity(ent, dx, dy) : ent
             ),
           }));
-          setTool("select");
+          completeOperationAndReturnToSelect("move");
           setStatusNotice(`${selectedIds.size}件の図形を移動しました。`);
         } else {
           const copies = doc.entities
@@ -1028,9 +1048,8 @@ export function CadEditorClient({
             ...prev,
             entities: [...prev.entities, ...copies],
           }));
-          setStatusNotice(
-            `${copies.length}件を複写しました（連続配置可 / 右クリック・Escで終了）。`
-          );
+          completeOperationAndReturnToSelect("copy");
+          setStatusNotice(`${copies.length}件の図形を複写しました。`);
         }
         return;
       }
@@ -1051,6 +1070,7 @@ export function CadEditorClient({
             ...pieces,
           ],
         }));
+        completeOperationAndReturnToSelect("trim");
         return;
       }
 
@@ -1081,6 +1101,7 @@ export function CadEditorClient({
             entities: [...prev.entities, created],
           }));
         }
+        completeOperationAndReturnToSelect("offset");
         return;
       }
 
@@ -1123,6 +1144,7 @@ export function CadEditorClient({
             ...(res.filletArc ? [res.filletArc] : []),
           ],
         }));
+        completeOperationAndReturnToSelect("fillet");
         return;
       }
 
@@ -1146,6 +1168,7 @@ export function CadEditorClient({
             ...cleaned,
           ],
         }));
+        completeOperationAndReturnToSelect("envelope");
         setStatusNotice("交差壁の包絡中抜き処理を適用しました。");
         return;
       }
@@ -1171,6 +1194,7 @@ export function CadEditorClient({
             },
           ],
         }));
+        completeOperationAndReturnToSelect("text");
         return;
       }
 
@@ -1183,11 +1207,12 @@ export function CadEditorClient({
           const p1 = draftPoints[0];
           setDraftPoints([]);
           if (dist2D(p1, pt) < 1) return;
+          const finishedTool = tool;
           commitDocUpdate((prev) => ({
             ...prev,
             entities: [
               ...prev.entities,
-              tool === "line"
+              finishedTool === "line"
                 ? {
                     id: newId,
                     type: "line",
@@ -1211,6 +1236,7 @@ export function CadEditorClient({
                   },
             ],
           }));
+          completeOperationAndReturnToSelect(finishedTool);
         }
         return;
       }
@@ -1226,11 +1252,12 @@ export function CadEditorClient({
           const width = Math.abs(pt.x - p1.x);
           const height = Math.abs(pt.y - p1.y);
           if (width < 2 || height < 2) return;
+          const finishedTool = tool;
           commitDocUpdate((prev) => ({
             ...prev,
             entities: [
               ...prev.entities,
-              tool === "rect"
+              finishedTool === "rect"
                 ? {
                     id: newId,
                     type: "rect",
@@ -1243,7 +1270,7 @@ export function CadEditorClient({
                     width,
                     height,
                   }
-                : tool === "cloud"
+                : finishedTool === "cloud"
                   ? {
                       id: newId,
                       type: "cloud",
@@ -1273,6 +1300,7 @@ export function CadEditorClient({
                     },
             ],
           }));
+          completeOperationAndReturnToSelect(finishedTool);
         }
         return;
       }
@@ -1285,11 +1313,12 @@ export function CadEditorClient({
           setDraftPoints([]);
           const radius = Math.round(dist2D(center, pt) * 10) / 10;
           if (radius < 2) return;
+          const finishedTool = tool;
           commitDocUpdate((prev) => ({
             ...prev,
             entities: [
               ...prev.entities,
-              tool === "circle"
+              finishedTool === "circle"
                 ? {
                     id: newId,
                     type: "circle",
@@ -1313,6 +1342,7 @@ export function CadEditorClient({
                   },
             ],
           }));
+          completeOperationAndReturnToSelect(finishedTool);
         }
         return;
       }
@@ -1353,6 +1383,7 @@ export function CadEditorClient({
               },
             ],
           }));
+          completeOperationAndReturnToSelect("arc");
         }
         return;
       }
@@ -1388,6 +1419,7 @@ export function CadEditorClient({
               },
             ],
           }));
+          completeOperationAndReturnToSelect("dimension");
         }
         return;
       }
@@ -1416,6 +1448,7 @@ export function CadEditorClient({
               },
             ],
           }));
+          completeOperationAndReturnToSelect("leader");
         }
       }
     },
@@ -1428,6 +1461,8 @@ export function CadEditorClient({
       selectedIds,
       clipboard,
       commitDocUpdate,
+      completeOperationAndReturnToSelect,
+      measurePts,
       vp.zoom,
       offsetSourceId,
       offsetDistMm,
@@ -1512,7 +1547,10 @@ export function CadEditorClient({
       }
 
       if (target !== "select") {
-        lastCommandRef.current = target;
+        setLastTool(target);
+      }
+      if (target === "measure") {
+        setMeasurePts([]);
       }
 
       if (target === "envelope") {
@@ -1529,6 +1567,7 @@ export function CadEditorClient({
               ...cleaned,
             ],
           }));
+          setTool("select");
           setStatusNotice("選択壁線の包絡処理を実行しました。");
           return;
         }
@@ -1591,8 +1630,6 @@ export function CadEditorClient({
     if (tool === "polyline" && draftPoints.length >= 2) {
       const pts = [...draftPoints];
       const targetLayerId = activeLayer?.id || doc.layers[0]?.id || "layer-0";
-      setDraftPoints([]);
-      resetDynamicInput();
       commitDocUpdate((prev) => ({
         ...prev,
         entities: [
@@ -1608,6 +1645,7 @@ export function CadEditorClient({
           },
         ],
       }));
+      completeOperationAndReturnToSelect("polyline");
       setStatusNotice(`ポリライン（${pts.length}頂点）を確定しました。`);
       return;
     }
@@ -1651,6 +1689,7 @@ export function CadEditorClient({
     dynDistLocked,
     dynAngleLocked,
     resetDynamicInput,
+    completeOperationAndReturnToSelect,
     tool,
     draftPoints,
     activeLayer?.id,
@@ -1675,6 +1714,7 @@ export function CadEditorClient({
         placingCustomQrPos,
         measurePointCount: measurePts.length,
         selectedCount: selectedIds.size,
+        lastTool,
       }),
     [
       tool,
@@ -1685,6 +1725,7 @@ export function CadEditorClient({
       placingCustomQrPos,
       measurePts.length,
       selectedIds.size,
+      lastTool,
     ]
   );
 
@@ -1789,7 +1830,7 @@ export function CadEditorClient({
           executeNumericInput(numericBuffer);
           return;
         }
-        // 3. Polyline finish when 2+ points and no dynamic lock is awaiting commit
+        // 3. Polyline finish when 2+ points and no dynamic lock is awaiting commit -> auto-return to Select
         if (
           tool === "polyline" &&
           draftPoints.length >= 2 &&
@@ -1799,8 +1840,6 @@ export function CadEditorClient({
           const pts = [...draftPoints];
           const targetLayerId =
             activeLayer?.id || doc.layers[0]?.id || "layer-0";
-          setDraftPoints([]);
-          resetDynamicInput();
           commitDocUpdate((prev) => ({
             ...prev,
             entities: [
@@ -1816,6 +1855,7 @@ export function CadEditorClient({
               },
             ],
           }));
+          completeOperationAndReturnToSelect("polyline");
           setStatusNotice(`ポリライン（${pts.length}頂点）を確定しました。`);
           return;
         }
@@ -1824,9 +1864,9 @@ export function CadEditorClient({
           commitCanvasPoint(effectiveTargetWorld);
           return;
         }
-        // 5. Idle Enter -> Repeat Last Command
-        if (draftPoints.length === 0) {
-          activateToolOrCommand(lastCommandRef.current, true);
+        // 5. Idle Enter in Select mode -> Repeat Last Command (lastTool)
+        if (tool === "select" && draftPoints.length === 0 && lastTool) {
+          activateToolOrCommand(lastTool, true);
         }
         return;
       }
@@ -1927,9 +1967,10 @@ export function CadEditorClient({
           !isCmdOrDyn &&
           commandInput.trim() === "" &&
           draftPoints.length === 0 &&
-          tool === "select"
+          tool === "select" &&
+          lastTool
         ) {
-          activateToolOrCommand(lastCommandRef.current, true);
+          activateToolOrCommand(lastTool, true);
         }
       }
     };
@@ -1959,10 +2000,11 @@ export function CadEditorClient({
     activeLayer?.id,
     doc.layers,
     commitDocUpdate,
-    resetDynamicInput,
+    completeOperationAndReturnToSelect,
     commitCanvasPoint,
     effectiveTargetWorld,
     activateToolOrCommand,
+    lastTool,
     selectedIds,
   ]);
 
@@ -2630,7 +2672,6 @@ export function CadEditorClient({
               type="button"
               onClick={() => {
                 const pts = [...draftPoints];
-                setDraftPoints([]);
                 commitDocUpdate((prev) => ({
                   ...prev,
                   entities: [
@@ -2646,6 +2687,8 @@ export function CadEditorClient({
                     },
                   ],
                 }));
+                completeOperationAndReturnToSelect("polyline");
+                setStatusNotice(`ポリライン（${pts.length}頂点）を確定しました。`);
               }}
               className="rounded bg-emerald-600 text-white px-2.5 py-0.5 font-bold"
             >
@@ -4134,18 +4177,6 @@ export function CadEditorClient({
               </div>
             )}
           </div>
-
-          {/* Free Plan Sidebar Ad */}
-          {showsAds && (
-            <div className="border-t border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 p-2.5 text-[11px]">
-              <div className="font-bold text-amber-800 dark:text-amber-200">
-                [AD] FitCAD 有料プラン案内 (ID: {tenantCode})
-              </div>
-              <div className="text-slate-600 dark:text-slate-300 mt-0.5">
-                広告非表示＋現場オフライン .exe 同期機能は有料プランで利用可能です。
-              </div>
-            </div>
-          )}
             </aside>
           )}
         </div>
@@ -4171,8 +4202,8 @@ export function CadEditorClient({
                   e.preventDefault();
                   if (commandInput.trim() !== "") {
                     executeCommandAliasInput(commandInput);
-                  } else if (draftPoints.length === 0) {
-                    activateToolOrCommand(lastCommandRef.current, true);
+                  } else if (tool === "select" && draftPoints.length === 0 && lastTool) {
+                    activateToolOrCommand(lastTool, true);
                   }
                   e.currentTarget.blur();
                 } else if (e.key === "Escape") {

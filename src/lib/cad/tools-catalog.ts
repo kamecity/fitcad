@@ -86,7 +86,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "線分 [始点確定済]: 終点を左クリック または 距離(mm)/角度(°)を入力し Tab:距離⇄角度切替 → Enterで確定 / Esc・右クリックでキャンセル",
     manualSummary:
-      "始点確定後、カーソル横に距離（mm）と角度（°）のダイナミック入力が表示されます。Tabキーで距離と角度を切り替えてロックでき、Enterまたは左クリックで正確な長さ・角度の線分を作図できます。",
+      "始点確定後、カーソル横に距離（mm）と角度（°）のダイナミック入力が表示されます。Tabキーで距離と角度を切り替えてロックでき、1本作図完了後は自動的に「選択」モードへ復帰します（待機時のEnterで即再実行）。",
   },
   {
     id: "polyline",
@@ -100,7 +100,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "ポリライン [作図中]: 次の頂点を左クリック（Tab:距離/角度切替 → Enterで頂点確定 / 2点以上で右クリック・Escを押すと完了）",
     manualSummary:
-      "複数の頂点を連続指定して折れ線を作図します。各区間で距離（mm）と角度（°）のダイナミック入力（Tab切替）が利用でき、2点以上指定後に右クリックまたはEscで確定します。",
+      "複数の頂点を連続指定して折れ線を作図します。2点以上指定後に右クリック・Enter・Escで確定すると、自動的に「選択」モードへ復帰します。",
   },
   {
     id: "rect",
@@ -198,9 +198,9 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideIdle:
       "複写 [CO]: 選択図形の複写基準点を左クリック（未選択時は図形をクリックまたは窓/交差ドラッグで選択）",
     guideStep1:
-      "複写 [基準点確定済]: 複写先を左クリックで連続配置（Tab:距離/角度切替 → Enter可） / 右クリック・Escで終了",
+      "複写 [基準点確定済]: 複写先を左クリック（または Tab:距離/角度切替 → Enter）で確定し選択へ復帰 / Escでキャンセル",
     manualSummary:
-      "選択した図形を基準点から指定位置へ連続複写します。ダイナミック入力による正確なピッチ複写に対応しています。",
+      "選択した図形を基準点から指定位置へ複写し、完了後は「選択」モードへ戻ります（待機時のEnterで連続再実行可能）。",
   },
   {
     id: "offset",
@@ -427,9 +427,9 @@ export const CAD_GLOBAL_SHORTCUTS = [
     action: "全体表示（ズームフィット：Z → Enter と同等）",
   },
   {
-    keys: "Enter / Space（待機時）",
-    scope: "コマンド操作",
-    action: "直前に実行した作図・編集コマンドの再実行（コマンド文字入力中はエイリアス確定）",
+    keys: "Enter / Space（選択モード待機時）",
+    scope: "コマンド再実行",
+    action: "各作図・編集は1回完了ごとに自動で「選択」モードへ戻り、待機時に Enter（または Space）を押すと直前コマンド（lastTool）を即座に再実行",
   },
   {
     keys: "右クリック / Esc",
@@ -468,6 +468,7 @@ export function resolveToolStatusGuide(
     placingCustomQrPos: boolean;
     measurePointCount: number;
     selectedCount?: number;
+    lastTool?: Exclude<CadTool, "select" | "pasteBase"> | null;
   }
 ): string {
   if (state.placingCustomQrPos) {
@@ -477,11 +478,18 @@ export function resolveToolStatusGuide(
     return "基準点コピー: 選択要素のコピー基準点を左クリック / 右クリック・Escでキャンセル";
   }
   if (tool === "pasteBase") {
-    return "基準点貼付: 貼り付け先の座標を左クリック（連続貼付可） / 右クリック・Escで終了";
+    return "基準点貼付: 貼り付け先の座標を左クリック / 右クリック・Escでキャンセル";
   }
 
   const def = CAD_TOOL_DEFINITIONS.find((d) => d.id === tool);
   if (!def) return "";
+
+  if (tool === "select" && state.lastTool) {
+    const lastDef = CAD_TOOL_DEFINITIONS.find((d) => d.id === state.lastTool);
+    if (lastDef) {
+      return `選択 [V]: Enter: 直前コマンドを再実行（${lastDef.label} [${lastDef.shortcut}]） / 左クリック選択 / 左→右=窓選択(青) / 右→左=交差選択(緑破線)`;
+    }
+  }
 
   if ((tool === "move" || tool === "copy") && (state.selectedCount ?? 0) === 0) {
     return `${def.label} [${def.shortcut}]: 対象図形を左クリックまたはドラッグ（左→右:窓 / 右→左:交差）で選択してください / Escで終了`;

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
+import { AdSlot } from "@/components/AdSlot";
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
 import type { EffectiveQuotaSummary } from "@/lib/quota";
 import type {
@@ -37,14 +38,6 @@ interface DrawingRow {
   updatedAt: string;
 }
 
-interface AdBanner {
-  id: string;
-  title: string;
-  sponsorName: string;
-  bannerText: string;
-  targetUrl: string;
-}
-
 interface ShareLinkItem {
   id: string;
   token: string;
@@ -76,7 +69,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
   const [drawings, setDrawings] = useState<DrawingRow[]>([]);
   const [quota, setQuota] = useState<EffectiveQuotaSummary | null>(null);
   const [hasCadAccess, setHasCadAccess] = useState(true);
-  const [ads, setAds] = useState<AdBanner[]>([]);
 
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [checkedDrawingIds, setCheckedDrawingIds] = useState<Set<string>>(
@@ -118,10 +110,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const loadProjects = useCallback(async () => {
-    const [projRes, adRes] = await Promise.all([
-      fetch("/api/projects"),
-      fetch("/api/ads?placement=DASHBOARD_TOP"),
-    ]);
+    const projRes = await fetch("/api/projects");
     if (projRes.ok) {
       const json = (await projRes.json()) as {
         hasCadAccess: boolean;
@@ -134,21 +123,11 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
       setDrawings(json.drawings);
       setQuota(json.quota);
     }
-    if (adRes.ok) {
-      const adJson = (await adRes.json()) as {
-        showAds: boolean;
-        ads: AdBanner[];
-      };
-      setAds(adJson.showAds ? adJson.ads : []);
-    }
   }, []);
 
   useEffect(() => {
     let active = true;
-    void Promise.all([
-      fetch("/api/projects"),
-      fetch("/api/ads?placement=DASHBOARD_TOP"),
-    ]).then(async ([projRes, adRes]) => {
+    void fetch("/api/projects").then(async (projRes) => {
       if (!active) return;
       if (projRes.ok) {
         const json = (await projRes.json()) as {
@@ -161,13 +140,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
         setFolders(json.folders);
         setDrawings(json.drawings);
         setQuota(json.quota);
-      }
-      if (adRes.ok) {
-        const adJson = (await adRes.json()) as {
-          showAds: boolean;
-          ads: AdBanner[];
-        };
-        setAds(adJson.showAds ? adJson.ads : []);
       }
     });
     return () => {
@@ -541,26 +513,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
       <MemberHeader user={navUser} activeRoute="projects" />
 
       <main className="mx-auto max-w-7xl px-4 py-5 space-y-4">
-        {ads.length > 0 && (
-          <div className="rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/40 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div>
-              <span className="rounded bg-amber-500 text-white px-1.5 py-0.5 font-bold mr-2">
-                AD
-              </span>
-              <span className="font-bold mr-2">{ads[0].title}</span>
-              <span className="text-slate-600 dark:text-slate-300">
-                {ads[0].bannerText}
-              </span>
-            </div>
-            <Link
-              href={ads[0].targetUrl}
-              className="rounded bg-amber-600 hover:bg-amber-700 px-2.5 py-1 font-bold text-white"
-            >
-              詳細を見る
-            </Link>
-          </div>
-        )}
-
         {/* Top Bar & Quota Meter */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -869,6 +821,9 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
             )}
           </section>
         </div>
+
+        {/* Non-intrusive Bottom External Ad Slot (Null/0px by default when NEXT_PUBLIC_ENABLE_ADS !== "true" or on Paid plans) */}
+        <AdSlot placement="projects-bottom" planType={navUser.planType} />
       </main>
 
       {/* Modal: New Drawing (Initial State Choice: Blank vs Framed) */}

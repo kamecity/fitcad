@@ -288,15 +288,15 @@ export function ManualClient({
 
           <div className="grid md:grid-cols-3 gap-3">
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">
-              <div className="font-bold">ダイナミック入力（距離・角度・Tab切替）</div>
+              <div className="font-bold">自動「選択」復帰・Enter再実行・ダイナミック入力</div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                線分・ポリライン・矩形・円・移動・複写などの始点確定後、カーソル横に<b>距離（mm）</b>と<b>角度（°）</b>の入力欄が追従表示されます。<b>Tab</b>キーで距離と角度を切替・数値ロックでき、<b>Enter</b>または<b>左クリック</b>で確定、<b>右クリック</b>または<b>Esc</b>でロック・始点をキャンセルします。
+                各作図・編集コマンドは1回完了（ポリラインは右クリック・Enter・Esc確定）ごとに自動で<b>「選択」</b>モードへ戻り、そのまま待機中に<b>Enter</b>（または<b>Space</b>）を押すと直前コマンドを即座に再実行できます。作図中はカーソル横の<b>距離（mm）</b>と<b>角度（°）</b>を<b>Tab</b>で切替・数値ロック可能です。
               </p>
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">
               <div className="font-bold">窓選択 / 交差選択と F3 / F8 補助</div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                空領域から<b>左→右ドラッグで窓選択</b>（青色実線・完全包含のみ）、<b>右→左ドラッグで交差選択</b>（緑色破線・接触図形を含む）が動作します。<b>F3</b>でスナップ（端□・中△・交×・心○・垂∟・近◇）、<b>F8</b>で直交固定、<b>ホイールダブルクリック</b>で全体表示、待機時の<b>Enter / Space</b>で直前コマンドを再実行します。
+                空領域から<b>左→右ドラッグで窓選択</b>（青色実線・完全包含のみ）、<b>右→左ドラッグで交差選択</b>（緑色破線・接触図形を含む）が動作します。<b>F3</b>でスナップ（端□・中△・交×・心○・垂∟・近◇）、<b>F8</b>で直交固定、<b>ホイールダブルクリック</b>で全体表示を実行します。
               </p>
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">

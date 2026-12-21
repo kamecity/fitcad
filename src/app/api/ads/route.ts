@@ -9,7 +9,8 @@ export async function GET(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
   if (!ctx) return createStealth404Response();
 
-  if (!planShowsAds(ctx.tenant.planType)) {
+  const adsEnabled = process.env.NEXT_PUBLIC_ENABLE_ADS === "true";
+  if (!adsEnabled || !planShowsAds(ctx.tenant.planType)) {
     return NextResponse.json({ showAds: false, ads: [] });
   }
 

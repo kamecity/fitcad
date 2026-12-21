@@ -2,7 +2,7 @@ import type { Viewport } from "next";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
-import { hasCadLicenseRole, planShowsAds } from "@/lib/quota";
+import { hasCadLicenseRole } from "@/lib/quota";
 import {
   formatCadDateYmd,
   type CadDocument,
@@ -57,8 +57,6 @@ export default async function EditorPage(context: {
       initialDrawingNumber={drawing.drawingNumber}
       initialRevisionNo={drawing.currentRevisionNo}
       initialDocument={rawDoc}
-      showsAds={planShowsAds(ctx.tenant.planType)}
-      tenantCode={ctx.tenant.tenantCode}
       liveDynamicMeta={{
         companyName: liveCompanyName,
         authorName: liveAuthorName,
