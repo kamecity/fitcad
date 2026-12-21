@@ -12,6 +12,8 @@ import {
   Settings,
 } from "lucide-react";
 import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
+import { CadToolIcon } from "@/components/CadToolIcon";
+import type { CadToolDefinition } from "@/lib/cad/tools-catalog";
 import type manualJson from "@/generated/manual-data.json";
 
 type ManualPayload = typeof manualJson;
@@ -300,7 +302,7 @@ export function ManualClient({
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">
               <div className="font-bold">描画領域最大化・レイヤー・スナップ</div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                上部バーの「全体表示」で全図形を瞬時にフィット表示、「全画面」でブラウザバーを非表示にできます。右パネル（レイヤー・座標配置・図面枠・干渉確認）は初期折りたたみで、右端の縦タブからオーバーレイ開閉できます。
+                全18種の作図ツールをヘッダー直下の横1列アイコンバーへ集約して左右の占有領域をなくし、横幅いっぱいを描画領域として利用できます。上部バーの「全体表示」で全図形を瞬時にフィット表示、「全画面」でブラウザバーを非表示にでき、右パネルは初期折りたたみで右端の縦タブからオーバーレイ開閉できます。
               </p>
             </div>
           </div>
@@ -322,7 +324,13 @@ export function ManualClient({
                       {tool.category}
                     </td>
                     <td className="py-2 px-3 whitespace-nowrap font-bold">
-                      {tool.label}
+                      <span className="inline-flex items-center gap-1.5">
+                        <CadToolIcon
+                          tool={tool.id as CadToolDefinition["id"]}
+                          className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0"
+                        />
+                        <span>{tool.label}</span>
+                      </span>
                     </td>
                     <td className="py-2 px-3 whitespace-nowrap">
                       <kbd className="rounded border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono font-bold">

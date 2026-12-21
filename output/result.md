@@ -359,3 +359,41 @@
 - `src/i18n/dictionaries.ts`
 - `src/proxy.ts`
 - `output/result.md`
+
+
+---
+
+## 10. 作図ツールメニューの上部横並び化と全18ツールへの専用アイコン付与（2026-12-21 追記）
+
+### 10.1 実施した改修内容（全3項目）
+
+1. **左サイド縦型メニューの廃止と上部横並び1列ツールバーへの移動**
+   - `src/app/editor/[drawingId]/CadEditorClient.tsx` から左側の縦型 `<aside>` 作図ツールメニューを廃止し、上部ヘッダー直下に **横1列の作図ツールバー**（`<nav aria-label="作図ツールバー">`、`flex items-center gap-1 overflow-x-auto whitespace-nowrap`）として配置（画面幅が狭い環境では横スクロール可能）。
+   - 左右の常時占有サイドバーが `0px` となり、図面キャンバス領域が画面左端（`left = 0px`）から右端まで **横幅100%いっぱい**（例：`1440px` 画面でキャンバス幅 `1440px`）を使用できる構成へ拡大。
+
+2. **全18作図ツールへの専用2D CADアイコン付与・省スペース表示・ツールチップ整備**
+   - `src/components/CadToolIcon.tsx` を新設し、全18ツール（`選択` / `線分` / `ポリライン` / `矩形` / `円` / `円弧` / `多角形` / `通り芯` / `オフセット` / `トリム` / `フィレット` / `包絡処理` / `寸法線` / `引出線` / `雲マーク` / `ハッチング` / `文字配置` / `距離計測`）に直感的な軽量専用 SVG アイコンを割り当て（自動生成マニュアル `/manual` のコマンド一覧テーブルにも同一アイコンを反映）。
+   - `src/lib/cad/tools-catalog.ts` に `shortLabel` および `formatToolTooltip()` を追加。標準画面ではカテゴリ区切り線付きの **「アイコン＋短いラベル」** で1行に一覧表示し、狭い画面幅（`< 640px`）ではアイコン中心の省スペース表示へ自動切替。
+   - ホバー時のツールチップ（`title`）に **「ツール名 [ショートカット] ＋ 操作要点」** を表示し、選択中ツールのブルーハイライト（`bg-blue-600 text-white`、`aria-pressed="true"`）を維持。
+
+3. **既存機能との共存実測確認**
+   - `http://localhost:3020` 上での Headless Chrome 実機 E2E 検証にて、上部横1列アイコンツールバーからのツール選択、マウス左クリックによる線分作図と右クリックによるキャンセル、最下部1行ステータスガイドバー、右端折りたたみパネル、全体表示（ズームフィット）・全画面トグル、キャンバス限定ピンチズーム制御、および `/manual` 自動生成表示がすべて正常に共存動作することを確認済。
+
+### 10.2 検証結果サマリー
+
+- `npm run generate:manual` : **PASS**（`sig=3831a4f9444a, tools=18, langs=9`）
+- `npx tsc --noEmit` : **PASS**（型エラー 0件）
+- `npm run lint` : **PASS**（ESLint エラー・警告 0件）
+- `npm run verify:jww` : **PASS**
+- `npm run build` : **PASS**（`prebuild` 自動実行 ＋ Next.js 16.5.0 本番ビルド成功）
+- ブラウザ実測（`1440×900`）：全18ツールがヘッダー直下に横1列（`allSingleRow: true`）かつ全件アイコン・ツールチップ付きで表示され、`canvasLeft: 0` / `canvasWidth: 1440` で横幅100%の描画領域を確認済。
+
+### 10.3 今回変更・追加したファイル一覧
+
+- `src/components/CadToolIcon.tsx`（新規）
+- `src/lib/cad/tools-catalog.ts`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/manual/ManualClient.tsx`
+- `scripts/generate-manual.ts`
+- `src/generated/manual-data.json`（自動更新）
+- `output/result.md`

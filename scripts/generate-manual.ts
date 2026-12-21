@@ -124,6 +124,7 @@ function main() {
     tools: CAD_TOOL_DEFINITIONS.map((t) => ({
       id: t.id,
       label: t.label,
+      shortLabel: t.shortLabel,
       category: t.category,
       shortcut: t.shortcut,
       guideIdle: t.guideIdle,

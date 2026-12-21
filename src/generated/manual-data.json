@@ -1,7 +1,7 @@
 {
   "productName": "FitCAD",
   "editionNote": "自動生成マニュアル（常に最新の単一版を表示・版管理なし）",
-  "sourceSignature": "3f8b87e4456d",
+  "sourceSignature": "3831a4f9444a",
   "initialLayers": [
     {
       "id": "layer-0",
@@ -131,6 +131,7 @@
     {
       "id": "select",
       "label": "選択",
+      "shortLabel": "選択",
       "category": "選択と計測",
       "shortcut": "V",
       "guideIdle": "選択: 図形を左クリックで選択（Shift+左クリックで複数選択 / Deleteで削除 / 右クリックまたはEscで選択解除）",
@@ -139,6 +140,7 @@
     {
       "id": "line",
       "label": "線分",
+      "shortLabel": "線分",
       "category": "基本作図",
       "shortcut": "L",
       "guideIdle": "線分: 始点を左クリック → 終点を左クリック（Shiftで直交ロック / 右クリックまたはEscで終了）",
@@ -147,6 +149,7 @@
     {
       "id": "polyline",
       "label": "ポリライン",
+      "shortLabel": "ポリライン",
       "category": "基本作図",
       "shortcut": "P",
       "guideIdle": "ポリライン: 頂点を順に左クリックして連続線を作図 / 右クリック・Enter・Escで確定終了",
@@ -155,6 +158,7 @@
     {
       "id": "rect",
       "label": "矩形",
+      "shortLabel": "矩形",
       "category": "基本作図",
       "shortcut": "R",
       "guideIdle": "矩形: 1つ目の角を左クリック → 対角の角を左クリック / 右クリックまたはEscで終了",
@@ -163,6 +167,7 @@
     {
       "id": "circle",
       "label": "円",
+      "shortLabel": "円",
       "category": "基本作図",
       "shortcut": "C",
       "guideIdle": "円: 中心点を左クリック → 円周上の点（半径）を左クリック / 右クリックまたはEscで終了",
@@ -171,6 +176,7 @@
     {
       "id": "arc",
       "label": "円弧",
+      "shortLabel": "円弧",
       "category": "基本作図",
       "shortcut": "A",
       "guideIdle": "円弧: ①中心点を左クリック → ②始点を左クリック → ③終点方向を左クリック / 右クリックまたはEscで終了",
@@ -179,6 +185,7 @@
     {
       "id": "polygon",
       "label": "多角形",
+      "shortLabel": "多角形",
       "category": "基本作図",
       "shortcut": "G",
       "guideIdle": "多角形: 上部バーで角数を指定し、中心点を左クリック → 外接半径位置を左クリック / 右クリックまたはEscで終了",
@@ -187,6 +194,7 @@
     {
       "id": "gridAxis",
       "label": "通り芯",
+      "shortLabel": "通り芯",
       "category": "基本作図",
       "shortcut": "X",
       "guideIdle": "通り芯: 上部バーで記号(X1/Y1等)を確認し、記号側の始点を左クリック → 終点を左クリック",
@@ -195,6 +203,7 @@
     {
       "id": "offset",
       "label": "オフセット",
+      "shortLabel": "オフセット",
       "category": "編集加工",
       "shortcut": "O",
       "guideIdle": "オフセット: 上部バーで距離(mm)を指定し、元の図形（線分・矩形・円）を左クリック",
@@ -203,6 +212,7 @@
     {
       "id": "trim",
       "label": "トリム",
+      "shortLabel": "トリム",
       "category": "編集加工",
       "shortcut": "T",
       "guideIdle": "トリム: 他の線と交差している線分の「切り取りたい区間」を左クリック / 右クリックまたはEscで終了",
@@ -211,6 +221,7 @@
     {
       "id": "fillet",
       "label": "フィレット",
+      "shortLabel": "フィレット",
       "category": "編集加工",
       "shortcut": "F",
       "guideIdle": "フィレット: 上部バーで半径R(mm)を指定（R=0で角結び）し、1本目の線分を左クリック",
@@ -219,6 +230,7 @@
     {
       "id": "envelope",
       "label": "包絡処理",
+      "shortLabel": "包絡",
       "category": "編集加工",
       "shortcut": "E",
       "guideIdle": "包絡処理: 選択ツールで交差する平行壁線（4本以上）を選択してから包絡ボタンまたはキャンバスを左クリック",
@@ -227,6 +239,7 @@
     {
       "id": "dimension",
       "label": "寸法線",
+      "shortLabel": "寸法線",
       "category": "寸法と注記",
       "shortcut": "D",
       "guideIdle": "寸法線: 上部バーで種別（水平/垂直/平行）を選び、①計測始点 → ②計測終点 → ③引き出し位置を左クリック",
@@ -235,6 +248,7 @@
     {
       "id": "leader",
       "label": "引出線",
+      "shortLabel": "引出線",
       "category": "寸法と注記",
       "shortcut": "K",
       "guideIdle": "引出線: 上部バーで注記文字を入力し、①矢印先端 → ②折れ点 → ③文字終端を左クリック",
@@ -243,6 +257,7 @@
     {
       "id": "cloud",
       "label": "雲マーク",
+      "shortLabel": "雲マーク",
       "category": "寸法と注記",
       "shortcut": "U",
       "guideIdle": "雲マーク: 囲みたい範囲の始点角を左クリック → 対角を左クリック / 右クリックまたはEscで終了",
@@ -251,6 +266,7 @@
     {
       "id": "hatch",
       "label": "ハッチング",
+      "shortLabel": "ハッチ",
       "category": "寸法と注記",
       "shortcut": "H",
       "guideIdle": "ハッチング: 上部バーでパターンを選択し、領域の始点角を左クリック → 対角を左クリック",
@@ -259,6 +275,7 @@
     {
       "id": "text",
       "label": "文字配置",
+      "shortLabel": "文字",
       "category": "寸法と注記",
       "shortcut": "M",
       "guideIdle": "文字配置: 上部バーで文字列とサイズ(mm)を入力し、配置位置を左クリック / 右クリックまたはEscで終了",
@@ -267,6 +284,7 @@
     {
       "id": "measure",
       "label": "距離計測",
+      "shortLabel": "計測",
       "category": "選択と計測",
       "shortcut": "Q",
       "guideIdle": "距離計測: 1点目を左クリック → 2点目を左クリック（直線距離・ΔX・ΔYを表示 / 右クリックまたはEscでクリア）",

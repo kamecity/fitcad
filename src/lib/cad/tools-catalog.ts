@@ -28,12 +28,17 @@ export type CadToolCategory =
 export interface CadToolDefinition {
   id: Exclude<CadTool, "pasteBase">;
   label: string;
+  shortLabel: string;
   category: CadToolCategory;
   shortcut: string;
   guideIdle: string;
   guideStep1?: string;
   guideStep2?: string;
   manualSummary: string;
+}
+
+export function formatToolTooltip(def: CadToolDefinition): string {
+  return `${def.label} [${def.shortcut}]\n${def.guideIdle}`;
 }
 
 export const CAD_SUPPORTED_SCALES = [
@@ -50,6 +55,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "select",
     label: "選択",
+    shortLabel: "選択",
     category: "選択と計測",
     shortcut: "V",
     guideIdle:
@@ -60,6 +66,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "line",
     label: "線分",
+    shortLabel: "線分",
     category: "基本作図",
     shortcut: "L",
     guideIdle:
@@ -72,6 +79,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "polyline",
     label: "ポリライン",
+    shortLabel: "ポリライン",
     category: "基本作図",
     shortcut: "P",
     guideIdle:
@@ -84,6 +92,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "rect",
     label: "矩形",
+    shortLabel: "矩形",
     category: "基本作図",
     shortcut: "R",
     guideIdle:
@@ -96,6 +105,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "circle",
     label: "円",
+    shortLabel: "円",
     category: "基本作図",
     shortcut: "C",
     guideIdle:
@@ -108,6 +118,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "arc",
     label: "円弧",
+    shortLabel: "円弧",
     category: "基本作図",
     shortcut: "A",
     guideIdle:
@@ -122,6 +133,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "polygon",
     label: "多角形",
+    shortLabel: "多角形",
     category: "基本作図",
     shortcut: "G",
     guideIdle:
@@ -134,6 +146,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "gridAxis",
     label: "通り芯",
+    shortLabel: "通り芯",
     category: "基本作図",
     shortcut: "X",
     guideIdle:
@@ -146,6 +159,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "offset",
     label: "オフセット",
+    shortLabel: "オフセット",
     category: "編集加工",
     shortcut: "O",
     guideIdle:
@@ -158,6 +172,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "trim",
     label: "トリム",
+    shortLabel: "トリム",
     category: "編集加工",
     shortcut: "T",
     guideIdle:
@@ -168,6 +183,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "fillet",
     label: "フィレット",
+    shortLabel: "フィレット",
     category: "編集加工",
     shortcut: "F",
     guideIdle:
@@ -180,6 +196,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "envelope",
     label: "包絡処理",
+    shortLabel: "包絡",
     category: "編集加工",
     shortcut: "E",
     guideIdle:
@@ -190,6 +207,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "dimension",
     label: "寸法線",
+    shortLabel: "寸法線",
     category: "寸法と注記",
     shortcut: "D",
     guideIdle:
@@ -204,6 +222,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "leader",
     label: "引出線",
+    shortLabel: "引出線",
     category: "寸法と注記",
     shortcut: "K",
     guideIdle:
@@ -218,6 +237,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "cloud",
     label: "雲マーク",
+    shortLabel: "雲マーク",
     category: "寸法と注記",
     shortcut: "U",
     guideIdle:
@@ -230,6 +250,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "hatch",
     label: "ハッチング",
+    shortLabel: "ハッチ",
     category: "寸法と注記",
     shortcut: "H",
     guideIdle:
@@ -242,6 +263,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "text",
     label: "文字配置",
+    shortLabel: "文字",
     category: "寸法と注記",
     shortcut: "M",
     guideIdle:
@@ -252,6 +274,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
   {
     id: "measure",
     label: "距離計測",
+    shortLabel: "計測",
     category: "選択と計測",
     shortcut: "Q",
     guideIdle:

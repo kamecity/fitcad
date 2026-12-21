@@ -25,8 +25,10 @@ import {
   X,
 } from "lucide-react";
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
+import { CadToolIcon } from "@/components/CadToolIcon";
 import {
   CAD_TOOL_DEFINITIONS,
+  formatToolTooltip,
   resolveToolStatusGuide,
   type CadTool,
 } from "@/lib/cad/tools-catalog";
@@ -1937,8 +1939,75 @@ export function CadEditorClient({
         </div>
       </header>
 
+      {/* Top Horizontal 1-Row Drafting Tool Menu Bar (Icons + Short Labels, Horizontally Scrollable) */}
+      <nav
+        aria-label="作図ツールバー"
+        className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1 flex items-center gap-1 overflow-x-auto whitespace-nowrap"
+      >
+        {CAD_TOOL_DEFINITIONS.map((item, idx) => {
+          const prevCategory =
+            idx > 0 ? CAD_TOOL_DEFINITIONS[idx - 1].category : item.category;
+          const showDivider = idx > 0 && prevCategory !== item.category;
+          const isActive = tool === item.id;
+
+          return (
+            <React.Fragment key={item.id}>
+              {showDivider && (
+                <span
+                  aria-hidden="true"
+                  className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700 shrink-0"
+                />
+              )}
+              <button
+                type="button"
+                data-tool-id={item.id}
+                aria-pressed={isActive}
+                aria-label={`${item.label} (${item.shortcut})`}
+                title={formatToolTooltip(item)}
+                onClick={() => {
+                  if (item.id === "envelope") {
+                    // Execute envelope immediately if 4+ lines selected, otherwise switch tool
+                    const chosenLines = doc.entities.filter(
+                      (e): e is LineEntity =>
+                        selectedIds.has(e.id) && e.type === "line"
+                    );
+                    if (chosenLines.length >= 4) {
+                      const cleaned = applyWallEnvelopeClean(chosenLines);
+                      const chosenIds = new Set(chosenLines.map((l) => l.id));
+                      commitDocUpdate((prev) => ({
+                        ...prev,
+                        entities: [
+                          ...prev.entities.filter((e) => !chosenIds.has(e.id)),
+                          ...cleaned,
+                        ],
+                      }));
+                      setStatusNotice("選択壁線の包絡処理を実行しました。");
+                      return;
+                    }
+                  }
+                  setTool(item.id);
+                  setDraftPoints([]);
+                }}
+                className={`shrink-0 inline-flex items-center gap-1 rounded-md border ${
+                  effectiveMode === "tablet"
+                    ? "px-2.5 py-1.5 text-xs"
+                    : "px-2 py-1 text-[11px]"
+                } font-semibold transition ${
+                  isActive
+                    ? "border-blue-600 bg-blue-600 text-white shadow-sm"
+                    : "border-transparent text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                <CadToolIcon tool={item.id} className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">{item.shortLabel}</span>
+              </button>
+            </React.Fragment>
+          );
+        })}
+      </nav>
+
       {/* Secondary Parameter & Snap Bar */}
-      <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -2136,60 +2205,8 @@ export function CadEditorClient({
         </div>
       </div>
 
-      {/* Main 3-Pane CAD Workspace */}
+      {/* Main Full-Width CAD Workspace (Zero Left/Right Occupied Sidebars) */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Left Tool Palette */}
-        <aside
-          className={`${
-            effectiveMode === "tablet" ? "w-24" : "w-20"
-          } border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1.5 overflow-y-auto space-y-1`}
-        >
-          {CAD_TOOL_DEFINITIONS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                if (item.id === "envelope") {
-                  // Execute envelope immediately if 4+ lines selected, otherwise switch tool
-                  const chosenLines = doc.entities.filter(
-                    (e): e is LineEntity =>
-                      selectedIds.has(e.id) && e.type === "line"
-                  );
-                  if (chosenLines.length >= 4) {
-                    const cleaned = applyWallEnvelopeClean(chosenLines);
-                    const chosenIds = new Set(chosenLines.map((l) => l.id));
-                    commitDocUpdate((prev) => ({
-                      ...prev,
-                      entities: [
-                        ...prev.entities.filter((e) => !chosenIds.has(e.id)),
-                        ...cleaned,
-                      ],
-                    }));
-                    setStatusNotice("選択壁線の包絡処理を実行しました。");
-                    return;
-                  }
-                }
-                setTool(item.id);
-                setDraftPoints([]);
-              }}
-              className={`w-full rounded-lg px-1.5 ${
-                effectiveMode === "tablet" ? "py-2.5 text-xs" : "py-1.5 text-[11px]"
-              } font-semibold flex flex-col items-center justify-center transition ${
-                tool === item.id
-                  ? "bg-blue-600 text-white shadow"
-                  : "text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
-            >
-              <span>{item.label}</span>
-              {effectiveMode === "pc" && (
-                <span className="text-[9px] opacity-70 font-mono">
-                  [{item.shortcut}]
-                </span>
-              )}
-            </button>
-          ))}
-        </aside>
-
         {/* Center 2D CAD Canvas (Maximized full width; Right panel opens as overlay drawer) */}
         <div className="flex-1 relative overflow-hidden bg-white dark:bg-slate-950">
           <canvas
