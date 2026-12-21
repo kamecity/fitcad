@@ -18,6 +18,7 @@ import {
 } from "@/i18n/dictionaries";
 
 export type ThemePreference = "light" | "dark" | "system";
+export type InputModePreference = "auto" | "pc" | "tablet";
 
 interface PreferencesContextValue {
   language: SupportedLanguage;
@@ -26,6 +27,8 @@ interface PreferencesContextValue {
   theme: ThemePreference;
   resolvedDark: boolean;
   setTheme: (theme: ThemePreference) => void;
+  inputMode: InputModePreference;
+  setInputMode: (mode: InputModePreference) => void;
 }
 
 const PreferencesContext = createContext<PreferencesContextValue>({
@@ -35,10 +38,13 @@ const PreferencesContext = createContext<PreferencesContextValue>({
   theme: "system",
   resolvedDark: false,
   setTheme: () => {},
+  inputMode: "auto",
+  setInputMode: () => {},
 });
 
 const LANG_STORAGE_KEY = "fitcad_lang";
 const THEME_STORAGE_KEY = "fitcad_theme";
+const INPUT_MODE_STORAGE_KEY = "fitcad_input_mode";
 
 export function AppPreferencesProvider({
   children,
@@ -47,14 +53,16 @@ export function AppPreferencesProvider({
 }) {
   const [language, setLanguageState] = useState<SupportedLanguage>("ja");
   const [theme, setThemeState] = useState<ThemePreference>("system");
+  const [inputMode, setInputModeState] = useState<InputModePreference>("auto");
   const [systemDark, setSystemDark] = useState(false);
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const savedLang = window.localStorage.getItem(LANG_STORAGE_KEY);
-    const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+    const syncFromStorage = () => {
+      const savedLang = window.localStorage.getItem(LANG_STORAGE_KEY);
+      const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+      const savedInput = window.localStorage.getItem(INPUT_MODE_STORAGE_KEY);
 
-    queueMicrotask(() => {
       if (isSupportedLanguage(savedLang)) {
         setLanguageState(savedLang);
       }
@@ -65,12 +73,28 @@ export function AppPreferencesProvider({
       ) {
         setThemeState(savedTheme);
       }
+      if (
+        savedInput === "auto" ||
+        savedInput === "pc" ||
+        savedInput === "tablet"
+      ) {
+        setInputModeState(savedInput);
+      }
+    };
+
+    queueMicrotask(() => {
+      syncFromStorage();
       setSystemDark(mq.matches);
     });
 
     const listener = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    const onStorage = () => syncFromStorage();
     mq.addEventListener("change", listener);
-    return () => mq.removeEventListener("change", listener);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      mq.removeEventListener("change", listener);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   const resolvedDark = theme === "dark" || (theme === "system" && systemDark);
@@ -96,6 +120,11 @@ export function AppPreferencesProvider({
     window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
   }, []);
 
+  const setInputMode = useCallback((nextMode: InputModePreference) => {
+    setInputModeState(nextMode);
+    window.localStorage.setItem(INPUT_MODE_STORAGE_KEY, nextMode);
+  }, []);
+
   const t = useCallback(
     (key: TranslationKey) => translate(language, key),
     [language]
@@ -109,8 +138,19 @@ export function AppPreferencesProvider({
       theme,
       resolvedDark,
       setTheme,
+      inputMode,
+      setInputMode,
     }),
-    [language, setLanguage, t, theme, resolvedDark, setTheme]
+    [
+      language,
+      setLanguage,
+      t,
+      theme,
+      resolvedDark,
+      setTheme,
+      inputMode,
+      setInputMode,
+    ]
   );
 
   return (

@@ -3,10 +3,8 @@
 import React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  LanguageThemeControls,
-  useAppPreferences,
-} from "@/components/AppPreferencesProvider";
+import { BookOpen } from "lucide-react";
+import { useAppPreferences } from "@/components/AppPreferencesProvider";
 
 export interface NavUserSummary {
   displayName: string;
@@ -23,7 +21,7 @@ export function MemberHeader({
   activeRoute,
 }: {
   user: NavUserSummary;
-  activeRoute: "projects" | "settings" | "sysadmin";
+  activeRoute: "projects" | "settings" | "manual" | "sysadmin";
 }) {
   const { t } = useAppPreferences();
   const router = useRouter();
@@ -61,8 +59,8 @@ export function MemberHeader({
           </button>
         </div>
       )}
-      <div className="mx-auto max-w-7xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-6">
+      <div className="mx-auto max-w-7xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-5">
           <Link href="/projects" className="flex items-center gap-2">
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white font-bold text-sm">
               FC
@@ -98,6 +96,17 @@ export function MemberHeader({
             >
               {t("nav.settings")}
             </Link>
+            <Link
+              href="/manual"
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition ${
+                activeRoute === "manual"
+                  ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>{t("nav.manual")}</span>
+            </Link>
             {user.systemRole === "SYSADMIN" && (
               <Link
                 href="/sysadmin"
@@ -114,7 +123,6 @@ export function MemberHeader({
         </div>
 
         <div className="flex items-center gap-3">
-          <LanguageThemeControls />
           <div className="hidden sm:block text-right text-xs">
             <div className="font-semibold text-slate-800 dark:text-slate-100">
               {user.displayName}

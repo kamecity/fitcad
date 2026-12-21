@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
 import {
   useAppPreferences,
+  type InputModePreference,
   type ThemePreference,
 } from "@/components/AppPreferencesProvider";
 import {
@@ -68,15 +69,16 @@ export function SettingsClient({
   quota: EffectiveQuotaSummary;
   initialCorpUsers: CorpUserRow[];
 }) {
-  const { t, setLanguage, setTheme } = useAppPreferences();
+  const { t, language, theme, inputMode, setLanguage, setTheme, setInputMode } =
+    useAppPreferences();
   const router = useRouter();
 
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [prefLang, setPrefLang] = useState<SupportedLanguage>(
-    (profile.preferredLanguage as SupportedLanguage) || "ja"
+    (profile.preferredLanguage as SupportedLanguage) || language || "ja"
   );
   const [prefTheme, setPrefTheme] = useState<ThemePreference>(
-    (profile.preferredTheme as ThemePreference) || "system"
+    (profile.preferredTheme as ThemePreference) || theme || "system"
   );
 
   const [tenantName, setTenantName] = useState(tenant.name);
@@ -115,7 +117,9 @@ export function SettingsClient({
     if (res.ok) {
       setLanguage(prefLang);
       setTheme(prefTheme);
-      setStatusMsg("個人設定を保存しました。");
+      setStatusMsg(
+        "個人設定（表示名・言語・カラーテーマ・CAD入力モード）を保存し、全画面へ反映しました。"
+      );
       router.refresh();
     }
   };
@@ -290,10 +294,15 @@ export function SettingsClient({
           </div>
         </section>
 
-        {/* Personal Profile */}
+        {/* Personal Profile (Language, Theme, CAD Input Mode, Display Name) */}
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
-          <h2 className="font-bold text-base">{t("settings.profileTab")}</h2>
-          <div className="grid sm:grid-cols-3 gap-4">
+          <div>
+            <h2 className="font-bold text-base">{t("settings.profileTab")}</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              表示言語（9言語）・カラーテーマ・CAD入力モード既定値・作成者表示名はここで一括設定でき、図面管理・CADエディタ・マニュアルへ即座に反映されます。
+            </p>
+          </div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
               <label className="block text-xs font-medium mb-1">
                 表示名（図面枠の作成者欄に動的連動）
@@ -307,13 +316,15 @@ export function SettingsClient({
             </div>
             <div>
               <label className="block text-xs font-medium mb-1">
-                ユーザー個別表示言語（9言語）
+                表示言語（9言語）
               </label>
               <select
                 value={prefLang}
-                onChange={(e) =>
-                  setPrefLang(e.target.value as SupportedLanguage)
-                }
+                onChange={(e) => {
+                  const next = e.target.value as SupportedLanguage;
+                  setPrefLang(next);
+                  setLanguage(next);
+                }}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
               >
                 {SUPPORTED_LANGUAGES.map((code) => (
@@ -329,14 +340,33 @@ export function SettingsClient({
               </label>
               <select
                 value={prefTheme}
-                onChange={(e) =>
-                  setPrefTheme(e.target.value as ThemePreference)
-                }
+                onChange={(e) => {
+                  const next = e.target.value as ThemePreference;
+                  setPrefTheme(next);
+                  setTheme(next);
+                }}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
               >
                 <option value="system">システム連動</option>
                 <option value="light">ライトモード</option>
                 <option value="dark">ダークモード</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                CAD入力モード既定値
+              </label>
+              <select
+                value={inputMode}
+                onChange={(e) => {
+                  const next = e.target.value as InputModePreference;
+                  setInputMode(next);
+                }}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+              >
+                <option value="auto">{t("editor.autoMode")}</option>
+                <option value="pc">{t("editor.pcMode")}（マウスとキーボード）</option>
+                <option value="tablet">{t("editor.tabletMode")}（タッチとルーペ）</option>
               </select>
             </div>
           </div>

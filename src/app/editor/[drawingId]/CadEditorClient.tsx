@@ -10,6 +10,7 @@ import React, {
 import Link from "next/link";
 import QRCode from "qrcode";
 import {
+  BookOpen,
   Eye,
   EyeOff,
   Lock,
@@ -23,10 +24,12 @@ import {
   Unlock,
   X,
 } from "lucide-react";
+import { useAppPreferences } from "@/components/AppPreferencesProvider";
 import {
-  LanguageThemeControls,
-  useAppPreferences,
-} from "@/components/AppPreferencesProvider";
+  CAD_TOOL_DEFINITIONS,
+  resolveToolStatusGuide,
+  type CadTool,
+} from "@/lib/cad/tools-catalog";
 import {
   applyDynamicFrameMetadata,
   formatCadDateYmd,
@@ -71,54 +74,6 @@ import {
   type ViewportTransform,
 } from "@/lib/cad/renderer";
 
-type InputModeSetting = "auto" | "pc" | "tablet";
-
-type CadTool =
-  | "select"
-  | "line"
-  | "polyline"
-  | "rect"
-  | "circle"
-  | "arc"
-  | "polygon"
-  | "gridAxis"
-  | "offset"
-  | "trim"
-  | "fillet"
-  | "envelope"
-  | "dimension"
-  | "leader"
-  | "cloud"
-  | "hatch"
-  | "text"
-  | "measure"
-  | "pasteBase";
-
-const TOOL_ITEMS: Array<{
-  id: CadTool;
-  label: string;
-  shortcut: string; // Browser/OS safe single-letter or Alt shortcut (NO Ctrl+W / Ctrl+T / Ctrl+N / Ctrl+Tab)
-}> = [
-  { id: "select", label: "選択", shortcut: "V" },
-  { id: "line", label: "線分", shortcut: "L" },
-  { id: "polyline", label: "ポリライン", shortcut: "P" },
-  { id: "rect", label: "矩形", shortcut: "R" },
-  { id: "circle", label: "円", shortcut: "C" },
-  { id: "arc", label: "円弧", shortcut: "A" },
-  { id: "polygon", label: "多角形", shortcut: "G" },
-  { id: "gridAxis", label: "通り芯", shortcut: "X" },
-  { id: "offset", label: "オフセット", shortcut: "O" },
-  { id: "trim", label: "トリム", shortcut: "T" },
-  { id: "fillet", label: "フィレット", shortcut: "F" },
-  { id: "envelope", label: "包絡処理", shortcut: "E" },
-  { id: "dimension", label: "寸法線", shortcut: "D" },
-  { id: "leader", label: "引出線", shortcut: "K" },
-  { id: "cloud", label: "雲マーク", shortcut: "U" },
-  { id: "hatch", label: "ハッチング", shortcut: "H" },
-  { id: "text", label: "文字配置", shortcut: "M" },
-  { id: "measure", label: "距離計測", shortcut: "Q" },
-];
-
 export function CadEditorClient({
   drawingId,
   initialTitle,
@@ -143,12 +98,13 @@ export function CadEditorClient({
     updatedDate: string;
   };
 }) {
-  const { t, resolvedDark } = useAppPreferences();
+  const { t, resolvedDark, inputMode } = useAppPreferences();
 
   const editorRootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const initialFitDoneRef = useRef(false);
+  const lastTouchTimestampRef = useRef(0);
 
   // Document & Undo/Redo History
   const [doc, setDoc] = useState<CadDocument>(initialDocument);
@@ -165,15 +121,14 @@ export function CadEditorClient({
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // PC / Tablet Mode Separation (Auto-detect + Manual Switch)
-  const [modeSetting, setModeSetting] = useState<InputModeSetting>("auto");
+  // PC / Tablet Mode Separation (Configured in /settings Personal Profile; auto-detect only treats true touch-primary coarse+no-hover devices as tablet)
   const [detectedTouch, setDetectedTouch] = useState(false);
   const effectiveMode: "pc" | "tablet" =
-    modeSetting === "auto"
+    inputMode === "auto"
       ? detectedTouch
         ? "tablet"
         : "pc"
-      : modeSetting;
+      : inputMode;
 
   // Shortcut master toggle + auto-suspension when input focused
   const [shortcutsEnabled, setShortcutsEnabled] = useState(true);
@@ -302,11 +257,11 @@ export function CadEditorClient({
     liftPoint?: Point2D;
   }>({ activeCount: 0, startTime: 0, moved: false });
 
-  // Detect pointer: coarse / touch capability automatically
+  // Detect primary coarse touch device (without false-positive on Windows 11 touch-capable desktop PCs using mouse)
   useEffect(() => {
-    const mq = window.matchMedia("(pointer: coarse)");
+    const mq = window.matchMedia("(pointer: coarse) and (hover: none)");
     queueMicrotask(() => {
-      setDetectedTouch(mq.matches || navigator.maxTouchPoints > 1);
+      setDetectedTouch(mq.matches);
     });
     const handler = (e: MediaQueryListEvent) => setDetectedTouch(e.matches);
     mq.addEventListener("change", handler);
@@ -966,7 +921,7 @@ export function CadEditorClient({
       }
 
       const newId = `ent-${Date.now()}-${Math.floor(Math.random() * 999)}`;
-      const layerId = doc.activeLayerId;
+      const layerId = activeLayer?.id || doc.layers[0]?.id || "layer-0";
 
       if (tool === "text") {
         commitDocUpdate((prev) => ({
@@ -1304,6 +1259,95 @@ export function CadEditorClient({
     [draftPoints, cursorWorld, commitCanvasPoint]
   );
 
+  // Unified Right-Click & Escape handler: commits 2+ pt polyline, cancels in-progress draft step, clears selection, or returns to Select tool
+  const handleCancelOrFinishCurrentOp = useCallback(() => {
+    if (tool === "polyline" && draftPoints.length >= 2) {
+      const pts = [...draftPoints];
+      const targetLayerId = activeLayer?.id || doc.layers[0]?.id || "layer-0";
+      setDraftPoints([]);
+      commitDocUpdate((prev) => ({
+        ...prev,
+        entities: [
+          ...prev.entities,
+          {
+            id: `pl-${Date.now()}`,
+            type: "polyline",
+            layerId: targetLayerId,
+            color: "BYLAYER",
+            lineStyle: "BYLAYER",
+            lineWidth: 0,
+            points: pts,
+          },
+        ],
+      }));
+      setStatusNotice(`ポリライン（${pts.length}頂点）を確定しました。`);
+      return;
+    }
+
+    if (
+      draftPoints.length > 0 ||
+      offsetSourceId !== null ||
+      filletFirstLineId !== null ||
+      awaitingCopyBasePoint ||
+      placingCustomQrPos ||
+      measurePts.length > 0 ||
+      numericBuffer !== ""
+    ) {
+      setDraftPoints([]);
+      setOffsetSourceId(null);
+      setFilletFirstLineId(null);
+      setAwaitingCopyBasePoint(false);
+      setPlacingCustomQrPos(false);
+      setMeasurePts([]);
+      setNumericBuffer("");
+      setLoupeActive(false);
+      return;
+    }
+
+    if (selectedIds.size > 0) {
+      setSelectedIds(new Set());
+      return;
+    }
+
+    if (tool !== "select") {
+      setTool("select");
+    }
+  }, [
+    tool,
+    draftPoints,
+    activeLayer?.id,
+    doc.layers,
+    commitDocUpdate,
+    offsetSourceId,
+    filletFirstLineId,
+    awaitingCopyBasePoint,
+    placingCustomQrPos,
+    measurePts.length,
+    numericBuffer,
+    selectedIds.size,
+  ]);
+
+  const statusGuideText = useMemo(
+    () =>
+      resolveToolStatusGuide(tool, {
+        draftPointCount: draftPoints.length,
+        hasOffsetSource: offsetSourceId !== null,
+        hasFilletFirst: filletFirstLineId !== null,
+        awaitingCopyBasePoint,
+        placingCustomQrPos,
+        measurePointCount: measurePts.length,
+      }),
+    [
+      tool,
+      draftPoints.length,
+      offsetSourceId,
+      filletFirstLineId,
+      awaitingCopyBasePoint,
+      placingCustomQrPos,
+      measurePts.length,
+    ]
+  );
+
   // PC Keyboard Shortcuts (Never overrides OS/Browser Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab; auto-suspends on input focus)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1326,34 +1370,8 @@ export function CadEditorClient({
       }
 
       if (e.key === "Escape") {
-        if (
-          tool === "polyline" &&
-          draftPoints.length >= 2
-        ) {
-          const pts = [...draftPoints];
-          setDraftPoints([]);
-          commitDocUpdate((prev) => ({
-            ...prev,
-            entities: [
-              ...prev.entities,
-              {
-                id: `pl-${Date.now()}`,
-                type: "polyline",
-                layerId: prev.activeLayerId,
-                color: "BYLAYER",
-                lineStyle: "BYLAYER",
-                lineWidth: 0,
-                points: pts,
-              },
-            ],
-          }));
-        } else {
-          setDraftPoints([]);
-          setOffsetSourceId(null);
-          setFilletFirstLineId(null);
-          setAwaitingCopyBasePoint(false);
-          setNumericBuffer("");
-        }
+        e.preventDefault();
+        handleCancelOrFinishCurrentOp();
         return;
       }
 
@@ -1365,6 +1383,8 @@ export function CadEditorClient({
         }
         if (tool === "polyline" && draftPoints.length >= 2) {
           const pts = [...draftPoints];
+          const targetLayerId =
+            activeLayer?.id || doc.layers[0]?.id || "layer-0";
           setDraftPoints([]);
           commitDocUpdate((prev) => ({
             ...prev,
@@ -1373,7 +1393,7 @@ export function CadEditorClient({
               {
                 id: `pl-${Date.now()}`,
                 type: "polyline",
-                layerId: prev.activeLayerId,
+                layerId: targetLayerId,
                 color: "BYLAYER",
                 lineStyle: "BYLAYER",
                 lineWidth: 0,
@@ -1409,7 +1429,9 @@ export function CadEditorClient({
 
       // Single-letter tool hotkeys
       const upper = e.key.toUpperCase();
-      const matched = TOOL_ITEMS.find((item) => item.shortcut === upper);
+      const matched = CAD_TOOL_DEFINITIONS.find(
+        (item) => item.shortcut === upper
+      );
       if (matched) {
         e.preventDefault();
         setTool(matched.id);
@@ -1434,8 +1456,11 @@ export function CadEditorClient({
     isInputFocused,
     handleUndo,
     handleRedo,
+    handleCancelOrFinishCurrentOp,
     tool,
     draftPoints,
+    activeLayer?.id,
+    doc.layers,
     commitDocUpdate,
     numericBuffer,
     executeNumericInput,
@@ -1776,36 +1801,13 @@ export function CadEditorClient({
           </span>
         </div>
 
-        {/* PC / Tablet Mode Separation + One-Click Shortcut Master Switch */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5">
-            {(
-              [
-                ["auto", `${t("editor.autoMode")}(${effectiveMode.toUpperCase()})`],
-                ["pc", t("editor.pcMode")],
-                ["tablet", t("editor.tabletMode")],
-              ] as const
-            ).map(([m, label]) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setModeSetting(m)}
-                className={`rounded-md px-2.5 py-1 font-semibold transition ${
-                  modeSetting === m
-                    ? "bg-blue-600 text-white"
-                    : "text-slate-600 dark:text-slate-300"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
+        {/* Simplified Action Controls (Language, Theme & Input Mode live in /settings) */}
+        <div className="flex flex-wrap items-center gap-1.5">
           {effectiveMode === "pc" && (
             <button
               type="button"
               onClick={() => setShortcutsEnabled((v) => !v)}
-              className={`rounded-lg px-2.5 py-1.5 font-bold border transition ${
+              className={`rounded-lg px-2 py-1.5 font-bold border transition ${
                 shortcutsEnabled && !isInputFocused
                   ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300"
                   : "border-slate-300 dark:border-slate-700 bg-slate-200 dark:bg-slate-800 text-slate-500"
@@ -1924,7 +1926,14 @@ export function CadEditorClient({
             <span>パネル</span>
           </button>
 
-          <LanguageThemeControls />
+          <Link
+            href="/manual"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-semibold hover:bg-slate-100 dark:hover:bg-slate-700"
+            title="操作マニュアルを開く"
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            <span>{t("nav.manual")}</span>
+          </Link>
         </div>
       </header>
 
@@ -2135,7 +2144,7 @@ export function CadEditorClient({
             effectiveMode === "tablet" ? "w-24" : "w-20"
           } border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1.5 overflow-y-auto space-y-1`}
         >
-          {TOOL_ITEMS.map((item) => (
+          {CAD_TOOL_DEFINITIONS.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -2187,9 +2196,20 @@ export function CadEditorClient({
             ref={canvasRef}
             style={{ touchAction: "none" }}
             className="touch-none block cursor-crosshair"
-            onContextMenu={(e) => e.preventDefault()}
+            onContextMenu={(e) => {
+              e.preventDefault();
+            }}
             onMouseDown={(e) => {
-              if (effectiveMode === "tablet") return;
+              // Ignore synthetic mouse events emitted by mobile browsers right after touch gestures
+              if (Date.now() - lastTouchTimestampRef.current < 450) return;
+
+              // Right mouse button -> finish/cancel current drafting step or clear selection (same as Esc)
+              if (e.button === 2) {
+                e.preventDefault();
+                handleCancelOrFinishCurrentOp();
+                return;
+              }
+
               // Middle mouse button OR Space+LeftDrag -> Pan
               if (
                 e.button === 1 ||
@@ -2202,6 +2222,8 @@ export function CadEditorClient({
                 };
                 return;
               }
+
+              // Left mouse button -> always commit CAD point (works reliably even on touch-capable Windows PCs)
               if (e.button === 0) {
                 const rect = e.currentTarget.getBoundingClientRect();
                 const pt = computeSnappedWorldPoint(
@@ -2239,6 +2261,7 @@ export function CadEditorClient({
             }}
             // Multi-Touch: 2-Finger Midpoint Pinch Zoom & Pan (handled by non-passive listener), 2-Finger Tap Undo, Offset Loupe + Lift-to-Commit
             onTouchStart={(e) => {
+              lastTouchTimestampRef.current = Date.now();
               const rect = e.currentTarget.getBoundingClientRect();
               if (e.touches.length >= 2) {
                 setLoupeActive(false);
@@ -2291,6 +2314,7 @@ export function CadEditorClient({
               }
             }}
             onTouchEnd={(e) => {
+              lastTouchTimestampRef.current = Date.now();
               // 2-Finger Quick Tap -> Undo
               if (
                 touchStateRef.current.activeCount === 2 &&
@@ -2392,20 +2416,6 @@ export function CadEditorClient({
               </div>
             </div>
           )}
-
-          {/* Bottom Coordinate & Status HUD */}
-          <div className="absolute bottom-2 left-2 right-10 pointer-events-none flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="rounded-lg bg-slate-900/85 text-slate-100 px-3 py-1 font-mono">
-              X: {cursorWorld.x.toFixed(1)} mm | Y: {cursorWorld.y.toFixed(1)}{" "}
-              mm | Zoom: {(vp.zoom * 100).toFixed(1)}% | レイヤー:{" "}
-              {activeLayer?.name || "0"} | 選択: {selectedIds.size}件
-            </div>
-            {statusNotice && (
-              <div className="rounded-lg bg-blue-700 text-white px-3 py-1 font-semibold shadow">
-                {statusNotice}
-              </div>
-            )}
-          </div>
 
           {/* Right-Edge Slim Vertical Tab Strip (Always accessible, opens overlay drawer on demand) */}
           <div className="absolute top-3 right-0 z-20 flex flex-col gap-1">
@@ -3389,6 +3399,34 @@ export function CadEditorClient({
           )}
         </div>
       </div>
+
+      {/* Slim 1-Line Bottom Operation Status Guide & Coordinate Bar */}
+      <footer className="shrink-0 h-7 border-t border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100 px-3 flex items-center justify-between gap-3 text-[11px]">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <span className="shrink-0 rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+            操作ガイド
+          </span>
+          <span className="truncate font-medium text-slate-100">
+            {statusGuideText}
+          </span>
+          {statusNotice && (
+            <span className="shrink-0 rounded bg-emerald-600/90 px-2 py-0.5 text-[10px] font-semibold text-white">
+              {statusNotice}
+            </span>
+          )}
+        </div>
+        <div className="shrink-0 hidden md:flex items-center gap-2.5 font-mono text-[11px] text-slate-300">
+          <span>
+            X:{cursorWorld.x.toFixed(1)} Y:{cursorWorld.y.toFixed(1)} mm
+          </span>
+          <span>|</span>
+          <span>Zoom:{(vp.zoom * 100).toFixed(1)}%</span>
+          <span>|</span>
+          <span>レイヤー:{activeLayer?.name || "0"}</span>
+          <span>|</span>
+          <span>選択:{selectedIds.size}件</span>
+        </div>
+      </footer>
 
       {/* Modal: Independent Print & PDF Output Settings (Paper A4/A3/A2/A1, Orientation, Fixed Scale vs Fit, Pinned QR PDF) */}
       {showPrintModal && (

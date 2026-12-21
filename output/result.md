@@ -294,3 +294,68 @@
 - `src/app/api/drawings/export-zip/route.ts`
 - `src/app/api/public/share/[token]/route.ts`
 - `output/result.md`
+
+
+---
+
+## 9. 個人設定分離（上部バー簡素化）・線分描画修正・1行ステータスガイド・自動生成マニュアル改修（2026-12-21 追記）
+
+### 9.1 線分が引けなかった原因（事実ベースの特定結果）
+
+1. **タッチ対応 Windows PC での入力モード誤判定（`navigator.maxTouchPoints > 1`）**
+   - 改修前の `src/app/editor/[drawingId]/CadEditorClient.tsx` では、端末自動判別ロジックが `mq.matches || navigator.maxTouchPoints > 1` となっていた。
+   - Windows 11 PC（タッチパネル搭載ノートPC・ペン入力ドライバ有効環境など）ではマウス操作時でも `navigator.maxTouchPoints` が `10` 等（`> 1`）を返すため、`inputMode = "auto"` の状態で強制的に `effectiveMode = "tablet"`（タブレットモード）と判定されていた。
+2. **タブレット判定時の `onMouseDown` 無条件破棄**
+   - `<canvas onMouseDown>` の先頭に `if (effectiveMode === "tablet") return;` が入っていたため、`effectiveMode === "tablet"` になった瞬間、PCマウスの左クリック・右クリックイベントがすべて無視され、始点・終点の確定処理（`handleCanvasPointCommit`）に一切到達していなかった。
+3. **右クリック終了処理の未接続**
+   - `<canvas onContextMenu>` がブラウザ標準メニューの抑止（`e.preventDefault()`）のみを行っており、作図中の始点キャンセル・ポリライン確定・選択解除処理に接続されていなかった。
+
+### 9.2 実施した改修内容（全3タスク）
+
+1. **個人設定の分離（上部バーの簡素化）**
+   - `src/components/MemberHeader.tsx` および `src/app/editor/[drawingId]/CadEditorClient.tsx` の上部バーから、常時表示されていた **カラーテーマ切替・9言語切替・CAD入力モード切替（自動判別 / PC / タブレット）** をすべて撤去し、上部バーを主要操作と `/manual` 導線のみに簡素化。
+   - `src/components/AppPreferencesProvider.tsx` に `inputMode`（`"auto" | "pc" | "tablet"`、`localStorage` 同期対応）を統合し、`src/app/settings/SettingsClient.tsx` の **「個人設定」セクション** に `表示名`・`表示言語（9言語）`・`カラーテーマ設定`・`CAD入力モード既定値` の4項目を集約。変更時は `/projects`・`/editor/[drawingId]`・`/manual` へ即時反映されることを確認済。
+
+2. **線分描画の修正・PCマウス操作統一・1行ステータスガイドの追加**
+   - **マウス操作の確実な動作保証**: 自動タッチ判別を `(pointer: coarse) and (hover: none)` に厳密化するとともに、`<canvas onMouseDown>` から `effectiveMode === "tablet"` によるマウス遮断を廃止（実タッチ直後 450ms 以内のブラウザ合成マウスイベントのみを `lastTouchTimestampRef` で除外）。これにより `navigator.maxTouchPoints = 10` の Windows PC やタブレットモード設定時でも、マウス操作時は確実にPC作図処理が動作するよう修正。
+   - **初期レイヤー・座標変換・右クリック終了の統一**: 初期レイヤー `0`（`layer-0`、アンロック・表示・アクティブ）へのフォールバック保証、`screenToWorld` による左クリック始点→左クリック終点確定、および右クリック（`e.button === 2`）と `Esc` キーの共通終了処理（`handleCancelOrFinishCurrentOp`：作図中ステップのキャンセル、2頂点以上ポリラインの確定、選択解除、選択ツール復帰）を統一実装。
+   - **1行ステータスガイドバー**: `src/lib/cad/tools-catalog.ts` に全18ツールの待機時／作図中ステップ別ガイド文言を定義し、エディタ画面最下部（`<footer className="shrink-0 h-7 ...">`）に1行ステータスバーを常時配置（例：`線分: 始点を左クリック → 終点を左クリック（Shiftで直交ロック / 右クリックまたはEscで終了）` → 1点目クリック後に `線分 [始点確定済]: 終点を左クリック...` へリアルタイム遷移）。
+
+3. **操作マニュアルの自動生成・常時閲覧（`/manual`・版管理なし）**
+   - **自動生成スクリプト**: `scripts/generate-manual.ts` を新設し、コード上の単一ソース（`src/lib/cad/tools-catalog.ts` の全18コマンド・ショートカット・縮尺定義、`src/lib/cad/types.ts` の用紙サイズ定義、`src/i18n/dictionaries.ts` の9言語定義、`prisma/schema.prisma` のクォータ初期値定義）を読み取って `src/generated/manual-data.json` を常に最新の単一版として上書き生成（版管理・履歴保持なし、内容ハッシュ一致時は不要なタイムスタンプ差分を出さない冪等出力）。
+   - **常時最新維持**: `package.json` に `"generate:manual"`・`"predev"`・`"prebuild"` を設定し、`npm run dev` / `npm run build` 実行時に自動更新される構成を実装。
+   - **閲覧画面（`/manual`）とステルス404・ワンクリック導線**:
+     - `src/app/manual/page.tsx` および `src/app/manual/ManualClient.tsx` を新設し、キーワード絞り込み付きで5章構成（①画面構成と初期設定・動的フレーム連動、②図面管理・JWW/DXF/ZIP入出力、③2D CAD基本操作と全18コマンド手順、④独立用紙設定による印刷/PDF出力とQR共有・版固定PDF、⑤共通ショートカット一覧と9言語対応）を表示。
+     - `src/proxy.ts` の `MEMBER_EXACT_PATHS` に `/manual` を登録し、未認証アクセス時はボディ完全空（0バイト）の HTTP 404 を返却。
+     - `/projects`（上部アクションバーおよび共通ヘッダー）と `/editor/[drawingId]`（上部バー右端 `マニュアル` ボタン）からワンクリックで遷移可能に接続。
+
+### 9.3 検証結果サマリー
+
+- `npm run generate:manual` : **PASS**（`sig=3f8b87e4456d, tools=18, langs=9`）
+- `npm run verify:i18n` : **PASS**（9言語 × 54キー完全一致）
+- `npx tsc --noEmit` : **PASS**（型エラー 0件）
+- `npm run lint` : **PASS**（ESLint エラー・警告 0件）
+- `npm run verify:jww` : **PASS**（JWW Ver.600 バイナリ往復・AC1009 CP932 DXF往復・公式サンプル15件全22,622要素パース成功）
+- `npm run build` : **PASS**（`prebuild` 自動実行 ＋ Next.js 16.5.0 本番ビルド成功）
+- **ブラウザ実機 E2E 検証（`http://localhost:3020` / Headless Chrome CDP、`navigator.maxTouchPoints = 10` 環境）**:
+  - 未認証 `GET /manual` → `HTTP 404` / `0 bytes` / `content-type: null` / `x-robots-tag: noindex, nofollow, noarchive` / `cache-control: no-store` 確認済
+  - `/projects`・`/editor/[drawingId]` 上部バー簡素化および `/settings`「個人設定」4項目集約を確認済
+  - `/projects` → `/manual` および `/editor/[drawingId]` → `/manual` の遷移と全5章表示を確認済
+  - `/editor/[drawingId]` で `線分` ツールを選択 → 1回目左クリックで下部1行ガイドが `線分 [始点確定済]` に遷移 → 2回目左クリックで線分エンティティ（`layerId: "layer-0"`, `type: "line"`）が描画・DB保存されること、および作図途中の右クリックで始点がキャンセルされることを実測確認済
+
+### 9.4 今回変更・追加したファイル一覧
+
+- `package.json`
+- `scripts/generate-manual.ts`（新規）
+- `src/generated/manual-data.json`（新規・自動生成）
+- `src/lib/cad/tools-catalog.ts`（新規）
+- `src/app/manual/page.tsx`（新規）
+- `src/app/manual/ManualClient.tsx`（新規）
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/components/AppPreferencesProvider.tsx`
+- `src/components/MemberHeader.tsx`
+- `src/i18n/dictionaries.ts`
+- `src/proxy.ts`
+- `output/result.md`

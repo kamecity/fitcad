@@ -580,6 +580,12 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <Link
+              href="/manual"
+              className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              ? {t("nav.manual")}
+            </Link>
             {hasCadAccess ? (
               <>
                 <button

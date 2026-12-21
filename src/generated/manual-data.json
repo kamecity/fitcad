@@ -1,0 +1,338 @@
+{
+  "productName": "FitCAD",
+  "editionNote": "自動生成マニュアル（常に最新の単一版を表示・版管理なし）",
+  "sourceSignature": "3f8b87e4456d",
+  "initialLayers": [
+    {
+      "id": "layer-0",
+      "name": "0",
+      "lineStyle": "solid"
+    }
+  ],
+  "supportedPapers": [
+    {
+      "size": "A1",
+      "landscapeMm": "841 × 594 mm",
+      "portraitMm": "594 × 841 mm"
+    },
+    {
+      "size": "A2",
+      "landscapeMm": "594 × 420 mm",
+      "portraitMm": "420 × 594 mm"
+    },
+    {
+      "size": "A3",
+      "landscapeMm": "420 × 297 mm",
+      "portraitMm": "297 × 420 mm"
+    },
+    {
+      "size": "A4",
+      "landscapeMm": "297 × 210 mm",
+      "portraitMm": "210 × 297 mm"
+    }
+  ],
+  "supportedScales": [
+    "1:10",
+    "1:20",
+    "1:30",
+    "1:50",
+    "1:100",
+    "1:200",
+    "1:500",
+    "FIT（用紙に自動フィット）"
+  ],
+  "exportFormats": [
+    {
+      "ext": ".jww",
+      "spec": "正規 Jw_cad Ver.600 MFC CArchive バイナリ（CP932 / 16×16レイヤグループ互換 / 実機Jw_win.exe検証済）"
+    },
+    {
+      "ext": ".dxf",
+      "spec": "AutoCAD R12 (AC1009) / CP932 準拠（建築特殊記号 φ・±・° 実文字出力 / Jw_cad高互換）"
+    },
+    {
+      "ext": ".pdf",
+      "spec": "A4〜A1・縦横向き・実寸縮尺/フィット独立出力（下端帯状表題欄およびQR埋め込み対応・版固定PDF対応）"
+    },
+    {
+      "ext": ".zip",
+      "spec": "選択図面または階層フォルダ単位の JWW + DXF 一括アーカイブ出力"
+    }
+  ],
+  "supportedLanguages": [
+    {
+      "code": "ja",
+      "label": "日本語"
+    },
+    {
+      "code": "en",
+      "label": "English"
+    },
+    {
+      "code": "zh-CN",
+      "label": "简体中文"
+    },
+    {
+      "code": "zh-TW",
+      "label": "繁體中文"
+    },
+    {
+      "code": "ko",
+      "label": "한국어"
+    },
+    {
+      "code": "vi",
+      "label": "Tiếng Việt"
+    },
+    {
+      "code": "my",
+      "label": "မြန်မာဘာသာ"
+    },
+    {
+      "code": "id",
+      "label": "Indonesia"
+    },
+    {
+      "code": "fil",
+      "label": "Filipino"
+    }
+  ],
+  "quotas": {
+    "personalFreeMaxDrawings": 100,
+    "personalFreeMaxDbMb": 100,
+    "corporateFreeMaxDrawings": 1000,
+    "corporateFreeMaxDbMb": 1000,
+    "personalPaidMaxDrawings": 5000,
+    "personalPaidMaxDbMb": 10240,
+    "corporatePaidMaxDrawings": 50000,
+    "corporatePaidMaxDbMb": 102400
+  },
+  "corporateRoles": [
+    {
+      "role": "ADMIN_AND_USER",
+      "label": "管理者兼務ユーザ",
+      "permissions": "テナント管理設定 ＋ CAD作図利用権あり",
+      "billable": true
+    },
+    {
+      "role": "CAD_USER",
+      "label": "利用ユーザ",
+      "permissions": "CAD作図利用権のみ",
+      "billable": true
+    },
+    {
+      "role": "ADMIN_ONLY",
+      "label": "管理者ユーザ",
+      "permissions": "テナント管理・閲覧出力のみ（CAD利用権なし）",
+      "billable": false
+    }
+  ],
+  "tools": [
+    {
+      "id": "select",
+      "label": "選択",
+      "category": "選択と計測",
+      "shortcut": "V",
+      "guideIdle": "選択: 図形を左クリックで選択（Shift+左クリックで複数選択 / Deleteで削除 / 右クリックまたはEscで選択解除）",
+      "manualSummary": "図形をクリックして選択します。Shiftを押しながらクリックすると複数要素を追加選択でき、右パネルから整列・数値移動・回転・別レイヤーコピーを実行できます。"
+    },
+    {
+      "id": "line",
+      "label": "線分",
+      "category": "基本作図",
+      "shortcut": "L",
+      "guideIdle": "線分: 始点を左クリック → 終点を左クリック（Shiftで直交ロック / 右クリックまたはEscで終了）",
+      "manualSummary": "左クリックで始点、次の左クリックで終点を指定して線分を作図します。始点指定後に距離（例: 3600）または相対座標（例: @1200,0）を入力してEnterでも確定できます。"
+    },
+    {
+      "id": "polyline",
+      "label": "ポリライン",
+      "category": "基本作図",
+      "shortcut": "P",
+      "guideIdle": "ポリライン: 頂点を順に左クリックして連続線を作図 / 右クリック・Enter・Escで確定終了",
+      "manualSummary": "複数の頂点を連続クリックして折れ線（ポリライン）を作図します。2点以上指定した状態で右クリック、Enter、Esc、または上部「ポリライン確定」ボタンで確定します。"
+    },
+    {
+      "id": "rect",
+      "label": "矩形",
+      "category": "基本作図",
+      "shortcut": "R",
+      "guideIdle": "矩形: 1つ目の角を左クリック → 対角の角を左クリック / 右クリックまたはEscで終了",
+      "manualSummary": "対角の2点を左クリックして柱や開口などの矩形を作図します。始点クリック後に @700,700 のように相対寸法を入力してEnterでも作図できます。"
+    },
+    {
+      "id": "circle",
+      "label": "円",
+      "category": "基本作図",
+      "shortcut": "C",
+      "guideIdle": "円: 中心点を左クリック → 円周上の点（半径）を左クリック / 右クリックまたはEscで終了",
+      "manualSummary": "中心点をクリックした後、半径位置をクリック（または数値入力欄に半径mmを入力してEnter）してスリーブや丸穴などの円を作図します。"
+    },
+    {
+      "id": "arc",
+      "label": "円弧",
+      "category": "基本作図",
+      "shortcut": "A",
+      "guideIdle": "円弧: ①中心点を左クリック → ②始点を左クリック → ③終点方向を左クリック / 右クリックまたはEscで終了",
+      "manualSummary": "中心点 → 始点 → 終点方向の3点クリックで建具軌跡などの円弧を作図します。"
+    },
+    {
+      "id": "polygon",
+      "label": "多角形",
+      "category": "基本作図",
+      "shortcut": "G",
+      "guideIdle": "多角形: 上部バーで角数を指定し、中心点を左クリック → 外接半径位置を左クリック / 右クリックまたはEscで終了",
+      "manualSummary": "上部パラメータ欄で角数（3〜24角形）を指定し、中心点と半径位置の2点クリックで正多角形を作図します。"
+    },
+    {
+      "id": "gridAxis",
+      "label": "通り芯",
+      "category": "基本作図",
+      "shortcut": "X",
+      "guideIdle": "通り芯: 上部バーで記号(X1/Y1等)を確認し、記号側の始点を左クリック → 終点を左クリック",
+      "manualSummary": "一点鎖線の基準通り芯と丸番号ラベルを一括配置します。交点は自動的に通り芯スナップ対象になります。"
+    },
+    {
+      "id": "offset",
+      "label": "オフセット",
+      "category": "編集加工",
+      "shortcut": "O",
+      "guideIdle": "オフセット: 上部バーで距離(mm)を指定し、元の図形（線分・矩形・円）を左クリック",
+      "manualSummary": "指定した距離（mm）だけ離れた位置に線分・矩形・円の平行複写を生成します。壁厚や逃げ墨の作成に最適です。"
+    },
+    {
+      "id": "trim",
+      "label": "トリム",
+      "category": "編集加工",
+      "shortcut": "T",
+      "guideIdle": "トリム: 他の線と交差している線分の「切り取りたい区間」を左クリック / 右クリックまたはEscで終了",
+      "manualSummary": "交差線分を境界として、クリックした側の不要区間を自動切断します。"
+    },
+    {
+      "id": "fillet",
+      "label": "フィレット",
+      "category": "編集加工",
+      "shortcut": "F",
+      "guideIdle": "フィレット: 上部バーで半径R(mm)を指定（R=0で角結び）し、1本目の線分を左クリック",
+      "manualSummary": "2本の線分の交差角を指定半径Rで丸めます。半径R=0を指定するとコーナー伸縮（角結び）として動作します。"
+    },
+    {
+      "id": "envelope",
+      "label": "包絡処理",
+      "category": "編集加工",
+      "shortcut": "E",
+      "guideIdle": "包絡処理: 選択ツールで交差する平行壁線（4本以上）を選択してから包絡ボタンまたはキャンバスを左クリック",
+      "manualSummary": "十字やT字に交差する躯体壁線の内部交差線を一括で中抜き整理します。"
+    },
+    {
+      "id": "dimension",
+      "label": "寸法線",
+      "category": "寸法と注記",
+      "shortcut": "D",
+      "guideIdle": "寸法線: 上部バーで種別（水平/垂直/平行）を選び、①計測始点 → ②計測終点 → ③引き出し位置を左クリック",
+      "manualSummary": "2点間の実寸距離（mm）を自動計測し、補助線と寸法値付きの寸法線（JWW出力時はCDataSunpou）を配置します。"
+    },
+    {
+      "id": "leader",
+      "label": "引出線",
+      "category": "寸法と注記",
+      "shortcut": "K",
+      "guideIdle": "引出線: 上部バーで注記文字を入力し、①矢印先端 → ②折れ点 → ③文字終端を左クリック",
+      "manualSummary": "矢印先端・折れ点・棚線終端の3点クリックで施工注記の引き出し線を配置します。"
+    },
+    {
+      "id": "cloud",
+      "label": "雲マーク",
+      "category": "寸法と注記",
+      "shortcut": "U",
+      "guideIdle": "雲マーク: 囲みたい範囲の始点角を左クリック → 対角を左クリック / 右クリックまたはEscで終了",
+      "manualSummary": "設計変更箇所や現場実測確認箇所を目立たせる連続円弧の雲マークを作図します。"
+    },
+    {
+      "id": "hatch",
+      "label": "ハッチング",
+      "category": "寸法と注記",
+      "shortcut": "H",
+      "guideIdle": "ハッチング: 上部バーでパターンを選択し、領域の始点角を左クリック → 対角を左クリック",
+      "manualSummary": "斜線・クロス・RC躯体パターンの矩形ハッチング領域を作図します。"
+    },
+    {
+      "id": "text",
+      "label": "文字配置",
+      "category": "寸法と注記",
+      "shortcut": "M",
+      "guideIdle": "文字配置: 上部バーで文字列とサイズ(mm)を入力し、配置位置を左クリック / 右クリックまたはEscで終了",
+      "manualSummary": "多言語テキストや建築特殊記号（⌀ / ± / ㎡）を含む文字要素をクリック位置に配置します。"
+    },
+    {
+      "id": "measure",
+      "label": "距離計測",
+      "category": "選択と計測",
+      "shortcut": "Q",
+      "guideIdle": "距離計測: 1点目を左クリック → 2点目を左クリック（直線距離・ΔX・ΔYを表示 / 右クリックまたはEscでクリア）",
+      "manualSummary": "図面データを変更せずに2点間の実寸距離（mm）およびΔX・ΔYをスナップ付きで計測します。"
+    }
+  ],
+  "globalShortcuts": [
+    {
+      "keys": "左クリック",
+      "scope": "PCマウス",
+      "action": "作図点の確定（始点→終点） / 図形の選択"
+    },
+    {
+      "keys": "右クリック / Esc",
+      "scope": "共通",
+      "action": "現在の作図ステップ終了・ポリライン確定・選択解除・選択ツールへの復帰"
+    },
+    {
+      "keys": "マウスホイール",
+      "scope": "キャンバス限定",
+      "action": "カーソル位置を中心にした拡大・縮小（ツールバー等は等倍固定）"
+    },
+    {
+      "keys": "中ボタンドラッグ / Space + 左ドラッグ",
+      "scope": "PCマウス",
+      "action": "キャンバスのパン（平行移動）"
+    },
+    {
+      "keys": "Shift 押下中",
+      "scope": "作図・選択",
+      "action": "水平・垂直の直交ロック（選択ツール時は複数追加選択）"
+    },
+    {
+      "keys": "数値キー + Enter",
+      "scope": "作図中",
+      "action": "距離ダイレクト指定（例: 3600）または相対座標指定（例: @1200,0）"
+    },
+    {
+      "keys": "Ctrl + Z / Ctrl + Y",
+      "scope": "編集履歴",
+      "action": "元に戻す（Undo） / やり直す（Redo）"
+    },
+    {
+      "keys": "Delete / Backspace",
+      "scope": "選択中",
+      "action": "選択中の図形要素を削除"
+    },
+    {
+      "keys": "2本指ピンチ / 2本指ドラッグ",
+      "scope": "タブレット（キャンバス限定）",
+      "action": "2本指の中心点を基準にしたズーム・パン（ページ全体ズームは抑止）"
+    },
+    {
+      "keys": "2本指タップ",
+      "scope": "タブレット",
+      "action": "直前の操作を元に戻す（クイック Undo）"
+    }
+  ],
+  "dynamicFrameFields": [
+    "工事名（図面個別指定 または 設定画面の規定工事名を自動適用）",
+    "図面番号（図面ヘッダーと動的連動）",
+    "図面名称（図面ヘッダーと動的連動）",
+    "縮尺（基準用紙サイズと出力縮尺を表示）",
+    "会社名（設定画面の会社名 / テナント名称と動的連動）",
+    "作成者（設定画面の表示名と動的連動）",
+    "作成/更新日（最終保存日と自動連動）",
+    "QRコード（有効時のみ下端帯の右端セルまたは指定位置に格納）"
+  ]
+}

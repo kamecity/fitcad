@@ -4,9 +4,12 @@
   "private": true,
   "scripts": {
     "dev": "next dev -H 0.0.0.0 -p 3020",
+    "predev": "tsx scripts/generate-manual.ts",
     "build": "next build",
+    "prebuild": "tsx scripts/generate-manual.ts",
     "start": "next start -H 0.0.0.0 -p 3020",
     "lint": "eslint",
+    "generate:manual": "tsx scripts/generate-manual.ts",
     "db:local": "node scripts/start-local-postgres.mjs",
     "db:ensure": "node scripts/ensure-local-db.mjs",
     "db:migrate": "prisma migrate dev",

@@ -22,7 +22,7 @@ const PUBLIC_API_PATTERNS = [
 ];
 
 // 会員エリア（有効なセッションクッキー＋DB有効ユーザー必須。未認可時は必ず 0バイト 404 を返す）
-const MEMBER_EXACT_PATHS = new Set(["/projects", "/settings"]);
+const MEMBER_EXACT_PATHS = new Set(["/projects", "/settings", "/manual"]);
 const MEMBER_API_PATTERNS = [
   /^\/api\/projects$/,
   /^\/api\/folders(\/[A-Za-z0-9_-]+)?$/,
