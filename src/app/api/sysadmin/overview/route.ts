@@ -87,6 +87,14 @@ export async function GET() {
         effectiveMaxDbMb: Math.round(
           Number(t.quotaMaxDbBytes ?? layer1.maxDbBytes) / MB_BYTES
         ),
+        brandProductTitle: String(
+          ((t.brandSettings as Record<string, unknown> | null) || {})
+            .productTitle || "FitCAD"
+        ),
+        ooicpTenantRef: String(
+          ((t.externalIntegration as Record<string, unknown> | null) || {})
+            .ooicpTenantRef || ""
+        ),
         users: t.users.map((u) => ({
           id: u.id,
           email: u.email,

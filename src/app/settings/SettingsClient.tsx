@@ -83,12 +83,6 @@ export function SettingsClient({
 
   const [tenantName, setTenantName] = useState(tenant.name);
   const [tenantLang, setTenantLang] = useState(tenant.defaultLanguage);
-  const [ooicpRef, setOoicpRef] = useState(
-    String(tenant.externalIntegration.ooicpTenantRef || "")
-  );
-  const [brandTitle, setBrandTitle] = useState(
-    String(tenant.brandSettings.productTitle || "FitCAD")
-  );
   const [defaultProjectName, setDefaultProjectName] = useState(
     String(tenant.brandSettings.defaultProjectName || "")
   );
@@ -132,20 +126,11 @@ export function SettingsClient({
       body: JSON.stringify({
         name: tenantName,
         defaultLanguage: tenantLang,
-        brandSettings: {
-          ...tenant.brandSettings,
-          productTitle: brandTitle,
-          defaultProjectName: defaultProjectName.trim(),
-        },
-        externalIntegration: {
-          ...tenant.externalIntegration,
-          ooicpPortalLinked: Boolean(ooicpRef.trim()),
-          ooicpTenantRef: ooicpRef.trim(),
-        },
+        defaultProjectName: defaultProjectName.trim(),
       }),
     });
     if (res.ok) {
-      setStatusMsg("テナント設定・外部連携設定を保存しました。");
+      setStatusMsg("ワークスペース基本設定を保存しました。");
       router.refresh();
     }
   };
@@ -381,18 +366,18 @@ export function SettingsClient({
           </div>
         </section>
 
-        {/* Workspace / OEM / ooicp Settings */}
+        {/* Workspace Basic Settings & Dynamic Frame Sync (OEM / ooicp managed exclusively in /sysadmin) */}
         {tenant.isTenantAdmin && (
           <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
             <div>
               <h2 className="font-bold text-base">
-                ワークスペース基本設定・図面枠連動・OEMブランド・基幹ポータル（ooicp）連携
+                ワークスペース基本設定・図面枠連動
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 会社名および規定工事名を変更すると、既存図面の下端表題欄（キャンバス・印刷・PDF・JWW/DXF出力）へ自動的に最新反映されます。
               </p>
             </div>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div className="grid sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-medium mb-1">
                   会社名 / テナント名称（図面枠連動）
@@ -406,7 +391,7 @@ export function SettingsClient({
               </div>
               <div>
                 <label className="block text-xs font-medium mb-1">
-                  規定工事名（図面枠の工事名既定値）
+                  規定工事名（図面枠の工事名規定値）
                 </label>
                 <input
                   type="text"
@@ -431,29 +416,6 @@ export function SettingsClient({
                     </option>
                   ))}
                 </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">
-                  ブランド表示タイトル（OEM用）
-                </label>
-                <input
-                  type="text"
-                  value={brandTitle}
-                  onChange={(e) => setBrandTitle(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">
-                  基幹ポータル（ooicp）連携識別子
-                </label>
-                <input
-                  type="text"
-                  placeholder="例: ooicp-main"
-                  value={ooicpRef}
-                  onChange={(e) => setOoicpRef(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
-                />
               </div>
             </div>
             <div className="flex justify-end">

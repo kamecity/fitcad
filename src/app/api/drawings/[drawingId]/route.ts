@@ -111,7 +111,31 @@ export async function PATCH(
     revisionComment?: string;
   };
 
-  const nextCad = (body.cadData ?? (drawing.cadData as unknown as CadDocument));
+  if (body.title !== undefined && !body.title.trim()) {
+    return NextResponse.json(
+      { error: "図面名称を入力してください。" },
+      { status: 400 }
+    );
+  }
+
+  const nextTitle =
+    body.title !== undefined ? body.title.trim() : drawing.title;
+  const nextDrawingNumber =
+    body.drawingNumber !== undefined
+      ? body.drawingNumber.trim() || "-"
+      : drawing.drawingNumber;
+
+  const baseCad = body.cadData ?? (drawing.cadData as unknown as CadDocument);
+  const nextCad: CadDocument = {
+    ...baseCad,
+    titleBlock: baseCad.titleBlock
+      ? {
+          ...baseCad.titleBlock,
+          drawingTitle: nextTitle,
+          drawingNumber: nextDrawingNumber,
+        }
+      : baseCad.titleBlock,
+  };
   const nextBytes = Buffer.byteLength(JSON.stringify(nextCad), "utf8");
 
   const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
@@ -139,20 +163,14 @@ export async function PATCH(
     const d = await tx.drawing.update({
       where: { id: drawing.id },
       data: {
-        ...(body.title ? { title: body.title.trim() } : {}),
-        ...(body.drawingNumber
-          ? { drawingNumber: body.drawingNumber.trim() }
-          : {}),
+        title: nextTitle,
+        drawingNumber: nextDrawingNumber,
         ...(body.folderId !== undefined ? { folderId: body.folderId } : {}),
-        ...(body.cadData
-          ? {
-              cadData: nextCad as unknown as object,
-              scale: nextCad.titleBlock?.scale || drawing.scale,
-              paperSize: nextCad.titleBlock?.paperSize || drawing.paperSize,
-              dataSizeBytes: nextBytes,
-              contentHash,
-            }
-          : {}),
+        cadData: nextCad as unknown as object,
+        scale: nextCad.titleBlock?.scale || drawing.scale,
+        paperSize: nextCad.titleBlock?.paperSize || drawing.paperSize,
+        dataSizeBytes: nextBytes,
+        contentHash,
         currentRevisionNo: nextRevNo,
         syncVersion: { increment: 1 },
         clientUpdatedAt: new Date(),
@@ -211,10 +229,18 @@ export async function DELETE(
   if (!drawing) return createStealth404Response();
 
   await prisma.$transaction(async (tx) => {
+    await tx.drawingRevision.deleteMany({
+      where: { drawingId: drawing.id },
+    });
+    await tx.shareLink.deleteMany({
+      where: { drawingId: drawing.id },
+    });
     const d = await tx.drawing.update({
       where: { id: drawing.id },
       data: {
         deletedAt: new Date(),
+        dataSizeBytes: 0,
+        cadData: {},
         syncVersion: { increment: 1 },
       },
     });
@@ -229,7 +255,12 @@ export async function DELETE(
     });
   });
 
-  await recalculateTenantAndUserUsage(ctx.tenant.id, ctx.user.id);
+  const affectedUsers = Array.from(
+    new Set([drawing.createdByUserId, ctx.user.id])
+  );
+  for (const uid of affectedUsers) {
+    await recalculateTenantAndUserUsage(ctx.tenant.id, uid);
+  }
 
   return NextResponse.json({ ok: true });
 }

@@ -75,16 +75,29 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     new Set()
   );
 
-  // New Drawing Modal (with initialState: "blank" | "framed")
+  // New Drawing Modal (with initialState: "blank" | "framed" & sequential auto-numbering)
   const [showNewDrawingModal, setShowNewDrawingModal] = useState(false);
-  const [newTitle, setNewTitle] = useState("2階 躯体施工図");
-  const [newNumber, setNewNumber] = useState("S-201");
+  const [newTitle, setNewTitle] = useState("新規図面");
+  const [newNumber, setNewNumber] = useState("D-001");
   const [newInitialState, setNewInitialState] =
     useState<NewDrawingInitialState>("framed");
   const [newPaper, setNewPaper] = useState<PaperSize>("A3");
   const [newOrientation, setNewOrientation] =
     useState<PaperOrientation>("landscape");
   const [newScale, setNewScale] = useState("1:50");
+
+  // Rename Drawing Title & Drawing Number modal
+  const [renameTarget, setRenameTarget] = useState<DrawingRow | null>(null);
+  const [renameTitle, setRenameTitle] = useState("");
+  const [renameNumber, setRenameNumber] = useState("");
+
+  // Single / Bulk Delete Confirmation modal
+  const [deleteConfirm, setDeleteConfirm] = useState<{
+    mode: "single" | "bulk";
+    ids: string[];
+    summary: string;
+  } | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   // Copy modal
   const [copySource, setCopySource] = useState<DrawingRow | null>(null);
@@ -226,14 +239,45 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     }
   };
 
+  const openNewDrawingModalWithAutoMeta = () => {
+    const usedTitles = new Set(drawings.map((d) => d.title.trim()));
+    const usedNumbers = new Set(
+      drawings.map((d) => d.drawingNumber.trim().toUpperCase())
+    );
+
+    let suggestedTitle = "新規図面";
+    if (usedTitles.has(suggestedTitle)) {
+      for (let n = 1; n < 100000; n++) {
+        const candidate = `新規図面 ${n}`;
+        if (!usedTitles.has(candidate)) {
+          suggestedTitle = candidate;
+          break;
+        }
+      }
+    }
+
+    let suggestedNumber = "D-001";
+    for (let n = 1; n < 100000; n++) {
+      const candidate = `D-${String(n).padStart(3, "0")}`;
+      if (!usedNumbers.has(candidate)) {
+        suggestedNumber = candidate;
+        break;
+      }
+    }
+
+    setNewTitle(suggestedTitle);
+    setNewNumber(suggestedNumber);
+    setShowNewDrawingModal(true);
+  };
+
   const handleCreateDrawing = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await fetch("/api/drawings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        title: newTitle,
-        drawingNumber: newNumber,
+        title: newTitle.trim(),
+        drawingNumber: newNumber.trim() || "-",
         initialState: newInitialState,
         paperSize: newPaper,
         orientation: newOrientation,
@@ -301,6 +345,83 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     setCopySource(null);
     setStatusMsg("図面を複製しました。");
     await loadProjects();
+  };
+
+  const openRenameModal = (d: DrawingRow) => {
+    setRenameTarget(d);
+    setRenameTitle(d.title);
+    setRenameNumber(d.drawingNumber === "-" ? "" : d.drawingNumber);
+  };
+
+  const handleExecuteRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameTarget) return;
+    if (!renameTitle.trim()) {
+      setStatusMsg("図面名称を入力してください");
+      return;
+    }
+    const res = await fetch(`/api/drawings/${renameTarget.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: renameTitle.trim(),
+        drawingNumber: renameNumber.trim() || "-",
+      }),
+    });
+    const out = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      setStatusMsg(out.error || "名称変更に失敗しました");
+      return;
+    }
+    setRenameTarget(null);
+    setStatusMsg("図面名称および図面番号を更新しました（図面枠へ自動反映）。");
+    await loadProjects();
+  };
+
+  const handleConfirmDeleteExecute = async () => {
+    if (!deleteConfirm || deleteConfirm.ids.length === 0) return;
+    setDeleteBusy(true);
+    setStatusMsg(null);
+    try {
+      if (deleteConfirm.mode === "single") {
+        const targetId = deleteConfirm.ids[0];
+        const res = await fetch(`/api/drawings/${targetId}`, {
+          method: "DELETE",
+        });
+        if (!res.ok) {
+          throw new Error("図面の削除に失敗しました");
+        }
+        setCheckedDrawingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(targetId);
+          return next;
+        });
+        setStatusMsg("図面を削除し、利用クォータを更新しました。");
+      } else {
+        const res = await fetch("/api/drawings/bulk-delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ drawingIds: deleteConfirm.ids }),
+        });
+        const out = (await res.json()) as {
+          deletedCount?: number;
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(out.error || "一括削除に失敗しました");
+        }
+        setCheckedDrawingIds(new Set());
+        setStatusMsg(
+          `選択した${out.deletedCount ?? deleteConfirm.ids.length}件の図面を一括削除し、利用クォータを更新しました。`
+        );
+      }
+      setDeleteConfirm(null);
+      await loadProjects();
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : "削除処理に失敗しました");
+    } finally {
+      setDeleteBusy(false);
+    }
   };
 
   const handleExportZip = async (byFolderOnly = false) => {
@@ -568,9 +689,25 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                 >
                   {t("projects.exportZip")} (JWW+DXF)
                 </button>
+                {checkedDrawingIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ids = Array.from(checkedDrawingIds);
+                      setDeleteConfirm({
+                        mode: "bulk",
+                        ids,
+                        summary: `選択中の図面 ${ids.length} 件（および関連するリビジョン履歴・共有QRリンク）を一括削除します。この操作は元に戻せません。`,
+                      });
+                    }}
+                    className="rounded-md border border-red-400 dark:border-red-800 bg-red-50 dark:bg-red-950/60 px-3 py-1.5 text-xs font-bold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/60"
+                  >
+                    選択図面を削除（{checkedDrawingIds.size}件）
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setShowNewDrawingModal(true)}
+                  onClick={openNewDrawingModalWithAutoMeta}
                   className="rounded-md bg-blue-600 hover:bg-blue-700 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs"
                 >
                   + {t("projects.newDrawing")}
@@ -771,6 +908,16 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                             {hasCadAccess && (
                               <button
                                 type="button"
+                                onClick={() => openRenameModal(d)}
+                                className="rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                                title="図面名称および図面番号を変更"
+                              >
+                                名称変更
+                              </button>
+                            )}
+                            {hasCadAccess && (
+                              <button
+                                type="button"
                                 onClick={() => {
                                   setCopySource(d);
                                   setCopyTargetFolderId(d.folderId || "");
@@ -811,6 +958,22 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                             >
                               DXF
                             </a>
+                            {hasCadAccess && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDeleteConfirm({
+                                    mode: "single",
+                                    ids: [d.id],
+                                    summary: `図面「${d.title}」（図面番号: ${d.drawingNumber || "-"}）および関連するリビジョン履歴・共有QRリンクを削除します。この操作は元に戻せません。`,
+                                  })
+                                }
+                                className="rounded border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 px-2 py-1 text-[11px] font-semibold hover:bg-red-50 dark:hover:bg-red-950/60"
+                                title="この図面を削除"
+                              >
+                                削除
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -884,7 +1047,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                   <label className="block mb-1 font-medium">図面番号</label>
                   <input
                     type="text"
-                    required
+                    placeholder="未設定(-)"
                     value={newNumber}
                     onChange={(e) => setNewNumber(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-sm font-mono"
@@ -950,6 +1113,96 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Modal: Rename Drawing Title & Drawing Number */}
+      {renameTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            onSubmit={handleExecuteRename}
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl"
+          >
+            <div>
+              <h2 className="font-bold text-base">図面名称と図面番号の変更</h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                変更内容はキャンバス・印刷・PDF・JWW/DXF出力の下端表題欄へ即座に連動反映されます。
+              </p>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block mb-1 font-medium">図面名称</label>
+                <input
+                  type="text"
+                  required
+                  value={renameTitle}
+                  onChange={(e) => setRenameTitle(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block mb-1 font-medium">
+                  図面番号（空欄の場合は「-」）
+                </label>
+                <input
+                  type="text"
+                  placeholder="例: D-001（空欄で未設定 - ）"
+                  value={renameNumber}
+                  onChange={(e) => setRenameNumber(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRenameTarget(null)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2"
+              >
+                キャンセル
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 font-bold text-white"
+              >
+                変更を保存
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Single / Bulk Delete Confirmation */}
+      {deleteConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+            <h2 className="font-bold text-base text-red-600 dark:text-red-400">
+              {deleteConfirm.mode === "bulk"
+                ? `選択図面の一括削除（${deleteConfirm.ids.length}件）`
+                : "図面の削除確認"}
+            </h2>
+            <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+              {deleteConfirm.summary}
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => setDeleteConfirm(null)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 disabled:opacity-50"
+              >
+                キャンセル
+              </button>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={handleConfirmDeleteExecute}
+                className="rounded-lg bg-red-600 hover:bg-red-700 px-4 py-2 font-bold text-white disabled:opacity-50"
+              >
+                {deleteBusy ? "削除中..." : "削除を実行"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

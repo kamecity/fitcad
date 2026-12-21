@@ -27,6 +27,7 @@ const MEMBER_API_PATTERNS = [
   /^\/api\/projects$/,
   /^\/api\/folders(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/drawings$/,
+  /^\/api\/drawings\/bulk-delete$/,
   /^\/api\/drawings\/export-zip$/,
   /^\/api\/drawings\/import$/,
   /^\/api\/drawings\/[A-Za-z0-9_-]+$/,

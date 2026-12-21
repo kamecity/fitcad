@@ -508,3 +508,59 @@
 - `src/app/manual/ManualClient.tsx`
 - `src/generated/manual-data.json`（自動更新）
 - `output/result.md`
+
+
+---
+
+## 13. 設定画面のOEM/ooicp連携非表示化・図面の個別削除／一括削除・名称および図面番号変更・新規初期名称自動採番（2026-12-21 追記）
+
+### 13.1 実施した改修内容（全5タスク）
+
+1. **設定画面（`/settings`）の簡素化（OEMブランド・基幹ポータル（ooicp）連携の非表示化）**
+   - `src/app/settings/SettingsClient.tsx` の見出しを **`ワークスペース基本設定・図面枠連動`** に簡素化し、一般ユーザー向けフォームから `ブランド表示タイトル（OEM用）` と `基幹ポータル（ooicp）連携識別子` を撤去して、`会社名 / テナント名称（図面枠連動）`・`規定工事名（図面枠の工事名規定値）`・`テナント規定言語` の3項目のみに整理。
+   - `src/app/api/settings/tenant/route.ts` でも一般設定保存時に既存の OEM / `ooicp` 設定値を破壊しないよう保護しつつ、既存の DB カラム（`brandSettings` / `externalIntegration`）は維持し、システム管理画面（`/sysadmin`：`src/app/sysadmin/SysadminClient.tsx`・`src/app/api/sysadmin/overview/route.ts`・`src/app/api/sysadmin/tenants/[tenantId]/route.ts`）からのみ対象テナントへ OEM ブランド名および `ooicp` 識別子を設定・変更できるよう整備。
+
+2. **図面管理ダッシュボード（`/projects`）の個別削除・一括削除とクォータ即時更新**
+   - **個別削除**：`src/app/projects/ProjectsClient.tsx` の各行「操作」列に **`削除`** ボタンを追加し、確認モーダルを経て `DELETE /api/drawings/[drawingId]` を実行。関連するリビジョン履歴・共有QRリンクの削除、オフライン同期削除ログの記録、およびテナント／作成者の利用クォータ（登録図面数・DB使用容量）の即時再計算を実行。
+   - **一括削除**：チェックボックスで1件以上選択中、上部ボタン群（`選択図面をZIP出力 (JWW+DXF)` の右隣）に **`選択図面を削除（N件）`** ボタンを表示。確認モーダルを経て新規バッチ削除API `POST /api/drawings/bulk-delete`（`src/app/api/drawings/bulk-delete/route.ts`、`src/proxy.ts` で未認証時は0バイト HTTP 404 保護）を実行し、ログインユーザーの `tenantId` とCAD操作権限を厳密検証したうえで一括削除・クォータ再計算を実行（他テナント図面ID指定時の遮断を実測確認済）。
+
+3. **図面名称・図面番号の変更機能（動的フレーム連動）**
+   - 各行に **`名称変更`** ボタンおよび編集モーダルを追加し、`PATCH /api/drawings/[drawingId]`（`src/app/api/drawings/[drawingId]/route.ts`）にて図面名称と図面番号（空欄時は `-`）を更新可能に実装。
+   - 保存時に `cadData.titleBlock` および動的フレーム連動メタデータも同期されるため、キャンバス・印刷・PDF・JWW形式・DXF形式の下端表題欄へ即座に反映されることを確認済。
+
+4. **新規図面作成時の初期名称・初期図面番号の自動採番改善**
+   - 従来の `2階 躯体施工図` / `S-201` 固定初期値を廃止し、クライアント（新規作成モーダル起動時）およびサーバー（`POST /api/drawings`）の双方で同一テナント内の既存図面と重複しない初期値を自動採番（初期名称：`新規図面` → 重複時は `新規図面 1`, `新規図面 2`...、初期図面番号：`D-001`, `D-002`... または空欄指定時の `-`）。
+
+5. **操作マニュアルの自動同期**
+   - `npm run generate:manual` により `scripts/generate-manual.ts` / `src/generated/manual-data.json` / `src/app/manual/ManualClient.tsx`（`/manual`）へ自動採番・名称変更・個別削除・一括削除の手順を最新反映。
+
+### 13.2 検証結果サマリー
+
+- `npm run generate:manual` : **PASS**（`tools=20, langs=9`）
+- `npm run verify:i18n` : **PASS**
+- `npx tsc --noEmit` : **PASS**（型エラー 0件）
+- `npm run lint` : **PASS**（ESLint エラー・警告 0件）
+- `npm run verify:jww` : **PASS**
+- `npm run build` : **PASS**（`prebuild` 自動実行 ＋ Next.js 16.5.0 本番ビルド成功）
+- **ブラウザ実機 E2E 検証（`http://localhost:3020` / Headless Chrome CDP）**:
+  - 未認証 `POST /api/drawings/bulk-delete` が `HTTP 404`・`0 bytes`（ステルス応答）を返すことを確認済
+  - `/settings` から OEMブランドおよび基幹ポータル（ooicp）連携が非表示になり、`ワークスペース基本設定・図面枠連動` の3項目のみ表示されることを確認済
+  - 新規作成で `新規図面 / D-001` → `新規図面 1 / D-002` → `新規図面 2 / D-003` と連番採番されることを確認済
+  - 一覧からの図面名称・図面番号変更（動的フレーム連動）、個別削除、2件チェックからの `選択図面を削除（2件）` 一括削除、クォータ表示の即時増減、および他テナント図面削除の遮断をすべて実測確認済
+
+### 13.3 今回変更・追加したファイル一覧
+
+- `src/app/api/drawings/bulk-delete/route.ts`（新規）
+- `src/proxy.ts`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/api/settings/tenant/route.ts`
+- `src/app/sysadmin/SysadminClient.tsx`
+- `src/app/api/sysadmin/overview/route.ts`
+- `src/app/api/sysadmin/tenants/[tenantId]/route.ts`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/api/drawings/route.ts`
+- `src/app/api/drawings/[drawingId]/route.ts`
+- `scripts/generate-manual.ts`
+- `src/app/manual/ManualClient.tsx`
+- `src/generated/manual-data.json`（自動更新）
+- `output/result.md`

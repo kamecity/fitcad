@@ -204,24 +204,24 @@ export function ManualClient({
           <div className="grid md:grid-cols-3 gap-4">
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5">
               <div className="font-bold text-sm">
-                新規作成（白紙 / 図面枠あり）と初期1レイヤー
+                新規作成（自動採番・白紙 / 図面枠あり）と初期1レイヤー
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                新規図面作成時は「白紙」または「図面枠あり」を選択でき、いずれもサンプル図形を含まない最小構成の{" "}
+                新規作成時の初期名称は<code>新規図面</code>（重複時は<code>新規図面 1</code>, <code>新規図面 2</code>...）、初期図面番号は連番（<code>D-001</code>, <code>D-002</code>... / 空欄時は<code>-</code>）が自動提案されます。「白紙」「図面枠あり」とも初期{" "}
                 <b>
-                  {manual.initialLayers.length}レイヤー（レイヤー名:{" "}
+                  {manual.initialLayers.length}レイヤー（
                   <code>{manual.initialLayers[0]?.name || "0"}</code>）
                 </b>{" "}
-                のみで起動します。複数レイヤー構成を定型利用する場合は、レイヤーを作成した図面を「コピー」してテンプレート運用できます。
+                のみで起動します。
               </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5">
               <div className="font-bold text-sm">
-                階層フォルダ・複製・リビジョン履歴
+                名称変更・複製・個別削除・一括削除・版履歴
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                現場や工種ごとに階層フォルダを作成して整理できます。同フォルダへの複製・別フォルダへのコピーに対応し、エディタで「保存（版更新）」を行うと Rev.1 → Rev.2 のように版履歴が保存され、図面一覧の <code>Rev.X</code> ボタンからいつでも過去版を復元できます。
+                図面一覧の「名称変更」で図面名称と図面番号を変更すると下端表題欄へ即時反映されます。各行の「削除」およびチェックボックス選択時の「選択図面を削除（N件）」で確認ダイアログ後に削除でき、登録図面数・DB使用容量クォータが即座に更新されます。
               </p>
             </div>
 

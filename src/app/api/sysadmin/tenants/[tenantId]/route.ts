@@ -14,6 +14,9 @@ export async function PATCH(
   if (!ctx) return createStealth404Response();
 
   const { tenantId } = await context.params;
+  const existing = await prisma.tenant.findUnique({ where: { id: tenantId } });
+  if (!existing) return createStealth404Response();
+
   const body = (await request.json()) as {
     name?: string;
     planType?: PlanType;
@@ -21,7 +24,14 @@ export async function PATCH(
     isActive?: boolean;
     quotaMaxDrawings?: number | null;
     quotaMaxDbMb?: number | null;
+    brandProductTitle?: string;
+    ooicpTenantRef?: string;
   };
+
+  const curBrand =
+    (existing.brandSettings as Record<string, unknown> | null) || {};
+  const curExt =
+    (existing.externalIntegration as Record<string, unknown> | null) || {};
 
   const updated = await prisma.tenant.update({
     where: { id: tenantId },
@@ -47,6 +57,23 @@ export async function PATCH(
               typeof body.quotaMaxDbMb === "number" && body.quotaMaxDbMb > 0
                 ? BigInt(Math.round(body.quotaMaxDbMb * MB_BYTES))
                 : null,
+          }
+        : {}),
+      ...(body.brandProductTitle !== undefined
+        ? {
+            brandSettings: {
+              ...curBrand,
+              productTitle: body.brandProductTitle.trim() || "FitCAD",
+            } as object,
+          }
+        : {}),
+      ...(body.ooicpTenantRef !== undefined
+        ? {
+            externalIntegration: {
+              ...curExt,
+              ooicpPortalLinked: Boolean(body.ooicpTenantRef.trim()),
+              ooicpTenantRef: body.ooicpTenantRef.trim(),
+            } as object,
           }
         : {}),
     },

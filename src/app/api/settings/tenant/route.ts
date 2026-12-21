@@ -14,20 +14,32 @@ export async function PATCH(request: NextRequest) {
   const body = (await request.json()) as {
     name?: string;
     defaultLanguage?: string;
+    defaultProjectName?: string;
     brandSettings?: Record<string, unknown>;
-    externalIntegration?: Record<string, unknown>;
   };
+
+  // Preserve OEM productTitle & externalIntegration (ooicp) managed exclusively via /sysadmin
+  const currentBrand =
+    (ctx.tenant.brandSettings as Record<string, unknown> | null) || {};
+  const nextDefaultProjectName =
+    body.defaultProjectName !== undefined
+      ? body.defaultProjectName.trim()
+      : body.brandSettings?.defaultProjectName !== undefined
+        ? String(body.brandSettings.defaultProjectName || "").trim()
+        : undefined;
 
   const updated = await prisma.tenant.update({
     where: { id: ctx.tenant.id },
     data: {
       ...(body.name ? { name: body.name.trim() } : {}),
       ...(body.defaultLanguage ? { defaultLanguage: body.defaultLanguage } : {}),
-      ...(body.brandSettings
-        ? { brandSettings: body.brandSettings as object }
-        : {}),
-      ...(body.externalIntegration
-        ? { externalIntegration: body.externalIntegration as object }
+      ...(nextDefaultProjectName !== undefined
+        ? {
+            brandSettings: {
+              ...currentBrand,
+              defaultProjectName: nextDefaultProjectName,
+            } as object,
+          }
         : {}),
     },
   });

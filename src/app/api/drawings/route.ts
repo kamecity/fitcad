@@ -46,8 +46,43 @@ export async function POST(request: NextRequest) {
     emptyTemplate?: boolean;
   };
 
-  const title = (body.title || "新規施工図").trim();
-  const drawingNumber = (body.drawingNumber || "A-01").trim();
+  const existingDrawings = await prisma.drawing.findMany({
+    where: { tenantId: ctx.tenant.id, deletedAt: null },
+    select: { title: true, drawingNumber: true },
+  });
+  const usedTitles = new Set(existingDrawings.map((d) => d.title.trim()));
+  const usedNumbers = new Set(
+    existingDrawings.map((d) => d.drawingNumber.trim().toUpperCase())
+  );
+
+  const allocateNextDefaultTitle = (): string => {
+    const baseName = "新規図面";
+    if (!usedTitles.has(baseName)) return baseName;
+    for (let n = 1; n < 100000; n++) {
+      const candidate = `${baseName} ${n}`;
+      if (!usedTitles.has(candidate)) return candidate;
+    }
+    return `${baseName} ${Date.now()}`;
+  };
+
+  const allocateNextDefaultNumber = (): string => {
+    for (let n = 1; n < 100000; n++) {
+      const candidate = `D-${String(n).padStart(3, "0")}`;
+      if (!usedNumbers.has(candidate)) return candidate;
+    }
+    return "-";
+  };
+
+  const rawTitle = (body.title ?? "").trim();
+  const title =
+    !rawTitle || (rawTitle === "新規図面" && usedTitles.has("新規図面"))
+      ? allocateNextDefaultTitle()
+      : rawTitle;
+
+  const drawingNumber =
+    body.drawingNumber === undefined
+      ? allocateNextDefaultNumber()
+      : body.drawingNumber.trim() || "-";
   const scale = body.scale || "1:50";
   const paperSize: PaperSize = body.paperSize || "A3";
   const orientation: PaperOrientation = body.orientation || "landscape";

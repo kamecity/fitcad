@@ -33,6 +33,8 @@ interface SysOverview {
     quotaOverrideDbMb: number | null;
     effectiveMaxDrawings: number;
     effectiveMaxDbMb: number;
+    brandProductTitle: string;
+    ooicpTenantRef: string;
     users: Array<{
       id: string;
       email: string;
@@ -452,6 +454,39 @@ export function SysadminClient({ navUser }: { navUser: NavUserSummary }) {
                                 quotaMaxDbMb: e.target.value
                                   ? Number(e.target.value)
                                   : null,
+                              }),
+                            });
+                            await loadOverview();
+                          }}
+                          className="w-40 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                        />
+                        <span className="font-semibold ml-2">OEM / ooicp連携(管理者専用):</span>
+                        <input
+                          type="text"
+                          placeholder="OEMブランド名"
+                          defaultValue={ten.brandProductTitle || "FitCAD"}
+                          onBlur={async (e) => {
+                            await fetch(`/api/sysadmin/tenants/${ten.id}`, {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                brandProductTitle: e.target.value,
+                              }),
+                            });
+                            await loadOverview();
+                          }}
+                          className="w-36 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                        />
+                        <input
+                          type="text"
+                          placeholder="ooicp識別子(大井建設等)"
+                          defaultValue={ten.ooicpTenantRef || ""}
+                          onBlur={async (e) => {
+                            await fetch(`/api/sysadmin/tenants/${ten.id}`, {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                ooicpTenantRef: e.target.value,
                               }),
                             });
                             await loadOverview();

@@ -1,0 +1,116 @@
+import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { getAuthenticatedContext } from "@/lib/auth-guard";
+import {
+  computeEffectiveQuota,
+  hasCadLicenseRole,
+  recalculateTenantAndUserUsage,
+} from "@/lib/quota";
+import { createStealth404Response } from "@/lib/stealth-404";
+
+export async function POST(request: NextRequest) {
+  const ctx = await getAuthenticatedContext();
+  if (!ctx || !hasCadLicenseRole(ctx.user.tenantRole)) {
+    return createStealth404Response();
+  }
+
+  const body = (await request.json().catch(() => ({}))) as {
+    drawingIds?: unknown;
+  };
+
+  if (!Array.isArray(body.drawingIds) || body.drawingIds.length === 0) {
+    return NextResponse.json(
+      { error: "削除する図面を選択してください。" },
+      { status: 400 }
+    );
+  }
+
+  const requestedIds = Array.from(
+    new Set(
+      body.drawingIds
+        .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        .map((v) => v.trim())
+    )
+  );
+
+  if (requestedIds.length === 0) {
+    return NextResponse.json(
+      { error: "削除する図面を選択してください。" },
+      { status: 400 }
+    );
+  }
+
+  // Strictly scope lookup to the authenticated user's tenantId so cross-tenant IDs can never be touched
+  const targets = await prisma.drawing.findMany({
+    where: {
+      id: { in: requestedIds },
+      tenantId: ctx.tenant.id,
+      deletedAt: null,
+    },
+    select: {
+      id: true,
+      createdByUserId: true,
+    },
+  });
+
+  if (targets.length === 0) {
+    return NextResponse.json(
+      { error: "削除対象の図面が見つかりません。" },
+      { status: 400 }
+    );
+  }
+
+  const validIds = targets.map((t) => t.id);
+  const affectedUserIds = Array.from(
+    new Set([...targets.map((t) => t.createdByUserId), ctx.user.id])
+  );
+  const now = new Date();
+
+  await prisma.$transaction(async (tx) => {
+    await tx.drawingRevision.deleteMany({
+      where: { drawingId: { in: validIds } },
+    });
+    await tx.shareLink.deleteMany({
+      where: { drawingId: { in: validIds } },
+    });
+
+    for (const target of targets) {
+      const updated = await tx.drawing.update({
+        where: { id: target.id },
+        data: {
+          deletedAt: now,
+          dataSizeBytes: 0,
+          cadData: {},
+          syncVersion: { increment: 1 },
+        },
+      });
+      await tx.syncChangeLog.create({
+        data: {
+          tenantId: ctx.tenant.id,
+          entityType: "DRAWING",
+          entityId: updated.id,
+          operation: "DELETE",
+          syncVersion: updated.syncVersion,
+        },
+      });
+    }
+  });
+
+  for (const uid of affectedUserIds) {
+    await recalculateTenantAndUserUsage(ctx.tenant.id, uid);
+  }
+
+  const [freshTenant, freshUser] = await Promise.all([
+    prisma.tenant.findUniqueOrThrow({ where: { id: ctx.tenant.id } }),
+    prisma.user.findUniqueOrThrow({ where: { id: ctx.user.id } }),
+  ]);
+  const quota = await computeEffectiveQuota(freshTenant, freshUser);
+
+  return NextResponse.json({
+    ok: true,
+    deletedCount: validIds.length,
+    deletedIds: validIds,
+    quota,
+  });
+}
