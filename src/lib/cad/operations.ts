@@ -252,7 +252,7 @@ export function applyFilletBetweenLines(
 }
 
 /**
- * 包絡処理（Jw_cad 特有の躯体壁十字・T字交差部の内壁線自動中抜き包絡）
+ * 包絡処理（躯体壁の十字・T字交差部における内部交差線の一括中抜き整理）
  * 選択された平行二重線同士の交差内部にある線分区間を自動でトリム中抜きする
  */
 export function applyWallEnvelopeClean(

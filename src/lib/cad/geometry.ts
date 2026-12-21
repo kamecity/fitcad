@@ -7,7 +7,15 @@ import type {
 
 export interface SnapCandidate {
   point: Point2D;
-  kind: "endpoint" | "midpoint" | "intersection" | "perpendicular" | "gridAxis" | "grid";
+  kind:
+    | "endpoint"
+    | "midpoint"
+    | "intersection"
+    | "center"
+    | "perpendicular"
+    | "nearest"
+    | "gridAxis"
+    | "grid";
   label: string;
 }
 
@@ -20,6 +28,34 @@ export interface BoundingBox2D {
 
 export function dist2D(a: Point2D, b: Point2D): number {
   return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+export function computePolarDeg(
+  from: Point2D,
+  to: Point2D
+): { distance: number; angleDeg: number } {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const distance = Math.round(Math.hypot(dx, dy) * 10) / 10;
+  let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  if (deg < 0) deg += 360;
+  if (Math.abs(deg - 360) < 1e-6) deg = 0;
+  return {
+    distance,
+    angleDeg: Math.round(deg * 10) / 10,
+  };
+}
+
+export function pointFromPolarDeg(
+  origin: Point2D,
+  distance: number,
+  angleDeg: number
+): Point2D {
+  const rad = (angleDeg * Math.PI) / 180;
+  return {
+    x: Math.round((origin.x + Math.cos(rad) * distance) * 10) / 10,
+    y: Math.round((origin.y + Math.sin(rad) * distance) * 10) / 10,
+  };
 }
 
 export function midpoint2D(a: Point2D, b: Point2D): Point2D {
@@ -280,6 +316,37 @@ export function findBestSnapPoint(
           }
         }
       }
+
+      // Nearest point on segment
+      if (!seg.isAxis) {
+        const near = projectPointToSegment(cursorWorld, seg.a, seg.b);
+        if (near.distance <= toleranceWorld) {
+          candidates.push({
+            point: near.point,
+            kind: "nearest",
+            label: "最近接",
+            dist: near.distance,
+            priority: 4,
+          });
+        }
+      }
+    }
+
+    if (ent.type === "rect" || ent.type === "cloud" || ent.type === "hatch") {
+      const centerPt = {
+        x: ent.x + ent.width / 2,
+        y: ent.y + ent.height / 2,
+      };
+      const dc = dist2D(cursorWorld, centerPt);
+      if (dc <= toleranceWorld) {
+        candidates.push({
+          point: centerPt,
+          kind: "center",
+          label: "中心",
+          dist: dc,
+          priority: 2,
+        });
+      }
     }
 
     if (ent.type === "circle" || ent.type === "arc" || ent.type === "polygon") {
@@ -287,11 +354,54 @@ export function findBestSnapPoint(
       if (dc <= toleranceWorld) {
         candidates.push({
           point: ent.center,
-          kind: "endpoint",
-          label: "中心点",
+          kind: "center",
+          label: "中心",
           dist: dc,
           priority: 1,
         });
+      }
+
+      if (ent.type === "arc") {
+        const sPt = {
+          x: ent.center.x + Math.cos(ent.startAngle) * ent.radius,
+          y: ent.center.y + Math.sin(ent.startAngle) * ent.radius,
+        };
+        const ePt = {
+          x: ent.center.x + Math.cos(ent.endAngle) * ent.radius,
+          y: ent.center.y + Math.sin(ent.endAngle) * ent.radius,
+        };
+        for (const ep of [sPt, ePt]) {
+          const de = dist2D(cursorWorld, ep);
+          if (de <= toleranceWorld) {
+            candidates.push({
+              point: ep,
+              kind: "endpoint",
+              label: "端点",
+              dist: de,
+              priority: 1,
+            });
+          }
+        }
+      }
+
+      if (ent.type === "circle") {
+        const dRim = Math.abs(dist2D(cursorWorld, ent.center) - ent.radius);
+        if (dRim <= toleranceWorld) {
+          const ang = Math.atan2(
+            cursorWorld.y - ent.center.y,
+            cursorWorld.x - ent.center.x
+          );
+          candidates.push({
+            point: {
+              x: ent.center.x + Math.cos(ang) * ent.radius,
+              y: ent.center.y + Math.sin(ang) * ent.radius,
+            },
+            kind: "nearest",
+            label: "最近接",
+            dist: dRim,
+            priority: 4,
+          });
+        }
       }
     }
   }
@@ -368,6 +478,124 @@ export function hitTestEntity(
     pt.y >= bb.minY - tolerance &&
     pt.y <= bb.maxY + tolerance
   );
+}
+
+function pointInBox(pt: Point2D, box: BoundingBox2D): boolean {
+  return (
+    pt.x >= box.minX - 1e-6 &&
+    pt.x <= box.maxX + 1e-6 &&
+    pt.y >= box.minY - 1e-6 &&
+    pt.y <= box.maxY + 1e-6
+  );
+}
+
+function bboxContainedInBox(inner: BoundingBox2D, outer: BoundingBox2D): boolean {
+  return (
+    inner.minX >= outer.minX - 1e-6 &&
+    inner.maxX <= outer.maxX + 1e-6 &&
+    inner.minY >= outer.minY - 1e-6 &&
+    inner.maxY <= outer.maxY + 1e-6
+  );
+}
+
+function bboxOverlapsBox(a: BoundingBox2D, b: BoundingBox2D): boolean {
+  return !(
+    a.maxX < b.minX - 1e-6 ||
+    a.minX > b.maxX + 1e-6 ||
+    a.maxY < b.minY - 1e-6 ||
+    a.minY > b.maxY + 1e-6
+  );
+}
+
+function segmentIntersectsBox(a: Point2D, b: Point2D, box: BoundingBox2D): boolean {
+  if (pointInBox(a, box) || pointInBox(b, box)) return true;
+  const c1 = { x: box.minX, y: box.minY };
+  const c2 = { x: box.maxX, y: box.minY };
+  const c3 = { x: box.maxX, y: box.maxY };
+  const c4 = { x: box.minX, y: box.maxY };
+  return Boolean(
+    segmentIntersection(a, b, c1, c2) ||
+      segmentIntersection(a, b, c2, c3) ||
+      segmentIntersection(a, b, c3, c4) ||
+      segmentIntersection(a, b, c4, c1)
+  );
+}
+
+export function entityIntersectsBox(ent: CadEntity, box: BoundingBox2D): boolean {
+  const bb = getEntityBoundingBox(ent);
+  if (!bboxOverlapsBox(bb, box)) return false;
+  if (bboxContainedInBox(bb, box)) return true;
+
+  const segs = extractEntitySegments(ent);
+  if (segs.length > 0) {
+    return segs.some((s) => segmentIntersectsBox(s.a, s.b, box));
+  }
+
+  if (ent.type === "circle") {
+    const clampedX = Math.max(box.minX, Math.min(ent.center.x, box.maxX));
+    const clampedY = Math.max(box.minY, Math.min(ent.center.y, box.maxY));
+    const minDist = Math.hypot(ent.center.x - clampedX, ent.center.y - clampedY);
+    const maxDist = Math.max(
+      Math.hypot(ent.center.x - box.minX, ent.center.y - box.minY),
+      Math.hypot(ent.center.x - box.maxX, ent.center.y - box.minY),
+      Math.hypot(ent.center.x - box.maxX, ent.center.y - box.maxY),
+      Math.hypot(ent.center.x - box.minX, ent.center.y - box.maxY)
+    );
+    return minDist <= ent.radius + 1e-6 && maxDist >= ent.radius - 1e-6;
+  }
+
+  if (ent.type === "arc") {
+    // Sample points along arc sweep for accurate crossing test
+    let sweep = ent.endAngle - ent.startAngle;
+    while (sweep <= 0) sweep += Math.PI * 2;
+    const steps = 24;
+    for (let i = 0; i <= steps; i++) {
+      const ang = ent.startAngle + (sweep * i) / steps;
+      const pt = {
+        x: ent.center.x + Math.cos(ang) * ent.radius,
+        y: ent.center.y + Math.sin(ang) * ent.radius,
+      };
+      if (pointInBox(pt, box)) return true;
+    }
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * 窓選択（mode="window": 完全に含まれる図形のみ）および
+ * 交差選択（mode="crossing": 完全に含まれるか枠に触れている図形）の幾何判定
+ */
+export function selectEntitiesByMarquee(
+  doc: CadDocument,
+  boxWorld: BoundingBox2D,
+  mode: "window" | "crossing"
+): string[] {
+  const normalized: BoundingBox2D = {
+    minX: Math.min(boxWorld.minX, boxWorld.maxX),
+    minY: Math.min(boxWorld.minY, boxWorld.maxY),
+    maxX: Math.max(boxWorld.minX, boxWorld.maxX),
+    maxY: Math.max(boxWorld.minY, boxWorld.maxY),
+  };
+
+  const selectableLayerIds = new Set(
+    doc.layers.filter((l) => l.visible && !l.locked).map((l) => l.id)
+  );
+
+  const matched: string[] = [];
+  for (const ent of doc.entities) {
+    if (!selectableLayerIds.has(ent.layerId)) continue;
+    const bb = getEntityBoundingBox(ent);
+    if (mode === "window") {
+      if (bboxContainedInBox(bb, normalized)) {
+        matched.push(ent.id);
+      }
+    } else if (entityIntersectsBox(ent, normalized)) {
+      matched.push(ent.id);
+    }
+  }
+  return matched;
 }
 
 export function translateEntity(

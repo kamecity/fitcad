@@ -61,16 +61,16 @@ function decodeAutoCp932OrUtf8(buffer: Buffer): string {
 }
 
 // ============================================================================
-// 正規 MFC CArchive バイナリシリアライザ & デシリアライザ（Jw_cad Ver 6.00 / 7.00 準拠）
+// JWW形式 (Ver.600 / 700 バイナリ仕様) シリアライザ & デシリアライザ
 // ============================================================================
 
-const JWW_EXPORT_VERSION = 600; // Ver.6.00〜最新Ver.10.x系の全Jw_cadでCP932文字列として開ける最も互換性の高いバージョン
+const JWW_EXPORT_VERSION = 600; // CP932文字列仕様で高い後方・前方互換性を持つJWW形式バージョン識別子
 const NEW_CLASS_TAG = 0xffff;
 const CLASS_TAG = 0x8000;
 const BIG_OBJECT_TAG = 0x7fff;
 const BIG_CLASS_TAG = 0x80000000;
 
-// Jw_cad 標準ペンカラー・線種・SXF拡張テーブル既定値
+// JWW形式 標準ペンカラー・線種・SXF拡張テーブル既定値
 const JWW_PEN_COLORS: readonly number[] = [
   0xffffff, 0xc0c000, 0x000000, 0x00c000, 0x00c0c0,
   0xc000c0, 0xff0000, 0x808000, 0x8000ff, 0xc0c0c0,
@@ -332,7 +332,7 @@ function writeJwwBase(w: MfcArchiveWriter, base: JwwEntityBaseProps, version: nu
 
 function mapHexToJwwPenColor(hex: string): number {
   const clean = hex.replace("#", "").toLowerCase();
-  if (clean.length !== 6) return 2; // 2 = Black in Jw_cad default palette
+  if (clean.length !== 6) return 2; // 2 = Black in JWW default palette
   const r = Number.parseInt(clean.slice(0, 2), 16);
   const g = Number.parseInt(clean.slice(2, 4), 16);
   const b = Number.parseInt(clean.slice(4, 6), 16);
@@ -378,7 +378,7 @@ function mapPaperSizeToJwwCode(paper: PaperSize): number {
 interface JwwLowLevelRecord {
   kind: "sen" | "enko" | "moji" | "sunpou";
   base: JwwEntityBaseProps;
-  // Coordinates in Jw_cad paper-mm space (worldMm / scaleDenominator)
+  // Coordinates in JWW paper-mm space (worldMm / scaleDenominator)
   x1?: number;
   y1?: number;
   x2?: number;
@@ -405,10 +405,10 @@ interface JwwLowLevelRecord {
 }
 
 /**
- * FitCAD -> 正規 Jw_cad (.jww) MFC CArchive バイナリエクスポーター
+ * FitCAD -> JWW形式 (.jww) バイナリエクスポーター
  *
- * - Jw_cad Ver.6.00 (CP932 CArchive) 仕様完全準拠ヘッダ + `CObList` オブジェクトストリームを生成
- * - Jw_cad の座標系（レイヤグループ縮尺 `S` に対し、図形座標は「用紙上のmm = 実寸mm / S」）へ正確にスケーリング変換して出力
+ * - JWW形式 Ver.600 (CP932) ヘッダ + オブジェクトストリームを生成
+ * - レイヤグループ縮尺 `S` に対し、図形座標を用紙mm座標（実寸mm / S）へスケーリング変換して出力
  */
 export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
   const version = JWW_EXPORT_VERSION;
@@ -577,7 +577,7 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
   w.u32(10); // print_display_only (Ver>=600: +10 for 300dpi)
   w.u32(0); // drawing_time
   w.u32(0); // nEyeInit
-  w.i32(-4500); // m_dEye_H_Ichi_1 (Jw_cad Ver.600 既定初期値)
+  w.i32(-4500); // m_dEye_H_Ichi_1 (JWW Ver.600 既定初期値)
   w.i32(-4500); // m_dEye_H_Ichi_2
   w.i32(-4500); // m_dEye_H_Ichi_3
   w.f64(2000.0);
@@ -664,7 +664,7 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
   w.f64(0.0);
   w.f64(1.0);
 
-  // 9. Convert FitCAD Entities into Jw_cad Paper-Space Entities (CDataSen, CDataEnko, CDataMoji, CDataSunpou)
+  // 9. Convert FitCAD Entities into JWW Paper-Space Entities
   const layerIndexMap = new Map<string, { layer: number; group: number; cadLayer: CadLayer }>();
   doc.layers.forEach((l, idx) => {
     const clamped = Math.min(255, idx);
@@ -675,7 +675,7 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
     });
   });
 
-  // Compute drawing center so entities / sheet frame sit neatly centered at (0,0) in Jw_cad paper mm
+  // Compute drawing center so entities / sheet frame sit neatly centered at (0,0) in JWW paper mm
   const orientation: PaperOrientation =
     doc.printConfig?.orientation || doc.titleBlock?.orientation || "landscape";
   const frameRect = getTitleFrameWorldRect(doc, {
@@ -932,7 +932,7 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
         },
       });
     } else if (ent.type === "cloud") {
-      // Cloud arcs decomposed into scalloped outward Jw_cad CDataEnko arcs along perimeter
+      // Cloud arcs decomposed into scalloped outward JWW arc records along perimeter
       const x0 = Math.min(ent.x, ent.x + ent.width);
       const y0 = Math.min(ent.y, ent.y + ent.height);
       const wBox = Math.abs(ent.width);
@@ -1364,7 +1364,7 @@ export function parseGenuineJwwBinary(
     r.cstring(); // groupNames
   }
 
-  // Position directly at the start of CObList m_DataList (works across all Jw_cad versions 2.xx - 10.xx!)
+  // Position directly at the start of entity data list across JWW format versions 2.xx - 10.xx
   const detectedListStart = findJwwEntityListOffset(buffer);
   if (detectedListStart !== null && detectedListStart >= r.pos) {
     r.pos = detectedListStart;
@@ -1673,8 +1673,8 @@ export function parseGenuineJwwBinary(
 }
 
 // ============================================================================
-// Jw_cad 完全互換 AutoCAD R12 (AC1009 / CP932) DXF エクスポーター
-// Jw_cad が最も確実に読み込める厳格な AC1009 仕様（LTYPEテーブル・3DFACE/LINE/CIRCLE/ARC/TEXT全3D座標必須）
+// DXF形式 (AC1009 / CP932 仕様) エクスポーター
+// 汎用2D CAD互換の AC1009 仕様（LTYPEテーブル・LINE/CIRCLE/ARC/TEXT全3D座標出力）
 // ============================================================================
 
 function mapHexToAciColor(hex: string): number {
@@ -1713,7 +1713,7 @@ export function exportCadToDxfBuffer(
     lines.push(String(code).padStart(3, " "), String(value));
   };
 
-  // Compute extents for $EXTMIN / $EXTMAX (required by Jw_cad DXF reader for initial zoom)
+  // Compute extents for $EXTMIN / $EXTMAX (used by DXF readers for initial viewport fit)
   const scaleStr = doc.printConfig?.scale || doc.titleBlock?.scale || "1:50";
   const scaleDenom = Math.max(1, Number(scaleStr.split(":")[1]) || 50);
   const paperSize: PaperSize =
@@ -1774,7 +1774,7 @@ export function exportCadToDxfBuffer(
     }
   }
 
-  // 1. HEADER (Strict AutoCAD R12 AC1009 for maximum Jw_cad compatibility)
+  // 1. HEADER (AC1009 / CP932 standard DXF header)
   push(0, "SECTION");
   push(2, "HEADER");
   push(9, "$ACADVER");
@@ -1805,7 +1805,7 @@ export function exportCadToDxfBuffer(
   push(0, "SECTION");
   push(2, "TABLES");
 
-  // LTYPE Table (Jw_cad matches CONTINUOUS, DASHED, CENTER, DOT)
+  // LTYPE Table (CONTINUOUS, DASHED, CENTER, DOT)
   push(0, "TABLE");
   push(2, "LTYPE");
   push(70, 4);
@@ -1896,7 +1896,7 @@ export function exportCadToDxfBuffer(
     push(31, "0.0");
   };
   const pushText3D = (layer: string, x: number, y: number, h: number, rawStr: string, rotDeg = 0) => {
-    // Jw_cad の DXF リーダーは %%C / %%P を制御コードではなくリテラル "C" / "P" として描画するため、
+    // 国内2D CADの DXF リーダー互換のため %%C / %%P ではなく
     // CP932 出力時は φ / ± / ° / m2 の実文字で直接エンコードする
     const outText =
       encoding === "cp932"

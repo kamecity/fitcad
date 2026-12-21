@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  CAD_COMMAND_ALIASES,
   CAD_GLOBAL_SHORTCUTS,
   CAD_SUPPORTED_SCALES,
   CAD_TOOL_DEFINITIONS,
@@ -81,11 +82,11 @@ function main() {
     exportFormats: [
       {
         ext: ".jww",
-        spec: "正規 Jw_cad Ver.600 MFC CArchive バイナリ（CP932 / 16×16レイヤグループ互換 / 実機Jw_win.exe検証済）",
+        spec: "JWW形式（Ver.600 バイナリ仕様 / CP932 / 16×16レイヤグループ互換）",
       },
       {
         ext: ".dxf",
-        spec: "AutoCAD R12 (AC1009) / CP932 準拠（建築特殊記号 φ・±・° 実文字出力 / Jw_cad高互換）",
+        spec: "DXF形式（AC1009 / CP932 仕様 / 建築特殊記号 φ・±・° 実文字出力）",
       },
       {
         ext: ".pdf",
@@ -93,7 +94,7 @@ function main() {
       },
       {
         ext: ".zip",
-        spec: "選択図面または階層フォルダ単位の JWW + DXF 一括アーカイブ出力",
+        spec: "選択図面または階層フォルダ単位の JWW形式 + DXF形式 一括アーカイブ出力",
       },
     ],
     supportedLanguages: SUPPORTED_LANGUAGES.map((code) => ({
@@ -127,9 +128,11 @@ function main() {
       shortLabel: t.shortLabel,
       category: t.category,
       shortcut: t.shortcut,
+      aliases: [...t.aliases],
       guideIdle: t.guideIdle,
       manualSummary: t.manualSummary,
     })),
+    commandAliases: [...CAD_COMMAND_ALIASES],
     globalShortcuts: [...CAD_GLOBAL_SHORTCUTS],
     dynamicFrameFields: [
       "工事名（図面個別指定 または 設定画面の規定工事名を自動適用）",

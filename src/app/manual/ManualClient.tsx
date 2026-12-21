@@ -288,21 +288,21 @@ export function ManualClient({
 
           <div className="grid md:grid-cols-3 gap-3">
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">
-              <div className="font-bold">PCマウス操作と1行ステータスガイド</div>
+              <div className="font-bold">ダイナミック入力（距離・角度・Tab切替）</div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                <b>左クリック</b>で始点と終点を確定し、<b>右クリック</b>または <b>Esc</b> で現在の作図終了・ポリライン確定・選択解除を行います。画面最下部の1行ステータスバーに現在のツールで次にクリックすべき手順が常時表示されます。
+                線分・ポリライン・矩形・円・移動・複写などの始点確定後、カーソル横に<b>距離（mm）</b>と<b>角度（°）</b>の入力欄が追従表示されます。<b>Tab</b>キーで距離と角度を切替・数値ロックでき、<b>Enter</b>または<b>左クリック</b>で確定、<b>右クリック</b>または<b>Esc</b>でロック・始点をキャンセルします。
               </p>
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">
-              <div className="font-bold">タブレット操作とキャンバス限定ズーム</div>
+              <div className="font-bold">窓選択 / 交差選択と F3 / F8 補助</div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                2本指ピンチズームと2本指パンは<b>図面キャンバス内のみ</b>に作用し、上部バーやツールパレットは常に等倍で固定されます。タブレットモード時は指で隠れないオフセット拡大ルーペと指離し確定（Lift-to-Commit）、画面内テンキーが利用できます。
+                空領域から<b>左→右ドラッグで窓選択</b>（青色実線・完全包含のみ）、<b>右→左ドラッグで交差選択</b>（緑色破線・接触図形を含む）が動作します。<b>F3</b>でスナップ（端□・中△・交×・心○・垂∟・近◇）、<b>F8</b>で直交固定、<b>ホイールダブルクリック</b>で全体表示、待機時の<b>Enter / Space</b>で直前コマンドを再実行します。
               </p>
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">
-              <div className="font-bold">描画領域最大化・レイヤー・スナップ</div>
+              <div className="font-bold">描画領域最大化とタブレット限定ズーム</div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                全18種の作図ツールをヘッダー直下の横1列アイコンバーへ集約して左右の占有領域をなくし、横幅いっぱいを描画領域として利用できます。上部バーの「全体表示」で全図形を瞬時にフィット表示、「全画面」でブラウザバーを非表示にでき、右パネルは初期折りたたみで右端の縦タブからオーバーレイ開閉できます。
+                全{manual.tools.length}種の作図・編集ツールをヘッダー直下の横1列アイコンバーへ集約し、横幅100%を描画領域として利用できます。タブレットの2本指ピンチズームは<b>図面キャンバス内のみ</b>に作用し、UIは常に等倍で固定されます。
               </p>
             </div>
           </div>
@@ -404,15 +404,40 @@ export function ManualClient({
           <div className="flex items-center gap-2">
             <Keyboard className="h-4 w-4 text-blue-600" />
             <h2 className="text-base font-bold">
-              5. 共通ショートカット一覧と9言語対応
+              5. 共通ショートカット一覧・コマンドエイリアスと9言語対応
             </h2>
           </div>
 
           <p className="text-slate-600 dark:text-slate-300">
             OSやブラウザの予約ショートカット（<code>Ctrl+W</code>,{" "}
             <code>Ctrl+T</code>, <code>Ctrl+N</code>, <code>Ctrl+Tab</code>{" "}
-            等）とは競合しない単キー設計を採用しています。テキストや数値の入力欄にフォーカス中はショートカットが自動的に一時停止し、エディタ上部の「ショートカット: ON/OFF」ボタンからワンクリックで無効化することも可能です。
+            等）とは競合しない設計を採用しています。キャンバス操作中にそのまま英字を入力して{" "}
+            <code>Enter</code>（または <code>/</code> で下端コマンド欄へフォーカス）を押すと、短いエイリアスで素早くコマンドを起動できます。
           </p>
+
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2">
+            <div className="font-bold">
+              基本コマンドエイリアス一覧（英字入力 → Enter / Space）
+            </div>
+            <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-2">
+              {manual.commandAliases.map((item) => (
+                <div
+                  key={item.alias}
+                  className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-2.5 py-2 space-y-0.5"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <kbd className="rounded border border-blue-500/40 bg-blue-600 text-white px-1.5 py-0.5 font-mono text-[11px] font-bold">
+                      {item.alias}
+                    </kbd>
+                    <span className="font-bold">{item.label}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {item.description}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
 
           <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
             <table className="w-full text-left border-collapse">

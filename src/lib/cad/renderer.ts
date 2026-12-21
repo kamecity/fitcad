@@ -12,6 +12,7 @@ import {
   dist2D,
   getEntityBoundingBox,
   resolveEntityDisplayColor,
+  type SnapCandidate,
 } from "./geometry";
 
 export interface ViewportTransform {
@@ -54,7 +55,16 @@ export interface RenderOptions {
   darkCanvas: boolean;
   selectedIds: Set<string>;
   previewEntity?: CadEntity | null;
+  previewEntities?: CadEntity[];
+  dynamicRubberBand?: {
+    from: Point2D;
+    to: Point2D;
+  } | null;
   measurePoints?: Point2D[];
+  selectionMarquee?: {
+    startScreen: Point2D;
+    currentScreen: Point2D;
+  } | null;
   qrImageElement?: HTMLImageElement | HTMLCanvasElement | null;
   qrBadgeLabel?: string;
   hideBackgroundGrid?: boolean;
@@ -574,6 +584,48 @@ export function renderCadScene(
   if (opts.previewEntity) {
     drawSingleEntity(opts.previewEntity, true);
   }
+  if (opts.previewEntities && opts.previewEntities.length > 0) {
+    for (const pe of opts.previewEntities) {
+      drawSingleEntity(pe, true);
+    }
+  }
+  if (opts.dynamicRubberBand) {
+    const sFrom = worldToScreen(opts.dynamicRubberBand.from, vp);
+    const sTo = worldToScreen(opts.dynamicRubberBand.to, vp);
+    const segPx = Math.hypot(sTo.x - sFrom.x, sTo.y - sFrom.y);
+    if (segPx > 6) {
+      ctx.save();
+      ctx.strokeStyle = opts.darkCanvas
+        ? "rgba(56, 189, 248, 0.72)"
+        : "rgba(37, 99, 235, 0.65)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(sFrom.x, sFrom.y);
+      ctx.lineTo(sTo.x, sTo.y);
+      // Horizontal +X angle reference baseline & arc
+      const arcR = Math.min(36, Math.max(16, segPx * 0.35));
+      ctx.moveTo(sFrom.x, sFrom.y);
+      ctx.lineTo(sFrom.x + arcR + 10, sFrom.y);
+      ctx.stroke();
+
+      const screenAng = Math.atan2(sTo.y - sFrom.y, sTo.x - sFrom.x);
+      if (Math.abs(screenAng) > 0.02) {
+        ctx.beginPath();
+        ctx.arc(
+          sFrom.x,
+          sFrom.y,
+          arcR,
+          0,
+          screenAng,
+          screenAng < 0
+        );
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+  }
 
   // If frame is hidden but QR embed is enabled with custom position, still render embedded QR
   if (!showFrame && opts.qrImageElement && doc.titleBlock?.qrEmbed?.enabled) {
@@ -643,6 +695,115 @@ export function renderCadScene(
     ctx.restore();
   }
 
+  // Draw Window Selection (Left->Right: Blue Solid) or Crossing Selection (Right->Left: Green Dashed)
+  if (opts.selectionMarquee) {
+    const { startScreen, currentScreen } = opts.selectionMarquee;
+    const isCrossing = currentScreen.x < startScreen.x;
+    const rx = Math.min(startScreen.x, currentScreen.x);
+    const ry = Math.min(startScreen.y, currentScreen.y);
+    const rw = Math.abs(currentScreen.x - startScreen.x);
+    const rh = Math.abs(currentScreen.y - startScreen.y);
+
+    if (rw > 2 || rh > 2) {
+      ctx.save();
+      ctx.fillStyle = isCrossing
+        ? "rgba(22, 163, 74, 0.14)"
+        : "rgba(37, 99, 235, 0.14)";
+      ctx.strokeStyle = isCrossing ? "#16a34a" : "#2563eb";
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash(isCrossing ? [6, 4] : []);
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+  }
+
+  ctx.restore();
+}
+
+/**
+ * オブジェクトスナップ種別ごとの幾何マーカー描画
+ * 端点(□)・中点(△)・交点(×)・中心(○)・垂線(∟)・最近接(◇)
+ */
+export function drawSnapMarker(
+  ctx: CanvasRenderingContext2D,
+  snap: SnapCandidate,
+  vp: ViewportTransform
+) {
+  const sp = worldToScreen(snap.point, vp);
+  const r = 6.5;
+
+  ctx.save();
+  ctx.strokeStyle = "#10b981";
+  ctx.fillStyle = "#10b981";
+  ctx.lineWidth = 2;
+  ctx.setLineDash([]);
+
+  switch (snap.kind) {
+    case "endpoint": {
+      // Square (□)
+      ctx.strokeRect(sp.x - r, sp.y - r, r * 2, r * 2);
+      break;
+    }
+    case "midpoint": {
+      // Triangle (△)
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y - r - 1);
+      ctx.lineTo(sp.x - r - 1, sp.y + r);
+      ctx.lineTo(sp.x + r + 1, sp.y + r);
+      ctx.closePath();
+      ctx.stroke();
+      break;
+    }
+    case "intersection":
+    case "gridAxis": {
+      // Cross (×)
+      ctx.strokeStyle = "#f59e0b";
+      ctx.fillStyle = "#f59e0b";
+      ctx.beginPath();
+      ctx.moveTo(sp.x - r, sp.y - r);
+      ctx.lineTo(sp.x + r, sp.y + r);
+      ctx.moveTo(sp.x + r, sp.y - r);
+      ctx.lineTo(sp.x - r, sp.y + r);
+      ctx.stroke();
+      break;
+    }
+    case "center": {
+      // Circle (○)
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    }
+    case "perpendicular": {
+      // Right-angle symbol (∟)
+      ctx.beginPath();
+      ctx.moveTo(sp.x - r, sp.y - r);
+      ctx.lineTo(sp.x - r, sp.y + r);
+      ctx.lineTo(sp.x + r, sp.y + r);
+      ctx.moveTo(sp.x - r, sp.y);
+      ctx.lineTo(sp.x, sp.y);
+      ctx.lineTo(sp.x, sp.y + r);
+      ctx.stroke();
+      break;
+    }
+    case "nearest":
+    default: {
+      // Diamond (◇)
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y - r);
+      ctx.lineTo(sp.x + r, sp.y);
+      ctx.lineTo(sp.x, sp.y + r);
+      ctx.lineTo(sp.x - r, sp.y);
+      ctx.closePath();
+      ctx.stroke();
+      break;
+    }
+  }
+
+  ctx.font = "bold 11px sans-serif";
+  ctx.fillText(snap.label, sp.x + 10, sp.y - 8);
   ctx.restore();
 }
 

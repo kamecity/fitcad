@@ -92,6 +92,22 @@ export function CadToolIcon({
         </svg>
       );
 
+    case "move":
+      return (
+        <svg {...common}>
+          <path d="M10 2.8V17.2M2.8 10H17.2" />
+          <path d="M7.6 5.2L10 2.8L12.4 5.2M7.6 14.8L10 17.2L12.4 14.8M5.2 7.6L2.8 10L5.2 12.4M14.8 7.6L17.2 10L14.8 12.4" />
+        </svg>
+      );
+
+    case "copy":
+      return (
+        <svg {...common}>
+          <rect x="3.2" y="6.2" width="9.2" height="9.6" rx="1" />
+          <path d="M7.6 6.2V4.2C7.6 3.6 8 3.2 8.6 3.2H15.8C16.4 3.2 16.8 3.6 16.8 4.2V12.8C16.8 13.4 16.4 13.8 15.8 13.8H12.4" />
+        </svg>
+      );
+
     case "offset":
       return (
         <svg {...common}>

@@ -29,6 +29,7 @@ import { CadToolIcon } from "@/components/CadToolIcon";
 import {
   CAD_TOOL_DEFINITIONS,
   formatToolTooltip,
+  resolveCommandAlias,
   resolveToolStatusGuide,
   type CadTool,
 } from "@/lib/cad/tools-catalog";
@@ -52,12 +53,15 @@ import {
 } from "@/lib/cad/pdf-print";
 import {
   applyOrthoLock,
+  computePolarDeg,
   detectLayerInterferences,
   dist2D,
   findBestSnapPoint,
   getEntityBoundingBox,
   hitTestEntity,
+  pointFromPolarDeg,
   rotateEntity,
+  selectEntitiesByMarquee,
   translateEntity,
   type SnapCandidate,
 } from "@/lib/cad/geometry";
@@ -70,9 +74,9 @@ import {
 } from "@/lib/cad/operations";
 import {
   computeFitViewport,
+  drawSnapMarker,
   renderCadScene,
   screenToWorld,
-  worldToScreen,
   type ViewportTransform,
 } from "@/lib/cad/renderer";
 
@@ -150,6 +154,7 @@ export function CadEditorClient({
   // Interactive drafting state
   const [draftPoints, setDraftPoints] = useState<Point2D[]>([]);
   const [cursorWorld, setCursorWorld] = useState<Point2D>({ x: 0, y: 0 });
+  const [rawCursorWorld, setRawCursorWorld] = useState<Point2D>({ x: 0, y: 0 });
   const [cursorScreen, setCursorScreen] = useState<Point2D>({ x: 0, y: 0 });
   const [activeSnap, setActiveSnap] = useState<SnapCandidate | null>(null);
   const [filletFirstLineId, setFilletFirstLineId] = useState<string | null>(
@@ -157,6 +162,39 @@ export function CadEditorClient({
   );
   const [offsetSourceId, setOffsetSourceId] = useState<string | null>(null);
   const [measurePts, setMeasurePts] = useState<Point2D[]>([]);
+
+  // Dynamic Input (Real-time Distance mm & Angle deg near rubber-band + Tab switching/locking)
+  const [dynActiveField, setDynActiveField] = useState<"distance" | "angle">(
+    "distance"
+  );
+  const [dynDistText, setDynDistText] = useState("");
+  const [dynDistLocked, setDynDistLocked] = useState(false);
+  const [dynAngleText, setDynAngleText] = useState("");
+  const [dynAngleLocked, setDynAngleLocked] = useState(false);
+  const dynDistInputRef = useRef<HTMLInputElement | null>(null);
+  const dynAngleInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Command Alias Bar & Last Command Repeat (Enter / Space while idle)
+  const [commandInput, setCommandInput] = useState("");
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
+  const lastCommandRef = useRef<Exclude<CadTool, "select" | "pasteBase">>("line");
+
+  // Window Selection (Left->Right, Blue Solid) & Crossing Selection (Right->Left, Green Dashed)
+  const [selectionMarquee, setSelectionMarquee] = useState<{
+    startScreen: Point2D;
+    currentScreen: Point2D;
+  } | null>(null);
+  const marqueeRef = useRef<{
+    active: boolean;
+    startScreen: Point2D;
+    currentScreen: Point2D;
+    shiftKey: boolean;
+  }>({
+    active: false,
+    startScreen: { x: 0, y: 0 },
+    currentScreen: { x: 0, y: 0 },
+    shiftKey: false,
+  });
 
   // Tool parameters
   const [numericBuffer, setNumericBuffer] = useState("");
@@ -242,8 +280,14 @@ export function CadEditorClient({
   const [saving, setSaving] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  // Panning / Multi-touch refs
+  // Panning / Middle-button double-click Zoom-Fit / Multi-touch refs
   const spacePressedRef = useRef(false);
+  const spaceUsedForPanRef = useRef(false);
+  const lastMiddleClickRef = useRef<{ time: number; x: number; y: number }>({
+    time: 0,
+    x: 0,
+    y: 0,
+  });
   const panDragRef = useRef<{
     active: boolean;
     lastX: number;
@@ -348,10 +392,17 @@ export function CadEditorClient({
     };
   }, [doc.titleBlock?.qrEmbed?.enabled, activeQrShareUrl]);
 
-  // Track input focus globally so keyboard shortcuts auto-suspend while typing
+  // Track input focus globally so keyboard shortcuts auto-suspend while typing in normal form fields
   useEffect(() => {
     const checkFocus = () => {
       const el = document.activeElement;
+      if (
+        el instanceof HTMLElement &&
+        el.dataset.cadControlInput === "true"
+      ) {
+        setIsInputFocused(false);
+        return;
+      }
       const isField =
         el instanceof HTMLInputElement ||
         el instanceof HTMLTextAreaElement ||
@@ -517,12 +568,99 @@ export function CadEditorClient({
     [doc]
   );
 
+  const resetDynamicInput = useCallback(() => {
+    setDynActiveField("distance");
+    setDynDistText("");
+    setDynDistLocked(false);
+    setDynAngleText("");
+    setDynAngleLocked(false);
+  }, []);
+
+  // Anchor point for Dynamic Input (active only after a start/base point is set)
+  const dynamicAnchorPt: Point2D | null = useMemo(() => {
+    if (tool === "pasteBase" && clipboard) {
+      return clipboard.basePoint;
+    }
+    if (tool === "measure" && measurePts.length === 1) {
+      return measurePts[0];
+    }
+    if (
+      draftPoints.length >= 1 &&
+      tool !== "select" &&
+      !(tool === "dimension" && draftPoints.length >= 2)
+    ) {
+      if (tool === "arc") return draftPoints[0];
+      return draftPoints[draftPoints.length - 1];
+    }
+    return null;
+  }, [tool, clipboard, measurePts, draftPoints]);
+
+  // Compute live polar values & effective constrained world point from Dynamic Input locks
+  const dynamicState = useMemo(() => {
+    if (!dynamicAnchorPt) {
+      return {
+        liveDistance: 0,
+        liveAngleDeg: 0,
+        effectiveTarget: cursorWorld,
+        hasLockedDist: false,
+        hasLockedAngle: false,
+      };
+    }
+
+    const livePolar = computePolarDeg(dynamicAnchorPt, cursorWorld);
+    const rawDist =
+      Math.round(dist2D(dynamicAnchorPt, rawCursorWorld) * 10) / 10;
+
+    const parsedDist = Number(dynDistText);
+    const hasLockedDist =
+      dynDistLocked &&
+      dynDistText.trim() !== "" &&
+      Number.isFinite(parsedDist) &&
+      parsedDist >= 0;
+
+    const parsedAngle = Number(dynAngleText);
+    const hasLockedAngle =
+      dynAngleLocked &&
+      dynAngleText.trim() !== "" &&
+      Number.isFinite(parsedAngle);
+
+    const effectiveDist = hasLockedDist
+      ? parsedDist
+      : hasLockedAngle
+        ? rawDist
+        : livePolar.distance;
+    const effectiveAngle = hasLockedAngle ? parsedAngle : livePolar.angleDeg;
+
+    const effectiveTarget =
+      hasLockedDist || hasLockedAngle
+        ? pointFromPolarDeg(dynamicAnchorPt, effectiveDist, effectiveAngle)
+        : cursorWorld;
+
+    return {
+      liveDistance: effectiveDist,
+      liveAngleDeg: effectiveAngle,
+      effectiveTarget,
+      hasLockedDist,
+      hasLockedAngle,
+    };
+  }, [
+    dynamicAnchorPt,
+    cursorWorld,
+    rawCursorWorld,
+    dynDistText,
+    dynDistLocked,
+    dynAngleText,
+    dynAngleLocked,
+  ]);
+
+  const effectiveTargetWorld = dynamicState.effectiveTarget;
+
   // Build live preview entity during drafting
   const previewEntity: CadEntity | null = useMemo(() => {
     if (draftPoints.length === 0) return null;
     const p1 = draftPoints[0];
-    const p2 = cursorWorld;
-    const layerId = activeLayer?.id || "layer-wall";
+    const p2 = effectiveTargetWorld;
+    const layerId = activeLayer?.id || doc.layers[0]?.id || "layer-0";
 
     if (tool === "line") {
       return {
@@ -669,9 +807,10 @@ export function CadEditorClient({
     return null;
   }, [
     draftPoints,
-    cursorWorld,
+    effectiveTargetWorld,
     tool,
     activeLayer,
+    doc.layers,
     axisLabelInput,
     hatchPattern,
     polygonSides,
@@ -679,27 +818,66 @@ export function CadEditorClient({
     textContentInput,
   ]);
 
-  // Resolve world coordinate with Snap + Shift Ortho Lock
+  // Multi-entity preview for interactive Move (M) & Copy (CO)
+  const previewEntities: CadEntity[] = useMemo(() => {
+    if (
+      (tool === "move" || tool === "copy") &&
+      draftPoints.length >= 1 &&
+      selectedIds.size > 0
+    ) {
+      const base = draftPoints[0];
+      const dx = effectiveTargetWorld.x - base.x;
+      const dy = effectiveTargetWorld.y - base.y;
+      return doc.entities
+        .filter((e) => selectedIds.has(e.id))
+        .map((e, idx) => ({
+          ...translateEntity(e, dx, dy),
+          id: `__mvcp_preview_${idx}`,
+        }));
+    }
+    return [];
+  }, [tool, draftPoints, selectedIds, effectiveTargetWorld, doc.entities]);
+
+  const dynamicRubberBand = useMemo(() => {
+    if (!dynamicAnchorPt) return null;
+    return {
+      from: dynamicAnchorPt,
+      to: effectiveTargetWorld,
+    };
+  }, [dynamicAnchorPt, effectiveTargetWorld]);
+
+  // Resolve world coordinate with Snap + Shift/F8 Ortho Lock
   const computeSnappedWorldPoint = useCallback(
     (screenX: number, screenY: number, shiftOrtho: boolean): Point2D => {
-      let worldPt = screenToWorld({ x: screenX, y: screenY }, vp);
+      const rawWorld = screenToWorld({ x: screenX, y: screenY }, vp);
       const refPt =
-        draftPoints.length > 0
-          ? draftPoints[draftPoints.length - 1]
-          : null;
+        tool === "pasteBase" && clipboard
+          ? clipboard.basePoint
+          : tool === "measure" && measurePts.length === 1
+            ? measurePts[0]
+            : draftPoints.length > 0
+              ? tool === "arc"
+                ? draftPoints[0]
+                : draftPoints[draftPoints.length - 1]
+              : null;
 
       const snap = findBestSnapPoint(
         doc,
-        worldPt,
+        rawWorld,
         16 / vp.zoom,
         refPt,
         snapEnabled
       );
       setActiveSnap(snap);
 
-      if (snap) {
-        worldPt = snap.point;
-      } else if ((shiftOrtho || orthoToggle) && refPt) {
+      const unOrthoPt = snap ? snap.point : rawWorld;
+      setRawCursorWorld({
+        x: Math.round(unOrthoPt.x * 10) / 10,
+        y: Math.round(unOrthoPt.y * 10) / 10,
+      });
+
+      let worldPt = unOrthoPt;
+      if (!snap && (shiftOrtho || orthoToggle) && refPt) {
         worldPt = applyOrthoLock(refPt, worldPt);
       }
 
@@ -708,7 +886,7 @@ export function CadEditorClient({
         y: Math.round(worldPt.y * 10) / 10,
       };
     },
-    [vp, draftPoints, doc, snapEnabled, orthoToggle]
+    [vp, tool, clipboard, measurePts, draftPoints, doc, snapEnabled, orthoToggle]
   );
 
   // Execute point commit (called on click in PC mode or Lift-to-Commit in Tablet mode)
@@ -804,6 +982,56 @@ export function CadEditorClient({
           else next.add(hit.id);
           return next;
         });
+        return;
+      }
+
+      if (tool === "move" || tool === "copy") {
+        if (selectedIds.size === 0) {
+          const hit = pickEntity();
+          if (hit) {
+            setSelectedIds((prev) => {
+              const next = new Set(prev);
+              if (additiveSelect && next.has(hit.id)) next.delete(hit.id);
+              else next.add(hit.id);
+              return next;
+            });
+          }
+          return;
+        }
+        if (draftPoints.length === 0) {
+          setDraftPoints([pt]);
+          resetDynamicInput();
+          return;
+        }
+        const basePt = draftPoints[0];
+        const dx = Math.round((pt.x - basePt.x) * 10) / 10;
+        const dy = Math.round((pt.y - basePt.y) * 10) / 10;
+        resetDynamicInput();
+        if (tool === "move") {
+          setDraftPoints([]);
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: prev.entities.map((ent) =>
+              selectedIds.has(ent.id) ? translateEntity(ent, dx, dy) : ent
+            ),
+          }));
+          setTool("select");
+          setStatusNotice(`${selectedIds.size}件の図形を移動しました。`);
+        } else {
+          const copies = doc.entities
+            .filter((ent) => selectedIds.has(ent.id))
+            .map((ent, idx) => ({
+              ...translateEntity(ent, dx, dy),
+              id: `cp-${Date.now()}-${idx}`,
+            }));
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: [...prev.entities, ...copies],
+          }));
+          setStatusNotice(
+            `${copies.length}件を複写しました（連続配置可 / 右クリック・Escで終了）。`
+          );
+        }
         return;
       }
 
@@ -945,6 +1173,8 @@ export function CadEditorClient({
         }));
         return;
       }
+
+      resetDynamicInput();
 
       if (tool === "line" || tool === "gridAxis") {
         if (draftPoints.length === 0) {
@@ -1210,6 +1440,7 @@ export function CadEditorClient({
       hatchPattern,
       polygonSides,
       dimMode,
+      resetDynamicInput,
     ]
   );
 
@@ -1261,12 +1492,107 @@ export function CadEditorClient({
     [draftPoints, cursorWorld, commitCanvasPoint]
   );
 
-  // Unified Right-Click & Escape handler: commits 2+ pt polyline, cancels in-progress draft step, clears selection, or returns to Select tool
+  const activateToolOrCommand = useCallback(
+    (
+      target: Exclude<CadTool, "pasteBase"> | "ZOOM_FIT",
+      viaRepeat = false
+    ) => {
+      setCommandInput("");
+      setDraftPoints([]);
+      resetDynamicInput();
+      setOffsetSourceId(null);
+      setFilletFirstLineId(null);
+      setAwaitingCopyBasePoint(false);
+      setPlacingCustomQrPos(false);
+
+      if (target === "ZOOM_FIT") {
+        handleZoomFit();
+        setStatusNotice("全体表示（ズームフィット）を実行しました。");
+        return;
+      }
+
+      if (target !== "select") {
+        lastCommandRef.current = target;
+      }
+
+      if (target === "envelope") {
+        const chosenLines = doc.entities.filter(
+          (e): e is LineEntity => selectedIds.has(e.id) && e.type === "line"
+        );
+        if (chosenLines.length >= 4) {
+          const cleaned = applyWallEnvelopeClean(chosenLines);
+          const chosenIds = new Set(chosenLines.map((l) => l.id));
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: [
+              ...prev.entities.filter((e) => !chosenIds.has(e.id)),
+              ...cleaned,
+            ],
+          }));
+          setStatusNotice("選択壁線の包絡処理を実行しました。");
+          return;
+        }
+      }
+
+      setTool(target);
+      if (viaRepeat) {
+        const def = CAD_TOOL_DEFINITIONS.find((d) => d.id === target);
+        if (def) {
+          setStatusNotice(`直前コマンド再実行: ${def.label} [${def.shortcut}]`);
+        }
+      }
+    },
+    [
+      resetDynamicInput,
+      handleZoomFit,
+      doc.entities,
+      selectedIds,
+      commitDocUpdate,
+    ]
+  );
+
+  const executeCommandAliasInput = useCallback(
+    (rawText: string): boolean => {
+      const cleaned = rawText.trim();
+      if (!cleaned) return false;
+      const resolved = resolveCommandAlias(cleaned);
+      if (!resolved) {
+        setStatusNotice(`未登録のコマンドエイリアス: "${cleaned.toUpperCase()}"`);
+        setCommandInput("");
+        return false;
+      }
+      activateToolOrCommand(resolved, false);
+      const def =
+        resolved === "ZOOM_FIT"
+          ? null
+          : CAD_TOOL_DEFINITIONS.find((d) => d.id === resolved);
+      if (def) {
+        setStatusNotice(`コマンド実行: ${def.label} [${def.shortcut}]`);
+      }
+      return true;
+    },
+    [activateToolOrCommand]
+  );
+
+  // Unified Right-Click & Escape handler: clears Dynamic Input locks & cancels start point, commits 2+ pt polyline, clears selection, or returns to Select tool
   const handleCancelOrFinishCurrentOp = useCallback(() => {
+    if (commandInput.trim() !== "") {
+      setCommandInput("");
+    }
+
+    // If Dynamic Input has an active lock, Esc/Right-click cancels both the lock and the start point
+    if (dynDistLocked || dynAngleLocked) {
+      resetDynamicInput();
+      setDraftPoints([]);
+      setMeasurePts([]);
+      return;
+    }
+
     if (tool === "polyline" && draftPoints.length >= 2) {
       const pts = [...draftPoints];
       const targetLayerId = activeLayer?.id || doc.layers[0]?.id || "layer-0";
       setDraftPoints([]);
+      resetDynamicInput();
       commitDocUpdate((prev) => ({
         ...prev,
         entities: [
@@ -1296,6 +1622,7 @@ export function CadEditorClient({
       numericBuffer !== ""
     ) {
       setDraftPoints([]);
+      resetDynamicInput();
       setOffsetSourceId(null);
       setFilletFirstLineId(null);
       setAwaitingCopyBasePoint(false);
@@ -1303,6 +1630,11 @@ export function CadEditorClient({
       setMeasurePts([]);
       setNumericBuffer("");
       setLoupeActive(false);
+      return;
+    }
+
+    if (tool === "move" || tool === "copy") {
+      setTool("select");
       return;
     }
 
@@ -1315,6 +1647,10 @@ export function CadEditorClient({
       setTool("select");
     }
   }, [
+    commandInput,
+    dynDistLocked,
+    dynAngleLocked,
+    resetDynamicInput,
     tool,
     draftPoints,
     activeLayer?.id,
@@ -1338,6 +1674,7 @@ export function CadEditorClient({
         awaitingCopyBasePoint,
         placingCustomQrPos,
         measurePointCount: measurePts.length,
+        selectedCount: selectedIds.size,
       }),
     [
       tool,
@@ -1347,27 +1684,82 @@ export function CadEditorClient({
       awaitingCopyBasePoint,
       placingCustomQrPos,
       measurePts.length,
+      selectedIds.size,
     ]
   );
 
-  // PC Keyboard Shortcuts (Never overrides OS/Browser Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab; auto-suspends on input focus)
+  // PC Keyboard Shortcuts, F3/F8 Function Keys, Dynamic Input Tab/Digits, Command Aliases, & Idle Enter/Space Repeat
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // F3 (Object Snap Toggle) & F8 (Ortho Toggle) work universally
+      if (e.key === "F3") {
+        e.preventDefault();
+        setSnapEnabled((prev) => {
+          const next = !prev;
+          setStatusNotice(`オブジェクトスナップ [F3]: ${next ? "ON" : "OFF"}`);
+          return next;
+        });
+        return;
+      }
+      if (e.key === "F8") {
+        e.preventDefault();
+        setOrthoToggle((prev) => {
+          const next = !prev;
+          setStatusNotice(`直交モード [F8]: ${next ? "ON" : "OFF"}`);
+          return next;
+        });
+        return;
+      }
+
+      const activeEl = document.activeElement;
+      const isCmdFocused = activeEl === commandInputRef.current;
+      const isDynFocused =
+        activeEl === dynDistInputRef.current ||
+        activeEl === dynAngleInputRef.current;
+
+      // Let dedicated input handlers process keys when command box or dynamic input box has explicit DOM focus
+      if (isCmdFocused || isDynFocused) {
+        return;
+      }
+
       if (e.code === "Space" && !isInputFocused) {
+        if (!spacePressedRef.current) {
+          spaceUsedForPanRef.current = false;
+        }
         spacePressedRef.current = true;
       }
+
       if (!shortcutsEnabled || isInputFocused) return;
 
-      // Never intercept browser/OS reserved Ctrl/Meta shortcuts except standard Undo/Redo/Delete
-      if (e.ctrlKey || e.metaKey) {
-        const lower = e.key.toLowerCase();
-        if (lower === "z" && !e.shiftKey) {
-          e.preventDefault();
-          handleUndo();
-        } else if (lower === "y" || (lower === "z" && e.shiftKey)) {
-          e.preventDefault();
-          handleRedo();
+      // Never intercept browser/OS reserved Ctrl/Meta shortcuts except standard Undo/Redo
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        if (e.ctrlKey || e.metaKey) {
+          const lower = e.key.toLowerCase();
+          if (lower === "z" && !e.shiftKey) {
+            e.preventDefault();
+            handleUndo();
+          } else if (lower === "y" || (lower === "z" && e.shiftKey)) {
+            e.preventDefault();
+            handleRedo();
+          }
         }
+        return;
+      }
+
+      // Tab key during active Dynamic Input toggles Distance (mm) <-> Angle (°)
+      if (e.key === "Tab" && dynamicAnchorPt !== null) {
+        e.preventDefault();
+        setDynActiveField((prev) =>
+          prev === "distance" ? "angle" : "distance"
+        );
+        return;
+      }
+
+      // "/" immediately focuses the bottom command alias input
+      if (e.key === "/") {
+        e.preventDefault();
+        commandInputRef.current?.focus();
+        commandInputRef.current?.select();
         return;
       }
 
@@ -1377,17 +1769,38 @@ export function CadEditorClient({
         return;
       }
 
+      // Space executes typed command alias immediately if command buffer is non-empty
+      if (e.code === "Space" && commandInput.trim() !== "") {
+        e.preventDefault();
+        spaceUsedForPanRef.current = true;
+        executeCommandAliasInput(commandInput);
+        return;
+      }
+
       if (e.key === "Enter") {
-        if (numericBuffer.trim()) {
-          e.preventDefault();
+        e.preventDefault();
+        // 1. Execute typed command alias (e.g. L, PL, REC, C, A, O, TR, F, M, CO, Z)
+        if (commandInput.trim() !== "") {
+          executeCommandAliasInput(commandInput);
+          return;
+        }
+        // 2. Relative/coordinate numeric buffer (e.g. @1200,800)
+        if (numericBuffer.trim() !== "") {
           executeNumericInput(numericBuffer);
           return;
         }
-        if (tool === "polyline" && draftPoints.length >= 2) {
+        // 3. Polyline finish when 2+ points and no dynamic lock is awaiting commit
+        if (
+          tool === "polyline" &&
+          draftPoints.length >= 2 &&
+          !dynDistLocked &&
+          !dynAngleLocked
+        ) {
           const pts = [...draftPoints];
           const targetLayerId =
             activeLayer?.id || doc.layers[0]?.id || "layer-0";
           setDraftPoints([]);
+          resetDynamicInput();
           commitDocUpdate((prev) => ({
             ...prev,
             entities: [
@@ -1403,12 +1816,57 @@ export function CadEditorClient({
               },
             ],
           }));
+          setStatusNotice(`ポリライン（${pts.length}頂点）を確定しました。`);
+          return;
+        }
+        // 4. Commit active Dynamic Input point (Distance / Angle)
+        if (dynamicAnchorPt !== null) {
+          commitCanvasPoint(effectiveTargetWorld);
+          return;
+        }
+        // 5. Idle Enter -> Repeat Last Command
+        if (draftPoints.length === 0) {
+          activateToolOrCommand(lastCommandRef.current, true);
+        }
+        return;
+      }
+
+      // Backspace / Delete handling across command buffer, dynamic input, numeric buffer, and selected entities
+      if (e.key === "Backspace") {
+        if (commandInput !== "") {
+          e.preventDefault();
+          setCommandInput((prev) => prev.slice(0, -1));
+          return;
+        }
+        if (dynamicAnchorPt !== null) {
+          if (dynActiveField === "distance" && dynDistLocked) {
+            e.preventDefault();
+            setDynDistText((prev) => {
+              const next = prev.slice(0, -1);
+              if (!next) setDynDistLocked(false);
+              return next;
+            });
+            return;
+          }
+          if (dynActiveField === "angle" && dynAngleLocked) {
+            e.preventDefault();
+            setDynAngleText((prev) => {
+              const next = prev.slice(0, -1);
+              if (!next) setDynAngleLocked(false);
+              return next;
+            });
+            return;
+          }
+        }
+        if (numericBuffer !== "") {
+          e.preventDefault();
+          setNumericBuffer((prev) => prev.slice(0, -1));
           return;
         }
       }
 
-      if (e.key === "Delete" || (e.key === "Backspace" && !numericBuffer)) {
-        if (selectedIds.size > 0) {
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (selectedIds.size > 0 && draftPoints.length === 0) {
           e.preventDefault();
           commitDocUpdate((prev) => ({
             ...prev,
@@ -1419,31 +1877,60 @@ export function CadEditorClient({
         return;
       }
 
-      // Direct numeric keystrokes while drafting
-      if (/^[0-9.,@-]$/.test(e.key)) {
-        setNumericBuffer((prev) => prev + e.key);
-        return;
-      }
-      if (e.key === "Backspace" && numericBuffer) {
-        setNumericBuffer((prev) => prev.slice(0, -1));
+      // Dynamic Input numeric keystrokes when start point is active (and not typing @relative in numericBuffer)
+      if (
+        dynamicAnchorPt !== null &&
+        commandInput === "" &&
+        numericBuffer === "" &&
+        /^[0-9.-]$/.test(e.key)
+      ) {
+        e.preventDefault();
+        if (dynActiveField === "distance") {
+          setDynDistText((prev) => (dynDistLocked ? prev + e.key : e.key));
+          setDynDistLocked(true);
+        } else {
+          setDynAngleText((prev) => (dynAngleLocked ? prev + e.key : e.key));
+          setDynAngleLocked(true);
+        }
         return;
       }
 
-      // Single-letter tool hotkeys
-      const upper = e.key.toUpperCase();
-      const matched = CAD_TOOL_DEFINITIONS.find(
-        (item) => item.shortcut === upper
-      );
-      if (matched) {
+      // Direct relative/coordinate buffer (e.g. @1200,800) or idle numeric entry
+      if (commandInput === "" && /^[0-9.,@-]$/.test(e.key)) {
+        setNumericBuffer((prev) => prev + e.key);
+        return;
+      }
+
+      // Letter keys populate the bottom Command Alias buffer without needing focus switch
+      if (/^[a-zA-Z]$/.test(e.key)) {
         e.preventDefault();
-        setTool(matched.id);
-        setDraftPoints([]);
+        setCommandInput((prev) => (prev + e.key.toUpperCase()).slice(0, 12));
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === "Space") {
+        const wasUsedForPan = spaceUsedForPanRef.current;
         spacePressedRef.current = false;
+        spaceUsedForPanRef.current = false;
+
+        const activeEl = document.activeElement;
+        const isCmdOrDyn =
+          activeEl === commandInputRef.current ||
+          activeEl === dynDistInputRef.current ||
+          activeEl === dynAngleInputRef.current;
+
+        if (
+          !wasUsedForPan &&
+          shortcutsEnabled &&
+          !isInputFocused &&
+          !isCmdOrDyn &&
+          commandInput.trim() === "" &&
+          draftPoints.length === 0 &&
+          tool === "select"
+        ) {
+          activateToolOrCommand(lastCommandRef.current, true);
+        }
       }
     };
 
@@ -1459,13 +1946,23 @@ export function CadEditorClient({
     handleUndo,
     handleRedo,
     handleCancelOrFinishCurrentOp,
+    dynamicAnchorPt,
+    commandInput,
+    executeCommandAliasInput,
+    numericBuffer,
+    executeNumericInput,
     tool,
     draftPoints,
+    dynDistLocked,
+    dynAngleLocked,
+    dynActiveField,
     activeLayer?.id,
     doc.layers,
     commitDocUpdate,
-    numericBuffer,
-    executeNumericInput,
+    resetDynamicInput,
+    commitCanvasPoint,
+    effectiveTargetWorld,
+    activateToolOrCommand,
     selectedIds,
   ]);
 
@@ -1571,21 +2068,16 @@ export function CadEditorClient({
       darkCanvas: resolvedDark,
       selectedIds,
       previewEntity,
+      previewEntities,
+      dynamicRubberBand,
+      selectionMarquee,
       measurePoints: measurePts,
       qrImageElement: qrCanvasImg,
     });
 
-    // Draw Snap Indicator Marker
+    // Draw Snap Indicator Marker (端点□・中点△・交点×・中心○・垂線∟・最近接◇)
     if (activeSnap) {
-      const sp = worldToScreen(activeSnap.point, vp);
-      ctx.save();
-      ctx.strokeStyle = "#10b981";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(sp.x - 6, sp.y - 6, 12, 12);
-      ctx.fillStyle = "#10b981";
-      ctx.font = "bold 11px sans-serif";
-      ctx.fillText(activeSnap.label, sp.x + 10, sp.y - 8);
-      ctx.restore();
+      drawSnapMarker(ctx, activeSnap, vp);
     }
 
     // Draw Offset Magnifier Loupe in Tablet Mode while finger is down
@@ -1600,13 +2092,14 @@ export function CadEditorClient({
         const magZoom = vp.zoom * 2.4;
         const loupeVp: ViewportTransform = {
           zoom: magZoom,
-          panX: lSize / 2 - cursorWorld.x * magZoom,
-          panY: lSize / 2 + cursorWorld.y * magZoom,
+          panX: lSize / 2 - effectiveTargetWorld.x * magZoom,
+          panY: lSize / 2 + effectiveTargetWorld.y * magZoom,
         };
         renderCadScene(lCtx, lSize, lSize, effectiveDoc, loupeVp, {
           darkCanvas: resolvedDark,
           selectedIds,
           previewEntity,
+          previewEntities,
           measurePoints: measurePts,
         });
         // Precision crosshair inside loupe
@@ -1626,11 +2119,14 @@ export function CadEditorClient({
     resolvedDark,
     selectedIds,
     previewEntity,
+    previewEntities,
+    dynamicRubberBand,
+    selectionMarquee,
     measurePts,
     activeSnap,
     effectiveMode,
     loupeActive,
-    cursorWorld,
+    effectiveTargetWorld,
     qrCanvasImg,
   ]);
 
@@ -1964,30 +2460,7 @@ export function CadEditorClient({
                 aria-pressed={isActive}
                 aria-label={`${item.label} (${item.shortcut})`}
                 title={formatToolTooltip(item)}
-                onClick={() => {
-                  if (item.id === "envelope") {
-                    // Execute envelope immediately if 4+ lines selected, otherwise switch tool
-                    const chosenLines = doc.entities.filter(
-                      (e): e is LineEntity =>
-                        selectedIds.has(e.id) && e.type === "line"
-                    );
-                    if (chosenLines.length >= 4) {
-                      const cleaned = applyWallEnvelopeClean(chosenLines);
-                      const chosenIds = new Set(chosenLines.map((l) => l.id));
-                      commitDocUpdate((prev) => ({
-                        ...prev,
-                        entities: [
-                          ...prev.entities.filter((e) => !chosenIds.has(e.id)),
-                          ...cleaned,
-                        ],
-                      }));
-                      setStatusNotice("選択壁線の包絡処理を実行しました。");
-                      return;
-                    }
-                  }
-                  setTool(item.id);
-                  setDraftPoints([]);
-                }}
+                onClick={() => activateToolOrCommand(item.id, false)}
                 className={`shrink-0 inline-flex items-center gap-1 rounded-md border ${
                   effectiveMode === "tablet"
                     ? "px-2.5 py-1.5 text-xs"
@@ -2017,8 +2490,9 @@ export function CadEditorClient({
                 ? "bg-emerald-600 text-white"
                 : "bg-slate-200 dark:bg-slate-800 text-slate-600"
             }`}
+            title="F3キーでオブジェクトスナップのON/OFFを切り替え"
           >
-            吸着スナップ(端点・中点・交点・垂線・通り芯): {snapEnabled ? "ON" : "OFF"}
+            スナップ [F3](端□・中△・交×・心○・垂∟・近◇): {snapEnabled ? "ON" : "OFF"}
           </button>
           <button
             type="button"
@@ -2028,8 +2502,9 @@ export function CadEditorClient({
                 ? "bg-blue-600 text-white"
                 : "bg-slate-200 dark:bg-slate-800 text-slate-600"
             }`}
+            title="F8キーで直交モード(0°/90°/180°/270°)のON/OFFを切り替え（Shift押下中は一時直交）"
           >
-            直交ロック(Shift): {orthoToggle ? "常時ON" : "Shift押下時"}
+            直交モード [F8 / Shift]: {orthoToggle ? "ON" : "OFF"}
           </button>
 
           <button
@@ -2227,11 +2702,26 @@ export function CadEditorClient({
                 return;
               }
 
-              // Middle mouse button OR Space+LeftDrag -> Pan
-              if (
-                e.button === 1 ||
-                (e.button === 0 && spacePressedRef.current)
-              ) {
+              // Middle mouse button: Double-click -> Zoom Fit; Drag -> Pan
+              if (e.button === 1) {
+                e.preventDefault();
+                const now = Date.now();
+                const prev = lastMiddleClickRef.current;
+                if (
+                  now - prev.time < 380 &&
+                  Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 10
+                ) {
+                  lastMiddleClickRef.current = { time: 0, x: 0, y: 0 };
+                  panDragRef.current.active = false;
+                  handleZoomFit();
+                  setStatusNotice("全体表示（ホイールダブルクリック）を実行しました。");
+                  return;
+                }
+                lastMiddleClickRef.current = {
+                  time: now,
+                  x: e.clientX,
+                  y: e.clientY,
+                };
                 panDragRef.current = {
                   active: true,
                   lastX: e.clientX,
@@ -2240,15 +2730,85 @@ export function CadEditorClient({
                 return;
               }
 
-              // Left mouse button -> always commit CAD point (works reliably even on touch-capable Windows PCs)
+              // Space + LeftDrag -> Pan
+              if (e.button === 0 && spacePressedRef.current) {
+                spaceUsedForPanRef.current = true;
+                panDragRef.current = {
+                  active: true,
+                  lastX: e.clientX,
+                  lastY: e.clientY,
+                };
+                return;
+              }
+
+              // Left mouse button
               if (e.button === 0) {
                 const rect = e.currentTarget.getBoundingClientRect();
-                const pt = computeSnappedWorldPoint(
-                  e.clientX - rect.left,
-                  e.clientY - rect.top,
-                  e.shiftKey
-                );
-                commitCanvasPoint(pt, e.shiftKey);
+                const sx = e.clientX - rect.left;
+                const sy = e.clientY - rect.top;
+
+                // In Select mode (or Move/Copy before entities are selected), empty-area drag starts Window/Crossing selection
+                const inSelectionPhase =
+                  !placingCustomQrPos &&
+                  !awaitingCopyBasePoint &&
+                  (tool === "select" ||
+                    ((tool === "move" || tool === "copy") &&
+                      selectedIds.size === 0));
+
+                if (inSelectionPhase) {
+                  const rawWorld = screenToWorld({ x: sx, y: sy }, vp);
+                  const tol = 14 / vp.zoom;
+                  const layerMap = new Map(doc.layers.map((l) => [l.id, l]));
+                  let hitEnt: CadEntity | undefined;
+                  for (let i = doc.entities.length - 1; i >= 0; i--) {
+                    const ent = doc.entities[i];
+                    const l = layerMap.get(ent.layerId);
+                    if (l && !l.visible) continue;
+                    if (hitTestEntity(ent, rawWorld, tol)) {
+                      hitEnt = ent;
+                      break;
+                    }
+                  }
+
+                  if (hitEnt) {
+                    const hitId = hitEnt.id;
+                    setSelectedIds((prev) => {
+                      const next = new Set(e.shiftKey ? prev : []);
+                      if (e.shiftKey && next.has(hitId)) next.delete(hitId);
+                      else next.add(hitId);
+                      return next;
+                    });
+                    return;
+                  }
+
+                  marqueeRef.current = {
+                    active: true,
+                    startScreen: { x: sx, y: sy },
+                    currentScreen: { x: sx, y: sy },
+                    shiftKey: e.shiftKey,
+                  };
+                  setSelectionMarquee({
+                    startScreen: { x: sx, y: sy },
+                    currentScreen: { x: sx, y: sy },
+                  });
+                  return;
+                }
+
+                const snappedPt = computeSnappedWorldPoint(sx, sy, e.shiftKey);
+                const commitPt =
+                  dynamicAnchorPt &&
+                  (dynamicState.hasLockedDist || dynamicState.hasLockedAngle)
+                    ? pointFromPolarDeg(
+                        dynamicAnchorPt,
+                        dynamicState.hasLockedDist
+                          ? Number(dynDistText)
+                          : dist2D(dynamicAnchorPt, snappedPt),
+                        dynamicState.hasLockedAngle
+                          ? Number(dynAngleText)
+                          : computePolarDeg(dynamicAnchorPt, snappedPt).angleDeg
+                      )
+                    : snappedPt;
+                commitCanvasPoint(commitPt, e.shiftKey);
               }
             }}
             onMouseMove={(e) => {
@@ -2260,6 +2820,9 @@ export function CadEditorClient({
               if (panDragRef.current.active) {
                 const dx = e.clientX - panDragRef.current.lastX;
                 const dy = e.clientY - panDragRef.current.lastY;
+                if (Math.hypot(dx, dy) > 1 && spacePressedRef.current) {
+                  spaceUsedForPanRef.current = true;
+                }
                 panDragRef.current.lastX = e.clientX;
                 panDragRef.current.lastY = e.clientY;
                 setVp((prev) => ({
@@ -2270,11 +2833,70 @@ export function CadEditorClient({
                 return;
               }
 
+              if (marqueeRef.current.active) {
+                marqueeRef.current.currentScreen = { x: sx, y: sy };
+                setSelectionMarquee({
+                  startScreen: marqueeRef.current.startScreen,
+                  currentScreen: { x: sx, y: sy },
+                });
+                const rawW = screenToWorld({ x: sx, y: sy }, vp);
+                setCursorWorld({
+                  x: Math.round(rawW.x * 10) / 10,
+                  y: Math.round(rawW.y * 10) / 10,
+                });
+                return;
+              }
+
               const pt = computeSnappedWorldPoint(sx, sy, e.shiftKey);
               setCursorWorld(pt);
             }}
-            onMouseUp={() => {
+            onMouseUp={(e) => {
               panDragRef.current.active = false;
+              if (marqueeRef.current.active) {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const endScreen = {
+                  x: e.clientX - rect.left,
+                  y: e.clientY - rect.top,
+                };
+                const startScreen = marqueeRef.current.startScreen;
+                const shiftHeld = marqueeRef.current.shiftKey || e.shiftKey;
+                marqueeRef.current.active = false;
+                setSelectionMarquee(null);
+
+                const dragDist = Math.hypot(
+                  endScreen.x - startScreen.x,
+                  endScreen.y - startScreen.y
+                );
+                if (dragDist < 5) {
+                  if (!shiftHeld) setSelectedIds(new Set());
+                  return;
+                }
+
+                const mode: "window" | "crossing" =
+                  endScreen.x >= startScreen.x ? "window" : "crossing";
+                const w1 = screenToWorld(startScreen, vp);
+                const w2 = screenToWorld(endScreen, vp);
+                const hitIds = selectEntitiesByMarquee(
+                  doc,
+                  {
+                    minX: Math.min(w1.x, w2.x),
+                    minY: Math.min(w1.y, w2.y),
+                    maxX: Math.max(w1.x, w2.x),
+                    maxY: Math.max(w1.y, w2.y),
+                  },
+                  mode
+                );
+
+                setSelectedIds((prev) => {
+                  if (!shiftHeld) return new Set(hitIds);
+                  const next = new Set(prev);
+                  for (const id of hitIds) next.add(id);
+                  return next;
+                });
+                setStatusNotice(
+                  `${mode === "window" ? "窓選択（左→右・完全包含）" : "交差選択（右→左・接触含む）"}: ${hitIds.length}件`
+                );
+              }
             }}
             // Multi-Touch: 2-Finger Midpoint Pinch Zoom & Pan (handled by non-passive listener), 2-Finger Tap Undo, Offset Loupe + Lift-to-Commit
             onTouchStart={(e) => {
@@ -2362,6 +2984,118 @@ export function CadEditorClient({
               }
             }}
           />
+
+          {/* Floating Dynamic Input HUD (Real-time Distance mm & Angle deg + Tab Toggle, hidden when idle) */}
+          {dynamicAnchorPt !== null && (
+            <div
+              data-testid="dynamic-input-hud"
+              style={{
+                left: `${Math.max(8, cursorScreen.x + 18)}px`,
+                top: `${Math.max(8, cursorScreen.y + 18)}px`,
+              }}
+              className="pointer-events-none absolute z-30 flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/95 px-2 py-1 text-[11px] text-slate-100 shadow-xl backdrop-blur"
+            >
+              <label
+                className={`flex items-center gap-1 rounded px-1.5 py-0.5 border ${
+                  dynActiveField === "distance"
+                    ? "border-sky-400 bg-sky-950/90 text-sky-100 ring-1 ring-sky-400/60"
+                    : "border-slate-700 bg-slate-800/90 text-slate-300"
+                }`}
+              >
+                <span className="text-[10px] text-slate-400">距離</span>
+                <input
+                  ref={dynDistInputRef}
+                  data-cad-control-input="true"
+                  data-dyn-field="distance"
+                  type="text"
+                  inputMode="decimal"
+                  value={
+                    dynDistLocked
+                      ? dynDistText
+                      : dynamicState.liveDistance.toFixed(1)
+                  }
+                  onFocus={() => setDynActiveField("distance")}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setDynDistText(v);
+                    setDynDistLocked(v.trim() !== "");
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Tab") {
+                      e.preventDefault();
+                      setDynActiveField("angle");
+                      dynAngleInputRef.current?.focus();
+                      dynAngleInputRef.current?.select();
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                      commitCanvasPoint(effectiveTargetWorld);
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                      handleCancelOrFinishCurrentOp();
+                    }
+                  }}
+                  className="w-16 bg-transparent font-mono font-bold text-right focus:outline-none"
+                />
+                <span className="text-[10px] text-slate-400">
+                  mm{dynDistLocked ? "🔒" : ""}
+                </span>
+              </label>
+
+              <label
+                className={`flex items-center gap-1 rounded px-1.5 py-0.5 border ${
+                  dynActiveField === "angle"
+                    ? "border-sky-400 bg-sky-950/90 text-sky-100 ring-1 ring-sky-400/60"
+                    : "border-slate-700 bg-slate-800/90 text-slate-300"
+                }`}
+              >
+                <span className="text-[10px] text-slate-400">角度</span>
+                <input
+                  ref={dynAngleInputRef}
+                  data-cad-control-input="true"
+                  data-dyn-field="angle"
+                  type="text"
+                  inputMode="decimal"
+                  value={
+                    dynAngleLocked
+                      ? dynAngleText
+                      : dynamicState.liveAngleDeg.toFixed(1)
+                  }
+                  onFocus={() => setDynActiveField("angle")}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setDynAngleText(v);
+                    setDynAngleLocked(v.trim() !== "");
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Tab") {
+                      e.preventDefault();
+                      setDynActiveField("distance");
+                      dynDistInputRef.current?.focus();
+                      dynDistInputRef.current?.select();
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                      commitCanvasPoint(effectiveTargetWorld);
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                      handleCancelOrFinishCurrentOp();
+                    }
+                  }}
+                  className="w-12 bg-transparent font-mono font-bold text-right focus:outline-none"
+                />
+                <span className="text-[10px] text-slate-400">
+                  °{dynAngleLocked ? "🔒" : ""}
+                </span>
+              </label>
+
+              <span className="hidden sm:inline text-[10px] text-slate-400 pl-0.5">
+                Tab:切替
+              </span>
+            </div>
+          )}
 
           {/* Tablet Offset Magnifier Loupe (Positioned above-left of touch finger so finger never hides target) */}
           {effectiveMode === "tablet" && loupeActive && (
@@ -3417,9 +4151,41 @@ export function CadEditorClient({
         </div>
       </div>
 
-      {/* Slim 1-Line Bottom Operation Status Guide & Coordinate Bar */}
-      <footer className="shrink-0 h-7 border-t border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100 px-3 flex items-center justify-between gap-3 text-[11px]">
+      {/* Slim 1-Line Bottom Command Alias, Operation Status Guide & Coordinate Bar */}
+      <footer className="shrink-0 h-7 border-t border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100 px-2.5 flex items-center justify-between gap-2.5 text-[11px]">
         <div className="flex items-center gap-2 min-w-0 flex-1">
+          {/* Compact Command Alias Input (Accepts direct keystrokes or "/" focus) */}
+          <div className="shrink-0 flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono">
+            <span className="text-sky-400 font-bold">&gt;</span>
+            <input
+              ref={commandInputRef}
+              data-cad-control-input="true"
+              aria-label="コマンドエイリアス入力"
+              type="text"
+              value={commandInput}
+              onChange={(e) =>
+                setCommandInput(e.target.value.toUpperCase().slice(0, 12))
+              }
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.code === "Space") {
+                  e.preventDefault();
+                  if (commandInput.trim() !== "") {
+                    executeCommandAliasInput(commandInput);
+                  } else if (draftPoints.length === 0) {
+                    activateToolOrCommand(lastCommandRef.current, true);
+                  }
+                  e.currentTarget.blur();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setCommandInput("");
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="コマンド (L/PL/REC/M/CO/Z)"
+              className="w-36 bg-transparent text-[11px] font-bold text-white placeholder:text-slate-500 focus:outline-none"
+            />
+          </div>
+
           <span className="shrink-0 rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
             操作ガイド
           </span>
@@ -3432,9 +4198,26 @@ export function CadEditorClient({
             </span>
           )}
         </div>
-        <div className="shrink-0 hidden md:flex items-center gap-2.5 font-mono text-[11px] text-slate-300">
+        <div className="shrink-0 hidden md:flex items-center gap-2 font-mono text-[11px] text-slate-300">
+          <span
+            className={
+              snapEnabled ? "text-emerald-400 font-bold" : "text-slate-500"
+            }
+          >
+            F3:スナップ{snapEnabled ? "ON" : "OFF"}
+          </span>
+          <span>|</span>
+          <span
+            className={
+              orthoToggle ? "text-sky-400 font-bold" : "text-slate-500"
+            }
+          >
+            F8:直交{orthoToggle ? "ON" : "OFF"}
+          </span>
+          <span>|</span>
           <span>
-            X:{cursorWorld.x.toFixed(1)} Y:{cursorWorld.y.toFixed(1)} mm
+            X:{effectiveTargetWorld.x.toFixed(1)} Y:
+            {effectiveTargetWorld.y.toFixed(1)} mm
           </span>
           <span>|</span>
           <span>Zoom:{(vp.zoom * 100).toFixed(1)}%</span>

@@ -848,14 +848,14 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                             <a
                               href={`/api/drawings/${d.id}/export?format=jww`}
                               className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-[11px] font-mono hover:bg-slate-100 dark:hover:bg-slate-800"
-                              title="正規Jw_cadバイナリ(.jww)ダウンロード"
+                              title="JWW形式(.jww)ダウンロード"
                             >
                               JWW
                             </a>
                             <a
                               href={`/api/drawings/${d.id}/export?format=dxf`}
                               className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-[11px] font-mono hover:bg-slate-100 dark:hover:bg-slate-800"
-                              title="Jw_cad互換DXF(CP932/R12)ダウンロード"
+                              title="DXF形式(CP932/AC1009)ダウンロード"
                             >
                               DXF
                             </a>

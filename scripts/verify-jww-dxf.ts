@@ -67,11 +67,11 @@ function main() {
     throw new Error("Missing expected entity categories after JWW binary round-trip!");
   }
 
-  // 2. AutoCAD R12 (AC1009 / CP932) Jw_cad-compatible DXF export & round-trip
+  // 2. DXF形式 (AC1009 / CP932) エクスポートおよび往復検証
   const dxfBuf = exportCadToDxfBuffer(sample, "cp932");
   const dxfAsciiProbe = dxfBuf.toString("latin1");
   if (dxfAsciiProbe.includes("%%C") || dxfAsciiProbe.includes("%%P")) {
-    throw new Error("CP932 DXF must encode native φ/± characters instead of %%C/%%P for Jw_cad!");
+    throw new Error("CP932 DXF must encode native φ/± characters instead of %%C/%%P!");
   }
   const parsedDxf = parseImportedCadBuffer("test_verify.dxf", dxfBuf);
   console.log(
@@ -81,7 +81,7 @@ function main() {
     throw new Error("DXF round-trip lost entities!");
   }
 
-  // 3. Official Jw_cad sample .jww files check (when C:\Apps\jww is installed)
+  // 3. ローカル検証用サンプル .jww ファイル読込検証（ローカルサンプルフォルダ存在時）
   const officialDir = "C:\\Apps\\jww";
   if (fs.existsSync(officialDir)) {
     const officialFiles = fs
@@ -93,12 +93,12 @@ function main() {
       const buf = fs.readFileSync(path.join(officialDir, f));
       const doc = parseGenuineJwwBinary(f, buf);
       if (doc.entities.length === 0) {
-        throw new Error(`Official sample ${f} parsed 0 entities!`);
+        throw new Error(`Sample JWW file ${f} parsed 0 entities!`);
       }
       totalEntities += doc.entities.length;
     }
     console.log(
-      `[verify:official-jww] OK — Parsed all ${officialFiles.length} official Jw_cad sample .jww files (${totalEntities} total entities)`
+      `[verify:sample-jww] OK — Parsed all ${officialFiles.length} reference sample .jww files (${totalEntities} total entities)`
     );
   }
 }
