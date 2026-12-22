@@ -56,6 +56,7 @@ export async function POST(request: NextRequest) {
     },
     select: {
       id: true,
+      isProtected: true,
       createdByUserId: true,
       project: {
         include: {
@@ -65,12 +66,24 @@ export async function POST(request: NextRequest) {
     },
   });
 
-  const targets = targetsRaw.filter((t) => {
+  const editableTargets = targetsRaw.filter((t) => {
     const access = resolveProjectAccess(t.project || workProject, ctx.user);
     return access.canEditCad;
   });
 
+  const protectedTargets = editableTargets.filter((t) => t.isProtected);
+  const targets = editableTargets.filter((t) => !t.isProtected);
+
   if (targets.length === 0) {
+    if (protectedTargets.length > 0) {
+      return NextResponse.json(
+        {
+          error:
+            "選択した図面は保護（ロック）中のため削除できません。先に保護を解除してください。",
+        },
+        { status: 403 }
+      );
+    }
     return NextResponse.json(
       { error: "削除可能（編集権限あり）な図面が見つかりません。" },
       { status: 400 }
@@ -144,6 +157,7 @@ export async function POST(request: NextRequest) {
     ok: true,
     deletedCount: validIds.length,
     deletedIds: validIds,
+    skippedProtectedCount: protectedTargets.length,
     quota,
   });
 }

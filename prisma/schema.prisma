@@ -268,6 +268,7 @@ model Drawing {
   paperSize         String    @default("A3")
   unit              String    @default("mm")
   currentRevisionNo Int       @default(1)
+  isProtected       Boolean   @default(false) // 保護（編集・削除ロック／閲覧・コメント・共有・複製は可）
   cadData           Json      // Full 2D CAD document payload (1:1 world mm coordinates)
   dataSizeBytes     Int       @default(0)
 

@@ -1298,3 +1298,67 @@
 - `src/proxy.ts`
 - `scripts/generate-manual.ts`
 - `output/result.md`
+
+## 26. 上部ヘッダー大幅整理・出力の共有統合・版管理UI廃止と保存一本化・保護（ロック）機能追加
+
+### 実施内容
+1. **上部ヘッダーの整理・1行化（描画領域の拡大）**
+   - `src/app/editor/[drawingId]/CadEditorClient.tsx`（1440×900 でヘッダー高さ `43px`・1行表示を達成）：
+     - `ショートカット: ON` をヘッダーから削除し、`/settings` 個人設定の端末別 `localStorage` 設定へ移動（`src/components/AppPreferencesProvider.tsx` の `fitcad_shortcuts_enabled`、`src/app/settings/SettingsClient.tsx`）。
+     - `DXF出力`・`JWW出力`・`印刷 / PDF` ボタンをヘッダーから撤去し、`共有` モーダル（タイトル `共有と出力`）内に **「QR / リンク共有」** と **「出力（印刷 / PDF / DXF / JWW 並列）」** の2セクションとして統合。
+     - `吹き出し` ボタンをヘッダーから撤去し、`コメント` パネルヘッダー内へ移動（`src/components/EditorCommentsAndModals.tsx` の `CommentsListDrawer`）。
+     - `全体表示 [F]` を `全体表示` に短縮し、`[F]` をツールチップへ移動。
+     - `スナップ`・`直交` を短いラベルのみ＋背景色によるON/OFF判別（`スナップ` ON=緑 / `直交` ON=青 / OFF=グレー）に変更し、ショートカットキーと記号説明を `title` ツールチップへ集約。
+2. **版管理（リビジョン更新）UI の廃止と「保存」一本化**
+   - `CadEditorClient.tsx`：`上書き保存` と `保存（版更新）` を廃止し、単一の `保存` ボタン（`editor-save-btn`）に一本化。図面切替ドロップダウン（`InEditorDrawingSwitcher`）および図面枠QR設定の `Rev.` / 版固定UIを撤去。
+   - `src/app/projects/ProjectsClient.tsx`：`最新Rev` 列とリビジョン版履歴モーダルを削除（既存DBカラム・テーブルは非破壊維持）。
+3. **図面の「保護（ロック / 閲覧専用）」機能の新設**
+   - 非破壊DBマイグレーション `prisma/migrations/20261222081000_add_drawing_is_protected/migration.sql` を作成・適用（`Drawing.isProtected Boolean NOT NULL DEFAULT false`、計10マイグレーション）。
+   - バックエンド強制ガード：
+     - `src/lib/drawing-access.ts`：`isProtected`・`canToggleProtect` を解決。
+     - `src/app/api/drawings/[drawingId]/route.ts`：保護トグル専用 `PATCH`（管理者/オーナー/作成者許可、`ADMIN_ONLY` のトグル可）、保護中の通常編集・上書き保存 `PATCH` / 削除 `DELETE` を `403` で拒否。
+     - `src/app/api/drawings/bulk-delete/route.ts`：保護中図面をスキップ（全件保護中は `403`）。
+     - `src/app/api/drawings/batch-transfer/route.ts`：保護中図面の移動を `403` で拒否（複製は可）。
+     - `src/app/api/drawings/[drawingId]/copy/route.ts`：保護中図面の複製を許可し、任意オプション `protectCopy` で「保護状態で複製（確定版保管）」に対応。
+     - `src/app/api/drawings/[drawingId]/revisions/route.ts`・`src/app/api/sync/push/route.ts`：保護中図面への復元・上書き同期をブロック。
+     - `src/app/api/projects/route.ts`：`isProtected`・`canToggleProtect` を返却。
+   - UI：`ProjectsClient.tsx` の行操作・編集モーダルに `保護` トグルとバッジ、複製時の `保護状態で作成` チェックボックスを追加。`CadEditorClient.tsx` にも `保護` トグル（および保護中は自動で閲覧モード固定・`編集` ボタン無効化・`複製` ボタン表示）を追加。
+4. **マニュアル自動同期**
+   - `scripts/generate-manual.ts`・`src/app/manual/ManualClient.tsx`・`src/generated/manual-data.json` を最新仕様へ更新（`sig=20fbc00c31b4`）。
+
+### 検証結果
+- `npx prisma migrate deploy` / `npx prisma generate`：PASS（10マイグレーション適用済み）
+- `npm run generate:manual`：PASS（`sig=20fbc00c31b4`, tools=20, langs=9）
+- `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build`：すべて PASS（0エラー・0警告・全38ルート正常ビルド・公式サンプル `.jww` 全15件 22,564図形同期OK・拒否0件・巨大円0件）
+- Headless Chrome CDP E2E（`verify-task23-all-cdp.mjs`）：全7項目 PASS
+  - `[1/7]` ステルス0バイト HTTP 404（`/nonexistent-stealth-t23`, `/api/projects`, `/manual`, `/tasks`, `/settings`）：PASS
+  - `[2/7]` 知財クリーンルーム商標スキャン（0件）：PASS
+  - `[3/7]` `/settings` の `キーボードショートカット（この端末）` トグルおよび `localStorage` 保存：PASS
+  - `[4/7]` エディタ上部ヘッダー整理（`headerHeight=43px`・1行）、短縮 `スナップ`/`直交`/`全体表示`/`保存`、コメントパネル内の `吹き出し` トグル：PASS
+  - `[5/7]` 統合 `共有と出力` モーダル（QR/リンク共有＋印刷/PDF/DXF/JWW 4並列）：PASS
+  - `[6/7]` 図面保護 ON/OFF（保護中 `PATCH=403`, `DELETE=403`, `bulk-delete=403`, コメント `POST=200`, 複製 `POST=200`、保護中エディタの編集無効化と複製導線、解除後の編集復帰）：PASS
+  - `[7/7]` `/manual` 反映確認および検証後一時レコード削除・クォータ再計算：PASS
+- 確認スクリーンショット：`verify-task23-settings-shortcuts.png`、`verify-task23-editor-header.png`、`verify-task23-share-export-modal.png`、`verify-task23-projects-protected.png`
+- 開発サーバー状態：`http://localhost:3020` 常駐稼働中
+
+### 変更ファイル一覧
+- `prisma/schema.prisma`
+- `prisma/migrations/20261222081000_add_drawing_is_protected/migration.sql`（新規）
+- `src/lib/drawing-access.ts`
+- `src/app/api/drawings/[drawingId]/route.ts`
+- `src/app/api/drawings/[drawingId]/copy/route.ts`
+- `src/app/api/drawings/[drawingId]/revisions/route.ts`
+- `src/app/api/drawings/bulk-delete/route.ts`
+- `src/app/api/drawings/batch-transfer/route.ts`
+- `src/app/api/sync/push/route.ts`
+- `src/app/api/projects/route.ts`
+- `src/components/AppPreferencesProvider.tsx`
+- `src/components/EditorCommentsAndModals.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/editor/[drawingId]/page.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/manual/ManualClient.tsx`
+- `src/generated/manual-data.json`
+- `scripts/generate-manual.ts`
+- `output/result.md`

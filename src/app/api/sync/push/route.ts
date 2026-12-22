@@ -47,6 +47,15 @@ export async function POST(request: NextRequest) {
       where: { id: item.id, tenantId: ctx.tenant.id },
     });
 
+    if (existing && existing.isProtected) {
+      results.push({
+        id: item.id,
+        status: "CONFLICT",
+        serverSyncVersion: existing.syncVersion,
+      });
+      continue;
+    }
+
     if (existing && existing.syncVersion > item.baseSyncVersion) {
       results.push({
         id: item.id,

@@ -20,6 +20,7 @@ export interface AuthenticatedDrawingAccess {
     scale: string;
     paperSize: string;
     currentRevisionNo: number;
+    isProtected: boolean;
     dataSizeBytes: number;
     updatedAt: Date;
     cadData: unknown;
@@ -29,6 +30,7 @@ export interface AuthenticatedDrawingAccess {
   };
   ownershipKind: DrawingOwnershipKind;
   access: ResolvedProjectAccess;
+  canToggleProtect: boolean;
   projectName: string;
   projectId: string;
   isDefaultWork: boolean;
@@ -74,10 +76,16 @@ export async function resolveAuthenticatedDrawingAccess(
     if (!projInfo || !projInfo.access.canView) {
       return null;
     }
+    const canToggleProtect =
+      user.tenantRole === "ADMIN_AND_USER" ||
+      user.tenantRole === "ADMIN_ONLY" ||
+      drawing.createdByUserId === user.id ||
+      projInfo.access.canManageProject;
     return {
       drawing,
       ownershipKind: drawing.sourceDrawingId ? "DUPLICATED" : "OWNER",
       access: projInfo.access,
+      canToggleProtect,
       projectName: projInfo.project.name,
       projectId: projInfo.project.id,
       isDefaultWork: projInfo.project.isDefaultWork,
@@ -131,6 +139,7 @@ export async function resolveAuthenticatedDrawingAccess(
       currentRevisionNo: useSnapshot
         ? collab.syncedRevisionNo ?? drawing.currentRevisionNo
         : drawing.currentRevisionNo,
+      isProtected: false,
       cadData: useSnapshot ? collab.syncedCadData ?? drawing.cadData : drawing.cadData,
       dataSizeBytes: collab.isSynced
         ? collab.syncedDataSizeBytes || drawing.dataSizeBytes
@@ -147,6 +156,7 @@ export async function resolveAuthenticatedDrawingAccess(
       isExternallyManaged: false,
       effectiveRole: "VIEWER_COMMENTER",
     },
+    canToggleProtect: false,
     projectName: projectRow?.name || drawing.tenant.name,
     projectId: projectRow?.id || `shared-${drawing.tenantId}`,
     isDefaultWork: false,

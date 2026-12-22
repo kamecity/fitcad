@@ -177,6 +177,12 @@ export async function GET() {
         scale: d.scale,
         paperSize: d.paperSize,
         currentRevisionNo: d.currentRevisionNo,
+        isProtected: d.isProtected,
+        canToggleProtect:
+          ctx.user.tenantRole === "ADMIN_AND_USER" ||
+          ctx.user.tenantRole === "ADMIN_ONLY" ||
+          d.createdByUserId === ctx.user.id ||
+          Boolean(pAccess?.canManageProject),
         dataSizeBytes: d.dataSizeBytes,
         authorName: d.createdBy.displayName,
         revisionCount: d._count.revisions,
@@ -215,6 +221,8 @@ export async function GET() {
       currentRevisionNo: useSnapshot
         ? sc.syncedRevisionNo ?? d.currentRevisionNo
         : d.currentRevisionNo,
+      isProtected: Boolean(d.isProtected),
+      canToggleProtect: false,
       dataSizeBytes: sc.isSynced
         ? sc.syncedDataSizeBytes || d.dataSizeBytes
         : d.dataSizeBytes,

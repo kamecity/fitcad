@@ -93,6 +93,8 @@ export function SettingsClient({
     setLanguage,
     setTheme,
     setShowGrid,
+    shortcutsEnabled,
+    setShortcutsEnabled,
     setInputMode,
     lineWidthMode,
     lineWidthOverride,
@@ -480,6 +482,47 @@ export function SettingsClient({
               </div>
               <p className="mt-0.5 text-[10px] text-slate-400">
                 画面表示のみ適用（印刷とPDF出力およびDXF/JWW出力線幅には非影響）
+              </p>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                キーボードショートカット（この端末）
+              </label>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={shortcutsEnabled}
+                data-testid="toggle-shortcuts-enabled"
+                onClick={() => {
+                  const next = !shortcutsEnabled;
+                  setShortcutsEnabled(next);
+                  setStatusMsg(
+                    `キーボードショートカット（この端末）を ${next ? "ON（有効）" : "OFF（無効）"} に切り替えました。`
+                  );
+                }}
+                className={`w-full flex items-center justify-between rounded-lg border px-3 py-2 text-sm font-semibold transition ${
+                  shortcutsEnabled
+                    ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+                    : "border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
+                }`}
+              >
+                <span>{shortcutsEnabled ? "ON（有効）" : "OFF（無効）"}</span>
+                <span
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition ${
+                    shortcutsEnabled
+                      ? "bg-emerald-600"
+                      : "bg-slate-300 dark:bg-slate-600"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition ${
+                      shortcutsEnabled ? "translate-x-4.5" : "translate-x-1"
+                    }`}
+                  />
+                </span>
+              </button>
+              <p className="mt-0.5 text-[10px] text-slate-400">
+                端末ごとにブラウザへ保存されます（文字入力欄フォーカス中は自動一時停止）
               </p>
             </div>
             <div>

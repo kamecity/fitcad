@@ -54,6 +54,13 @@ export async function POST(
   });
   if (!drawing) return createStealth404Response();
 
+  if (drawing.isProtected) {
+    return NextResponse.json(
+      { error: "この図面は保護（ロック）中のため復元できません。" },
+      { status: 403 }
+    );
+  }
+
   const body = (await request.json()) as { revisionNo?: number };
   if (typeof body.revisionNo !== "number") {
     return NextResponse.json(

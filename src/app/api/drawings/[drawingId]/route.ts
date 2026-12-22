@@ -76,6 +76,12 @@ export async function GET(
       scale: drawing.scale,
       paperSize: drawing.paperSize,
       currentRevisionNo: drawing.currentRevisionNo,
+      isProtected: drawing.isProtected,
+      canToggleProtect:
+        ctx.user.tenantRole === "ADMIN_AND_USER" ||
+        ctx.user.tenantRole === "ADMIN_ONLY" ||
+        drawing.createdByUserId === ctx.user.id ||
+        projInfo.access.canManageProject,
       cadData: hydratedCadData,
       syncVersion: drawing.syncVersion,
       canEditCad: projInfo.access.canEditCad,
@@ -108,7 +114,7 @@ export async function PATCH(
   context: { params: Promise<{ drawingId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx || !hasCadLicenseRole(ctx.user.tenantRole)) {
+  if (!ctx) {
     return createStealth404Response();
   }
 
@@ -123,7 +129,7 @@ export async function PATCH(
     drawing.projectId,
     ctx.user
   );
-  if (!srcProj || !srcProj.access.canEditCad) {
+  if (!srcProj) {
     return createStealth404Response();
   }
 
@@ -136,7 +142,74 @@ export async function PATCH(
     cadData?: CadDocument;
     saveAsNewRevision?: boolean;
     revisionComment?: string;
+    isProtected?: boolean;
   };
+
+  const hasEditFields =
+    body.title !== undefined ||
+    body.drawingTitle !== undefined ||
+    body.drawingNumber !== undefined ||
+    body.projectId !== undefined ||
+    body.folderId !== undefined ||
+    body.cadData !== undefined ||
+    body.saveAsNewRevision !== undefined;
+
+  const isProtectToggleOnly =
+    typeof body.isProtected === "boolean" && !hasEditFields;
+
+  const canToggleProtect =
+    ctx.user.tenantRole === "ADMIN_AND_USER" ||
+    ctx.user.tenantRole === "ADMIN_ONLY" ||
+    drawing.createdByUserId === ctx.user.id ||
+    srcProj.access.canManageProject;
+
+  if (isProtectToggleOnly) {
+    if (!canToggleProtect) {
+      return NextResponse.json(
+        { error: "この図面の保護設定を変更する権限がありません。" },
+        { status: 403 }
+      );
+    }
+    const updated = await prisma.$transaction(async (tx) => {
+      const d = await tx.drawing.update({
+        where: { id: drawing.id },
+        data: {
+          isProtected: body.isProtected,
+          syncVersion: { increment: 1 },
+        },
+      });
+      await tx.syncChangeLog.create({
+        data: {
+          tenantId: ctx.tenant.id,
+          entityType: "DRAWING",
+          entityId: d.id,
+          operation: "UPSERT",
+          syncVersion: d.syncVersion,
+        },
+      });
+      return d;
+    });
+    return NextResponse.json({
+      ok: true,
+      isProtected: updated.isProtected,
+      syncVersion: updated.syncVersion,
+      updatedAt: updated.updatedAt,
+    });
+  }
+
+  if (!hasCadLicenseRole(ctx.user.tenantRole) || !srcProj.access.canEditCad) {
+    return createStealth404Response();
+  }
+
+  if (drawing.isProtected) {
+    return NextResponse.json(
+      {
+        error:
+          "この図面は保護（ロック）中のため編集・保存できません。保護を解除するか「複製」して編集してください。",
+      },
+      { status: 403 }
+    );
+  }
 
   if (body.title !== undefined && !body.title.trim()) {
     return NextResponse.json(
@@ -363,6 +436,16 @@ export async function DELETE(
   );
   if (!srcProj || !srcProj.access.canEditCad) {
     return createStealth404Response();
+  }
+
+  if (drawing.isProtected) {
+    return NextResponse.json(
+      {
+        error:
+          "この図面は保護（ロック）中のため削除できません。削除するには先に保護を解除してください。",
+      },
+      { status: 403 }
+    );
   }
 
   await prisma.$transaction(async (tx) => {

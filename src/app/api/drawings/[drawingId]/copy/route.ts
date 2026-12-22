@@ -56,6 +56,7 @@ export async function POST(
     targetFolderId?: string | null;
     newTitle?: string;
     newDrawingTitle?: string;
+    protectCopy?: boolean;
   };
 
   let targetFolderId: string | null = isCrossTenantCopy
@@ -129,6 +130,7 @@ export async function POST(
         scale: source.scale,
         paperSize: source.paperSize,
         currentRevisionNo: 1,
+        isProtected: Boolean(body.protectCopy),
         cadData: source.cadData as object,
         dataSizeBytes,
         contentHash,
@@ -153,12 +155,13 @@ export async function POST(
 
   return NextResponse.json({
     ok: true,
-    ownershipKind: copied.sourceDrawingId ? "SYNCED_COPY" : "OWNER",
+    ownershipKind: copied.sourceDrawingId ? "DUPLICATED" : "OWNER",
     drawing: {
       id: copied.id,
       title: copied.title,
       projectId: copied.projectId,
       folderId: copied.folderId,
+      isProtected: copied.isProtected,
       dataSizeBytes: copied.dataSizeBytes,
     },
   });

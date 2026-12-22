@@ -157,7 +157,7 @@ export function ManualClient({
                 個人設定の集約と既定出力設定（上部バーの簡素化）
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                作業領域を広く保つため、表示言語（9言語）・カラーテーマ・<b>背景グリッド表示（既定OFF）</b>・<b>線の表示太さ（この端末）</b>・CAD入力モード既定値・作成者表示名に加え、<b>出力時の既定用紙サイズ（例: A3）</b>と<b>既定縮尺（例: 1:100）</b>はすべて{" "}
+                作業領域を広く保つため、表示言語（9言語）・カラーテーマ・<b>背景グリッド表示（既定OFF）</b>・<b>線の表示太さ（この端末）</b>・<b>キーボードショートカット（この端末）</b>・CAD入力モード既定値・作成者表示名に加え、<b>出力時の既定用紙サイズ（例: A3）</b>と<b>既定縮尺（例: 1:100）</b>はすべて{" "}
                 <Link
                   href="/settings"
                   className="text-blue-600 dark:text-blue-400 font-bold underline"
@@ -216,7 +216,7 @@ export function ManualClient({
                 「共有」「編集（ペンアイコン）」モーダル集約と更新日表示
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                一覧は<code>ファイル名</code>の1行表示で、<code>図面番号</code>・<code>ファイル名</code>・<code>更新日</code>の見出しクリックにより昇順（▲）/降順（▼）ソートが可能です（初期値は更新日降順、図面番号とファイル名は自然順比較）。操作列は<code>開く</code>・<code>共有</code>（QRコード発行、版固定PDF作成、共有URLコピー）・<code>編集</code>（ファイル名、表題欄用の図面名称、図面番号の編集、複製、削除）・<code>DXF</code>・<code>JWW</code>のDXF優先配置で、PC幅では共有・編集ボタンにアイコンとラベル、タブレット・スマホ幅ではアイコンのみを表示します（左ツリーはペンアイコンのみ維持）。更新日は日本時間基準で当日<code>HH:mm</code>、当年<code>MM/DD HH:mm</code>、昨年以前<code>YYYY/MM/DD</code>で表示され、ホバー時にフル日時を確認できます。
+                一覧は<code>ファイル名</code>の1行表示で、<code>図面番号</code>・<code>ファイル名</code>・<code>更新日</code>の見出しクリックにより昇順（▲）/降順（▼）ソートが可能です（初期値は更新日降順、図面番号とファイル名は自然順比較）。版管理UIを廃止して<b>「保存」一本化</b>とし、節目の確定版は<code>複製</code>＋<code>保護（ロック）</code>（上書き保存・移動・削除を禁止し、閲覧・コメント・共有・複製のみ許可）で安全に残せます。操作列は<code>開く</code>・<code>共有</code>・<code>保護</code>・<code>編集</code>・<code>DXF</code>・<code>JWW</code>のDXF優先配置で、PC幅では共有・編集ボタンにアイコンとラベル、タブレット・スマホ幅ではアイコンのみを表示します。更新日は日本時間基準で当日<code>HH:mm</code>、当年<code>MM/DD HH:mm</code>、昨年以前<code>YYYY/MM/DD</code>で表示され、ホバー時にフル日時を確認できます。
               </p>
             </div>
 
@@ -355,7 +355,7 @@ export function ManualClient({
           <div className="flex items-center gap-2">
             <Printer className="h-4 w-4 text-blue-600" />
             <h2 className="text-base font-bold">
-              4. 印刷・PDF出力（独立用紙設定）と QR図面共有（最新版追従 / 版固定）
+              4. 印刷・PDF出力（独立用紙設定）と QR図面共有・出力統合モーダル
             </h2>
           </div>
 
@@ -365,7 +365,7 @@ export function ManualClient({
                 用紙サイズ ⇔ 縮尺の双方向連動逆算とJWW出力設定
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                「印刷 / PDF」モーダルでは、<b>用紙サイズを選ぶと図面全体が収まる推奨縮尺</b>を自動計算し、<b>実寸縮尺を選ぶと必要なA系用紙サイズとはみ出し有無</b>（例: <code>A3だと収まらないため A2推奨</code>）を即時表示します。またJWW形式ダウンロード時にも個人設定の既定値を初期表示し、その場限りで用紙・縮尺を変更して出力できます。
+                「共有」モーダル内の「印刷」「PDF」から開く出力設定では、<b>用紙サイズを選ぶと図面全体が収まる推奨縮尺</b>を自動計算し、<b>実寸縮尺を選ぶと必要なA系用紙サイズとはみ出し有無</b>（例: <code>A3だと収まらないため A2推奨</code>）を即時表示します。またJWW形式ダウンロード時にも個人設定の既定値を初期表示し、その場限りで用紙・縮尺を変更して出力できます。
               </p>
               <div className="text-[11px] text-slate-600 dark:text-slate-300 space-y-1 pt-1">
                 <div>
@@ -393,7 +393,7 @@ export function ManualClient({
                 QRコード共有（編集/閲覧から1タップ）と所有区分（参照 / 同期 / 複製）
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                エディタの編集/閲覧どちらのモードでも上部バーの<b>「共有」</b>ボタンから大きなQRコードを表示でき、リンクコピーやコメント投稿許可をその場で切り替えられます。印刷・PDF出力ではQRコードは<b>出力用紙の右下</b>に白背景・細枠付きで固定配置されます。共有された図面は一覧の<b>「所有者」</b>列で<b>参照</b>（容量消費なし・元削除で非表示）／<b>同期</b>（同一行保持・元削除でも残る・コメント同期）／<b>複製</b>（別行コピー・固定版・編集可）として管理できます。
+                エディタの編集/閲覧どちらのモードでも上部バーの<b>「共有」</b>ボタンから「QR / リンク共有」と「出力（印刷 / PDF / DXF / JWW 並列）」を1つのモーダルで利用できます。印刷・PDF出力ではQRコードは<b>出力用紙の右下</b>に白背景・細枠付きで固定配置されます。共有された図面は一覧の<b>「所有者」</b>列で<b>参照</b>（容量消費なし・元削除で非表示）／<b>同期</b>（同一行保持・元削除でも残る・コメント同期）／<b>複製</b>（別行コピー・固定版・編集可）として管理できます。
               </p>
             </div>
           </div>

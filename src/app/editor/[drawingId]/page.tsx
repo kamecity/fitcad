@@ -84,6 +84,7 @@ export default async function EditorPage(context: {
           folderId: true,
           title: true,
           drawingNumber: true,
+          isProtected: true,
           currentRevisionNo: true,
           updatedAt: true,
         },
@@ -122,6 +123,7 @@ export default async function EditorPage(context: {
       folderId: d.folderId,
       title: d.title,
       drawingNumber: d.drawingNumber,
+      isProtected: d.isProtected,
       currentRevisionNo: d.currentRevisionNo,
     }));
 
@@ -154,6 +156,8 @@ export default async function EditorPage(context: {
       }
       canEditCad={accessInfo.access.canEditCad}
       canComment={accessInfo.access.canComment}
+      initialIsProtected={Boolean(drawing.isProtected)}
+      canToggleProtect={accessInfo.canToggleProtect}
       currentUserId={ctx.user.id}
       initialShowGrid={Boolean(ctx.user.showCanvasGrid)}
       userOutputDefaults={{

@@ -95,7 +95,8 @@ export interface SwitcherDataPayload {
     folderId: string | null;
     title: string;
     drawingNumber: string;
-    currentRevisionNo: number;
+    isProtected?: boolean;
+    currentRevisionNo?: number;
   }[];
 }
 
@@ -308,6 +309,8 @@ export function CommentsListDrawer({
   currentUserId,
   guestMode = false,
   savedGuestName = "",
+  showBalloons,
+  onToggleBalloons,
   onJumpToComment,
   onReply,
   onToggleResolve,
@@ -323,6 +326,8 @@ export function CommentsListDrawer({
   currentUserId: string;
   guestMode?: boolean;
   savedGuestName?: string;
+  showBalloons?: boolean;
+  onToggleBalloons?: () => void;
   onJumpToComment: (comment: DrawingCommentItem) => void;
   onReply: (
     commentId: string,
@@ -417,14 +422,32 @@ export function CommentsListDrawer({
             要対応 {unresolvedCount}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-          title="コメント一覧を閉じる"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          {onToggleBalloons && (
+            <button
+              type="button"
+              data-testid="comments-balloon-toggle"
+              onClick={onToggleBalloons}
+              aria-pressed={Boolean(showBalloons)}
+              title="図面上のコメント吹き出し表示（常時またはホバー）を切替"
+              className={`rounded-md border px-2 py-1 text-[10px] font-bold transition ${
+                showBalloons
+                  ? "border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300"
+                  : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
+              }`}
+            >
+              吹き出し: {showBalloons ? "ON" : "OFF"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            title="コメント一覧を閉じる"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {/* 4 Filter Tabs: すべて / 依頼中 / 回答あり / クローズ */}
@@ -717,7 +740,7 @@ export function InEditorDrawingSwitcher({
   currentProject,
   drawingNumber,
   title,
-  revisionNo,
+  isProtected = false,
   switcherData,
   onRequestSwitch,
 }: {
@@ -729,7 +752,7 @@ export function InEditorDrawingSwitcher({
   };
   drawingNumber: string;
   title: string;
-  revisionNo: number;
+  isProtected?: boolean;
   switcherData: SwitcherDataPayload;
   onRequestSwitch: (targetDrawingId: string) => void;
 }) {
@@ -823,9 +846,14 @@ export function InEditorDrawingSwitcher({
           [{drawingNumber}]
         </span>
         <span className="font-bold truncate">{title}</span>
-        <span className="rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 px-1.5 py-0.2 text-[10px] font-semibold shrink-0">
-          Rev.{revisionNo}
-        </span>
+        {isProtected && (
+          <span
+            title="保護中（編集と削除はロックされています）"
+            className="rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-1 py-0.2 text-[10px] font-bold shrink-0"
+          >
+            保護
+          </span>
+        )}
         <ChevronDown className="h-3.5 w-3.5 text-slate-500 shrink-0" />
       </button>
 
@@ -902,10 +930,10 @@ export function InEditorDrawingSwitcher({
                         </div>
                         <span
                           className={`text-[10px] shrink-0 ${
-                            isCurrent ? "text-blue-100" : "text-slate-400"
+                            isCurrent ? "text-blue-100" : "text-amber-700 dark:text-amber-300"
                           }`}
                         >
-                          {isCurrent ? "表示中" : `Rev.${d.currentRevisionNo}`}
+                          {isCurrent ? "表示中" : d.isProtected ? "保護" : ""}
                         </span>
                       </button>
                     );
@@ -954,8 +982,8 @@ export function InEditorDrawingSwitcher({
                             </div>
                           )}
                         </div>
-                        <span className="text-[10px] text-slate-400 shrink-0">
-                          Rev.{d.currentRevisionNo}
+                        <span className="text-[10px] text-amber-700 dark:text-amber-300 shrink-0">
+                          {d.isProtected ? "保護" : ""}
                         </span>
                       </button>
                     );

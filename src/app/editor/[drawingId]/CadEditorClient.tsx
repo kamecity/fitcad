@@ -13,10 +13,12 @@ import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import {
   BookOpen,
+  Copy,
   Download,
   Edit3,
   Eye,
   EyeOff,
+  FileText,
   Frame,
   Lock,
   MapPin,
@@ -128,13 +130,14 @@ export function CadEditorClient({
   initialFocusCommentId,
   canEditCad = true,
   canComment = true,
+  initialIsProtected = false,
+  canToggleProtect = false,
   currentUserId = "",
   initialShowGrid = false,
   userOutputDefaults = { paperSize: "A3", scale: "1:100" },
   initialTitle,
   initialDrawingTitle = "",
   initialDrawingNumber,
-  initialRevisionNo,
   initialDocument,
   initialComments = [],
   switcherData = { projects: [], folders: [], drawings: [] },
@@ -151,6 +154,8 @@ export function CadEditorClient({
   initialFocusCommentId?: string;
   canEditCad?: boolean;
   canComment?: boolean;
+  initialIsProtected?: boolean;
+  canToggleProtect?: boolean;
   currentUserId?: string;
   initialShowGrid?: boolean;
   userOutputDefaults?: {
@@ -160,7 +165,7 @@ export function CadEditorClient({
   initialTitle: string;
   initialDrawingTitle?: string;
   initialDrawingNumber: string;
-  initialRevisionNo: number;
+  initialRevisionNo?: number;
   initialDocument: CadDocument;
   initialComments?: DrawingCommentItem[];
   switcherData?: SwitcherDataPayload;
@@ -171,8 +176,14 @@ export function CadEditorClient({
     updatedDate: string;
   };
 }) {
-  const { t, resolvedDark, inputMode, setShowGrid, lineWidthMode } =
-    useAppPreferences();
+  const {
+    t,
+    resolvedDark,
+    inputMode,
+    setShowGrid,
+    shortcutsEnabled,
+    lineWidthMode,
+  } = useAppPreferences();
   const editorShowGrid = Boolean(initialShowGrid);
 
   useEffect(() => {
@@ -226,16 +237,19 @@ export function CadEditorClient({
   const [savedDrawingNumber, setSavedDrawingNumber] =
     useState(initialDrawingNumber);
   const [editingMetaInline, setEditingMetaInline] = useState(false);
-  const [revisionNo, setRevisionNo] = useState(initialRevisionNo);
+  const [isProtected, setIsProtected] = useState(initialIsProtected);
+  const [protectBusy, setProtectBusy] = useState(false);
+  const [dupBusy, setDupBusy] = useState(false);
+  const canEditDrawing = canEditCad && !isProtected;
   const [currentUpdatedDate, setCurrentUpdatedDate] = useState(
     liveDynamicMeta.updatedDate
   );
 
-  // Edit / View Mode (PC default: "edit", Tablet/Smartphone default: "view"; locked to "view" if !canEditCad)
+  // Edit / View Mode (PC default: "edit", Tablet/Smartphone default: "view"; locked to "view" if !canEditDrawing)
   const [editorMode, setEditorMode] = useState<"edit" | "view">(
-    canEditCad ? "edit" : "view"
+    canEditDrawing ? "edit" : "view"
   );
-  const isViewMode = editorMode === "view" || !canEditCad;
+  const isViewMode = editorMode === "view" || !canEditDrawing;
 
   // Pinned Comments & List Drawer state (separated from CAD entities, JWW/DXF, and default Print/PDF)
   const [comments, setComments] =
@@ -290,13 +304,13 @@ export function CadEditorClient({
 
   const isDirty = useMemo(
     () =>
-      canEditCad &&
+      canEditDrawing &&
       (undoStack.length > 0 ||
         title.trim() !== savedTitle.trim() ||
         drawingTitle.trim() !== savedDrawingTitle.trim() ||
         drawingNumber.trim() !== savedDrawingNumber.trim()),
     [
-      canEditCad,
+      canEditDrawing,
       undoStack.length,
       title,
       savedTitle,
@@ -320,8 +334,7 @@ export function CadEditorClient({
         : "pc"
       : inputMode;
 
-  // Shortcut master toggle + auto-suspension when input focused
-  const [shortcutsEnabled, setShortcutsEnabled] = useState(true);
+  // Shortcut master toggle lives in /settings (per-device localStorage); auto-suspends when input focused
   const [isInputFocused, setIsInputFocused] = useState(false);
 
   // Viewport & Active Tool
@@ -2755,15 +2768,18 @@ export function CadEditorClient({
     };
   }, [scheduleOverlayRender]);
 
-  // Save Drawing / Create Revision
-  const handleSaveDrawing = async (asNewRevision: boolean): Promise<boolean> => {
-    if (!canEditCad) return false;
+  // Save Drawing (Overwrite Only; milestones use 複製 + 保護)
+  const handleSaveDrawing = async (): Promise<boolean> => {
+    if (!canEditDrawing) {
+      if (isProtected) {
+        setStatusNotice(
+          "この図面は保護（ロック）中のため保存できません。保護を解除するか「複製」して編集してください。"
+        );
+      }
+      return false;
+    }
     setSaving(true);
     setStatusNotice(null);
-    const comment = asNewRevision
-      ? window.prompt("版更新コメントを入力してください", `第${revisionNo + 1}版 更新`) ||
-        `第${revisionNo + 1}版 更新`
-      : undefined;
 
     const syncedDoc: CadDocument = {
       ...doc,
@@ -2785,13 +2801,11 @@ export function CadEditorClient({
         drawingTitle,
         drawingNumber,
         cadData: syncedDoc,
-        saveAsNewRevision: asNewRevision,
-        revisionComment: comment,
+        saveAsNewRevision: false,
       }),
     });
     const out = (await res.json()) as {
       ok?: boolean;
-      currentRevisionNo?: number;
       updatedAt?: string;
       error?: string;
     };
@@ -2800,27 +2814,27 @@ export function CadEditorClient({
       setStatusNotice(out.error || "保存に失敗しました");
       return false;
     }
-    if (out.currentRevisionNo) {
-      setRevisionNo(out.currentRevisionNo);
-    }
     setSavedTitle(title);
     setSavedDrawingTitle(drawingTitle);
     setSavedDrawingNumber(drawingNumber);
     setUndoStack([]);
     setRedoStack([]);
     setCurrentUpdatedDate(formatCadDateYmd(out.updatedAt || new Date()));
-    setStatusNotice(
-      asNewRevision
-        ? `Rev.${out.currentRevisionNo} として版履歴を保存しました。`
-        : "上書き保存しました。"
-    );
+    setStatusNotice("保存しました。");
     return true;
   };
 
   // Switch between Edit Mode and View Mode cleanly
   const handleSwitchEditorMode = useCallback(
     (nextMode: "edit" | "view") => {
-      if (nextMode === "edit" && !canEditCad) return;
+      if (nextMode === "edit" && !canEditDrawing) {
+        if (isProtected) {
+          setStatusNotice(
+            "この図面は保護（ロック）中のため編集モードへ切り替えできません。保護を解除するか「複製」して編集してください。"
+          );
+        }
+        return;
+      }
       setEditorMode(nextMode);
       setPinAddMode(false);
       setPendingPinPoint(null);
@@ -2838,8 +2852,74 @@ export function CadEditorClient({
         }
       }
     },
-    [canEditCad, resetDynamicInput, rightTab]
+    [canEditDrawing, isProtected, resetDynamicInput, rightTab]
   );
+
+  // Toggle Drawing Protection (edit & delete lock; view/comment/share/copy stay available)
+  const handleToggleProtect = async () => {
+    if (!canToggleProtect || protectBusy) return;
+    const next = !isProtected;
+    setProtectBusy(true);
+    setStatusNotice(null);
+    try {
+      const res = await fetch(`/api/drawings/${drawingId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isProtected: next }),
+      });
+      const out = (await res.json()) as {
+        ok?: boolean;
+        isProtected?: boolean;
+        error?: string;
+      };
+      if (!res.ok) {
+        setStatusNotice(out.error || "保護設定の変更に失敗しました。");
+        return;
+      }
+      setIsProtected(Boolean(out.isProtected));
+      if (out.isProtected) {
+        setEditorMode("view");
+        setEditingMetaInline(false);
+        setDraftPoints([]);
+        resetDynamicInput();
+        setSelectedIds(new Set());
+        setTool("select");
+        setStatusNotice(
+          "この図面を保護（編集・削除ロック）しました。閲覧・コメント・共有・複製は可能です。"
+        );
+      } else {
+        setStatusNotice("保護を解除しました。編集・保存が可能です。");
+      }
+    } finally {
+      setProtectBusy(false);
+    }
+  };
+
+  // Duplicate current drawing into an editable copy (especially helpful when viewing a protected drawing)
+  const handleDuplicateFromEditor = async () => {
+    if (!canEditCad || dupBusy) return;
+    setDupBusy(true);
+    setStatusNotice(null);
+    try {
+      const res = await fetch(`/api/drawings/${drawingId}/copy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const out = (await res.json()) as {
+        ok?: boolean;
+        drawing?: { id: string };
+        error?: string;
+      };
+      if (!res.ok || !out.drawing?.id) {
+        setStatusNotice(out.error || "複製に失敗しました。");
+        return;
+      }
+      router.push(`/editor/${out.drawing.id}`);
+    } finally {
+      setDupBusy(false);
+    }
+  };
 
   // Navigate to another drawing while carrying over editorMode & commentsPanelOpen
   const performNavigateToDrawing = useCallback(
@@ -3383,7 +3463,7 @@ export function CadEditorClient({
             currentProject={currentProject}
             drawingNumber={drawingNumber}
             title={title}
-            revisionNo={revisionNo}
+            isProtected={isProtected}
             switcherData={switcherData}
             onRequestSwitch={handleRequestDrawingSwitch}
           />
@@ -3442,12 +3522,14 @@ export function CadEditorClient({
             <button
               type="button"
               data-testid="mode-btn-edit"
-              disabled={!canEditCad}
+              disabled={!canEditDrawing}
               onClick={() => handleSwitchEditorMode("edit")}
               title={
-                canEditCad
-                  ? "編集モードへ切替（作図・移動・削除・保存が可能）"
-                  : "このプロジェクトでは閲覧とコメント権限のみです"
+                isProtected
+                  ? "保護（ロック）中のため編集できません。保護を解除するか「複製」して編集してください"
+                  : canEditCad
+                    ? "編集モードへ切替（作図・移動・削除・保存が可能）"
+                    : "このプロジェクトでは閲覧とコメント権限のみです"
               }
               className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-bold transition ${
                 !isViewMode
@@ -3513,28 +3595,66 @@ export function CadEditorClient({
                   : "複製"}
             </span>
           )}
+          {/* Protection Badge / Toggle (Lock edit & delete while allowing view, comment, share, duplicate) */}
+          {canToggleProtect ? (
+            <button
+              type="button"
+              data-testid="editor-protect-toggle"
+              disabled={protectBusy}
+              aria-pressed={isProtected}
+              onClick={() => void handleToggleProtect()}
+              title={
+                isProtected
+                  ? "保護中（編集と削除をロック中） / クリックで解除"
+                  : "図面を保護（上書き保存と削除をロック）"
+              }
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 font-bold transition disabled:opacity-50 ${
+                isProtected
+                  ? "border-amber-500 bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300"
+                  : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
+              }`}
+            >
+              {isProtected ? (
+                <Lock className="h-3.5 w-3.5" />
+              ) : (
+                <Unlock className="h-3.5 w-3.5" />
+              )}
+              <span>保護</span>
+            </button>
+          ) : (
+            isProtected && (
+              <span
+                data-testid="editor-protected-badge"
+                title="保護中（編集と削除はロックされています）"
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-500 bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 px-2 py-1.5 font-bold"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                <span>保護</span>
+              </span>
+            )
+          )}
+          {isProtected && canEditCad && (
+            <button
+              type="button"
+              data-testid="editor-duplicate-btn"
+              disabled={dupBusy}
+              onClick={() => void handleDuplicateFromEditor()}
+              title="この図面を複製して編集可能なコピーを作成"
+              className="inline-flex items-center gap-1 rounded-lg border border-teal-400 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300 px-2 py-1.5 font-bold hover:bg-teal-100 dark:hover:bg-teal-900/50 transition disabled:opacity-50"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              <span>複製</span>
+            </button>
+          )}
           <button
             type="button"
             data-testid="editor-share-qr-btn"
             onClick={() => void openEditorShareQrModal()}
             className="inline-flex items-center gap-1 rounded-lg border border-emerald-400 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 px-2.5 py-1.5 font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition"
-            title="QRコードを大きく表示して現場で共有"
+            title="QR・リンク共有および印刷・PDF・DXF・JWW出力"
           >
             <QrCode className="h-3.5 w-3.5" />
             <span>共有</span>
-          </button>
-          <button
-            type="button"
-            data-testid="comments-balloon-toggle"
-            onClick={() => setShowCommentBalloons((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 font-bold transition ${
-              showCommentBalloons
-                ? "border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300"
-                : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700"
-            }`}
-            title="コメント吹き出しの全表示/ホバー表示を切替（上層オーバーレイ描画）"
-          >
-            <span>吹き出し</span>
           </button>
           <button
             type="button"
@@ -3551,7 +3671,7 @@ export function CadEditorClient({
                 ? "border-rose-600 bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300"
                 : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700"
             }`}
-            title="ピン留めコメント一覧パネルを開閉"
+            title="ピン留めコメント一覧パネルを開閉（吹き出し表示ON/OFFもパネル内で切替）"
           >
             <MessageSquare className="h-3.5 w-3.5" />
             <span>コメント</span>
@@ -3561,25 +3681,6 @@ export function CadEditorClient({
               </span>
             )}
           </button>
-
-          {!isViewMode && effectiveMode === "pc" && (
-            <button
-              type="button"
-              onClick={() => setShortcutsEnabled((v) => !v)}
-              className={`rounded-lg px-2 py-1.5 font-bold border transition ${
-                shortcutsEnabled && !isInputFocused
-                  ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300"
-                  : "border-slate-300 dark:border-slate-700 bg-slate-200 dark:bg-slate-800 text-slate-500"
-              }`}
-            >
-              ⌨ {t("editor.shortcutToggle")}:{" "}
-              {!shortcutsEnabled
-                ? "OFF"
-                : isInputFocused
-                  ? "一時停止(入力中)"
-                  : "ON"}
-            </button>
-          )}
 
           {!isViewMode && effectiveMode === "tablet" && (
             <button
@@ -3597,12 +3698,13 @@ export function CadEditorClient({
 
           <button
             type="button"
+            data-testid="editor-zoom-fit-btn"
             onClick={handleZoomFit}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-bold hover:bg-slate-100 dark:hover:bg-slate-700"
-            title="図面全体の外接矩形がキャンバスに収まる倍率と中心へ戻す (ショートカット: F)"
+            title="図面全体の外接矩形がキャンバスに収まる倍率と中心へ戻す [F]"
           >
             <Maximize2 className="h-3.5 w-3.5" />
-            <span>全体表示 [F]</span>
+            <span>全体表示</span>
           </button>
 
           <button
@@ -3641,57 +3743,15 @@ export function CadEditorClient({
               >
                 Redo
               </button>
-            </>
-          )}
-
-          <a
-            href={`/api/drawings/${drawingId}/export?format=dxf`}
-            data-testid="editor-dxf-export-btn"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-bold hover:bg-slate-100 dark:hover:bg-slate-700"
-            title="DXF形式をダウンロード"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>DXF出力</span>
-          </a>
-
-          <button
-            type="button"
-            data-testid="editor-jww-export-btn"
-            onClick={() => setShowJwwExportModal(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-bold hover:bg-slate-100 dark:hover:bg-slate-700"
-            title="出力用紙サイズと縮尺を指定してJWW形式をダウンロード"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>JWW出力</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowPrintModal(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 px-2.5 py-1.5 font-bold hover:bg-amber-100 dark:hover:bg-amber-900/50"
-            title="用紙サイズと縮尺の双方向連動出力設定およびPDF出力"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            <span>印刷 / PDF</span>
-          </button>
-
-          {!isViewMode && (
-            <>
               <button
                 type="button"
+                data-testid="editor-save-btn"
                 disabled={saving}
-                onClick={() => void handleSaveDrawing(false)}
-                className="rounded-lg border border-blue-600 text-blue-700 dark:text-blue-300 px-2.5 py-1.5 font-bold hover:bg-blue-50 dark:hover:bg-blue-950"
+                onClick={() => void handleSaveDrawing()}
+                className="rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1.5 font-bold text-white disabled:opacity-50"
+                title="図面を上書き保存します（確定版を残す場合は複製して保護をONにしてください）"
               >
-                上書き保存
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void handleSaveDrawing(true)}
-                className="rounded-lg bg-blue-600 hover:bg-blue-700 px-2.5 py-1.5 font-bold text-white"
-              >
-                {t("editor.saveRevision")}
+                {saving ? "保存中..." : "保存"}
               </button>
             </>
           )}
@@ -3787,27 +3847,31 @@ export function CadEditorClient({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            data-testid="editor-snap-toggle"
+            aria-pressed={snapEnabled}
             onClick={() => setSnapEnabled((v) => !v)}
-            className={`rounded px-2.5 py-1 font-semibold ${
+            className={`rounded px-2.5 py-1 font-semibold transition ${
               snapEnabled
                 ? "bg-emerald-600 text-white"
-                : "bg-slate-200 dark:bg-slate-800 text-slate-600"
+                : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
             }`}
-            title="F3キーでオブジェクトスナップのON/OFFを切り替え"
+            title="オブジェクトスナップ [F3]（端□・中△・交×・心○・垂∟・近◇） / クリックまたはF3キーでON/OFF切替"
           >
-            スナップ [F3](端□・中△・交×・心○・垂∟・近◇): {snapEnabled ? "ON" : "OFF"}
+            スナップ
           </button>
           <button
             type="button"
+            data-testid="editor-ortho-toggle"
+            aria-pressed={orthoToggle}
             onClick={() => setOrthoToggle((v) => !v)}
-            className={`rounded px-2.5 py-1 font-semibold ${
+            className={`rounded px-2.5 py-1 font-semibold transition ${
               orthoToggle
                 ? "bg-blue-600 text-white"
-                : "bg-slate-200 dark:bg-slate-800 text-slate-600"
+                : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
             }`}
-            title="F8キーで直交モード(0°/90°/180°/270°)のON/OFFを切り替え（Shift押下中は一時直交）"
+            title="直交モード [F8 / Shift]（0°・90°・180°・270°固定） / クリックまたはF8キーでON/OFF切替（Shift押下中は一時直交）"
           >
-            直交モード [F8 / Shift]: {orthoToggle ? "ON" : "OFF"}
+            直交
           </button>
 
           <button
@@ -4704,6 +4768,8 @@ export function CadEditorClient({
               canEditCad={canEditCad}
               canComment={canComment}
               currentUserId={currentUserId}
+              showBalloons={showCommentBalloons}
+              onToggleBalloons={() => setShowCommentBalloons((v) => !v)}
               onJumpToComment={handleJumpToComment}
               onReply={handleReplyComment}
               onToggleResolve={handleToggleResolveComment}
@@ -5375,15 +5441,12 @@ export function CadEditorClient({
                     <div className="space-y-2 text-[11px]">
                       <div>
                         <label className="block mb-0.5 text-slate-600 dark:text-slate-300">
-                          対象QRリンク（最新版追従 / 版固定）
+                          対象QRリンク
                         </label>
                         <select
                           value={doc.titleBlock.qrEmbed.shareToken}
                           onChange={(e) => {
                             const tok = e.target.value;
-                            const matched = shareLinks.find(
-                              (s) => s.token === tok
-                            );
                             commitDocUpdate((prev) => ({
                               ...prev,
                               titleBlock: {
@@ -5391,12 +5454,8 @@ export function CadEditorClient({
                                 qrEmbed: {
                                   ...prev.titleBlock.qrEmbed!,
                                   shareToken: tok,
-                                  mode:
-                                    matched && matched.pinnedRevisionNo !== null
-                                      ? "pinned"
-                                      : "latest",
-                                  pinnedRevisionNo:
-                                    matched?.pinnedRevisionNo ?? null,
+                                  mode: "latest",
+                                  pinnedRevisionNo: null,
                                 },
                               },
                             }));
@@ -5405,9 +5464,6 @@ export function CadEditorClient({
                         >
                           {shareLinks.map((s) => (
                             <option key={s.id} value={s.token}>
-                              {s.pinnedRevisionNo !== null
-                                ? `[Rev.${s.pinnedRevisionNo}固定]`
-                                : "[最新版追従]"}{" "}
                               {s.label}
                             </option>
                           ))}
@@ -5424,9 +5480,7 @@ export function CadEditorClient({
                                 method: "POST",
                                 headers: { "Content-Type": "application/json" },
                                 body: JSON.stringify({
-                                  label: `${title} (Rev.${revisionNo} 版固定QR)`,
-                                  revisionMode: "pinned",
-                                  pinnedRevisionNo: revisionNo,
+                                  label: `${title} 共有QR`,
                                   expiresInDays: 0,
                                 }),
                               }
@@ -5443,19 +5497,19 @@ export function CadEditorClient({
                                   qrEmbed: {
                                     ...prev.titleBlock.qrEmbed!,
                                     shareToken: out.link.token,
-                                    mode: "pinned",
-                                    pinnedRevisionNo: revisionNo,
+                                    mode: "latest",
+                                    pinnedRevisionNo: null,
                                   },
                                 },
                               }));
                               setStatusNotice(
-                                `現在の版（Rev.${revisionNo}）で固定したQRを発行し図面枠にセットしました。`
+                                "共有QRコードを発行し図面枠にセットしました。"
                               );
                             }
                           }}
-                          className="flex-1 rounded border border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 py-1 font-bold"
+                          className="flex-1 rounded border border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 py-1 font-bold"
                         >
-                          現在版(Rev.{revisionNo})固定QRを発行
+                          共有QRを発行してセット
                         </button>
                       </div>
 
@@ -6204,20 +6258,20 @@ export function CadEditorClient({
         </div>
       )}
 
-      {/* Modal: Always-Available Share QR Code (Accessible in both Edit & View modes for site tablets) */}
+      {/* Modal: Unified Share (QR / Link / Collaborators) & Export (Print / PDF / DXF / JWW) */}
       {showShareQrModal && (
         <div
           data-testid="editor-share-qr-modal"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 select-auto"
         >
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+          <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5 text-xs shadow-2xl">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="font-bold text-base flex items-center gap-1.5">
                   <Share2 className="h-4 w-4 text-emerald-600" />
-                  <span>図面を共有（QRコード）</span>
+                  <span>共有と出力</span>
                 </h2>
-                <p className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[300px]">
+                <p className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[340px]">
                   [{drawingNumber}] {title}
                 </p>
               </div>
@@ -6230,137 +6284,209 @@ export function CadEditorClient({
               </button>
             </div>
 
-            {shareQrBusy ? (
-              <div className="py-12 text-center text-slate-500">
-                QRコードを準備中...
+            {/* Section 1: QR / Link Share */}
+            <section
+              data-testid="share-modal-qr-section"
+              className="space-y-3.5"
+            >
+              <div className="flex items-center gap-1.5 font-bold text-xs text-slate-700 dark:text-slate-200">
+                <QrCode className="h-3.5 w-3.5 text-emerald-600" />
+                <span>QR / リンク共有</span>
               </div>
-            ) : shareLinks[0] && shareQrDataUrl ? (
-              <div className="space-y-4">
-                <div className="flex flex-col items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-4">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={shareQrDataUrl}
-                    alt="共有QRコード"
-                    className="h-56 w-56 object-contain"
-                  />
-                  <div className="text-[11px] text-slate-600 font-semibold">
-                    スマートフォンのカメラで読み取ると図面を開けます
-                  </div>
-                </div>
 
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    value={shareLinks[0].url}
-                    className="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 font-mono text-[11px]"
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(shareLinks[0].url);
-                      setShareQrCopied(true);
-                      setTimeout(() => setShareQrCopied(false), 1800);
-                    }}
-                    className="shrink-0 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1.5 font-bold text-white"
-                  >
-                    {shareQrCopied ? "コピー完了" : "リンクをコピー"}
-                  </button>
+              {shareQrBusy ? (
+                <div className="py-10 text-center text-slate-500">
+                  QRコードを準備中...
                 </div>
-
-                {canEditCad && (
-                  <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2.5">
-                    <div>
-                      <div className="font-bold">コメント投稿を許可</div>
-                      <div className="text-[10px] text-slate-500">
-                        OFFにすると共有リンクからの新規コメントと返信を停止します
-                      </div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      data-testid="share-allow-comments-toggle"
-                      checked={shareLinks[0].allowComments !== false}
-                      onChange={(e) =>
-                        void handleToggleShareAllowComments(
-                          shareLinks[0].id,
-                          e.target.checked
-                        )
-                      }
-                      className="h-4 w-4 rounded border-slate-300 accent-emerald-600"
+              ) : shareLinks[0] && shareQrDataUrl ? (
+                <div className="space-y-3">
+                  <div className="flex flex-col items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-3">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={shareQrDataUrl}
+                      alt="共有QRコード"
+                      className="h-44 w-44 object-contain"
                     />
-                  </label>
-                )}
+                    <div className="text-[11px] text-slate-600 font-semibold">
+                      スマートフォンのカメラで読み取ると図面を開けます
+                    </div>
+                  </div>
 
-                {canEditCad && ownershipKind === "OWNER" && (
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      if (!shareCollabEmail.trim()) return;
-                      setShareCollabBusy(true);
-                      setShareCollabMsg(null);
-                      try {
-                        const res = await fetch(
-                          `/api/drawings/${drawingId}/collaborators`,
-                          {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
-                              email: shareCollabEmail.trim(),
-                            }),
-                          }
-                        );
-                        const data = (await res.json()) as {
-                          error?: string;
-                          collaborator?: { displayName: string };
-                        };
-                        if (!res.ok) {
-                          setShareCollabMsg(data.error || "招待に失敗しました。");
-                        } else {
-                          setShareCollabMsg(
-                            `${data.collaborator?.displayName || shareCollabEmail} へ「参照」共有しました。`
-                          );
-                          setShareCollabEmail("");
-                        }
-                      } finally {
-                        setShareCollabBusy(false);
-                      }
-                    }}
-                    className="space-y-1.5 border-t border-slate-200 dark:border-slate-800 pt-3"
-                  >
-                    <div className="font-bold flex items-center gap-1 text-purple-800 dark:text-purple-300">
-                      <Users className="h-3.5 w-3.5" />
-                      <span>アカウント指定で「参照」共有</span>
-                    </div>
-                    <div className="flex gap-2">
-                      <input
-                        type="email"
-                        required
-                        value={shareCollabEmail}
-                        onChange={(e) => setShareCollabEmail(e.target.value)}
-                        placeholder="partner@example.com"
-                        className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
-                      />
-                      <button
-                        type="submit"
-                        disabled={shareCollabBusy}
-                        className="shrink-0 rounded-lg bg-purple-600 hover:bg-purple-700 px-3 py-1.5 font-bold text-white disabled:opacity-50"
-                      >
-                        招待
-                      </button>
-                    </div>
-                    {shareCollabMsg && (
-                      <div className="text-[11px] text-slate-600 dark:text-slate-300">
-                        {shareCollabMsg}
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={shareLinks[0].url}
+                      className="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 font-mono text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(shareLinks[0].url);
+                        setShareQrCopied(true);
+                        setTimeout(() => setShareQrCopied(false), 1800);
+                      }}
+                      className="shrink-0 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1.5 font-bold text-white"
+                    >
+                      {shareQrCopied ? "コピー完了" : "リンクをコピー"}
+                    </button>
+                  </div>
+
+                  {canEditCad && (
+                    <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2">
+                      <div>
+                        <div className="font-bold">コメント投稿を許可</div>
+                        <div className="text-[10px] text-slate-500">
+                          OFFにすると共有リンクからの新規コメントと返信を停止します
+                        </div>
                       </div>
-                    )}
-                  </form>
-                )}
+                      <input
+                        type="checkbox"
+                        data-testid="share-allow-comments-toggle"
+                        checked={shareLinks[0].allowComments !== false}
+                        onChange={(e) =>
+                          void handleToggleShareAllowComments(
+                            shareLinks[0].id,
+                            e.target.checked
+                          )
+                        }
+                        className="h-4 w-4 rounded border-slate-300 accent-emerald-600"
+                      />
+                    </label>
+                  )}
+
+                  {canEditCad && ownershipKind === "OWNER" && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!shareCollabEmail.trim()) return;
+                        setShareCollabBusy(true);
+                        setShareCollabMsg(null);
+                        try {
+                          const res = await fetch(
+                            `/api/drawings/${drawingId}/collaborators`,
+                            {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                email: shareCollabEmail.trim(),
+                              }),
+                            }
+                          );
+                          const data = (await res.json()) as {
+                            error?: string;
+                            collaborator?: { displayName: string };
+                          };
+                          if (!res.ok) {
+                            setShareCollabMsg(
+                              data.error || "招待に失敗しました。"
+                            );
+                          } else {
+                            setShareCollabMsg(
+                              `${data.collaborator?.displayName || shareCollabEmail} へ「参照」共有しました。`
+                            );
+                            setShareCollabEmail("");
+                          }
+                        } finally {
+                          setShareCollabBusy(false);
+                        }
+                      }}
+                      className="space-y-1.5 border-t border-slate-200 dark:border-slate-800 pt-3"
+                    >
+                      <div className="font-bold flex items-center gap-1 text-purple-800 dark:text-purple-300">
+                        <Users className="h-3.5 w-3.5" />
+                        <span>アカウント指定で「参照」共有</span>
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          type="email"
+                          required
+                          value={shareCollabEmail}
+                          onChange={(e) => setShareCollabEmail(e.target.value)}
+                          placeholder="partner@example.com"
+                          className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
+                        />
+                        <button
+                          type="submit"
+                          disabled={shareCollabBusy}
+                          className="shrink-0 rounded-lg bg-purple-600 hover:bg-purple-700 px-3 py-1.5 font-bold text-white disabled:opacity-50"
+                        >
+                          招待
+                        </button>
+                      </div>
+                      {shareCollabMsg && (
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                          {shareCollabMsg}
+                        </div>
+                      )}
+                    </form>
+                  )}
+                </div>
+              ) : (
+                <div className="py-6 text-center text-slate-500">
+                  まだ有効な共有リンクが発行されていません。オーナーが共有リンクを発行するとここにQRコードが表示されます。
+                </div>
+              )}
+            </section>
+
+            {/* Section 2: Unified Export (Print / PDF / DXF / JWW) */}
+            <section
+              data-testid="share-modal-export-section"
+              className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-2.5"
+            >
+              <div className="flex items-center gap-1.5 font-bold text-xs text-slate-700 dark:text-slate-200">
+                <Download className="h-3.5 w-3.5 text-blue-600" />
+                <span>出力（印刷 / PDF / DXF / JWW）</span>
               </div>
-            ) : (
-              <div className="py-8 text-center text-slate-500">
-                まだ有効な共有リンクが発行されていません。オーナーが共有リンクを発行するとここにQRコードが表示されます。
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <button
+                  type="button"
+                  data-testid="share-export-print-btn"
+                  onClick={() => {
+                    setShowShareQrModal(false);
+                    setShowPrintModal(true);
+                  }}
+                  className="inline-flex flex-col items-center justify-center gap-1 rounded-xl border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 py-2.5 px-2 font-bold hover:bg-amber-100 dark:hover:bg-amber-900/50 transition"
+                >
+                  <Printer className="h-4 w-4" />
+                  <span>印刷</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="share-export-pdf-btn"
+                  onClick={() => {
+                    setShowShareQrModal(false);
+                    setShowPrintModal(true);
+                  }}
+                  className="inline-flex flex-col items-center justify-center gap-1 rounded-xl border border-blue-400 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-300 py-2.5 px-2 font-bold hover:bg-blue-100 dark:hover:bg-blue-900/50 transition"
+                >
+                  <FileText className="h-4 w-4" />
+                  <span>PDF</span>
+                </button>
+                <a
+                  href={`/api/drawings/${drawingId}/export?format=dxf`}
+                  data-testid="share-export-dxf-btn"
+                  className="inline-flex flex-col items-center justify-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 py-2.5 px-2 font-bold hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                  title="DXF形式（業界標準メイン）をダウンロード"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>DXF</span>
+                </a>
+                <button
+                  type="button"
+                  data-testid="share-export-jww-btn"
+                  onClick={() => {
+                    setShowShareQrModal(false);
+                    setShowJwwExportModal(true);
+                  }}
+                  className="inline-flex flex-col items-center justify-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 py-2.5 px-2 font-bold hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                  title="用紙サイズと縮尺を指定してJWW形式をダウンロード"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>JWW</span>
+                </button>
               </div>
-            )}
+            </section>
           </div>
         </div>
       )}
@@ -6381,7 +6507,7 @@ export function CadEditorClient({
           busy={saving}
           onSaveAndSwitch={async () => {
             const target = pendingSwitchDrawingId;
-            const ok = await handleSaveDrawing(false);
+            const ok = await handleSaveDrawing();
             if (ok && target) {
               setPendingSwitchDrawingId(null);
               performNavigateToDrawing(target);

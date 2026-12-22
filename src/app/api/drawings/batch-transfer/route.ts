@@ -122,6 +122,15 @@ export async function POST(request: NextRequest) {
         { status: 403 }
       );
     }
+    if (mode === "move" && src.isProtected) {
+      return NextResponse.json(
+        {
+          error:
+            "保護（ロック）中の図面は移動できません。移動するには先に保護を解除してください。",
+        },
+        { status: 403 }
+      );
+    }
     if (mode === "copy" && !srcAccess.canView) {
       return createStealth404Response();
     }

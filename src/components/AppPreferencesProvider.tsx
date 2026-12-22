@@ -37,6 +37,8 @@ interface PreferencesContextValue {
   setTheme: (theme: ThemePreference) => void;
   showGrid: boolean;
   setShowGrid: (show: boolean) => void;
+  shortcutsEnabled: boolean;
+  setShortcutsEnabled: (enabled: boolean) => void;
   inputMode: InputModePreference;
   setInputMode: (mode: InputModePreference) => void;
   lineWidthMode: LineWidthDisplayMode;
@@ -54,6 +56,8 @@ const PreferencesContext = createContext<PreferencesContextValue>({
   setTheme: () => {},
   showGrid: false,
   setShowGrid: () => {},
+  shortcutsEnabled: true,
+  setShortcutsEnabled: () => {},
   inputMode: "auto",
   setInputMode: () => {},
   lineWidthMode: "standard",
@@ -65,6 +69,7 @@ const PreferencesContext = createContext<PreferencesContextValue>({
 const LANG_STORAGE_KEY = "fitcad_lang";
 const THEME_STORAGE_KEY = "fitcad_theme";
 const GRID_STORAGE_KEY = "fitcad_show_grid";
+const SHORTCUTS_ENABLED_STORAGE_KEY = "fitcad_shortcuts_enabled";
 const INPUT_MODE_STORAGE_KEY = "fitcad_input_mode";
 
 export function AppPreferencesProvider({
@@ -75,6 +80,7 @@ export function AppPreferencesProvider({
   const [language, setLanguageState] = useState<SupportedLanguage>("ja");
   const [theme, setThemeState] = useState<ThemePreference>("system");
   const [showGrid, setShowGridState] = useState<boolean>(false);
+  const [shortcutsEnabled, setShortcutsEnabledState] = useState<boolean>(true);
   const [inputMode, setInputModeState] = useState<InputModePreference>("auto");
   const [lineWidthOverride, setLineWidthOverrideState] =
     useState<LineWidthDisplayMode | null>(null);
@@ -88,6 +94,9 @@ export function AppPreferencesProvider({
       const savedLang = window.localStorage.getItem(LANG_STORAGE_KEY);
       const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
       const savedGrid = window.localStorage.getItem(GRID_STORAGE_KEY);
+      const savedShortcuts = window.localStorage.getItem(
+        SHORTCUTS_ENABLED_STORAGE_KEY
+      );
       const savedInput = window.localStorage.getItem(INPUT_MODE_STORAGE_KEY);
 
       if (isSupportedLanguage(savedLang)) {
@@ -102,6 +111,9 @@ export function AppPreferencesProvider({
       }
       if (savedGrid === "true" || savedGrid === "false") {
         setShowGridState(savedGrid === "true");
+      }
+      if (savedShortcuts === "true" || savedShortcuts === "false") {
+        setShortcutsEnabledState(savedShortcuts === "true");
       }
       if (
         savedInput === "auto" ||
@@ -169,6 +181,14 @@ export function AppPreferencesProvider({
     window.localStorage.setItem(GRID_STORAGE_KEY, nextShow ? "true" : "false");
   }, []);
 
+  const setShortcutsEnabled = useCallback((nextEnabled: boolean) => {
+    setShortcutsEnabledState(nextEnabled);
+    window.localStorage.setItem(
+      SHORTCUTS_ENABLED_STORAGE_KEY,
+      nextEnabled ? "true" : "false"
+    );
+  }, []);
+
   const setInputMode = useCallback((nextMode: InputModePreference) => {
     setInputModeState(nextMode);
     window.localStorage.setItem(INPUT_MODE_STORAGE_KEY, nextMode);
@@ -197,6 +217,8 @@ export function AppPreferencesProvider({
       setTheme,
       showGrid,
       setShowGrid,
+      shortcutsEnabled,
+      setShortcutsEnabled,
       inputMode,
       setInputMode,
       lineWidthMode,
@@ -213,6 +235,8 @@ export function AppPreferencesProvider({
       setTheme,
       showGrid,
       setShowGrid,
+      shortcutsEnabled,
+      setShortcutsEnabled,
       inputMode,
       setInputMode,
       lineWidthMode,

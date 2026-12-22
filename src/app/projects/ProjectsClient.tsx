@@ -13,6 +13,7 @@ import {
   FolderPlus,
   Layers,
   Link2,
+  Lock,
   Pencil,
   Plus,
   QrCode,
@@ -20,6 +21,7 @@ import {
   Search,
   Share2,
   Trash2,
+  Unlock,
   Users,
 } from "lucide-react";
 import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
@@ -83,6 +85,8 @@ interface DrawingRow {
   scale: string;
   paperSize: string;
   currentRevisionNo: number;
+  isProtected?: boolean;
+  canToggleProtect?: boolean;
   dataSizeBytes: number;
   authorName: string;
   revisionCount: number;
@@ -124,15 +128,6 @@ interface ShareLinkItem {
   isActive: boolean;
   allowComments?: boolean;
   accessCount: number;
-}
-
-interface RevisionItem {
-  id: string;
-  revisionNo: number;
-  comment: string;
-  dataSizeBytes: number;
-  authorName: string;
-  createdAt: string;
 }
 
 const JWW_PAPER_OPTIONS: PaperSize[] = ["A4", "A3", "A2", "A1"];
@@ -267,6 +262,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
   const [copyTargetProjectId, setCopyTargetProjectId] = useState<string>("");
   const [copyTargetFolderId, setCopyTargetFolderId] = useState<string>("");
   const [copyNewFileName, setCopyNewFileName] = useState("");
+  const [copyProtectNew, setCopyProtectNew] = useState(false);
 
   // Single / Bulk Delete Confirmation Modal
   const [deleteConfirm, setDeleteConfirm] = useState<{
@@ -305,10 +301,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     useState("");
   const [copyConfirmNewTitle, setCopyConfirmNewTitle] = useState("");
   const [copyConfirmBusy, setCopyConfirmBusy] = useState(false);
-
-  // Revision modal
-  const [revDrawing, setRevDrawing] = useState<DrawingRow | null>(null);
-  const [revisions, setRevisions] = useState<RevisionItem[]>([]);
 
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -928,6 +920,40 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     setCopyTargetProjectId(d.projectId || workProjectId);
     setCopyTargetFolderId(d.folderId || "");
     setCopyNewFileName(`${d.title} (コピー)`);
+    setCopyProtectNew(false);
+  };
+
+  const handleToggleProtectDrawing = async (d: DrawingRow) => {
+    const next = !d.isProtected;
+    setStatusMsg(null);
+    const res = await fetch(`/api/drawings/${d.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isProtected: next }),
+    });
+    const out = (await res.json()) as {
+      ok?: boolean;
+      isProtected?: boolean;
+      error?: string;
+    };
+    if (!res.ok) {
+      setStatusMsg(out.error || "保護設定の変更に失敗しました。");
+      return;
+    }
+    const updatedFlag = Boolean(out.isProtected);
+    setDrawings((prev) =>
+      prev.map((item) =>
+        item.id === d.id ? { ...item, isProtected: updatedFlag } : item
+      )
+    );
+    setEditModalDrawing((prev) =>
+      prev && prev.id === d.id ? { ...prev, isProtected: updatedFlag } : prev
+    );
+    setStatusMsg(
+      updatedFlag
+        ? `「${d.title}」を保護（編集と削除をロック）しました。`
+        : `「${d.title}」の保護を解除しました。`
+    );
   };
 
   const handleSaveDrawingEdit = async (e: React.FormEvent) => {
@@ -969,15 +995,20 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
         newTitle:
           copyNewFileName.trim() || `${editModalDrawing.title} (コピー)`,
         newDrawingTitle: editDrawingTitle.trim(),
+        protectCopy: copyProtectNew,
       }),
     });
-    const out = (await res.json()) as { error?: string };
+    const out = (await res.json()) as { error?: string; isProtected?: boolean };
     if (!res.ok) {
       setStatusMsg(out.error || "複製に失敗しました");
       return;
     }
     setEditModalDrawing(null);
-    setStatusMsg("図面を複製しました。");
+    setStatusMsg(
+      copyProtectNew
+        ? "図面を保護（ロック）状態で複製しました。"
+        : "図面を複製しました。"
+    );
     await loadProjects();
   };
 
@@ -992,7 +1023,10 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
           method: "DELETE",
         });
         if (!res.ok) {
-          throw new Error("図面の削除に失敗しました");
+          const errOut = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(errOut.error || "図面の削除に失敗しました");
         }
         setCheckedDrawingIds((prev) => {
           const next = new Set(prev);
@@ -1009,14 +1043,19 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
         });
         const out = (await res.json()) as {
           deletedCount?: number;
+          skippedProtectedCount?: number;
           error?: string;
         };
         if (!res.ok) {
           throw new Error(out.error || "一括削除に失敗しました");
         }
         setCheckedDrawingIds(new Set());
+        const skipNote =
+          out.skippedProtectedCount && out.skippedProtectedCount > 0
+            ? `（保護中の ${out.skippedProtectedCount} 件はスキップ）`
+            : "";
         setStatusMsg(
-          `選択した${out.deletedCount ?? deleteConfirm.ids.length}件の図面を一括削除し、利用クォータを更新しました。`
+          `選択した${out.deletedCount ?? deleteConfirm.ids.length}件の図面を一括削除し、利用クォータを更新しました。${skipNote}`
         );
       }
       setDeleteConfirm(null);
@@ -1310,29 +1349,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     }
   };
 
-  const openRevisionModal = async (d: DrawingRow) => {
-    setRevDrawing(d);
-    const res = await fetch(`/api/drawings/${d.id}/revisions`);
-    if (res.ok) {
-      const json = (await res.json()) as { revisions: RevisionItem[] };
-      setRevisions(json.revisions);
-    }
-  };
-
-  const handleRestoreRevision = async (revNo: number) => {
-    if (!revDrawing) return;
-    const res = await fetch(`/api/drawings/${revDrawing.id}/revisions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ revisionNo: revNo }),
-    });
-    if (res.ok) {
-      setStatusMsg(`第${revNo}版の内容を最新リビジョンとして復元しました。`);
-      await openRevisionModal(revDrawing);
-      await loadProjects();
-    }
-  };
-
   const canCreateInCurrentContext =
     hasCadAccess &&
     (activeSelectedProject
@@ -1417,7 +1433,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                       setDeleteConfirm({
                         mode: "bulk",
                         ids,
-                        summary: `選択中の図面 ${ids.length} 件（および関連するリビジョン履歴・コメント・共有QRリンク）を一括削除します。この操作は元に戻せません。`,
+                        summary: `選択中の図面 ${ids.length} 件（および関連するコメント・共有QRリンク）を一括削除します。保護中の図面はスキップされます。この操作は元に戻せません。`,
                       });
                     }}
                     className="rounded-md border border-red-400 dark:border-red-800 bg-red-50 dark:bg-red-950/60 px-3 py-1.5 text-xs font-bold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/60"
@@ -2043,7 +2059,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                           </button>
                         </th>
                         <th className="py-2 px-2 whitespace-nowrap">所有者</th>
-                        <th className="py-2 px-2 whitespace-nowrap">最新Rev</th>
                         <th
                           className="py-2 px-2 whitespace-nowrap"
                           aria-sort={
@@ -2095,7 +2110,8 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                         const ownKind = d.ownershipKind || "OWNER";
                         const isExternalShare =
                           ownKind === "REFERENCE" || ownKind === "SYNCED";
-                        const canDragRow = hasCadAccess && !isExternalShare;
+                        const canDragRow =
+                          hasCadAccess && !isExternalShare && !d.isProtected;
 
                         return (
                           <tr
@@ -2139,6 +2155,16 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                                 >
                                   {d.title}
                                 </span>
+                                {d.isProtected && (
+                                  <span
+                                    data-testid={`protected-badge-${d.id}`}
+                                    title="保護中（編集と削除はロックされています）"
+                                    className="inline-flex items-center gap-0.5 rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-[10px] font-bold shrink-0"
+                                  >
+                                    <Lock className="h-2.5 w-2.5" />
+                                    <span>保護</span>
+                                  </span>
+                                )}
                                 {d.openCommentCount > 0 && (
                                   <span
                                     title={`要対応ピンコメント ${d.openCommentCount}件`}
@@ -2192,16 +2218,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                                 )}
                               </div>
                             </td>
-                            <td className="py-1.5 px-2 align-middle whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => void openRevisionModal(d)}
-                                className="rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-1.5 py-0.5 text-[11px] font-semibold"
-                                title="版履歴を表示"
-                              >
-                                Rev.{d.currentRevisionNo}
-                              </button>
-                            </td>
                             <td
                               data-testid={`drawing-updated-at-${d.id}`}
                               title={updatedJst.fullTooltip}
@@ -2215,7 +2231,9 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                                   href={`/editor/${d.id}`}
                                   className="rounded bg-blue-600 hover:bg-blue-700 px-2.5 py-1 text-[11px] font-bold text-white"
                                 >
-                                  {d.canEditCad && !isExternalShare ? "開く" : "閲覧"}
+                                  {d.canEditCad && !isExternalShare && !d.isProtected
+                                    ? "開く"
+                                    : "閲覧"}
                                 </Link>
                                 {isExternalShare ? (
                                   hasCadAccess && (
@@ -2274,6 +2292,37 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                                       <Share2 className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
                                       <span className="hidden lg:inline">共有</span>
                                     </button>
+                                    {d.canToggleProtect && (
+                                      <button
+                                        type="button"
+                                        data-testid={`row-protect-btn-${d.id}`}
+                                        aria-pressed={Boolean(d.isProtected)}
+                                        onClick={() =>
+                                          void handleToggleProtectDrawing(d)
+                                        }
+                                        title={
+                                          d.isProtected
+                                            ? "保護中（クリックで保護解除）"
+                                            : "保護（編集と削除のロック）をONにする"
+                                        }
+                                        aria-label={
+                                          d.isProtected
+                                            ? "保護を解除"
+                                            : "図面を保護"
+                                        }
+                                        className={`inline-flex items-center justify-center rounded border p-1.5 lg:px-1.5 lg:py-1 text-[11px] font-semibold transition ${
+                                          d.isProtected
+                                            ? "border-amber-500 bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300"
+                                            : "border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                        }`}
+                                      >
+                                        {d.isProtected ? (
+                                          <Lock className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
+                                        ) : (
+                                          <Unlock className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
+                                        )}
+                                      </button>
+                                    )}
                                     {hasCadAccess && (
                                       <button
                                         type="button"
@@ -2886,6 +2935,45 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
               </button>
             </div>
 
+            {/* Protection (Edit & Delete Lock) Toggle */}
+            {editModalDrawing.canToggleProtect && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-300/80 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2.5">
+                <div>
+                  <div className="font-bold flex items-center gap-1 text-amber-900 dark:text-amber-200">
+                    {editModalDrawing.isProtected ? (
+                      <Lock className="h-3.5 w-3.5" />
+                    ) : (
+                      <Unlock className="h-3.5 w-3.5" />
+                    )}
+                    <span>保護（編集と削除のロック）</span>
+                  </div>
+                  <div className="text-[10px] text-amber-800/90 dark:text-amber-300/90 mt-0.5">
+                    保護中は閲覧・コメント・共有・複製のみ可能です
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="edit-modal-protect-toggle"
+                  role="switch"
+                  aria-checked={Boolean(editModalDrawing.isProtected)}
+                  onClick={() => void handleToggleProtectDrawing(editModalDrawing)}
+                  className={`shrink-0 rounded-lg px-3 py-1.5 text-[11px] font-bold transition ${
+                    editModalDrawing.isProtected
+                      ? "bg-amber-600 hover:bg-amber-700 text-white"
+                      : "border border-amber-500 bg-white dark:bg-slate-900 text-amber-800 dark:text-amber-300 hover:bg-amber-100"
+                  }`}
+                >
+                  {editModalDrawing.isProtected ? "保護中（解除）" : "保護をON"}
+                </button>
+              </div>
+            )}
+
+            {editModalDrawing.isProtected && (
+              <div className="rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
+                この図面は保護（ロック）中のため名称変更・上書き保存・削除はできません。確定版を元に作業する場合は下の「コピー（複製）」をご利用ください。
+              </div>
+            )}
+
             {editModalDrawing.canEditCad && (
               <form onSubmit={handleSaveDrawingEdit} className="space-y-3">
                 <div>
@@ -2895,9 +2983,10 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                   <input
                     type="text"
                     required
+                    disabled={Boolean(editModalDrawing.isProtected)}
                     value={editFileName}
                     onChange={(e) => setEditFileName(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm disabled:opacity-50"
                   />
                 </div>
                 <div>
@@ -2906,10 +2995,11 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                   </label>
                   <input
                     type="text"
+                    disabled={Boolean(editModalDrawing.isProtected)}
                     placeholder={`空欄時はファイル名「${editFileName || editModalDrawing.title}」を表題欄に表示`}
                     value={editDrawingTitle}
                     onChange={(e) => setEditDrawingTitle(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm disabled:opacity-50"
                   />
                   <div className="text-[10px] text-slate-500 mt-1">
                     表題欄プレビュー:{" "}
@@ -2927,16 +3017,18 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                   </label>
                   <input
                     type="text"
+                    disabled={Boolean(editModalDrawing.isProtected)}
                     placeholder="例: D-001"
                     value={editDrawingNumber}
                     onChange={(e) => setEditDrawingNumber(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono disabled:opacity-50"
                   />
                 </div>
                 <div className="flex justify-end">
                   <button
                     type="submit"
-                    className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 font-bold text-white"
+                    disabled={Boolean(editModalDrawing.isProtected)}
+                    className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 font-bold text-white disabled:opacity-50"
                   >
                     保存
                   </button>
@@ -3003,6 +3095,15 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                       </select>
                     </div>
                   </div>
+                  <label className="flex items-center gap-2 text-[11px] font-medium">
+                    <input
+                      type="checkbox"
+                      checked={copyProtectNew}
+                      onChange={(e) => setCopyProtectNew(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-slate-300 accent-amber-600"
+                    />
+                    <span>複製した図面を保護（ロック）状態で作成する（確定版保管）</span>
+                  </label>
                   <div className="flex justify-end gap-2">
                     <button
                       type="button"
@@ -3028,17 +3129,22 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
               <div className="border-t border-slate-200 dark:border-slate-800 pt-3">
                 <button
                   type="button"
+                  disabled={Boolean(editModalDrawing.isProtected)}
                   onClick={() =>
                     setDeleteConfirm({
                       mode: "single",
                       ids: [editModalDrawing.id],
-                      summary: `図面「${editModalDrawing.title}」（図面番号: ${editModalDrawing.drawingNumber || "-"}）および関連するリビジョン履歴・コメント・共有QRリンクを削除します。この操作は元に戻せません。`,
+                      summary: `図面「${editModalDrawing.title}」（図面番号: ${editModalDrawing.drawingNumber || "-"}）および関連するコメント・共有QRリンクを削除します。この操作は元に戻せません。`,
                     })
                   }
-                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/50 hover:bg-red-100 dark:hover:bg-red-900/60 px-4 py-2 font-bold text-red-700 dark:text-red-300"
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/50 hover:bg-red-100 dark:hover:bg-red-900/60 px-4 py-2 font-bold text-red-700 dark:text-red-300 disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>この図面を削除</span>
+                  <span>
+                    {editModalDrawing.isProtected
+                      ? "保護中のため削除不可（解除後に削除可能）"
+                      : "この図面を削除"}
+                  </span>
                 </button>
               </div>
             )}
@@ -3592,65 +3698,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
               >
                 {deleteBusy ? "削除中..." : "削除を実行"}
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Revisions */}
-      {revDrawing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs">
-            <div className="flex items-center justify-between">
-              <h2 className="font-bold text-base">
-                リビジョン版履歴 — {revDrawing.title}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setRevDrawing(null)}
-                className="rounded px-2 py-1 border border-slate-300 dark:border-slate-700"
-              >
-                閉じる
-              </button>
-            </div>
-            <div className="space-y-2">
-              {revisions.map((rev) => (
-                <div
-                  key={rev.id}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex items-center justify-between gap-2"
-                >
-                  <div>
-                    <div className="font-bold">
-                      第{rev.revisionNo}版{" "}
-                      {rev.revisionNo === revDrawing.currentRevisionNo && (
-                        <span className="ml-1 rounded bg-emerald-100 text-emerald-800 px-1.5 py-0.5 text-[10px]">
-                          現在の最新版
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-slate-500 mt-0.5">{rev.comment}</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">
-                      保存者: {rev.authorName} |{" "}
-                      {new Date(rev.createdAt).toLocaleString("ja-JP", {
-                        timeZone: "Asia/Tokyo",
-                      })}{" "}
-                      | {(rev.dataSizeBytes / 1024).toFixed(1)} KB
-                    </div>
-                  </div>
-                  {revDrawing.canEditCad &&
-                    rev.revisionNo !== revDrawing.currentRevisionNo && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleRestoreRevision(rev.revisionNo)
-                        }
-                        className="rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1.5 font-bold text-white shrink-0"
-                      >
-                        この版を復元
-                      </button>
-                    )}
-                </div>
-              ))}
             </div>
           </div>
         </div>
