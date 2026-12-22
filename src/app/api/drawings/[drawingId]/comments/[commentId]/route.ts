@@ -58,7 +58,7 @@ export async function POST(
         commentId: comment.id,
         body: replyText,
         authorId: ctx.user.id,
-        authorName: ctx.user.displayName,
+        authorName: ctx.commentAuthorName,
       },
     }),
     prisma.drawingComment.update({
@@ -178,7 +178,7 @@ export async function PATCH(
     updateData.status = nextStatus;
     updateData.resolvedAt = nextStatus === "RESOLVED" ? new Date() : null;
     updateData.resolvedByName =
-      nextStatus === "RESOLVED" ? ctx.user.displayName : null;
+      nextStatus === "RESOLVED" ? ctx.commentAuthorName : null;
   }
 
   if (hasCoordUpdate) {

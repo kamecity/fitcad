@@ -40,11 +40,7 @@ export async function GET(
   const ctx = await getAuthenticatedContext();
   const guestToken = request.cookies.get(GUEST_COOKIE_NAME)?.value;
   const guest = await findGuestDeviceByToken(guestToken);
-  const authLabel = ctx
-    ? ctx.tenant.tenantType === "CORPORATE"
-      ? `${ctx.user.displayName}（${ctx.tenant.name}）`
-      : ctx.user.displayName
-    : "";
+  const authLabel = ctx ? ctx.commentAuthorName : "";
 
   return NextResponse.json({
     modelSet: {
@@ -60,6 +56,9 @@ export async function GET(
     drawings,
     comments: modelSet.comments.map(serializeModelComment),
     isAuthenticated: Boolean(ctx),
+    authenticatedAuthorLabel: ctx ? ctx.commentAuthorName : null,
     guestDisplayName: authLabel || guest?.displayName || "",
+    guestRawName: guest?.displayName || "",
+    guestTitle: guest?.guestTitle || "",
   });
 }

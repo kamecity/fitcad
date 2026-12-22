@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import {
+  buildQuotaExceededMessage,
   computeEffectiveQuota,
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
@@ -24,7 +25,12 @@ export async function POST(request: NextRequest) {
     quota.userUsedDrawings >= quota.userEffectiveMaxDrawings
   ) {
     return NextResponse.json(
-      { error: "図面登録数の上限に達しています。" },
+      {
+        error: buildQuotaExceededMessage(
+          "drawings",
+          `${quota.userEffectiveMaxDrawings}枚`
+        ),
+      },
       { status: 400 }
     );
   }
@@ -81,6 +87,20 @@ export async function POST(request: NextRequest) {
   cadDoc.titleBlock.projectName = targetProj.project.name;
 
   const dataSizeBytes = Buffer.byteLength(JSON.stringify(cadDoc), "utf8");
+  if (
+    quota.tenantUsedDbBytes + dataSizeBytes * 2 > quota.tenantMaxDbBytes ||
+    quota.userUsedDbBytes + dataSizeBytes * 2 > quota.userEffectiveMaxDbBytes
+  ) {
+    return NextResponse.json(
+      {
+        error: buildQuotaExceededMessage(
+          "storage",
+          `${quota.storageLimitMb}MB`
+        ),
+      },
+      { status: 400 }
+    );
+  }
   const contentHash = crypto
     .createHash("sha256")
     .update(JSON.stringify(cadDoc))

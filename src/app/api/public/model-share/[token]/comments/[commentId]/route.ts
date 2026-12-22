@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
+import { formatGuestCommentAuthor } from "@/lib/comment-author";
 import {
   attachGuestCookie,
   findGuestDeviceByToken,
@@ -42,6 +43,7 @@ export async function POST(
   const payload = (await request.json().catch(() => ({}))) as {
     body?: unknown;
     guestName?: unknown;
+    guestTitle?: unknown;
   };
   const replyText = typeof payload.body === "string" ? payload.body.trim() : "";
   if (!replyText) {
@@ -54,27 +56,50 @@ export async function POST(
   const ctx = await getAuthenticatedContext();
   let authorId: string | null = null;
   let guestDeviceId: string | null = null;
-  let authorName = "";
+  let authorName = "ゲスト";
   let newGuestToken: string | null = null;
+  let nextRawName = "";
+  let nextRawTitle = "";
 
   if (ctx) {
     authorId = ctx.user.id;
-    authorName = ctx.user.displayName;
+    authorName = ctx.commentAuthorName;
   } else {
     const guest = await getOrCreateGuestDevice(
       request.cookies.get(GUEST_COOKIE_NAME)?.value
     );
-    const providedName =
-      typeof payload.guestName === "string" ? payload.guestName.trim() : "";
-    const resolvedName = providedName || guest.displayName || "ゲスト";
-    if (providedName && providedName !== guest.displayName) {
+    const hasExplicitInputs =
+      payload.guestName !== undefined || payload.guestTitle !== undefined;
+    nextRawName = hasExplicitInputs
+      ? typeof payload.guestName === "string"
+        ? payload.guestName.trim().slice(0, 60)
+        : ""
+      : guest.displayName || "";
+    nextRawTitle = hasExplicitInputs
+      ? typeof payload.guestTitle === "string"
+        ? payload.guestTitle.trim().slice(0, 60)
+        : ""
+      : guest.guestTitle || "";
+
+    authorName = formatGuestCommentAuthor({
+      guestName: nextRawName,
+      guestTitle: nextRawTitle,
+    });
+
+    if (
+      nextRawName !== (guest.displayName || "") ||
+      nextRawTitle !== (guest.guestTitle || "")
+    ) {
       await prisma.guestDevice.update({
         where: { id: guest.id },
-        data: { displayName: providedName.slice(0, 60) },
+        data: {
+          displayName: nextRawName,
+          guestTitle: nextRawTitle,
+          lastSeenAt: new Date(),
+        },
       });
     }
     guestDeviceId = guest.id;
-    authorName = resolvedName.slice(0, 60);
     newGuestToken = guest.token;
   }
 
@@ -99,7 +124,9 @@ export async function POST(
     ok: true,
     commentStatus: updatedComment.status,
     commentUpdatedAt: updatedComment.updatedAt,
-    guestDisplayName: authorName,
+    guestDisplayName: ctx ? ctx.commentAuthorName : nextRawName,
+    guestRawName: nextRawName,
+    guestTitle: nextRawTitle,
     reply: {
       id: reply.id,
       body: reply.body,
@@ -159,15 +186,19 @@ export async function PATCH(
       ? payload.status
       : "RESOLVED";
 
+  const resolvedLabel = ctx
+    ? ctx.commentAuthorName
+    : formatGuestCommentAuthor({
+        guestName: guest?.displayName,
+        guestTitle: guest?.guestTitle,
+      });
+
   const updated = await prisma.modelComment.update({
     where: { id: comment.id },
     data: {
       status: nextStatus,
       resolvedAt: nextStatus === "RESOLVED" ? new Date() : null,
-      resolvedByName:
-        nextStatus === "RESOLVED"
-          ? ctx?.user.displayName || guest?.displayName || "ゲスト"
-          : null,
+      resolvedByName: nextStatus === "RESOLVED" ? resolvedLabel : null,
     },
   });
 

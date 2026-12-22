@@ -48,6 +48,7 @@ export async function GET() {
       tenantType: m.tenant.tenantType,
       planCode: m.tenant.planCode,
       role: m.role,
+      commentTitle: m.commentTitle || "",
       isCurrent: m.tenant.id === ctx.tenant.id,
     })),
   });

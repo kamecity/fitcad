@@ -53,8 +53,8 @@ export async function getOrCreateSystemConfig(): Promise<SystemConfig> {
     data: {
       id: "default",
       appCode: (process.env.FITCAD_APP_CODE || "24").slice(0, 2).padStart(2, "0"),
-      personalFreeMaxDrawings: 100,
-      personalFreeMaxDbBytes: BigInt(100 * MB_BYTES),
+      personalFreeMaxDrawings: 10,
+      personalFreeMaxDbBytes: BigInt(10 * MB_BYTES),
       corporateFreeMaxDrawings: 1000,
       corporateFreeMaxDbBytes: BigInt(1000 * MB_BYTES),
       personalPaidMaxDrawings: 5000,
@@ -64,6 +64,17 @@ export async function getOrCreateSystemConfig(): Promise<SystemConfig> {
       defaultLanguage: "ja",
     },
   });
+}
+
+export function buildQuotaExceededMessage(
+  kind: "drawings" | "storage",
+  limitLabel?: string
+): string {
+  const target =
+    kind === "drawings"
+      ? `図面登録数の上限${limitLabel ? `（${limitLabel}）` : ""}`
+      : `保管容量の上限${limitLabel ? `（${limitLabel}）` : ""}`;
+  return `${target}に達しています。不要な図面を削除するか、法人ワークスペースまたは有料プラン（契約設定 /settings）への移行をご検討ください。`;
 }
 
 export function resolveLayer1PlanDefaults(

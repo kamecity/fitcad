@@ -58,6 +58,10 @@ export function PublicModelViewerClient({ token }: { token: string }) {
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
   const [comments, setComments] = useState<PublicComment[]>([]);
   const [guestName, setGuestName] = useState("");
+  const [guestTitle, setGuestTitle] = useState("");
+  const [authenticatedAuthorLabel, setAuthenticatedAuthorLabel] = useState<
+    string | null
+  >(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [clashes, setClashes] = useState<ModelClashItem[]>([]);
 
@@ -102,7 +106,10 @@ export function PublicModelViewerClient({ token }: { token: string }) {
       drawings: ModelDrawingInput[];
       comments: PublicComment[];
       isAuthenticated?: boolean;
+      authenticatedAuthorLabel?: string | null;
       guestDisplayName: string;
+      guestRawName?: string;
+      guestTitle?: string;
     };
     setModelName(json.modelSet.name);
     setTenantName(json.modelSet.tenantName);
@@ -112,7 +119,9 @@ export function PublicModelViewerClient({ token }: { token: string }) {
     setExcludedIds(new Set(json.modelSet.excludedDrawingIds || []));
     setComments(json.comments || []);
     setIsAuthenticated(Boolean(json.isAuthenticated));
-    setGuestName(json.guestDisplayName || "");
+    setAuthenticatedAuthorLabel(json.authenticatedAuthorLabel || null);
+    setGuestName(json.guestRawName || "");
+    setGuestTitle(json.guestTitle || "");
     if (!json.isAuthenticated) {
       recordGuestShareVisitInLocalStorage({
         modelToken: token,
@@ -217,15 +226,19 @@ export function PublicModelViewerClient({ token }: { token: string }) {
         cameraTargetZ: pendingComment.camera.targetZ,
         body: pendingBody.trim(),
         guestName: guestName.trim(),
+        guestTitle: guestTitle.trim(),
       }),
     });
     const out = (await res.json()) as {
       ok?: boolean;
       guestDisplayName?: string;
+      guestRawName?: string;
+      guestTitle?: string;
       comment?: PublicComment;
     };
     if (res.ok && out.comment) {
-      if (out.guestDisplayName) setGuestName(out.guestDisplayName);
+      if (out.guestRawName !== undefined) setGuestName(out.guestRawName);
+      if (out.guestTitle !== undefined) setGuestTitle(out.guestTitle);
       setComments((prev) => [...prev, out.comment!]);
       setActiveCommentId(out.comment.id);
       setPendingComment(null);
@@ -243,7 +256,11 @@ export function PublicModelViewerClient({ token }: { token: string }) {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body: text, guestName: guestName.trim() }),
+        body: JSON.stringify({
+          body: text,
+          guestName: guestName.trim(),
+          guestTitle: guestTitle.trim(),
+        }),
       }
     );
     const out = (await res.json()) as {
@@ -493,6 +510,27 @@ export function PublicModelViewerClient({ token }: { token: string }) {
                     </button>
                   ))}
                 </div>
+                {allowComments && !isAuthenticated && (
+                  <div className="grid grid-cols-2 gap-1 pt-1">
+                    <input
+                      value={guestName}
+                      onChange={(e) => setGuestName(e.target.value)}
+                      placeholder="名前（任意）"
+                      className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px]"
+                    />
+                    <input
+                      value={guestTitle}
+                      onChange={(e) => setGuestTitle(e.target.value)}
+                      placeholder="肩書（任意）"
+                      className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px]"
+                    />
+                  </div>
+                )}
+                {allowComments && isAuthenticated && authenticatedAuthorLabel && (
+                  <div className="text-[10px] text-slate-400 pt-0.5 truncate">
+                    投稿表示: <b className="text-slate-200">{authenticatedAuthorLabel}</b>
+                  </div>
+                )}
               </div>
               <div className="flex-1 overflow-y-auto p-2 space-y-2">
                 {filteredComments.map((c) => (
@@ -569,13 +607,31 @@ export function PublicModelViewerClient({ token }: { token: string }) {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <input
-              required
-              value={guestName}
-              onChange={(e) => setGuestName(e.target.value)}
-              placeholder="お名前（例: 設備担当 佐藤）"
-              className="w-full rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5"
-            />
+            {isAuthenticated && authenticatedAuthorLabel ? (
+              <div className="rounded border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-[11px] text-slate-300">
+                投稿者表示（自動セット）: <b className="text-white">{authenticatedAuthorLabel}</b>
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    value={guestName}
+                    onChange={(e) => setGuestName(e.target.value)}
+                    placeholder="名前（任意）"
+                    className="w-full rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5"
+                  />
+                  <input
+                    value={guestTitle}
+                    onChange={(e) => setGuestTitle(e.target.value)}
+                    placeholder="肩書（任意）"
+                    className="w-full rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5"
+                  />
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  空欄のまま送信すると「ゲスト」として表示されます。
+                </p>
+              </div>
+            )}
             <textarea
               required
               rows={3}

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { isAllowedSysadminEmail } from "@/lib/auth-guard";
 import { generateUniqueTenantCode } from "@/lib/quota";
 import {
   claimLocalShareTokensForUser,
@@ -9,8 +10,11 @@ import {
   mergeGuestDeviceIntoUser,
 } from "@/lib/guest-device";
 import { acceptInvitationForUser } from "@/lib/invitations";
-import { mapMembershipRoleToTenantRole } from "@/lib/plans";
 import { createDefaultCadDocument } from "@/lib/cad/types";
+import {
+  ensurePersonalWorkspaceForUser,
+  resolvePostLoginWorkspaceRouting,
+} from "@/lib/workspace-login";
 import {
   SESSION_COOKIE_NAME,
   signSessionToken,
@@ -36,9 +40,7 @@ export async function POST(request: NextRequest) {
     }
 
     const email = verified.email.toLowerCase();
-    const initialSysadminEmail = (
-      process.env.INITIAL_SYSADMIN_EMAIL || "ryosuke.kamei@gmail.com"
-    ).toLowerCase();
+    const isSysadminAccount = isAllowedSysadminEmail(email);
 
     // Check existing active user by googleSub or email
     let user = await prisma.user.findFirst({
@@ -51,7 +53,7 @@ export async function POST(request: NextRequest) {
       orderBy: { createdAt: "asc" },
     });
 
-    // First-time Google Sign-In: automatically provision a 1-person PERSONAL_FREE tenant + OWNER Membership
+    // First-time Google Sign-In: automatically provision a 1-person PERSONAL_FREE (10 drawings / 10MB) tenant + OWNER Membership
     if (!user) {
       const { appCode, tenantNumber, tenantCode } =
         await generateUniqueTenantCode();
@@ -75,7 +77,7 @@ export async function POST(request: NextRequest) {
             planCode: "PERSONAL_FREE",
             isAdHidden: false,
             seatLimit: 1,
-            storageLimitMb: 100,
+            storageLimitMb: 10,
             modelLimit: 3,
             clashCheckMonthlyLimit: 5,
             defaultLanguage: "ja",
@@ -93,7 +95,7 @@ export async function POST(request: NextRequest) {
             firebaseUid: verified.uid,
             displayName,
             tenantRole: "ADMIN_AND_USER",
-            systemRole: email === initialSysadminEmail ? "SYSADMIN" : "NONE",
+            systemRole: isSysadminAccount ? "SYSADMIN" : "NONE",
             preferredLanguage: "ja",
             preferredTheme: "system",
             usedDrawingCount: 1,
@@ -167,12 +169,9 @@ export async function POST(request: NextRequest) {
           googleSub: user.googleSub || verified.uid,
           firebaseUid: verified.uid,
           lastLoginAt: new Date(),
-          ...(email === initialSysadminEmail && user.systemRole !== "SYSADMIN"
-            ? { systemRole: "SYSADMIN" }
-            : {}),
+          systemRole: isSysadminAccount ? "SYSADMIN" : "NONE",
         },
       });
-      // Ensure home membership exists
       await prisma.membership.upsert({
         where: {
           userId_tenantId: { userId: user.id, tenantId: user.tenantId },
@@ -187,51 +186,35 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    let targetTenantId = user.tenantId;
-    let targetTenantCode = user.tenant.tenantCode;
-    let targetTenantRole = user.tenantRole;
+    // 法人所属ユーザーでも個人ワークスペースを常に有効保持する
+    await ensurePersonalWorkspaceForUser({
+      id: user.id,
+      displayName: user.displayName,
+      preferredLanguage: user.preferredLanguage,
+    });
 
     // Optional corporate invitation link acceptance on login
+    let acceptedInviteTenantId: string | null = null;
     if (body.inviteToken) {
       const accepted = await acceptInvitationForUser(body.inviteToken, {
         id: user.id,
         email: user.email,
       });
       if (accepted.ok) {
-        targetTenantId = accepted.tenantId;
-        targetTenantCode = accepted.tenantCode;
-        targetTenantRole = mapMembershipRoleToTenantRole(accepted.role);
+        acceptedInviteTenantId = accepted.tenantId;
       }
-    } else if (body.tenantCode) {
-      const mbr = await prisma.membership.findFirst({
-        where: {
-          userId: user.id,
-          status: "ACTIVE",
-          tenant: { tenantCode: body.tenantCode, isActive: true },
-        },
-        include: { tenant: true },
-      });
-      if (mbr) {
-        targetTenantId = mbr.tenant.id;
-        targetTenantCode = mbr.tenant.tenantCode;
-        targetTenantRole = mapMembershipRoleToTenantRole(mbr.role);
-      }
-    } else {
-      // Ensure selected workspace membership is ACTIVE; otherwise fall back to first ACTIVE membership
-      const activeMbr = await prisma.membership.findFirst({
-        where: {
-          userId: user.id,
-          status: "ACTIVE",
-          tenant: { isActive: true },
-        },
-        include: { tenant: true },
-        orderBy: { createdAt: "asc" },
-      });
-      if (activeMbr) {
-        targetTenantId = activeMbr.tenant.id;
-        targetTenantCode = activeMbr.tenant.tenantCode;
-        targetTenantRole = mapMembershipRoleToTenantRole(activeMbr.role);
-      }
+    }
+
+    const routing = await resolvePostLoginWorkspaceRouting({
+      userId: user.id,
+      requestedTenantParam: body.tenantCode,
+      acceptedInviteTenantId,
+    });
+    if (!routing.ok) {
+      return NextResponse.json(
+        { error: routing.error },
+        { status: routing.status }
+      );
     }
 
     // Merge anonymous guest device history & localStorage shared tokens into this account
@@ -240,7 +223,7 @@ export async function POST(request: NextRequest) {
       await mergeGuestDeviceIntoUser(guestToken, user).catch(() => {});
     }
     if (body.claimDrawingTokens?.length || body.claimModelTokens?.length) {
-      await claimLocalShareTokensForUser(user.id, targetTenantId, {
+      await claimLocalShareTokensForUser(user.id, routing.targetTenantId, {
         drawingTokens: body.claimDrawingTokens,
         modelTokens: body.claimModelTokens,
       }).catch(() => {});
@@ -248,23 +231,23 @@ export async function POST(request: NextRequest) {
 
     const token = signSessionToken({
       userId: user.id,
-      tenantId: targetTenantId,
-      tenantCode: targetTenantCode,
+      tenantId: routing.targetTenantId,
+      tenantCode: routing.targetTenantCode,
       email: user.email,
-      tenantRole: targetTenantRole,
-      systemRole:
-        email === initialSysadminEmail ? "SYSADMIN" : user.systemRole,
+      tenantRole: routing.targetTenantRole,
+      systemRole: isSysadminAccount ? "SYSADMIN" : "NONE",
     });
 
     const response = NextResponse.json({
       ok: true,
       redirectTo: "/projects",
+      requiresWorkspaceSelection: routing.requiresWorkspaceSelection,
+      workspaces: routing.workspaces,
       user: {
         id: user.id,
         displayName: user.displayName,
         email: user.email,
-        tenantCode: user.tenant.tenantCode,
-        planType: user.tenant.planType,
+        tenantCode: routing.targetTenantCode,
       },
     });
 

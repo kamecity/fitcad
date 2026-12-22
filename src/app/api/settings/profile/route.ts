@@ -21,6 +21,8 @@ export async function PATCH(request: NextRequest) {
 
   const body = (await request.json().catch(() => ({}))) as {
     displayName?: string;
+    personalTitle?: string;
+    corporateTitles?: Record<string, string>;
     preferredLanguage?: string;
     preferredTheme?: string;
     showCanvasGrid?: boolean;
@@ -41,10 +43,20 @@ export async function PATCH(request: NextRequest) {
       ? body.defaultOutputScale.trim()
       : undefined;
 
+  const nextPersonalTitle =
+    typeof body.personalTitle === "string"
+      ? body.personalTitle.trim().slice(0, 60)
+      : undefined;
+
   const updated = await prisma.user.update({
     where: { id: ctx.user.id },
     data: {
-      ...(body.displayName ? { displayName: body.displayName.trim() } : {}),
+      ...(body.displayName && body.displayName.trim()
+        ? { displayName: body.displayName.trim().slice(0, 80) }
+        : {}),
+      ...(nextPersonalTitle !== undefined
+        ? { personalTitle: nextPersonalTitle }
+        : {}),
       ...(body.preferredLanguage
         ? { preferredLanguage: body.preferredLanguage }
         : {}),
@@ -57,11 +69,29 @@ export async function PATCH(request: NextRequest) {
     },
   });
 
+  // Update per-corporate-tenant commentTitle on active Membership rows owned by this user
+  if (body.corporateTitles && typeof body.corporateTitles === "object") {
+    const entries = Object.entries(body.corporateTitles);
+    for (const [key, rawTitle] of entries) {
+      if (typeof rawTitle !== "string") continue;
+      const cleanTitle = rawTitle.trim().slice(0, 60);
+      await prisma.membership.updateMany({
+        where: {
+          userId: ctx.user.id,
+          OR: [{ id: key }, { tenantId: key }],
+          tenant: { tenantType: "CORPORATE" },
+        },
+        data: { commentTitle: cleanTitle },
+      });
+    }
+  }
+
   return NextResponse.json({
     ok: true,
     user: {
       id: updated.id,
       displayName: updated.displayName,
+      personalTitle: updated.personalTitle,
       preferredLanguage: updated.preferredLanguage,
       preferredTheme: updated.preferredTheme,
       showCanvasGrid: updated.showCanvasGrid,

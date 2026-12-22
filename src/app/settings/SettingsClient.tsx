@@ -51,6 +51,7 @@ export function SettingsClient({
   navUser,
   membershipRole,
   profile,
+  corporateMemberships = [],
   tenant,
   quota,
 }: {
@@ -59,6 +60,7 @@ export function SettingsClient({
   profile: {
     id: string;
     displayName: string;
+    personalTitle: string;
     email: string;
     tenantRole: "ADMIN_AND_USER" | "CAD_USER" | "ADMIN_ONLY";
     preferredLanguage: string;
@@ -67,6 +69,15 @@ export function SettingsClient({
     defaultOutputPaperSize: string;
     defaultOutputScale: string;
   };
+  corporateMemberships?: {
+    membershipId: string;
+    tenantId: string;
+    tenantName: string;
+    tenantNumber: string;
+    role: "OWNER" | "ADMIN" | "MEMBER";
+    commentTitle: string;
+    isCurrent: boolean;
+  }[];
   tenant: {
     id: string;
     tenantCode: string;
@@ -91,6 +102,18 @@ export function SettingsClient({
   const router = useRouter();
 
   const [displayName, setDisplayName] = useState(profile.displayName);
+  const [personalTitle, setPersonalTitle] = useState(
+    profile.personalTitle || ""
+  );
+  const [corporateTitles, setCorporateTitles] = useState<
+    Record<string, string>
+  >(() => {
+    const init: Record<string, string> = {};
+    for (const m of corporateMemberships) {
+      init[m.membershipId] = m.commentTitle || "";
+    }
+    return init;
+  });
   const [prefLang, setPrefLang] = useState<SupportedLanguage>(
     (profile.preferredLanguage as SupportedLanguage) || language || "ja"
   );
@@ -123,6 +146,8 @@ export function SettingsClient({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         displayName,
+        personalTitle,
+        corporateTitles,
         preferredLanguage: prefLang,
         defaultOutputPaperSize,
         defaultOutputScale,
@@ -131,7 +156,7 @@ export function SettingsClient({
     if (res.ok) {
       setLanguage(prefLang);
       setStatusMsg(
-        `アカウント設定と出力既定値（${defaultOutputPaperSize} / ${defaultOutputScale}）を保存しました。`
+        `表示名・コメント肩書および出力既定値（${defaultOutputPaperSize} / ${defaultOutputScale}）を保存しました。`
       );
       router.refresh();
     }
@@ -440,13 +465,13 @@ export function SettingsClient({
           </section>
         )}
 
-        {/* Personal Account & Default Output Settings (Visible to ALL roles including Corporate MEMBER) */}
+        {/* Personal Account, Comment Titles & Default Output Settings (Visible to ALL roles including Corporate MEMBER) */}
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="font-bold text-base">アカウントと出力既定設定</h2>
+              <h2 className="font-bold text-base">アカウント・コメント肩書と出力既定設定</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                表示名（図面枠作成者欄と動的連動）、表示言語（9言語）、出力時の既定用紙サイズと既定縮尺を管理します。テーマや線幅、グリッド、ショートカット、Undo/Redoボタン表示は「端末設定」で管理します。
+                表示名（図面枠作成者欄およびコメント投稿者名と連動）、コメント表示用の肩書（個人枠と所属法人ごとに個別設定可）、表示言語（9言語）、出力時の既定用紙サイズと既定縮尺を管理します。
               </p>
             </div>
             <Link
@@ -458,17 +483,41 @@ export function SettingsClient({
               <span>端末設定を開く →</span>
             </Link>
           </div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <div>
               <label className="block text-xs font-medium mb-1">
-                表示名（図面枠の作成者欄に動的連動）
+                表示名（図面枠およびコメント連動）
               </label>
               <input
                 type="text"
+                maxLength={80}
+                data-testid="profile-display-name-input"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                個人枠のコメント用肩書（任意）
+              </label>
+              <input
+                type="text"
+                maxLength={60}
+                data-testid="profile-personal-title-input"
+                placeholder="例: 一級建築士 / 設備設計"
+                value={personalTitle}
+                onChange={(e) => setPersonalTitle(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+              />
+              <div className="mt-1 text-[11px] text-slate-500">
+                個人枠表示:{" "}
+                <b className="text-slate-700 dark:text-slate-200">
+                  {personalTitle.trim()
+                    ? `${displayName.trim() || "ユーザー"}（${personalTitle.trim()}）`
+                    : displayName.trim() || "ユーザー"}
+                </b>
+              </div>
             </div>
             <div>
               <label className="block text-xs font-medium mb-1">
@@ -524,9 +573,77 @@ export function SettingsClient({
               </select>
             </div>
           </div>
+
+          {corporateMemberships.length > 0 && (
+            <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3">
+              <div>
+                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                  所属法人ごとのコメント表示用肩書（法人ごとに個別設定可・任意）
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  法人ワークスペースでコメントや返信を投稿すると「表示名（所属法人名 / 肩書）」（肩書未入力時は「表示名（所属法人名）」）が自動セットされます。
+                </p>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                {corporateMemberships.map((corp) => {
+                  const val = corporateTitles[corp.membershipId] ?? "";
+                  const baseName = displayName.trim() || "ユーザー";
+                  const preview = val.trim()
+                    ? `${baseName}（${corp.tenantName} / ${val.trim()}）`
+                    : `${baseName}（${corp.tenantName}）`;
+                  return (
+                    <div
+                      key={corp.membershipId}
+                      className={`rounded-xl border p-3.5 space-y-2 text-xs ${
+                        corp.isCurrent
+                          ? "border-indigo-400 bg-indigo-50/40 dark:border-indigo-700 dark:bg-indigo-950/30"
+                          : "border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold truncate">
+                          {corp.tenantName}{" "}
+                          <span className="font-mono text-slate-500">
+                            (#{corp.tenantNumber})
+                          </span>
+                        </span>
+                        {corp.isCurrent && (
+                          <span className="rounded bg-indigo-600 text-white px-2 py-0.5 text-[10px] font-bold shrink-0">
+                            現在選択中
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        data-testid={`corp-comment-title-${corp.tenantNumber}`}
+                        placeholder="例: 現場代理人 / 施工管理主任 / 設備担当"
+                        value={val}
+                        onChange={(e) =>
+                          setCorporateTitles((prev) => ({
+                            ...prev,
+                            [corp.membershipId]: e.target.value,
+                          }))
+                        }
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs"
+                      />
+                      <div className="text-[11px] text-slate-500">
+                        コメント表示:{" "}
+                        <b className="text-slate-700 dark:text-slate-200">
+                          {preview}
+                        </b>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="flex justify-end">
             <button
               type="button"
+              data-testid="save-profile-settings-btn"
               onClick={saveProfile}
               className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 text-xs font-bold text-white"
             >

@@ -1728,3 +1728,86 @@
 - `src/i18n/dictionaries.ts`
 - `src/generated/manual-data.json`
 - `output/result.md`
+
+
+## 33. 認証・テナント仕様確定、個人無料枠クォータ（10図面/10MB）統一、コメント肩書およびシステム管理統制の実装
+
+### 実施内容
+1. **個人無料プラン（`PERSONAL_FREE`）のクォータ設定統一（最大 10図面 / 最大 10MB）**
+   - `src/lib/plans.ts`：`PERSONAL_FREE`（および無料枠と同容量の `PERSONAL_ADFREE`）を `defaultMaxDrawings: 10`、`defaultStorageLimitMb: 10` に変更。
+   - `prisma/schema.prisma`・`src/lib/quota.ts`・`prisma/seed.ts`：`SystemConfig` の `personalFreeMaxDrawings = 10`、`personalFreeMaxDbBytes = 10485760`（10MB）、`Tenant.storageLimitMb @default(10)` に統一。
+   - `(public)` 公開ページ（`src/app/(public)/page.tsx`、`/pricing`、`/faq`）および全9言語辞書 `src/i18n/dictionaries.ts` の表記を `10図面 / 10MB` に統一。
+   - 上限到達時のエラーメッセージ（`buildQuotaExceededMessage`：新規作成・保存・インポート・コピー・同期・一括移動 API 全7箇所）および `/projects` 上部の案内バナー（`quota-limit-guidance-banner`）に、「不要な図面を削除する」か「ヘッダーのワークスペース切替で法人ワークスペースへ移動する、または契約設定（`/settings`）から有料プランへアップグレードする」導線を実装。
+2. **ログイン後のワークスペース選択導線（個人 / 法人 N:N 常時保持）**
+   - `src/lib/workspace-login.ts`（`ensurePersonalWorkspaceForUser` / `resolvePostLoginWorkspaceRouting`）：法人所属ユーザーでも個人ワークスペースを無効化・削除せず常時有効に保持（未作成の既存法人ユーザーには自動プロビジョニング）。
+   - `src/app/api/auth/google/route.ts`・`src/app/api/auth/dev-login/route.ts`・`src/app/login/LoginClient.tsx`：
+     1) `/login?tenant=[6桁番号]` からログインした場合：指定された法人ワークスペースを直接開く。
+     2) 通常の `/login` からログインした場合：個人枠のみならそのまま `/projects` へ遷移し、法人テナントに1つ以上所属している場合は個人枠と所属法人枠から作業先を選べるワークスペース選択カード（`workspace-selector-card`）を表示。
+     3) 作業中も `MemberHeader.tsx` のワークスペース切替ドロップダウンから個人枠 ⇄ 各法人枠を随時切替可能。
+3. **コメント投稿者の表示名・肩書ルールと DB マイグレーション（Migration 14）**
+   - `prisma/migrations/20261223000000_personal_free_10mb_comment_titles_sysadmin/migration.sql`：`User.personalTitle`、`Membership.commentTitle`（複数法人所属時に法人ごとの肩書を個別保持）、`GuestDevice.guestTitle` を非破壊追加し、既存 `PERSONAL_FREE` / `PERSONAL_ADFREE` の容量上限を 10MB に更新。ローカル PostgreSQL および本番 Cloud SQL（`fitcad:asia-northeast1:fitcad-db`）双方へ適用完了（全14マイグレーション適用済み）。
+   - `/settings`（`src/app/settings/SettingsClient.tsx`・`PATCH /api/settings/profile`）：表示名・個人ワークスペース時の肩書・所属法人ごとの肩書を編集・保存可能に拡張。
+   - `src/lib/comment-author.ts` および 2D 図面 / 2.5D モデル全コメント API・UI：
+     - 法人ワークスペース利用時：`表示名（所属法人名 / 肩書）`（肩書未設定時は `表示名（所属法人名）`）
+     - 個人ワークスペース利用時：`表示名（肩書）`（肩書未設定時は `表示名`）
+     - QR共有リンク（`/v/[token]`・`/v/model/[token]`）：未ログインゲストは `名前（任意）`・`肩書（任意）` を表示し、空欄のまま送信してもエラーにせず `ゲスト`（名前/肩書入力時は `名前（肩書）` / `名前` / `ゲスト（肩書）`）として保存。ログイン済みアクセス時は上記の表示名・所属・肩書を自動セット。
+4. **システム管理画面（`/sysadmin`）と一般法人管理画面（`/admin`）のアクセス制御徹底**
+   - `src/lib/auth-guard.ts`・`src/proxy.ts`・`src/components/MemberHeader.tsx`：
+     - `/sysadmin`（`/api/sysadmin/*`）：Google OAuth `ryosuke.kamei@gmail.com` のみ許可 ＋ 許可 IP ホワイトリスト（`ADMIN_ALLOWED_IPS`、本番での localhost バイパスおよび端末 Cookie による IP 制限バイパスを廃止）。条件不一致時はすべてボディ完全空（0バイト）の HTTP 404。
+     - `/admin`（`/api/admin/*`）：Google OAuth ＋ 対象法人の `OWNER` / `ADMIN` ロールのみで認可し、**IP 制限を一切かけない**（協力会社ネットワーク・モバイル回線から利用可能）。
+
+### 検証結果
+- `npm run generate:manual` / `npm run verify:i18n` / `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build`：すべて PASS（0エラー・0警告・全62ルート正常ビルド・9言語54キー同期）
+- ローカル E2E 自動検証（`verify-auth-quota-comments.mjs`）：全4項目 PASS
+  - `/pricing` および `/api/auth/me` で `PERSONAL_FREE` が `10図面 / 10MB` であることを確認
+  - 個人専用ユーザーの直接遷移、法人所属ユーザーの `/login` ワークスペース選択UI（個人＋法人並立）、`/login?tenant=482915` の法人直接遷移を確認
+  - 法人肩書あり/なし、個人肩書あり/なし、QR未ログイン空欄ゲスト→`ゲスト`、QR肩書付きゲスト→`協力太郎（山田電設 職長）`、QRログイン済みプリセットを確認
+  - `/sysadmin` が外部IP（`203.0.113.99`）および他メールアドレスに対して 0バイト HTTP 404 を返し、`ryosuke.kamei@gmail.com`＋許可IP（`43.244.58.126`）のみ HTTP 200 を返すこと、かつ `/admin`・`/api/admin/members` が外部モバイルIP（`203.0.113.99`）から HTTP 200 で利用できることを確認
+- 本番 Cloud SQL（`fitcad:asia-northeast1:fitcad-db`）：Migration 14 適用完了
+
+### 変更・新規作成ファイル一覧
+- `..\common\ENVIRONMENT.md`
+- `prisma/schema.prisma`
+- `prisma/migrations/20261223000000_personal_free_10mb_comment_titles_sysadmin/migration.sql`（新規）
+- `prisma/seed.ts`
+- `src/lib/plans.ts`
+- `src/lib/quota.ts`
+- `src/lib/comment-author.ts`（新規）
+- `src/lib/workspace-login.ts`（新規）
+- `src/lib/auth-guard.ts`
+- `src/proxy.ts`
+- `src/i18n/dictionaries.ts`
+- `src/app/(public)/page.tsx`
+- `src/app/(public)/faq/page.tsx`
+- `src/app/login/LoginClient.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/settings/page.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `src/app/v/model/[token]/PublicModelViewerClient.tsx`
+- `src/components/MemberHeader.tsx`
+- `src/components/EditorCommentsAndModals.tsx`
+- `src/app/api/auth/google/route.ts`
+- `src/app/api/auth/dev-login/route.ts`
+- `src/app/api/auth/me/route.ts`
+- `src/app/api/workspaces/route.ts`
+- `src/app/api/settings/profile/route.ts`
+- `src/app/api/drawings/route.ts`
+- `src/app/api/drawings/[drawingId]/route.ts`
+- `src/app/api/drawings/import/route.ts`
+- `src/app/api/drawings/[drawingId]/copy/route.ts`
+- `src/app/api/drawings/[drawingId]/sync/route.ts`
+- `src/app/api/drawings/batch-transfer/route.ts`
+- `src/app/api/drawings/[drawingId]/comments/route.ts`
+- `src/app/api/drawings/[drawingId]/comments/[commentId]/route.ts`
+- `src/app/api/models/[modelId]/comments/route.ts`
+- `src/app/api/models/[modelId]/comments/[commentId]/route.ts`
+- `src/app/api/public/share/[token]/session/route.ts`
+- `src/app/api/public/share/[token]/comments/route.ts`
+- `src/app/api/public/share/[token]/comments/[commentId]/route.ts`
+- `src/app/api/public/model-share/[token]/route.ts`
+- `src/app/api/public/model-share/[token]/comments/route.ts`
+- `src/app/api/public/model-share/[token]/comments/[commentId]/route.ts`
+- `scripts/generate-manual.ts`
+- `src/generated/manual-data.json`
+- `output/result.md`

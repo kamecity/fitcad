@@ -53,7 +53,7 @@ const jaDict = {
   "lp.planTitle": "契約プラン体系",
   "login.title": "FitCAD ログイン",
   "login.desc":
-    "Googleアカウントで初回ログインすると、個人無料ワークスペース（図面100枚 / DB 100MB）が即時発行されます。",
+    "Googleアカウントで初回ログインすると、個人無料ワークスペース（図面10枚 / DB 10MB）が即時発行されます。",
   "login.googleBtn": "Googleでログイン",
   "login.devBtn": "ローカル開発専用ログイン（個人プラン検証）",
   "login.devSysadminBtn": "ローカル開発専用ログイン（法人有料＋システム管理者）",
@@ -120,7 +120,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.planTitle": "Subscription Plans",
     "login.title": "Sign In to FitCAD",
     "login.desc":
-      "First-time Google Sign-In automatically provisions a Personal Free workspace (100 drawings / 100 MB).",
+      "First-time Google Sign-In automatically provisions a Personal Free workspace (10 drawings / 10 MB).",
     "login.googleBtn": "Sign in with Google",
     "login.devBtn": "Local Dev Login (Personal Plan)",
     "login.devSysadminBtn": "Local Dev Login (Corporate Paid + SysAdmin)",
@@ -181,7 +181,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.planTitle": "方案与套餐",
     "login.title": "登录 FitCAD",
     "login.desc":
-      "首次使用 Google 登录将自动创建个人免费工作区（100 张图纸 / 100 MB）。",
+      "首次使用 Google 登录将自动创建个人免费工作区（10 张图纸 / 10 MB）。",
     "login.googleBtn": "使用 Google 账号登录",
     "login.devBtn": "本地开发专用登录（个人版验证）",
     "login.devSysadminBtn": "本地开发专用登录（企业付费版 + 系统管理员）",
@@ -242,7 +242,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.planTitle": "方案一覽",
     "login.title": "登入 FitCAD",
     "login.desc":
-      "首次以 Google 帳號登入即自動建立個人免費工作區（100 張圖面 / 100 MB）。",
+      "首次以 Google 帳號登入即自動建立個人免費工作區（10 張圖面 / 10 MB）。",
     "login.googleBtn": "使用 Google 登入",
     "login.devBtn": "本機開發專用登入（個人方案驗證）",
     "login.devSysadminBtn": "本機開發專用登入（法人付費 + 系統管理員）",
@@ -303,7 +303,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.planTitle": "요금 플랜 안내",
     "login.title": "FitCAD 로그인",
     "login.desc":
-      "Google 계정으로 최초 로그인 시 개인 무료 워크스페이스(도면 100장 / DB 100MB)가 즉시 생성됩니다.",
+      "Google 계정으로 최초 로그인 시 개인 무료 워크스페이스(도면 10장 / DB 10MB)가 즉시 생성됩니다.",
     "login.googleBtn": "Google 계정으로 로그인",
     "login.devBtn": "로컬 개발 전용 로그인 (개인 플랜 검증)",
     "login.devSysadminBtn": "로컬 개발 전용 로그인 (법인 유료 + 시스템 관리자)",
@@ -364,7 +364,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.planTitle": "Các gói dịch vụ",
     "login.title": "Đăng nhập FitCAD",
     "login.desc":
-      "Đăng nhập Google lần đầu sẽ tự động tạo không gian cá nhân miễn phí (100 bản vẽ / 100 MB).",
+      "Đăng nhập Google lần đầu sẽ tự động tạo không gian cá nhân miễn phí (10 bản vẽ / 10 MB).",
     "login.googleBtn": "Đăng nhập bằng Google",
     "login.devBtn": "Đăng nhập Dev cục bộ (Gói Cá nhân)",
     "login.devSysadminBtn": "Đăng nhập Dev cục bộ (Doanh nghiệp + SysAdmin)",
@@ -425,7 +425,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.planTitle": "အစီအစဉ်များ",
     "login.title": "FitCAD သို့ ဝင်ရောက်ရန်",
     "login.desc":
-      "Google ဖြင့် ပထမဆုံးဝင်ရောက်ပါက အခမဲ့ကိုယ်ပိုင်အကောင့် (ပုံ ၁၀၀ / 100 MB) အလိုအလျောက်ဖွင့်ပေးပါမည်။",
+      "Google ဖြင့် ပထမဆုံးဝင်ရောက်ပါက အခမဲ့ကိုယ်ပိုင်အကောင့် (ပုံ ၁၀ / 10 MB) အလိုအလျောက်ဖွင့်ပေးပါမည်။",
     "login.googleBtn": "Google ဖြင့် ဝင်ရောက်မည်",
     "login.devBtn": "Local Dev ဝင်ရောက်မှု (Personal Plan)",
     "login.devSysadminBtn": "Local Dev ဝင်ရောက်မှု (Corporate + SysAdmin)",
@@ -486,7 +486,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.planTitle": "Pilihan Paket",
     "login.title": "Masuk ke FitCAD",
     "login.desc":
-      "Login pertama dengan Google otomatis membuat ruang kerja Personal Gratis (100 gambar / 100 MB).",
+      "Login pertama dengan Google otomatis membuat ruang kerja Personal Gratis (10 gambar / 10 MB).",
     "login.googleBtn": "Masuk dengan Google",
     "login.devBtn": "Login Dev Lokal (Paket Personal)",
     "login.devSysadminBtn": "Login Dev Lokal (Korporat + SysAdmin)",
@@ -547,7 +547,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.planTitle": "Mga Subscription Plan",
     "login.title": "Mag-login sa FitCAD",
     "login.desc":
-      "Ang unang Google Sign-In ay awtomatikong gagawa ng Personal Free workspace (100 drawings / 100 MB).",
+      "Ang unang Google Sign-In ay awtomatikong gagawa ng Personal Free workspace (10 drawings / 10 MB).",
     "login.googleBtn": "Mag-sign in gamit ang Google",
     "login.devBtn": "Local Dev Login (Personal Plan)",
     "login.devSysadminBtn": "Local Dev Login (Corporate + SysAdmin)",

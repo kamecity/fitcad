@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
+import { prisma } from "@/lib/prisma";
 import {
   computeEffectiveQuota,
   planAllowsDesktopExe,
@@ -13,7 +14,28 @@ export default async function SettingsPage() {
     notFound();
   }
 
-  const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
+  const [quota, corporateMemberships] = await Promise.all([
+    computeEffectiveQuota(ctx.tenant, ctx.user),
+    prisma.membership.findMany({
+      where: {
+        userId: ctx.user.id,
+        status: "ACTIVE",
+        tenant: { isActive: true, tenantType: "CORPORATE" },
+      },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+            tenantNumber: true,
+            tenantCode: true,
+          },
+        },
+      },
+      orderBy: { createdAt: "asc" },
+    }),
+  ]);
+
   const isTenantAdmin =
     ctx.membershipRole === "OWNER" || ctx.membershipRole === "ADMIN";
 
@@ -32,6 +54,7 @@ export default async function SettingsPage() {
       profile={{
         id: ctx.user.id,
         displayName: ctx.user.displayName,
+        personalTitle: ctx.user.personalTitle || "",
         email: ctx.user.email,
         tenantRole: ctx.user.tenantRole,
         preferredLanguage: ctx.user.preferredLanguage,
@@ -40,6 +63,15 @@ export default async function SettingsPage() {
         defaultOutputPaperSize: ctx.user.defaultOutputPaperSize || "A3",
         defaultOutputScale: ctx.user.defaultOutputScale || "1:100",
       }}
+      corporateMemberships={corporateMemberships.map((m) => ({
+        membershipId: m.id,
+        tenantId: m.tenant.id,
+        tenantName: m.tenant.name,
+        tenantNumber: m.tenant.tenantNumber,
+        role: m.role,
+        commentTitle: m.commentTitle || "",
+        isCurrent: m.tenant.id === ctx.tenant.id,
+      }))}
       tenant={{
         id: ctx.tenant.id,
         tenantCode: ctx.tenant.tenantCode,

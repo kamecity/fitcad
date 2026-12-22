@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
+import { formatGuestCommentAuthor } from "@/lib/comment-author";
 import {
   attachGuestCookie,
   getOrCreateGuestDevice,
@@ -74,6 +75,7 @@ export async function POST(
     cameraTargetZ?: unknown;
     body?: unknown;
     guestName?: unknown;
+    guestTitle?: unknown;
   };
 
   const text = typeof payload.body === "string" ? payload.body.trim() : "";
@@ -87,31 +89,46 @@ export async function POST(
   const ctx = await getAuthenticatedContext();
   let authorId: string | null = null;
   let guestDeviceId: string | null = null;
-  let authorName = "";
+  let authorName = "ゲスト";
   let newGuestToken: string | null = null;
+  let nextRawName = "";
+  let nextRawTitle = "";
 
   if (ctx) {
     authorId = ctx.user.id;
-    authorName =
-      ctx.tenant.tenantType === "CORPORATE"
-        ? `${ctx.user.displayName}（${ctx.tenant.name}）`
-        : ctx.user.displayName;
+    authorName = ctx.commentAuthorName;
   } else {
     const incomingToken = request.cookies.get(GUEST_COOKIE_NAME)?.value;
     const guest = await getOrCreateGuestDevice(incomingToken);
-    const providedName =
-      typeof payload.guestName === "string" ? payload.guestName.trim() : "";
-    const resolvedName = providedName || guest.displayName;
-    if (!resolvedName) {
-      return NextResponse.json(
-        { error: "お名前を入力してください。" },
-        { status: 400 }
-      );
-    }
-    if (providedName && providedName !== guest.displayName) {
+    const hasExplicitInputs =
+      payload.guestName !== undefined || payload.guestTitle !== undefined;
+    nextRawName = hasExplicitInputs
+      ? typeof payload.guestName === "string"
+        ? payload.guestName.trim().slice(0, 60)
+        : ""
+      : guest.displayName || "";
+    nextRawTitle = hasExplicitInputs
+      ? typeof payload.guestTitle === "string"
+        ? payload.guestTitle.trim().slice(0, 60)
+        : ""
+      : guest.guestTitle || "";
+
+    authorName = formatGuestCommentAuthor({
+      guestName: nextRawName,
+      guestTitle: nextRawTitle,
+    });
+
+    if (
+      nextRawName !== (guest.displayName || "") ||
+      nextRawTitle !== (guest.guestTitle || "")
+    ) {
       await prisma.guestDevice.update({
         where: { id: guest.id },
-        data: { displayName: providedName.slice(0, 60) },
+        data: {
+          displayName: nextRawName,
+          guestTitle: nextRawTitle,
+          lastSeenAt: new Date(),
+        },
       });
     }
     await prisma.guestSharedModel.upsert({
@@ -129,7 +146,6 @@ export async function POST(
       },
     });
     guestDeviceId = guest.id;
-    authorName = resolvedName.slice(0, 60);
     newGuestToken = guest.token;
   }
 
@@ -166,7 +182,9 @@ export async function POST(
 
   const res = NextResponse.json({
     ok: true,
-    guestDisplayName: authorName,
+    guestDisplayName: ctx ? ctx.commentAuthorName : nextRawName,
+    guestRawName: nextRawName,
+    guestTitle: nextRawTitle,
     comment: serializeModelComment(created),
   });
   if (newGuestToken) {

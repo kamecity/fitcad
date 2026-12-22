@@ -8,9 +8,8 @@ import {
   verifySessionToken,
 } from "@/lib/session";
 import {
-  checkEnvDeviceAllowedForSysadmin,
   checkIpAllowedForSysadmin,
-  extractProxyDeviceId,
+  isAllowedSysadminEmail,
   resolveClientIpFromHeaders,
 } from "@/lib/auth-guard";
 import { GUEST_COOKIE_NAME } from "@/lib/guest-device";
@@ -285,22 +284,10 @@ export async function proxy(request: NextRequest) {
   }
 
   // 3. システム管理者ルート（`/sysadmin`, `/api/sysadmin/*`）
+  // 許可IP制限（ADMIN_ALLOWED_IPS）＋ Google OAuth認証 `ryosuke.kamei@gmail.com` のみ許可（未認可時は 0バイト 404）
   if (isSysadminPath(path)) {
     const clientIp = resolveClientIpFromHeaders(request.headers);
-    const deviceId = extractProxyDeviceId(request);
-    let gateOk =
-      checkIpAllowedForSysadmin(clientIp) ||
-      checkEnvDeviceAllowedForSysadmin(deviceId);
-
-    if (!gateOk && deviceId) {
-      const dbDev = await prisma.adminApprovedDevice.findUnique({
-        where: { deviceId },
-        select: { isActive: true },
-      });
-      gateOk = Boolean(dbDev?.isActive);
-    }
-
-    if (!gateOk) {
+    if (!checkIpAllowedForSysadmin(clientIp)) {
       return createStealth404Response();
     }
 
@@ -318,17 +305,26 @@ export async function proxy(request: NextRequest) {
     const dbUser = await prisma.user.findUnique({
       where: { id: actorId },
       select: {
+        email: true,
+        googleSub: true,
         isActive: true,
+        isSuspended: true,
         systemRole: true,
         tenant: { select: { isActive: true } },
       },
     });
 
+    const isProd =
+      process.env.NODE_ENV === "production" || Boolean(process.env.K_SERVICE);
+
     if (
       !dbUser ||
       !dbUser.isActive ||
+      dbUser.isSuspended ||
       !dbUser.tenant.isActive ||
-      dbUser.systemRole !== "SYSADMIN"
+      dbUser.systemRole !== "SYSADMIN" ||
+      !isAllowedSysadminEmail(dbUser.email) ||
+      (isProd && !dbUser.googleSub)
     ) {
       return createStealth404Response();
     }

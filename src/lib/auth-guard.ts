@@ -2,6 +2,7 @@ import { cookies, headers } from "next/headers";
 import type { NextRequest } from "next/server";
 import type { MembershipRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { formatAuthenticatedCommentAuthor } from "@/lib/comment-author";
 import { mapMembershipRoleToTenantRole } from "@/lib/plans";
 import {
   DEVICE_COOKIE_NAME,
@@ -9,6 +10,16 @@ import {
   type FitcadSessionPayload,
   verifySessionToken,
 } from "@/lib/session";
+
+export const SYSADMIN_ALLOWED_EMAIL = "ryosuke.kamei@gmail.com";
+
+export function isAllowedSysadminEmail(
+  email: string | null | undefined
+): boolean {
+  return Boolean(
+    email && email.trim().toLowerCase() === SYSADMIN_ALLOWED_EMAIL
+  );
+}
 
 export function normalizeIp(raw: string): string {
   let ip = raw.trim();
@@ -26,7 +37,7 @@ export function normalizeIp(raw: string): string {
 }
 
 export function isLocalOrPrivateIp(ip: string): boolean {
-  if (!ip) return true;
+  if (!ip) return process.env.NODE_ENV !== "production" && !process.env.K_SERVICE;
   if (ip === "127.0.0.1" || ip === "::1" || ip === "localhost") return true;
   if (ip.startsWith("192.168.") || ip.startsWith("10.")) return true;
   if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(ip)) return true;
@@ -53,13 +64,13 @@ export function resolveClientIpFromHeaders(hdrs: Headers): string {
 }
 
 export function checkIpAllowedForSysadmin(clientIp: string): boolean {
-  const allowLocal =
-    process.env.ALLOW_LOCALHOST_SYSADMIN === "true" ||
-    (process.env.NODE_ENV !== "production" &&
-      process.env.ALLOW_LOCALHOST_SYSADMIN !== "false");
+  const isProductionRuntime =
+    process.env.NODE_ENV === "production" || Boolean(process.env.K_SERVICE);
 
-  // Note: If an explicit X-Forwarded-For non-local IP is supplied (e.g., during stealth 404 testing),
-  // isLocalOrPrivateIp(clientIp) returns false and enforces fixed IP / approved device check strictly!
+  // 本番環境（Cloud Run）ではローカルIPバイパスを完全に無効化し、ADMIN_ALLOWED_IPS のみ許可する
+  const allowLocal =
+    !isProductionRuntime && process.env.ALLOW_LOCALHOST_SYSADMIN !== "false";
+
   if (allowLocal && isLocalOrPrivateIp(clientIp)) {
     return true;
   }
@@ -82,37 +93,13 @@ export function checkEnvDeviceAllowedForSysadmin(deviceId: string): boolean {
   return envDevices.includes(deviceId);
 }
 
-export async function isApprovedSysadminDeviceOrIp(
-  hdrs: Headers,
-  cookieDeviceId?: string
-): Promise<boolean> {
-  const clientIp = resolveClientIpFromHeaders(hdrs);
-  if (checkIpAllowedForSysadmin(clientIp)) {
-    return true;
-  }
-
-  const deviceId =
-    hdrs.get("x-device-id")?.trim() || cookieDeviceId?.trim() || "";
-  if (!deviceId) return false;
-
-  if (checkEnvDeviceAllowedForSysadmin(deviceId)) {
-    return true;
-  }
-
-  const approved = await prisma.adminApprovedDevice.findUnique({
-    where: { deviceId },
-  });
-  if (approved && approved.isActive) {
-    return true;
-  }
-  return false;
-}
-
 export interface AuthenticatedContext {
   session: FitcadSessionPayload;
   user: NonNullable<Awaited<ReturnType<typeof prisma.user.findUnique>>>;
   tenant: NonNullable<Awaited<ReturnType<typeof prisma.tenant.findUnique>>>;
   membershipRole: MembershipRole;
+  membershipCommentTitle: string;
+  commentAuthorName: string;
 }
 
 export async function getAuthenticatedContext(): Promise<AuthenticatedContext | null> {
@@ -152,6 +139,7 @@ export async function getAuthenticatedContext(): Promise<AuthenticatedContext | 
     const { memberships: _m, tenant: _homeT, ...baseUser } = user;
     void _m;
     void _homeT;
+    const corpTitle = matchedMembership.commentTitle || "";
     return {
       session,
       user: {
@@ -161,6 +149,14 @@ export async function getAuthenticatedContext(): Promise<AuthenticatedContext | 
       },
       tenant: matchedMembership.tenant,
       membershipRole: matchedMembership.role,
+      membershipCommentTitle: corpTitle,
+      commentAuthorName: formatAuthenticatedCommentAuthor({
+        displayName: baseUser.displayName,
+        tenantType: matchedMembership.tenant.tenantType,
+        tenantName: matchedMembership.tenant.name,
+        personalTitle: baseUser.personalTitle,
+        corporateTitle: corpTitle,
+      }),
     };
   }
 
@@ -180,29 +176,56 @@ export async function getAuthenticatedContext(): Promise<AuthenticatedContext | 
         : baseUser.tenantRole === "ADMIN_ONLY"
           ? "ADMIN"
           : "MEMBER",
+    membershipCommentTitle: "",
+    commentAuthorName: formatAuthenticatedCommentAuthor({
+      displayName: baseUser.displayName,
+      tenantType: homeTenant.tenantType,
+      tenantName: homeTenant.name,
+      personalTitle: baseUser.personalTitle,
+      corporateTitle: "",
+    }),
   };
 }
 
+/**
+ * システム管理画面（/sysadmin, /api/sysadmin/*）専用認証コンテキスト:
+ * - 許可IP制限（ADMIN_ALLOWED_IPS = 43.244.58.126 等）を必須適用（端末クッキーによるIP制限バイパス不可）
+ * - Google OAuth 認証された `ryosuke.kamei@gmail.com` かつ `systemRole === "SYSADMIN"` のみ許可
+ */
 export async function getSysadminAuthenticatedContext(): Promise<AuthenticatedContext | null> {
   const hdrs = await headers();
-  const cookieStore = await cookies();
-  const cookieDeviceId = cookieStore.get(DEVICE_COOKIE_NAME)?.value;
+  const clientIp = resolveClientIpFromHeaders(hdrs);
 
-  const ipOrDeviceOk = await isApprovedSysadminDeviceOrIp(hdrs, cookieDeviceId);
-  if (!ipOrDeviceOk) return null;
+  if (!checkIpAllowedForSysadmin(clientIp)) {
+    return null;
+  }
 
   const ctx = await getAuthenticatedContext();
   if (!ctx) return null;
 
-  // If currently impersonating a tenant user, check impersonator's systemRole or session's systemRole
-  if (ctx.user.systemRole === "SYSADMIN") {
+  const isProd =
+    process.env.NODE_ENV === "production" || Boolean(process.env.K_SERVICE);
+
+  if (
+    ctx.user.systemRole === "SYSADMIN" &&
+    isAllowedSysadminEmail(ctx.user.email) &&
+    (!isProd || Boolean(ctx.user.googleSub))
+  ) {
     return ctx;
   }
+
   if (ctx.session.impersonatedByUserId) {
     const adminUser = await prisma.user.findUnique({
       where: { id: ctx.session.impersonatedByUserId },
     });
-    if (adminUser && adminUser.isActive && adminUser.systemRole === "SYSADMIN") {
+    if (
+      adminUser &&
+      adminUser.isActive &&
+      !adminUser.isSuspended &&
+      adminUser.systemRole === "SYSADMIN" &&
+      isAllowedSysadminEmail(adminUser.email) &&
+      (!isProd || Boolean(adminUser.googleSub))
+    ) {
       return ctx;
     }
   }

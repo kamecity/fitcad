@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { isAllowedSysadminEmail } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 import { createDefaultCadDocument } from "@/lib/cad/types";
 import { generateUniqueTenantCode } from "@/lib/quota";
@@ -11,9 +12,11 @@ import {
   mergeGuestDeviceIntoUser,
 } from "@/lib/guest-device";
 import { acceptInvitationForUser } from "@/lib/invitations";
-import { mapMembershipRoleToTenantRole } from "@/lib/plans";
 import {
-  DEVICE_COOKIE_NAME,
+  ensurePersonalWorkspaceForUser,
+  resolvePostLoginWorkspaceRouting,
+} from "@/lib/workspace-login";
+import {
   isLocalDevLoginEnabled,
   SESSION_COOKIE_NAME,
   signSessionToken,
@@ -28,7 +31,9 @@ export async function POST(request: NextRequest) {
   let preset: "personal" | "corporate_sysadmin" = "personal";
   let customEmail = "";
   let customDisplayName = "";
+  let tenantCodeParam = "";
   let inviteToken = "";
+  let directSelect = false;
   let claimDrawingTokens: string[] = [];
   let claimModelTokens: string[] = [];
   try {
@@ -36,7 +41,9 @@ export async function POST(request: NextRequest) {
       preset?: "personal" | "corporate_sysadmin";
       email?: string;
       displayName?: string;
+      tenantCode?: string;
       inviteToken?: string;
+      directSelect?: boolean;
       claimDrawingTokens?: string[];
       claimModelTokens?: string[];
     };
@@ -49,8 +56,14 @@ export async function POST(request: NextRequest) {
     if (typeof body?.displayName === "string") {
       customDisplayName = body.displayName.trim();
     }
+    if (typeof body?.tenantCode === "string") {
+      tenantCodeParam = body.tenantCode.trim();
+    }
     if (typeof body?.inviteToken === "string") {
       inviteToken = body.inviteToken.trim();
+    }
+    if (body?.directSelect === true) {
+      directSelect = true;
     }
     if (Array.isArray(body?.claimDrawingTokens)) {
       claimDrawingTokens = body.claimDrawingTokens;
@@ -63,9 +76,7 @@ export async function POST(request: NextRequest) {
   }
 
   if (preset === "corporate_sysadmin") {
-    const sysEmail = (
-      process.env.INITIAL_SYSADMIN_EMAIL || "ryosuke.kamei@gmail.com"
-    ).toLowerCase();
+    const sysEmail = "ryosuke.kamei@gmail.com";
     const corpUser = await prisma.user.findFirst({
       where: { email: sysEmail, isActive: true, tenant: { isActive: true } },
       include: { tenant: true },
@@ -74,27 +85,54 @@ export async function POST(request: NextRequest) {
     if (corpUser) {
       await prisma.user.update({
         where: { id: corpUser.id },
-        data: { lastLoginAt: new Date() },
+        data: { lastLoginAt: new Date(), systemRole: "SYSADMIN" },
       });
 
-      // Merge anonymous guest device history into this account if present
+      await ensurePersonalWorkspaceForUser({
+        id: corpUser.id,
+        displayName: corpUser.displayName,
+        preferredLanguage: corpUser.preferredLanguage,
+      });
+
       const guestToken = request.cookies.get(GUEST_COOKIE_NAME)?.value;
       if (guestToken) {
         await mergeGuestDeviceIntoUser(guestToken, corpUser).catch(() => {});
       }
 
+      const routing = await resolvePostLoginWorkspaceRouting({
+        userId: corpUser.id,
+        requestedTenantParam:
+          tenantCodeParam || (directSelect ? corpUser.tenant.tenantNumber : null),
+      });
+      if (!routing.ok) {
+        return NextResponse.json(
+          { error: routing.error },
+          { status: routing.status }
+        );
+      }
+
+      // If caller came from API test preset without UI tenantCode, preserve corporate tenant unless UI asks for selector
+      const targetTenantId = tenantCodeParam
+        ? routing.targetTenantId
+        : corpUser.tenantId;
+      const targetTenantCode = tenantCodeParam
+        ? routing.targetTenantCode
+        : corpUser.tenant.tenantCode;
+
       const token = signSessionToken({
         userId: corpUser.id,
-        tenantId: corpUser.tenantId,
-        tenantCode: corpUser.tenant.tenantCode,
+        tenantId: targetTenantId,
+        tenantCode: targetTenantCode,
         email: corpUser.email,
         tenantRole: corpUser.tenantRole,
-        systemRole: corpUser.systemRole,
+        systemRole: "SYSADMIN",
       });
 
       const res = NextResponse.json({
         ok: true,
         redirectTo: "/projects",
+        requiresWorkspaceSelection: routing.requiresWorkspaceSelection,
+        workspaces: routing.workspaces,
       });
       res.cookies.set(SESSION_COOKIE_NAME, token, {
         httpOnly: true,
@@ -103,19 +141,13 @@ export async function POST(request: NextRequest) {
         path: "/",
         maxAge: 60 * 60 * 24 * 7,
       });
-      res.cookies.set(DEVICE_COOKIE_NAME, "local-dev-approved-device", {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: false,
-        path: "/",
-        maxAge: 60 * 60 * 24 * 30,
-      });
       return res;
     }
   }
 
-  // デフォルトまたは指定メール: 検証用「個人プラン（PERSONAL_FREE）」アカウントでログイン
+  // デフォルトまたは指定メール: 検証用「個人プラン（PERSONAL_FREE: 10図面 / 10MB）」アカウントでログイン
   const targetEmail = customEmail || "dev-personal@fitcadapp.local";
+  const isSysadmin = isAllowedSysadminEmail(targetEmail);
   const targetDisplayName =
     customDisplayName ||
     (targetEmail === "dev-personal@fitcadapp.local"
@@ -153,7 +185,7 @@ export async function POST(request: NextRequest) {
           planType: "PERSONAL_FREE",
           planCode: "PERSONAL_FREE",
           seatLimit: 1,
-          storageLimitMb: 100,
+          storageLimitMb: 10,
           modelLimit: 3,
           clashCheckMonthlyLimit: 5,
           defaultLanguage: "ja",
@@ -168,7 +200,7 @@ export async function POST(request: NextRequest) {
           email: targetEmail,
           displayName: targetDisplayName,
           tenantRole: "ADMIN_AND_USER",
-          systemRole: "NONE",
+          systemRole: isSysadmin ? "SYSADMIN" : "NONE",
           preferredLanguage: "ja",
           preferredTheme: "system",
           usedDrawingCount: 1,
@@ -232,7 +264,10 @@ export async function POST(request: NextRequest) {
   } else {
     await prisma.user.update({
       where: { id: devUser.id },
-      data: { lastLoginAt: new Date() },
+      data: {
+        lastLoginAt: new Date(),
+        systemRole: isSysadmin ? "SYSADMIN" : "NONE",
+      },
     });
     await prisma.membership.upsert({
       where: {
@@ -248,20 +283,33 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  let activeTenantId = devUser.tenantId;
-  let activeTenantCode = devUser.tenant.tenantCode;
-  let activeTenantRole = devUser.tenantRole;
+  await ensurePersonalWorkspaceForUser({
+    id: devUser.id,
+    displayName: devUser.displayName,
+    preferredLanguage: devUser.preferredLanguage,
+  });
 
+  let acceptedInviteTenantId: string | null = null;
   if (inviteToken) {
     const accepted = await acceptInvitationForUser(inviteToken, {
       id: devUser.id,
       email: devUser.email,
     });
     if (accepted.ok) {
-      activeTenantId = accepted.tenantId;
-      activeTenantCode = accepted.tenantCode;
-      activeTenantRole = mapMembershipRoleToTenantRole(accepted.role);
+      acceptedInviteTenantId = accepted.tenantId;
     }
+  }
+
+  const routing = await resolvePostLoginWorkspaceRouting({
+    userId: devUser.id,
+    requestedTenantParam: tenantCodeParam,
+    acceptedInviteTenantId,
+  });
+  if (!routing.ok) {
+    return NextResponse.json(
+      { error: routing.error },
+      { status: routing.status }
+    );
   }
 
   // Merge anonymous guest device history & localStorage shared tokens into this account
@@ -270,7 +318,7 @@ export async function POST(request: NextRequest) {
     await mergeGuestDeviceIntoUser(guestToken, devUser).catch(() => {});
   }
   if (claimDrawingTokens.length || claimModelTokens.length) {
-    await claimLocalShareTokensForUser(devUser.id, activeTenantId, {
+    await claimLocalShareTokensForUser(devUser.id, routing.targetTenantId, {
       drawingTokens: claimDrawingTokens,
       modelTokens: claimModelTokens,
     }).catch(() => {});
@@ -278,16 +326,18 @@ export async function POST(request: NextRequest) {
 
   const token = signSessionToken({
     userId: devUser.id,
-    tenantId: activeTenantId,
-    tenantCode: activeTenantCode,
+    tenantId: routing.targetTenantId,
+    tenantCode: routing.targetTenantCode,
     email: devUser.email,
-    tenantRole: activeTenantRole,
-    systemRole: devUser.systemRole,
+    tenantRole: routing.targetTenantRole,
+    systemRole: isSysadmin ? "SYSADMIN" : "NONE",
   });
 
   const response = NextResponse.json({
     ok: true,
     redirectTo: "/projects",
+    requiresWorkspaceSelection: routing.requiresWorkspaceSelection,
+    workspaces: routing.workspaces,
   });
 
   response.cookies.set(SESSION_COOKIE_NAME, token, {

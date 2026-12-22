@@ -32,7 +32,7 @@ export async function POST(
         commentId: comment.id,
         body: replyText.slice(0, 2000),
         authorId: ctx.user.id,
-        authorName: ctx.user.displayName,
+        authorName: ctx.commentAuthorName,
       },
     }),
     prisma.modelComment.update({
@@ -122,7 +122,7 @@ export async function PATCH(
     data.status = payload.status;
     data.resolvedAt = payload.status === "RESOLVED" ? new Date() : null;
     data.resolvedByName =
-      payload.status === "RESOLVED" ? ctx.user.displayName : null;
+      payload.status === "RESOLVED" ? ctx.commentAuthorName : null;
   }
   if (hasCoords) {
     data.worldX = Math.round((payload.worldX as number) * 10) / 10;

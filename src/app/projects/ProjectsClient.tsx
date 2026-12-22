@@ -1390,6 +1390,24 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                 </b>
               </div>
             )}
+            {quota &&
+              (quota.tenantUsedDrawings >= quota.userEffectiveMaxDrawings ||
+                quota.tenantUsedDbBytes >= quota.userEffectiveMaxDbBytes) && (
+                <div
+                  data-testid="quota-limit-guidance-banner"
+                  className="mt-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-3 py-1.5 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center gap-2"
+                >
+                  <span>
+                    登録図面数または保管容量の上限に達しています。不要な図面を削除するか、法人ワークスペースへの切替または有料プランへの移行をご検討ください。
+                  </span>
+                  <Link
+                    href="/settings"
+                    className="font-bold text-blue-700 dark:text-blue-300 underline whitespace-nowrap"
+                  >
+                    契約設定を開く →
+                  </Link>
+                </div>
+              )}
           </div>
 
           <div
@@ -3578,7 +3596,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
 
               {overLimit && (
                 <div className="rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/60 p-2.5 text-[11px] font-semibold text-red-700 dark:text-red-300">
-                  図面数またはDB容量の上限を超えるため実行できません。不要な図面を削除するかプラン上限をご確認ください。
+                  図面数または保管容量の上限を超えるため実行できません。不要な図面を削除するか、法人ワークスペースまたは有料プラン（契約設定）への移行をご検討ください。
                 </div>
               )}
 

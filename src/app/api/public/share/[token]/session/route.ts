@@ -114,7 +114,10 @@ export async function POST(
 
   const response = NextResponse.json({
     ok: true,
-    guestDisplayName: authCtx ? authCtx.user.displayName : guest.displayName,
+    guestDisplayName: authCtx ? authCtx.commentAuthorName : guest.displayName,
+    guestRawName: guest.displayName || "",
+    guestTitle: guest.guestTitle || "",
+    authenticatedAuthorLabel: authCtx ? authCtx.commentAuthorName : null,
     isAuthenticated: Boolean(authCtx),
     allowComments: share.allowComments,
     guestDeviceId: guest.id,

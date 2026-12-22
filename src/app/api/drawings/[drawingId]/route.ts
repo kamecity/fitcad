@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import {
+  buildQuotaExceededMessage,
   computeEffectiveQuota,
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
@@ -341,7 +342,12 @@ export async function PATCH(
     quota.tenantUsedDbBytes + deltaBytes > quota.tenantMaxDbBytes
   ) {
     return NextResponse.json(
-      { error: "DB保存容量のクォータ上限を超過します。" },
+      {
+        error: buildQuotaExceededMessage(
+          "storage",
+          `${quota.storageLimitMb}MB`
+        ),
+      },
       { status: 400 }
     );
   }

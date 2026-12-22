@@ -88,7 +88,7 @@ export async function POST(
       body: text.slice(0, 2000),
       status: "OPEN",
       authorId: ctx.user.id,
-      authorName: ctx.user.displayName,
+      authorName: ctx.commentAuthorName,
     },
     include: { replies: true },
   });

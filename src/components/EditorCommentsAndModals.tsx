@@ -192,47 +192,51 @@ export function CanvasCommentPinsOverlay({
 }
 
 /**
- * 新規ピン配置時のコメント入力ポップオーバー（ゲスト初回時のお名前入力に対応）
+ * 新規ピン配置時のコメント入力ポップオーバー（QR共有ゲストの任意名前・任意肩書入力およびログイン中プリセットに対応）
  */
 export function NewPinCommentDialog({
   point,
   busy,
-  requireGuestName = false,
+  isGuestViewer = false,
+  authenticatedAuthorLabel = null,
   initialGuestName = "",
+  initialGuestTitle = "",
   onSubmit,
   onCancel,
 }: {
   point: Point2D;
   busy: boolean;
+  isGuestViewer?: boolean;
+  authenticatedAuthorLabel?: string | null;
   requireGuestName?: boolean;
   initialGuestName?: string;
-  onSubmit: (body: string, guestName?: string) => Promise<void>;
+  initialGuestTitle?: string;
+  onSubmit: (
+    body: string,
+    guestName?: string,
+    guestTitle?: string
+  ) => Promise<void>;
   onCancel: () => void;
 }) {
   const [text, setText] = useState("");
   const [guestName, setGuestName] = useState(initialGuestName);
-  const nameRef = useRef<HTMLInputElement | null>(null);
+  const [guestTitle, setGuestTitle] = useState(initialGuestTitle);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    if (requireGuestName && !initialGuestName) {
-      nameRef.current?.focus();
-    } else {
-      textareaRef.current?.focus();
-    }
-  }, [requireGuestName, initialGuestName]);
-
-  const needNameNow = requireGuestName && !guestName.trim();
+    textareaRef.current?.focus();
+  }, []);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 select-auto">
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (!text.trim() || busy || needNameNow) return;
+          if (!text.trim() || busy) return;
           void onSubmit(
             text.trim(),
-            requireGuestName ? guestName.trim() : undefined
+            isGuestViewer ? guestName.trim() : undefined,
+            isGuestViewer ? guestTitle.trim() : undefined
           );
         }}
         className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3 text-xs shadow-2xl"
@@ -247,23 +251,49 @@ export function NewPinCommentDialog({
           </span>
         </div>
 
-        {requireGuestName && !initialGuestName && (
-          <div className="space-y-1">
-            <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200">
-              お名前（会社名や担当者名）<span className="text-rose-600 ml-0.5">*</span>
-            </label>
-            <input
-              ref={nameRef}
-              type="text"
-              required
-              maxLength={60}
-              value={guestName}
-              onChange={(e) => setGuestName(e.target.value)}
-              placeholder="例：山田電設 山田"
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
-            />
+        {!isGuestViewer && authenticatedAuthorLabel && (
+          <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+            投稿者表示（自動セット）:{" "}
+            <b className="text-slate-900 dark:text-white">
+              {authenticatedAuthorLabel}
+            </b>
+          </div>
+        )}
+
+        {isGuestViewer && (
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  名前（任意）
+                </label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  data-testid="guest-comment-name-input"
+                  value={guestName}
+                  onChange={(e) => setGuestName(e.target.value)}
+                  placeholder="例: 山田太郎"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                  肩書（任意）
+                </label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  data-testid="guest-comment-title-input"
+                  value={guestTitle}
+                  onChange={(e) => setGuestTitle(e.target.value)}
+                  placeholder="例: 山田電設 職長"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+            </div>
             <p className="text-[10px] text-slate-500">
-              初回のみ入力すると、この端末に記憶され次回から省略できます。
+              空欄のまま送信すると「ゲスト」として表示されます。
             </p>
           </div>
         )}
@@ -288,7 +318,7 @@ export function NewPinCommentDialog({
           </button>
           <button
             type="submit"
-            disabled={busy || !text.trim() || needNameNow}
+            disabled={busy || !text.trim()}
             className="rounded-lg bg-rose-600 hover:bg-rose-700 px-4 py-1.5 font-bold text-white disabled:opacity-50"
           >
             {busy ? "登録中..." : "ピンを配置して投稿"}
@@ -312,6 +342,8 @@ export function CommentsListDrawer({
   currentUserId,
   guestMode = false,
   savedGuestName = "",
+  savedGuestTitle = "",
+  authenticatedAuthorLabel = null,
   commentDisplayMode,
   onChangeCommentDisplayMode,
   pinAddMode = false,
@@ -332,6 +364,8 @@ export function CommentsListDrawer({
   currentUserId: string;
   guestMode?: boolean;
   savedGuestName?: string;
+  savedGuestTitle?: string;
+  authenticatedAuthorLabel?: string | null;
   commentDisplayMode?: CommentDisplayMode;
   onChangeCommentDisplayMode?: (mode: CommentDisplayMode) => void;
   pinAddMode?: boolean;
@@ -341,7 +375,8 @@ export function CommentsListDrawer({
   onReply: (
     commentId: string,
     body: string,
-    guestName?: string
+    guestName?: string,
+    guestTitle?: string
   ) => Promise<void>;
   onToggleResolve: (
     commentId: string,
@@ -351,10 +386,11 @@ export function CommentsListDrawer({
   onClose: () => void;
 }) {
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
-  const [guestReplyName, setGuestReplyName] = useState(savedGuestName);
+  const [guestReplyNameOverride, setGuestReplyNameOverride] = useState<string | null>(null);
+  const [guestReplyTitleOverride, setGuestReplyTitleOverride] = useState<string | null>(null);
+  const guestReplyName = guestReplyNameOverride ?? savedGuestName;
+  const guestReplyTitle = guestReplyTitleOverride ?? savedGuestTitle;
   const [busyId, setBusyId] = useState<string | null>(null);
-
-  const effectiveGuestName = savedGuestName || guestReplyName.trim();
 
   const counts = useMemo(() => {
     let open = 0;
@@ -523,19 +559,40 @@ export function CommentsListDrawer({
         ))}
       </div>
 
-      {guestMode && !savedGuestName && (
-        <div className="shrink-0 px-3 py-2 border-b border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 space-y-1">
+      {!guestMode && authenticatedAuthorLabel && (
+        <div className="shrink-0 px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-[10px] text-slate-500">
+          投稿者表示（自動セット）:{" "}
+          <b className="text-slate-800 dark:text-slate-100">
+            {authenticatedAuthorLabel}
+          </b>
+        </div>
+      )}
+
+      {guestMode && canComment && (
+        <div className="shrink-0 px-3 py-2 border-b border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 space-y-1.5">
           <div className="text-[10px] font-bold text-amber-800 dark:text-amber-300">
-            初回返信時はお名前を入力してください（この端末に記憶されます）
+            返信時の表示名（任意・空欄のまま送信すると「ゲスト」と表示されます）
           </div>
-          <input
-            type="text"
-            maxLength={60}
-            value={guestReplyName}
-            onChange={(e) => setGuestReplyName(e.target.value)}
-            placeholder="例：山田電設 山田"
-            className="w-full rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-800 px-2.5 py-1 text-[11px]"
-          />
+          <div className="grid grid-cols-2 gap-1.5">
+            <input
+              type="text"
+              maxLength={60}
+              data-testid="guest-drawer-name-input"
+              value={guestReplyName}
+              onChange={(e) => setGuestReplyNameOverride(e.target.value)}
+              placeholder="名前（任意）"
+              className="w-full rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-800 px-2 py-1 text-[11px]"
+            />
+            <input
+              type="text"
+              maxLength={60}
+              data-testid="guest-drawer-title-input"
+              value={guestReplyTitle}
+              onChange={(e) => setGuestReplyTitleOverride(e.target.value)}
+              placeholder="肩書（任意）"
+              className="w-full rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-800 px-2 py-1 text-[11px]"
+            />
+          </div>
         </div>
       )}
 
@@ -732,13 +789,13 @@ export function CommentsListDrawer({
                     onSubmit={async (e) => {
                       e.preventDefault();
                       if (!draft.trim() || busyId === c.id) return;
-                      if (guestMode && !effectiveGuestName) return;
                       setBusyId(c.id);
                       try {
                         await onReply(
                           c.id,
                           draft.trim(),
-                          guestMode ? effectiveGuestName : undefined
+                          guestMode ? guestReplyName.trim() : undefined,
+                          guestMode ? guestReplyTitle.trim() : undefined
                         );
                         setReplyDrafts((prev) => ({ ...prev, [c.id]: "" }));
                       } finally {
@@ -763,11 +820,7 @@ export function CommentsListDrawer({
                     <button
                       type="submit"
                       data-testid={`comment-reply-submit-${c.pinNo}`}
-                      disabled={
-                        !draft.trim() ||
-                        busyId === c.id ||
-                        (guestMode && !effectiveGuestName)
-                      }
+                      disabled={!draft.trim() || busyId === c.id}
                       className="rounded-lg bg-slate-800 dark:bg-blue-600 text-white px-2.5 py-1 font-bold disabled:opacity-40"
                       title="返信を送信"
                     >

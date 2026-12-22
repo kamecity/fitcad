@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import {
+  buildQuotaExceededMessage,
   computeEffectiveQuota,
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
@@ -37,7 +38,12 @@ export async function POST(
     quota.userUsedDrawings >= quota.userEffectiveMaxDrawings
   ) {
     return NextResponse.json(
-      { error: "図面登録数の上限に達しているためコピーできません。" },
+      {
+        error: buildQuotaExceededMessage(
+          "drawings",
+          `${quota.userEffectiveMaxDrawings}枚`
+        ),
+      },
       { status: 400 }
     );
   }
@@ -46,7 +52,12 @@ export async function POST(
     quota.userUsedDbBytes + dataSizeBytes > quota.userEffectiveMaxDbBytes
   ) {
     return NextResponse.json(
-      { error: "ストレージ容量（DB使用容量）の上限を超えるためコピーできません。" },
+      {
+        error: buildQuotaExceededMessage(
+          "storage",
+          `${quota.storageLimitMb}MB`
+        ),
+      },
       { status: 400 }
     );
   }

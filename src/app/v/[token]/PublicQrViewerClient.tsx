@@ -79,6 +79,11 @@ export function PublicQrViewerClient({
 
   // Guest Device Session & Comments
   const [guestDisplayName, setGuestDisplayName] = useState("");
+  const [guestRawName, setGuestRawName] = useState("");
+  const [guestTitle, setGuestTitle] = useState("");
+  const [authenticatedAuthorLabel, setAuthenticatedAuthorLabel] = useState<
+    string | null
+  >(null);
   const [guestSessionReady, setGuestSessionReady] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [allowComments, setAllowComments] = useState(true);
@@ -152,6 +157,9 @@ export function PublicQrViewerClient({
         (
           data: {
             guestDisplayName?: string | null;
+            guestRawName?: string | null;
+            guestTitle?: string | null;
+            authenticatedAuthorLabel?: string | null;
             isAuthenticated?: boolean;
             allowComments?: boolean;
             sharedCount?: number;
@@ -161,6 +169,9 @@ export function PublicQrViewerClient({
         ) => {
           if (cancelled || !data) return;
           setGuestDisplayName(data.guestDisplayName || "");
+          setGuestRawName(data.guestRawName || "");
+          setGuestTitle(data.guestTitle || "");
+          setAuthenticatedAuthorLabel(data.authenticatedAuthorLabel || null);
           setIsAuthenticated(Boolean(data.isAuthenticated));
           if (typeof data.allowComments === "boolean") {
             setAllowComments(data.allowComments);
@@ -427,7 +438,11 @@ export function PublicQrViewerClient({
   );
 
   const handleCreateGuestComment = useCallback(
-    async (bodyText: string, guestNameInput?: string) => {
+    async (
+      bodyText: string,
+      guestNameInput?: string,
+      guestTitleInput?: string
+    ) => {
       if (!pendingPinPoint) return;
       setPinBusy(true);
       setNotice(null);
@@ -440,12 +455,15 @@ export function PublicQrViewerClient({
             worldX: pendingPinPoint.x,
             worldY: pendingPinPoint.y,
             body: bodyText,
-            guestName: guestNameInput || guestDisplayName,
+            guestName: guestNameInput ?? "",
+            guestTitle: guestTitleInput ?? "",
           }),
         });
         const out = (await res.json()) as {
           ok?: boolean;
           guestDisplayName?: string;
+          guestRawName?: string;
+          guestTitle?: string;
           comment?: DrawingCommentItem;
           error?: string;
         };
@@ -453,8 +471,14 @@ export function PublicQrViewerClient({
           setNotice(out.error || "コメント投稿に失敗しました。");
           return;
         }
-        if (out.guestDisplayName) {
+        if (out.guestDisplayName !== undefined) {
           setGuestDisplayName(out.guestDisplayName);
+        }
+        if (out.guestRawName !== undefined) {
+          setGuestRawName(out.guestRawName);
+        }
+        if (out.guestTitle !== undefined) {
+          setGuestTitle(out.guestTitle);
         }
         const created = out.comment;
         setComments((prev) => [...prev, created]);
@@ -468,11 +492,16 @@ export function PublicQrViewerClient({
         setPinBusy(false);
       }
     },
-    [token, pendingPinPoint, guestDisplayName]
+    [token, pendingPinPoint]
   );
 
   const handleReplyGuestComment = useCallback(
-    async (commentId: string, bodyText: string, guestNameInput?: string) => {
+    async (
+      commentId: string,
+      bodyText: string,
+      guestNameInput?: string,
+      guestTitleInput?: string
+    ) => {
       const res = await fetch(
         `/api/public/share/${token}/comments/${commentId}`,
         {
@@ -481,13 +510,16 @@ export function PublicQrViewerClient({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             body: bodyText,
-            guestName: guestNameInput || guestDisplayName,
+            guestName: guestNameInput ?? "",
+            guestTitle: guestTitleInput ?? "",
           }),
         }
       );
       const out = (await res.json()) as {
         ok?: boolean;
         guestDisplayName?: string;
+        guestRawName?: string;
+        guestTitle?: string;
         commentStatus?: DrawingCommentStatus;
         commentUpdatedAt?: string;
         reply?: DrawingCommentItem["replies"][number];
@@ -497,8 +529,14 @@ export function PublicQrViewerClient({
         setNotice(out.error || "返信送信に失敗しました。");
         return;
       }
-      if (out.guestDisplayName) {
+      if (out.guestDisplayName !== undefined) {
         setGuestDisplayName(out.guestDisplayName);
+      }
+      if (out.guestRawName !== undefined) {
+        setGuestRawName(out.guestRawName);
+      }
+      if (out.guestTitle !== undefined) {
+        setGuestTitle(out.guestTitle);
       }
       const added = out.reply;
       const nextStatus: DrawingCommentStatus = out.commentStatus || "ANSWERED";
@@ -518,7 +556,7 @@ export function PublicQrViewerClient({
       );
       setNotice("返信を送信しました（ステータスが「回答あり」へ更新されました）。");
     },
-    [token, guestDisplayName]
+    [token]
   );
 
   const handleToggleGuestResolve = useCallback(
@@ -1034,7 +1072,9 @@ export function PublicQrViewerClient({
               canComment={allowComments}
               currentUserId=""
               guestMode={!isAuthenticated}
-              savedGuestName={guestDisplayName}
+              savedGuestName={guestRawName}
+              savedGuestTitle={guestTitle}
+              authenticatedAuthorLabel={authenticatedAuthorLabel}
               commentDisplayMode={commentDisplayMode}
               onChangeCommentDisplayMode={setCommentDisplayMode}
               pinAddMode={pinAddMode}
@@ -1059,8 +1099,10 @@ export function PublicQrViewerClient({
         <NewPinCommentDialog
           point={pendingPinPoint}
           busy={pinBusy}
-          requireGuestName={!isAuthenticated && !guestDisplayName}
-          initialGuestName={guestDisplayName}
+          isGuestViewer={!isAuthenticated}
+          authenticatedAuthorLabel={authenticatedAuthorLabel}
+          initialGuestName={guestRawName}
+          initialGuestTitle={guestTitle}
           onSubmit={handleCreateGuestComment}
           onCancel={() => setPendingPinPoint(null)}
         />

@@ -230,7 +230,8 @@ export function MemberHeader({
               <BookOpen className="h-3.5 w-3.5" />
               <span>{t("nav.manual")}</span>
             </Link>
-            {user.systemRole === "SYSADMIN" && (
+            {user.systemRole === "SYSADMIN" &&
+              user.email.trim().toLowerCase() === "ryosuke.kamei@gmail.com" && (
               <Link
                 href="/sysadmin"
                 className={`rounded-md px-3 py-1.5 font-medium transition ${

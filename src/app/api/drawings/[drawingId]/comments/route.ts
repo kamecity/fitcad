@@ -121,7 +121,7 @@ export async function POST(
         body: textBody,
         status: "OPEN",
         authorId: ctx.user.id,
-        authorName: ctx.user.displayName,
+        authorName: ctx.commentAuthorName,
       },
       include: {
         replies: true,

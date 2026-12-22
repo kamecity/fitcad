@@ -78,7 +78,7 @@ export default function PublicLandingPage() {
           </div>
 
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            クレジットカード登録不要で個人無料プラン（図面30枚 / 月5回 2.5D干渉チェック）から利用開始できます。
+            クレジットカード登録不要で個人無料プラン（図面10枚・10MB / 月5回 2.5D干渉チェック）から利用開始できます。
           </div>
         </div>
 

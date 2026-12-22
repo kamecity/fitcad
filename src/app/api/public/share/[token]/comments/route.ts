@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
+import { formatGuestCommentAuthor } from "@/lib/comment-author";
 import {
   attachGuestCookie,
   getOrCreateGuestDevice,
@@ -57,7 +58,10 @@ export async function GET(
   });
 
   const res = NextResponse.json({
-    guestDisplayName: authCtx ? authCtx.user.displayName : guest.displayName,
+    guestDisplayName: authCtx ? authCtx.commentAuthorName : guest.displayName,
+    guestRawName: guest.displayName || "",
+    guestTitle: guest.guestTitle || "",
+    authenticatedAuthorLabel: authCtx ? authCtx.commentAuthorName : null,
     comments: comments.map((c) => ({
       id: c.id,
       pinNo: c.pinNo,
@@ -112,13 +116,12 @@ export async function POST(
     worldY?: unknown;
     body?: unknown;
     guestName?: unknown;
+    guestTitle?: unknown;
   };
 
   const worldX = Number(payload.worldX);
   const worldY = Number(payload.worldY);
   const textBody = typeof payload.body === "string" ? payload.body.trim() : "";
-  const rawName =
-    typeof payload.guestName === "string" ? payload.guestName.trim() : "";
 
   if (!Number.isFinite(worldX) || !Number.isFinite(worldY)) {
     return NextResponse.json({ error: "ピン座標が不正です。" }, { status: 400 });
@@ -130,22 +133,44 @@ export async function POST(
     );
   }
 
-  let effectiveAuthorName = authCtx
-    ? authCtx.user.displayName
-    : rawName || guest.displayName;
-  if (!effectiveAuthorName) {
-    return NextResponse.json(
-      { error: "初回コメント時はお名前（または会社名）を入力してください。" },
-      { status: 400 }
-    );
-  }
-  effectiveAuthorName = effectiveAuthorName.slice(0, 60);
+  let effectiveAuthorName = "ゲスト";
+  let nextRawName = guest.displayName || "";
+  let nextRawTitle = guest.guestTitle || "";
 
-  if (!authCtx && rawName && rawName !== guest.displayName) {
-    await prisma.guestDevice.update({
-      where: { id: guest.id },
-      data: { displayName: effectiveAuthorName, lastSeenAt: new Date() },
+  if (authCtx) {
+    effectiveAuthorName = authCtx.commentAuthorName;
+  } else {
+    const hasExplicitInputs =
+      payload.guestName !== undefined || payload.guestTitle !== undefined;
+    nextRawName = hasExplicitInputs
+      ? typeof payload.guestName === "string"
+        ? payload.guestName.trim().slice(0, 60)
+        : ""
+      : guest.displayName || "";
+    nextRawTitle = hasExplicitInputs
+      ? typeof payload.guestTitle === "string"
+        ? payload.guestTitle.trim().slice(0, 60)
+        : ""
+      : guest.guestTitle || "";
+
+    effectiveAuthorName = formatGuestCommentAuthor({
+      guestName: nextRawName,
+      guestTitle: nextRawTitle,
     });
+
+    if (
+      nextRawName !== (guest.displayName || "") ||
+      nextRawTitle !== (guest.guestTitle || "")
+    ) {
+      await prisma.guestDevice.update({
+        where: { id: guest.id },
+        data: {
+          displayName: nextRawName,
+          guestTitle: nextRawTitle,
+          lastSeenAt: new Date(),
+        },
+      });
+    }
   }
 
   await prisma.guestSharedDrawing.upsert({
@@ -187,7 +212,9 @@ export async function POST(
 
   const res = NextResponse.json({
     ok: true,
-    guestDisplayName: effectiveAuthorName,
+    guestDisplayName: authCtx ? authCtx.commentAuthorName : nextRawName,
+    guestRawName: nextRawName,
+    guestTitle: nextRawTitle,
     comment: {
       id: created.id,
       pinNo: created.pinNo,

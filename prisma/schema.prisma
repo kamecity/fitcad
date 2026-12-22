@@ -80,8 +80,8 @@ enum MembershipStatus {
 model SystemConfig {
   id                       String   @id @default("default")
   appCode                  String   @default("24") // 2-digit app prefix for 8-digit tenant code
-  personalFreeMaxDrawings  Int      @default(100)
-  personalFreeMaxDbBytes   BigInt   @default(104857600) // 100 MB (100 * 1024 * 1024)
+  personalFreeMaxDrawings  Int      @default(10)
+  personalFreeMaxDbBytes   BigInt   @default(10485760) // 10 MB (10 * 1024 * 1024)
   corporateFreeMaxDrawings Int      @default(1000)
   corporateFreeMaxDbBytes  BigInt   @default(1048576000) // 1,000 MB
   personalPaidMaxDrawings  Int      @default(5000)
@@ -135,7 +135,7 @@ model Tenant {
   // SaaS Plan & Quota Axes
   isAdHidden            Boolean       @default(false)
   seatLimit             Int           @default(1) // 個人は 1 固定、法人は契約シート数上限
-  storageLimitMb        Int           @default(100) // 画像R2圧縮保管およびDB容量上限（MB）
+  storageLimitMb        Int           @default(10) // 画像R2圧縮保管およびDB容量上限（MB）
   modelLimit            Int           @default(10) // 2.5D モデルセット数上限
   clashCheckMonthlyLimit Int?         @default(5) // 月間干渉チェック回数上限（null は無制限）
   clashCheckUsedMonth   String        @default("") // YYYY-MM
@@ -215,6 +215,7 @@ model User {
   googleSub             String?    @unique
   firebaseUid           String?
   displayName           String
+  personalTitle         String     @default("") // 個人枠のコメント表示用肩書（任意）
   avatarUrl             String?
   isSuspended           Boolean    @default(false)
   tenantRole            TenantRole @default(ADMIN_AND_USER)
@@ -422,6 +423,7 @@ model GuestDevice {
   id           String               @id @default(cuid())
   token        String               @unique
   displayName  String               @default("")
+  guestTitle   String               @default("")
   mergedUserId String?
   mergedAt     DateTime?
   lastSeenAt   DateTime             @default(now())
@@ -616,13 +618,14 @@ model SyncChangeLog {
 }
 
 model Membership {
-  id        String           @id @default(cuid())
-  userId    String
-  tenantId  String
-  role      MembershipRole   @default(MEMBER)
-  status    MembershipStatus @default(ACTIVE)
-  createdAt DateTime         @default(now())
-  updatedAt DateTime         @updatedAt
+  id           String           @id @default(cuid())
+  userId       String
+  tenantId     String
+  role         MembershipRole   @default(MEMBER)
+  status       MembershipStatus @default(ACTIVE)
+  commentTitle String           @default("") // 法人テナントごとのコメント表示用肩書（任意）
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
 
   user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)

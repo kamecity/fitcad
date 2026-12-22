@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
+import { formatGuestCommentAuthor } from "@/lib/comment-author";
 import {
   attachGuestCookie,
   getOrCreateGuestDevice,
@@ -25,7 +26,11 @@ export async function POST(
     },
     include: {
       drawing: {
-        select: { id: true, deletedAt: true, tenant: { select: { isActive: true } } },
+        select: {
+          id: true,
+          deletedAt: true,
+          tenant: { select: { isActive: true } },
+        },
       },
     },
   });
@@ -56,10 +61,9 @@ export async function POST(
   const payload = (await request.json().catch(() => ({}))) as {
     body?: unknown;
     guestName?: unknown;
+    guestTitle?: unknown;
   };
   const replyText = typeof payload.body === "string" ? payload.body.trim() : "";
-  const rawName =
-    typeof payload.guestName === "string" ? payload.guestName.trim() : "";
 
   if (!replyText) {
     return NextResponse.json(
@@ -68,22 +72,44 @@ export async function POST(
     );
   }
 
-  let effectiveAuthorName = authCtx
-    ? authCtx.user.displayName
-    : rawName || guest.displayName;
-  if (!effectiveAuthorName) {
-    return NextResponse.json(
-      { error: "お名前（または会社名）を入力してください。" },
-      { status: 400 }
-    );
-  }
-  effectiveAuthorName = effectiveAuthorName.slice(0, 60);
+  let effectiveAuthorName = "ゲスト";
+  let nextRawName = guest.displayName || "";
+  let nextRawTitle = guest.guestTitle || "";
 
-  if (!authCtx && rawName && rawName !== guest.displayName) {
-    await prisma.guestDevice.update({
-      where: { id: guest.id },
-      data: { displayName: effectiveAuthorName, lastSeenAt: new Date() },
+  if (authCtx) {
+    effectiveAuthorName = authCtx.commentAuthorName;
+  } else {
+    const hasExplicitInputs =
+      payload.guestName !== undefined || payload.guestTitle !== undefined;
+    nextRawName = hasExplicitInputs
+      ? typeof payload.guestName === "string"
+        ? payload.guestName.trim().slice(0, 60)
+        : ""
+      : guest.displayName || "";
+    nextRawTitle = hasExplicitInputs
+      ? typeof payload.guestTitle === "string"
+        ? payload.guestTitle.trim().slice(0, 60)
+        : ""
+      : guest.guestTitle || "";
+
+    effectiveAuthorName = formatGuestCommentAuthor({
+      guestName: nextRawName,
+      guestTitle: nextRawTitle,
     });
+
+    if (
+      nextRawName !== (guest.displayName || "") ||
+      nextRawTitle !== (guest.guestTitle || "")
+    ) {
+      await prisma.guestDevice.update({
+        where: { id: guest.id },
+        data: {
+          displayName: nextRawName,
+          guestTitle: nextRawTitle,
+          lastSeenAt: new Date(),
+        },
+      });
+    }
   }
 
   const [reply, updatedComment] = await prisma.$transaction([
@@ -109,7 +135,9 @@ export async function POST(
 
   const res = NextResponse.json({
     ok: true,
-    guestDisplayName: effectiveAuthorName,
+    guestDisplayName: authCtx ? authCtx.commentAuthorName : nextRawName,
+    guestRawName: nextRawName,
+    guestTitle: nextRawTitle,
     commentStatus: updatedComment.status,
     commentUpdatedAt: updatedComment.updatedAt,
     reply: {
@@ -138,7 +166,11 @@ export async function PATCH(
     },
     include: {
       drawing: {
-        select: { id: true, deletedAt: true, tenant: { select: { isActive: true } } },
+        select: {
+          id: true,
+          deletedAt: true,
+          tenant: { select: { isActive: true } },
+        },
       },
     },
   });
@@ -180,15 +212,19 @@ export async function PATCH(
       ? payload.status
       : "RESOLVED";
 
+  const resolvedLabel = authCtx
+    ? authCtx.commentAuthorName
+    : formatGuestCommentAuthor({
+        guestName: guest.displayName,
+        guestTitle: guest.guestTitle,
+      });
+
   const updated = await prisma.drawingComment.update({
     where: { id: comment.id },
     data: {
       status: nextStatus,
       resolvedAt: nextStatus === "RESOLVED" ? new Date() : null,
-      resolvedByName:
-        nextStatus === "RESOLVED"
-          ? authCtx?.user.displayName || guest.displayName || "ゲスト"
-          : null,
+      resolvedByName: nextStatus === "RESOLVED" ? resolvedLabel : null,
     },
   });
 

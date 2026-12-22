@@ -54,8 +54,8 @@ async function main() {
     where: { id: "default" },
     update: {
       appCode: "24",
-      personalFreeMaxDrawings: 100,
-      personalFreeMaxDbBytes: BigInt(100 * MB_BYTES),
+      personalFreeMaxDrawings: 10,
+      personalFreeMaxDbBytes: BigInt(10 * MB_BYTES),
       corporateFreeMaxDrawings: 1000,
       corporateFreeMaxDbBytes: BigInt(1000 * MB_BYTES),
       personalPaidMaxDrawings: 5000,
@@ -67,8 +67,8 @@ async function main() {
     create: {
       id: "default",
       appCode: "24",
-      personalFreeMaxDrawings: 100,
-      personalFreeMaxDbBytes: BigInt(100 * MB_BYTES),
+      personalFreeMaxDrawings: 10,
+      personalFreeMaxDbBytes: BigInt(10 * MB_BYTES),
       corporateFreeMaxDrawings: 1000,
       corporateFreeMaxDbBytes: BigInt(1000 * MB_BYTES),
       personalPaidMaxDrawings: 5000,
