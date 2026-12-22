@@ -400,6 +400,8 @@ interface JwwLowLevelRecord {
   angleDeg?: number;
   fontName?: string;
   text?: string;
+  italic?: boolean;
+  bold?: boolean;
   // Sunpou
   dimLine?: { x1: number; y1: number; x2: number; y2: number };
   ext1?: { x1: number; y1: number; x2: number; y2: number };
@@ -769,7 +771,14 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
       });
     };
 
-    const pushText = (pos: Point2D, str: string, worldFontMm: number, angleDeg = 0) => {
+    const pushText = (
+      pos: Point2D,
+      str: string,
+      worldFontMm: number,
+      angleDeg = 0,
+      italic = false,
+      bold = false
+    ) => {
       const sizePaperMm = Math.max(1.8, Math.min(30, worldFontMm * paperFactor));
       const cleanStr = normalizeUnicodeToCp932Safe(str || " ");
       const rad = (angleDeg * Math.PI) / 180;
@@ -789,6 +798,8 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
         angleDeg,
         fontName: "ＭＳ ゴシック",
         text: cleanStr,
+        italic,
+        bold,
       });
     };
 
@@ -871,7 +882,14 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
         fullCircle: false,
       });
     } else if (ent.type === "text") {
-      pushText(ent.position, ent.text, ent.fontSize, ent.rotation || 0);
+      pushText(
+        ent.position,
+        ent.text,
+        ent.fontSize,
+        ent.rotation || 0,
+        Boolean(ent.italic),
+        Boolean(ent.bold)
+      );
     } else if (ent.type === "leader") {
       pushLine(ent.arrowTip, ent.elbow, 1);
       pushLine(ent.elbow, ent.landing, 1);
@@ -1137,7 +1155,7 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
       w.f64(rec.y1 ?? 0);
       w.f64(rec.x2 ?? 0);
       w.f64(rec.y2 ?? 0);
-      w.u32(0); // m_nMojiShu (0 = arbitrary size)
+      w.u32((rec.bold ? 20000 : 0) + (rec.italic ? 10000 : 0)); // m_nMojiShu (0 = arbitrary size, +10000 = italic, +20000 = bold)
       w.f64(rec.sizeX ?? 3.0);
       w.f64(rec.sizeY ?? 3.0);
       w.f64(rec.spacing ?? 0.2);
@@ -1523,6 +1541,16 @@ function isIdentityOrUniformPositiveAffine(xf: JwwAffine2D): {
   };
 }
 
+function extractJwwMojiStyle(
+  mojiShu: number,
+  fontName: string
+): { italic: boolean; bold: boolean } {
+  const styleDigit = Math.floor(Math.max(0, mojiShu) / 10000) % 10;
+  const italic = (styleDigit & 1) !== 0 || /italic|oblique|斜体/i.test(fontName);
+  const bold = (styleDigit & 2) !== 0;
+  return { italic, bold };
+}
+
 /**
  * Win32 COLORREF (0x00BBGGRR) を明暗両キャンバスで視認可能な #rrggbb へ変換する
  */
@@ -1538,11 +1566,11 @@ function colorRefToReadableHex(colorRef: number): string {
   if (lum > 235 && spread < 24) {
     return "#0f172a";
   }
-  // 白背景上で見えにくい高輝度イエロー/シアンは彩度を保ったまま適度に締める
-  if (lum > 210) {
-    r = Math.round(r * 0.76);
-    g = Math.round(g * 0.72);
-    b = Math.round(b * 0.76);
+  // 白背景上で見えにくい極端な高輝度イエロー等のみ、彩度を保ったまま適度に締める
+  if (lum > 222) {
+    r = Math.round(r * 0.78);
+    g = Math.round(g * 0.74);
+    b = Math.round(b * 0.78);
   }
   const hex = (v: number) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0");
   return `#${hex(r)}${hex(g)}${hex(b)}`;
@@ -2146,18 +2174,24 @@ function parseGenuineJwwBinaryInternal(
     if (penColor === 10 && customColorRef !== null && customColorRef !== undefined) {
       return colorRefToReadableHex(customColorRef);
     }
-    if (penColor === 9) {
-      return "#94a3b8"; // 補助線色
-    }
     if (penColor >= 101 && penColor <= 356) {
       const sxfIdx = penColor - 100;
       if (sxfPenHex[sxfIdx]) return sxfPenHex[sxfIdx];
+      if (sxfIdx >= 1 && sxfIdx <= 16) {
+        const [r, g, b] = SXF_COLORS_RGB[sxfIdx - 1];
+        return colorRefToReadableHex(r | (g << 8) | (b << 16));
+      }
+    }
+    // 画面表示パレット（0x00BBGGRR）を最優先参照する
+    // （モノクロ印刷設定のプリンタペンが全て黒になっている実図面でも画面上の線色を忠実再現）
+    if (screenPenHex[penColor]) {
+      return screenPenHex[penColor];
+    }
+    if (penColor === 9) {
+      return "#94a3b8"; // 補助線色
     }
     if (printerPenHex[penColor]) {
       return printerPenHex[penColor];
-    }
-    if (screenPenHex[penColor]) {
-      return screenPenHex[penColor];
     }
     const fallbackPalette: Record<number, string> = {
       1: "#0891b2",
@@ -2397,7 +2431,8 @@ function parseGenuineJwwBinaryInternal(
       effectiveBase.layer,
       penHex
     );
-    const entityColor = penHex === layer.color ? "BYLAYER" : penHex;
+    // JWW取込時は元の見た目を崩さないよう、各図形の線色番号から解決した色をオブジェクト色として保持
+    const entityColor = penHex;
     const isAux = rec.base.penColor === 9 || rec.base.penStyle === 9;
     const lineWidth = isAux ? 0.8 : 0;
     const lStyle = penStyleToCad(rec.base.penStyle);
@@ -2495,6 +2530,7 @@ function parseGenuineJwwBinaryInternal(
       }
 
       const styleIdx = rec.mojiShu % 10000;
+      const { italic, bold } = extractJwwMojiStyle(rec.mojiShu, rec.fontName);
       const baseHeightMm =
         rec.sizeY > 0 && Number.isFinite(rec.sizeY) && rec.sizeY < 500
           ? rec.sizeY
@@ -2516,6 +2552,8 @@ function parseGenuineJwwBinaryInternal(
         fontSize: worldFontSize,
         rotation: Math.round(worldRotDeg * 100) / 100,
         text: content,
+        ...(italic ? { italic: true } : {}),
+        ...(bold ? { bold: true } : {}),
       });
     } else if (rec.kind === "CDataTen") {
       // Skip temporary non-printing construction points (仮点)
@@ -2724,7 +2762,7 @@ function parseGenuineJwwBinaryInternal(
               id: `jww-ent-${nextEntSeq++}`,
               type: "line",
               layerId: layer.id,
-              color: senHex === layer.color ? "BYLAYER" : senHex,
+              color: senHex,
               lineStyle: penStyleToCad(rec.senBase.penStyle),
               lineWidth: 0,
               p1: { x: round2(wx1), y: round2(wy1) },
@@ -2774,6 +2812,10 @@ function parseGenuineJwwBinaryInternal(
           if (isValidWorldCoord(mwx) && isValidWorldCoord(mwy)) {
             const mojiHex = resolvePenHex(rec.mojiBase.penColor);
             const styleIdx = rec.mojiShu % 10000;
+            const { italic: dimItalic, bold: dimBold } = extractJwwMojiStyle(
+              rec.mojiShu,
+              rec.mFontName
+            );
             const hPaper =
               rec.mSizeY > 0 && Number.isFinite(rec.mSizeY) && rec.mSizeY < 500
                 ? rec.mSizeY
@@ -2793,7 +2835,7 @@ function parseGenuineJwwBinaryInternal(
               id: `jww-ent-${nextEntSeq++}`,
               type: "text",
               layerId: layer.id,
-              color: mojiHex === layer.color ? "BYLAYER" : mojiHex,
+              color: mojiHex,
               lineStyle: "BYLAYER",
               lineWidth: 0,
               position: { x: round2(mwx), y: round2(mwy) },
@@ -2803,6 +2845,8 @@ function parseGenuineJwwBinaryInternal(
               ),
               rotation: Math.round(worldRotDeg * 100) / 100,
               text: dimText,
+              ...(dimItalic ? { italic: true } : {}),
+              ...(dimBold ? { bold: true } : {}),
             });
           }
         }
@@ -3134,10 +3178,21 @@ export function exportCadToDxfBuffer(
 
   // 3. ENTITIES
   const getLayerName = (layerId: string) => layerNameMap.get(layerId) || "0";
-  const pushLine3D = (layer: string, ax: number, ay: number, bx: number, by: number, ltype?: string) => {
+  const getEntityAci = (color?: string): number | undefined =>
+    color && color !== "BYLAYER" ? mapHexToAciColor(color) : undefined;
+  const pushLine3D = (
+    layer: string,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    ltype?: string,
+    aci?: number
+  ) => {
     push(0, "LINE");
     push(8, layer);
     if (ltype) push(6, ltype);
+    if (aci !== undefined) push(62, aci);
     push(10, ax.toFixed(3));
     push(20, ay.toFixed(3));
     push(30, "0.0");
@@ -3145,7 +3200,16 @@ export function exportCadToDxfBuffer(
     push(21, by.toFixed(3));
     push(31, "0.0");
   };
-  const pushText3D = (layer: string, x: number, y: number, h: number, rawStr: string, rotDeg = 0) => {
+  const pushText3D = (
+    layer: string,
+    x: number,
+    y: number,
+    h: number,
+    rawStr: string,
+    rotDeg = 0,
+    aci?: number,
+    italic = false
+  ) => {
     // 国内2D CADの DXF リーダー互換のため %%C / %%P ではなく
     // CP932 出力時は φ / ± / ° / m2 の実文字で直接エンコードする
     const outText =
@@ -3154,12 +3218,14 @@ export function exportCadToDxfBuffer(
         : normalizeUnicodeToDxfText(rawStr);
     push(0, "TEXT");
     push(8, layer);
+    if (aci !== undefined) push(62, aci);
     push(10, x.toFixed(3));
     push(20, y.toFixed(3));
     push(30, "0.0");
     push(40, Math.max(20, h).toFixed(3));
     push(1, outText);
     if (rotDeg) push(50, rotDeg.toFixed(2));
+    if (italic) push(51, "15.00");
   };
 
   push(0, "SECTION");
@@ -3169,9 +3235,10 @@ export function exportCadToDxfBuffer(
     const layer = getLayerName(ent.layerId);
     const ltype =
       ent.lineStyle !== "BYLAYER" ? mapLineStyleToDxfLtype(ent.lineStyle) : undefined;
+    const aci = getEntityAci(ent.color);
 
     if (ent.type === "line") {
-      pushLine3D(layer, ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, ltype);
+      pushLine3D(layer, ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, ltype, aci);
     } else if (ent.type === "gridAxis") {
       pushLine3D(layer, ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, "CENTER");
       const bubbleR = 200;
@@ -3320,6 +3387,7 @@ export function exportCadToDxfBuffer(
       push(0, "CIRCLE");
       push(8, layer);
       if (ltype) push(6, ltype);
+      if (aci !== undefined) push(62, aci);
       push(10, ent.center.x.toFixed(3));
       push(20, ent.center.y.toFixed(3));
       push(30, "0.0");
@@ -3328,6 +3396,7 @@ export function exportCadToDxfBuffer(
       push(0, "ARC");
       push(8, layer);
       if (ltype) push(6, ltype);
+      if (aci !== undefined) push(62, aci);
       push(10, ent.center.x.toFixed(3));
       push(20, ent.center.y.toFixed(3));
       push(30, "0.0");
@@ -3341,7 +3410,9 @@ export function exportCadToDxfBuffer(
         ent.position.y,
         ent.fontSize,
         ent.text,
-        ent.rotation || 0
+        ent.rotation || 0,
+        aci,
+        Boolean(ent.italic)
       );
     } else if (ent.type === "leader") {
       pushLine3D(layer, ent.arrowTip.x, ent.arrowTip.y, ent.elbow.x, ent.elbow.y);
@@ -3519,6 +3590,26 @@ export function parseImportedCadBuffer(
 
     const getSingle = (c: number) => props.get(c)?.[0] ?? "";
     const layerId = ensureLayerId(getSingle(8) || "0");
+    const aciRaw = Number.parseInt(getSingle(62), 10);
+    const mapAciToHex = (aci: number): string | null => {
+      switch (aci) {
+        case 1: return "#dc2626";
+        case 2: return "#ca8a04";
+        case 3: return "#16a34a";
+        case 4: return "#0891b2";
+        case 5: return "#2563eb";
+        case 6: return "#9333ea";
+        case 7: return "#0f172a";
+        case 8:
+        case 9: return "#94a3b8";
+        case 30: return "#ea580c";
+        default: return null;
+      }
+    };
+    const entColor =
+      !Number.isNaN(aciRaw) && aciRaw >= 1 && aciRaw <= 255
+        ? mapAciToHex(aciRaw) || "BYLAYER"
+        : "BYLAYER";
     const entId = `dxf-${doc.entities.length + 1}`;
 
     if (entityKind === "LINE") {
@@ -3526,7 +3617,7 @@ export function parseImportedCadBuffer(
         id: entId,
         type: "line",
         layerId,
-        color: "BYLAYER",
+        color: entColor,
         lineStyle: "BYLAYER",
         lineWidth: 0,
         p1: {
@@ -3544,7 +3635,7 @@ export function parseImportedCadBuffer(
         id: entId,
         type: "circle",
         layerId,
-        color: "BYLAYER",
+        color: entColor,
         lineStyle: "BYLAYER",
         lineWidth: 0,
         center: {
@@ -3561,7 +3652,7 @@ export function parseImportedCadBuffer(
         id: entId,
         type: "arc",
         layerId,
-        color: "BYLAYER",
+        color: entColor,
         lineStyle: "BYLAYER",
         lineWidth: 0,
         center: {
@@ -3573,11 +3664,13 @@ export function parseImportedCadBuffer(
         endAngle: endRad,
       });
     } else if (entityKind === "TEXT" || entityKind === "MTEXT") {
+      const obliqueDeg = Number(getSingle(51)) || 0;
+      const rotDeg = Number(getSingle(50)) || 0;
       doc.entities.push({
         id: entId,
         type: "text",
         layerId,
-        color: "BYLAYER",
+        color: entColor,
         lineStyle: "BYLAYER",
         lineWidth: 0,
         position: {
@@ -3585,6 +3678,8 @@ export function parseImportedCadBuffer(
           y: Number(getSingle(20)) || 0,
         },
         fontSize: Number(getSingle(40)) || 140,
+        ...(rotDeg ? { rotation: rotDeg } : {}),
+        ...(Math.abs(obliqueDeg) >= 1 ? { italic: true } : {}),
         text: normalizeArchitecturalSymbolsToUnicode(getSingle(1) || "TEXT"),
       });
     } else if (entityKind === "LWPOLYLINE") {

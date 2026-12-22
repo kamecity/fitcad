@@ -23,6 +23,7 @@ export async function PATCH(request: NextRequest) {
     displayName?: string;
     preferredLanguage?: string;
     preferredTheme?: string;
+    showCanvasGrid?: boolean;
     defaultOutputPaperSize?: string;
     defaultOutputScale?: string;
   };
@@ -48,6 +49,9 @@ export async function PATCH(request: NextRequest) {
         ? { preferredLanguage: body.preferredLanguage }
         : {}),
       ...(body.preferredTheme ? { preferredTheme: body.preferredTheme } : {}),
+      ...(typeof body.showCanvasGrid === "boolean"
+        ? { showCanvasGrid: body.showCanvasGrid }
+        : {}),
       ...(nextPaper ? { defaultOutputPaperSize: nextPaper } : {}),
       ...(nextScale ? { defaultOutputScale: nextScale } : {}),
     },
@@ -60,6 +64,7 @@ export async function PATCH(request: NextRequest) {
       displayName: updated.displayName,
       preferredLanguage: updated.preferredLanguage,
       preferredTheme: updated.preferredTheme,
+      showCanvasGrid: updated.showCanvasGrid,
       defaultOutputPaperSize: updated.defaultOutputPaperSize,
       defaultOutputScale: updated.defaultOutputScale,
     },

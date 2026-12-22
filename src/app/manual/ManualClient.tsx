@@ -157,14 +157,14 @@ export function ManualClient({
                 個人設定の集約と既定出力設定（上部バーの簡素化）
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                作業領域を広く保つため、表示言語（9言語）・カラーテーマ・CAD入力モード既定値・作成者表示名に加え、<b>出力時の既定用紙サイズ（例: A3）</b>と<b>既定縮尺（例: 1:100）</b>はすべて{" "}
+                作業領域を広く保つため、表示言語（9言語）・カラーテーマ・<b>背景グリッド表示（既定OFF）</b>・CAD入力モード既定値・作成者表示名に加え、<b>出力時の既定用紙サイズ（例: A3）</b>と<b>既定縮尺（例: 1:100）</b>はすべて{" "}
                 <Link
                   href="/settings"
                   className="text-blue-600 dark:text-blue-400 font-bold underline"
                 >
                   契約設定（/settings）内の「個人設定」
                 </Link>{" "}
-                に集約されています。作図は常に1:1実寸座標（mm）で行い、JWW形式ダウンロードや印刷PDF出力時にこの既定値が初期選択されます。
+                に集約されています。新規作図は<b>ByLayer（レイヤー色参照）</b>を基本とし、選択要素は個別色で上書き可能です。JWW形式取込時は画面表示パレットの線色と文字のイタリック（斜体）属性を保持します。
               </p>
               <p className="text-slate-500">
                 ダークモード選択時はCADキャンバスの背景および黒系線色が自動反転して視認性を確保しつつ、印刷・PDF・JWW形式/DXF形式出力の実データ色はそのまま保持されます。
@@ -216,7 +216,7 @@ export function ManualClient({
                 「共有」「編集（ペンアイコン）」モーダル集約と更新日表示
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                一覧の操作列は<code>開く</code>・<code>共有</code>（QRコード発行、版固定PDF作成、共有URLコピー）・ペンアイコン（編集：ファイル名、表題欄用の図面名称、図面番号の編集、複製、削除）・<code>JWW</code>・<code>DXF</code>に統一されています（複数チェック選択時は上部バーから一括削除可能）。更新日は日本時間基準で当日<code>HH:mm</code>、当年<code>MM/DD HH:mm</code>、昨年以前<code>YYYY/MM/DD</code>で表示され、ホバー時にフル日時を確認できます。
+                一覧の操作列は<code>開く</code>・<code>共有</code>（QRコード発行、版固定PDF作成、共有URLコピー）・<code>編集</code>（ファイル名、表題欄用の図面名称、図面番号の編集、複製、削除）・<code>JWW</code>・<code>DXF</code>に整理され、PC幅では共有・編集ボタンにアイコンとラベル、タブレット・スマホ幅ではアイコンのみを表示します（左ツリーはペンアイコンのみ維持）。更新日は日本時間基準で当日<code>HH:mm</code>、当年<code>MM/DD HH:mm</code>、昨年以前<code>YYYY/MM/DD</code>で表示され、ホバー時にフル日時を確認できます。
               </p>
             </div>
 

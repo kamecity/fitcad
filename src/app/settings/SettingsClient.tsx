@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
 import {
@@ -60,6 +60,7 @@ export function SettingsClient({
     tenantRole: "ADMIN_AND_USER" | "CAD_USER" | "ADMIN_ONLY";
     preferredLanguage: string;
     preferredTheme: string;
+    showCanvasGrid: boolean;
     defaultOutputPaperSize: string;
     defaultOutputScale: string;
   };
@@ -82,8 +83,16 @@ export function SettingsClient({
   quota: EffectiveQuotaSummary;
   initialCorpUsers: CorpUserRow[];
 }) {
-  const { t, language, theme, inputMode, setLanguage, setTheme, setInputMode } =
-    useAppPreferences();
+  const {
+    t,
+    language,
+    theme,
+    inputMode,
+    setLanguage,
+    setTheme,
+    setShowGrid,
+    setInputMode,
+  } = useAppPreferences();
   const router = useRouter();
 
   const [displayName, setDisplayName] = useState(profile.displayName);
@@ -93,6 +102,13 @@ export function SettingsClient({
   const [prefTheme, setPrefTheme] = useState<ThemePreference>(
     (profile.preferredTheme as ThemePreference) || theme || "system"
   );
+  const [prefShowGrid, setPrefShowGrid] = useState<boolean>(
+    Boolean(profile.showCanvasGrid)
+  );
+
+  useEffect(() => {
+    setShowGrid(Boolean(profile.showCanvasGrid));
+  }, [profile.showCanvasGrid, setShowGrid]);
   const [defaultOutputPaperSize, setDefaultOutputPaperSize] = useState(
     profile.defaultOutputPaperSize || "A3"
   );
@@ -122,6 +138,7 @@ export function SettingsClient({
         displayName,
         preferredLanguage: prefLang,
         preferredTheme: prefTheme,
+        showCanvasGrid: prefShowGrid,
         defaultOutputPaperSize,
         defaultOutputScale,
       }),
@@ -129,8 +146,26 @@ export function SettingsClient({
     if (res.ok) {
       setLanguage(prefLang);
       setTheme(prefTheme);
+      setShowGrid(prefShowGrid);
       setStatusMsg(
-        `個人設定および出力既定値（${defaultOutputPaperSize} / ${defaultOutputScale}）を保存し、全画面へ反映しました。`
+        `個人設定・背景グリッド（${prefShowGrid ? "ON" : "OFF"}）・出力既定値（${defaultOutputPaperSize} / ${defaultOutputScale}）を保存し、全画面へ反映しました。`
+      );
+      router.refresh();
+    }
+  };
+
+  const handleToggleGrid = async () => {
+    const next = !prefShowGrid;
+    setPrefShowGrid(next);
+    setShowGrid(next);
+    const res = await fetch("/api/settings/profile", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ showCanvasGrid: next }),
+    });
+    if (res.ok) {
+      setStatusMsg(
+        `背景グリッド表示を ${next ? "ON（表示）" : "OFF（非表示）"} に更新しました。`
       );
       router.refresh();
     }
@@ -362,6 +397,36 @@ export function SettingsClient({
                 <option value="light">ライトモード</option>
                 <option value="dark">ダークモード</option>
               </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                背景グリッド表示（エディタ既定OFF）
+              </label>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={prefShowGrid}
+                data-testid="toggle-show-grid"
+                onClick={() => void handleToggleGrid()}
+                className={`w-full flex items-center justify-between rounded-lg border px-3 py-2 text-sm font-semibold transition ${
+                  prefShowGrid
+                    ? "border-blue-500 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300"
+                    : "border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
+                }`}
+              >
+                <span>{prefShowGrid ? "ON（表示）" : "OFF（非表示）"}</span>
+                <span
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition ${
+                    prefShowGrid ? "bg-blue-600" : "bg-slate-300 dark:bg-slate-600"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition ${
+                      prefShowGrid ? "translate-x-4.5" : "translate-x-1"
+                    }`}
+                  />
+                </span>
+              </button>
             </div>
             <div>
               <label className="block text-xs font-medium mb-1">

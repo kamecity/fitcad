@@ -162,6 +162,7 @@ export default async function EditorPage(context: {
       canEditCad={projInfo.access.canEditCad}
       canComment={projInfo.access.canComment}
       currentUserId={ctx.user.id}
+      initialShowGrid={Boolean(ctx.user.showCanvasGrid)}
       userOutputDefaults={{
         paperSize: userDefaultPaper,
         scale: ctx.user.defaultOutputScale || "1:100",

@@ -613,7 +613,9 @@ export function renderCadScene(
       if (ent.rotation) {
         ctx.rotate((-ent.rotation * Math.PI) / 180);
       }
-      ctx.font = `${px}px sans-serif`;
+      const fontStyle = ent.italic ? "italic " : "";
+      const fontWeight = ent.bold ? "bold " : "";
+      ctx.font = `${fontStyle}${fontWeight}${px}px sans-serif`;
       ctx.fillText(ent.text, 0, 0);
       ctx.restore();
     }

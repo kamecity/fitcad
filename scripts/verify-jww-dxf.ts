@@ -130,6 +130,21 @@ export function buildMultiScaleRealWorldJwwFixtureBuffer(): Buffer {
     gPos += 148;
   }
 
+  // Patch screen/printer pens in header to simulate a real monochrome-print JWW file
+  // (printerPens 1..8 all black 0x000000, while screenPens keep distinct chromatic colors!)
+  // Advance past layer names (256+16 CStrings) and display settings to Screen Pens & Printer Pens
+  let penPos = gPos + 23 * 4 + 8 * 8;
+  for (let i = 0; i < 256 + 16; i++) {
+    const sl = headerOnly.readUInt8(penPos);
+    penPos += 1 + sl;
+  }
+  penPos += 28 + 16 + 52 + 8 * 28 + 56 + 88;
+  const screenPenColorsOffset = penPos;
+  const printerPenColorsOffset = screenPenColorsOffset + 10 * 8;
+  for (let n = 1; n <= 8; n++) {
+    headerOnly.writeUInt32LE(0x000000, printerPenColorsOffset + n * 16);
+  }
+
   // Simulate Ver.803 post-Ver.600 extended header settings (128 bytes of printer/Direct2D header data)
   const ver803ExtendedHeader = Buffer.alloc(128, 0);
   ver803ExtendedHeader.writeUInt32LE(1, 0);
@@ -229,7 +244,8 @@ export function buildMultiScaleRealWorldJwwFixtureBuffer(): Buffer {
     hMm: number,
     deg: number,
     text: string,
-    col = 2
+    col = 2,
+    mojiShu = 0
   ) => {
     topEntityWriters.push(() => {
       pushClassTag("CDataMoji");
@@ -238,7 +254,7 @@ export function buildMultiScaleRealWorldJwwFixtureBuffer(): Buffer {
       pushF64(y);
       pushF64(x + text.length * hMm);
       pushF64(y);
-      pushU32(0);
+      pushU32(mojiShu);
       pushF64(hMm);
       pushF64(hMm);
       pushF64(0.2);
@@ -406,6 +422,7 @@ export function buildMultiScaleRealWorldJwwFixtureBuffer(): Buffer {
   addSen(2, 2, -102, -62, -38, -62, 1); // Balcony rail
   addMoji(2, 5, -88, -73, 2.6, 0, "バルコニー", 2);
   addMoji(2, 5, -112, 10, 2.5, 90, "敷地内通路", 2);
+  addMoji(2, 5, -90, 62, 2.8, 0, "斜体注記テスト", 3, 10002); // m_nMojiShu=10002 -> italic=true
 
   // Non-SXF dimensions ("1,500" setback & "10,200" width)
   addNonSxfSunpou(2, 4, -115, 20, -102, 20, -113, 22, 0, "1,500");
@@ -584,6 +601,18 @@ function main() {
       position: { x: 1500, y: 2600 },
       fontSize: 180,
       text: "躯体実測 ⌀250 ±2mm 120㎡",
+    },
+    {
+      id: "ent-test-italic-text",
+      type: "text",
+      layerId: "layer-dim",
+      color: "#16a34a",
+      lineStyle: "BYLAYER",
+      lineWidth: 0,
+      position: { x: 1500, y: 2900 },
+      fontSize: 180,
+      italic: true,
+      text: "斜体テスト注記",
     }
   );
 
@@ -621,6 +650,17 @@ function main() {
   assert(
     lineCount > 0 && circleCount > 0 && arcCount > 0 && textCount > 0 && dimCount > 0,
     "Missing expected entity categories after JWW binary round-trip"
+  );
+  const rtItalic = parsedJww.entities.find(
+    (e) => e.type === "text" && e.text.includes("斜体テスト注記")
+  );
+  assert(
+    Boolean(rtItalic && rtItalic.type === "text" && rtItalic.italic === true),
+    `Expected italic=true preserved in JWW round-trip: ${JSON.stringify(rtItalic)}`
+  );
+  assert(
+    parsedJww.entities.every((e) => e.color !== "BYLAYER" && e.color.startsWith("#")),
+    "JWW import must retain resolved pen colors as explicit object colors"
   );
 
   // =========================================================================
@@ -675,6 +715,21 @@ function main() {
       Math.hypot(txtRinchi!.position.x, txtRinchi!.position.y) > 5000,
     "Texts collapsed near origin (0,0)!"
   );
+  // Assert screen pen color fidelity even when printer pens are all black (0x000000)!
+  const txtItalicV803 = findText("斜体注記テスト");
+  assert(
+    Boolean(txtItalicV803 && txtItalicV803.type === "text" && txtItalicV803.italic === true),
+    `Expected italic=true on Ver.803 CDataMoji (mojiShu=10002): ${JSON.stringify(txtItalicV803)}`
+  );
+  assert(
+    txtItalicV803!.color === "#00c000",
+    `Expected screen pen 3 green (#00c000) despite black printer pen, got: ${txtItalicV803!.color}`
+  );
+  const v803Colors = new Set(v803Doc.entities.map((e) => e.color));
+  assert(
+    v803Colors.has("#00c0c0") && v803Colors.has("#00c000") && v803Colors.has("#c0c000"),
+    `Expected JWW screen palette colors preserved as object colors, got: ${Array.from(v803Colors).join(", ")}`
+  );
 
   console.log(
     `[verify:jww-v803] OK — Ver.${v803Diag.version} multi-scale sheet (1:${v803Diag.unifiedSheetScale}) | entities=${v803Doc.entities.length} | blocks=${v803Diag.expandedBlockInstances} | filteredSystem=${v803Diag.filteredSystemStrings} | bbox=${Math.round(v803Width)}x${Math.round(v803Height)}mm`
@@ -691,6 +746,13 @@ function main() {
   );
   const parsedDxf = parseImportedCadBuffer("test_verify.dxf", dxfBuf);
   validateCadDocumentGeometrySanity("roundtrip-dxf", parsedDxf, 200_000);
+  const dxfItalic = parsedDxf.entities.find(
+    (e) => e.type === "text" && e.text.includes("斜体テスト注記")
+  );
+  assert(
+    Boolean(dxfItalic && dxfItalic.type === "text" && dxfItalic.italic === true && dxfItalic.color === "#16a34a"),
+    `Expected italic=true & color=#16a34a preserved in DXF round-trip: ${JSON.stringify(dxfItalic)}`
+  );
   console.log(
     `[verify:dxf] OK — AC1009 CP932 DXF size=${dxfBuf.length} bytes | layers=${parsedDxf.layers.length} | entities=${parsedDxf.entities.length}`
   );

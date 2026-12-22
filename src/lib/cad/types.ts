@@ -134,6 +134,8 @@ export interface TextEntity extends CadEntityBase {
   text: string;
   fontSize: number;
   lang?: string;
+  italic?: boolean;
+  bold?: boolean;
 }
 
 export type CadEntity =

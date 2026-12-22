@@ -1857,10 +1857,12 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                                   type="button"
                                   data-testid={`row-share-btn-${d.id}`}
                                   onClick={() => void openShareDrawingModal(d)}
-                                  className="inline-flex items-center gap-1 rounded border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 px-2 py-1 text-[11px] font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                                  title="共有"
+                                  aria-label="共有"
+                                  className="inline-flex items-center justify-center gap-1 rounded border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 p-1.5 lg:px-2 lg:py-1 text-[11px] font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950"
                                 >
-                                  <Share2 className="h-3 w-3" />
-                                  <span>共有</span>
+                                  <Share2 className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
+                                  <span className="hidden lg:inline">共有</span>
                                 </button>
                                 {hasCadAccess && (
                                   <button
@@ -1869,9 +1871,10 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                                     onClick={() => openEditModal(d)}
                                     title="編集"
                                     aria-label="編集"
-                                    className="inline-flex items-center justify-center rounded border border-slate-300 dark:border-slate-700 p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                    className="inline-flex items-center justify-center gap-1 rounded border border-slate-300 dark:border-slate-700 p-1.5 lg:px-2 lg:py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                                   >
-                                    <Pencil className="h-3.5 w-3.5" />
+                                    <Pencil className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
+                                    <span className="hidden lg:inline">編集</span>
                                   </button>
                                 )}
                                 <button

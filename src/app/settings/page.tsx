@@ -47,6 +47,7 @@ export default async function SettingsPage() {
         tenantRole: ctx.user.tenantRole,
         preferredLanguage: ctx.user.preferredLanguage,
         preferredTheme: ctx.user.preferredTheme,
+        showCanvasGrid: Boolean(ctx.user.showCanvasGrid),
         defaultOutputPaperSize: ctx.user.defaultOutputPaperSize || "A3",
         defaultOutputScale: ctx.user.defaultOutputScale || "1:100",
       }}

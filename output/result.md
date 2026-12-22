@@ -846,3 +846,72 @@
 - `src/app/manual/ManualClient.tsx`
 - `src/generated/manual-data.json`（自動生成更新）
 - `output/result.md`
+
+
+---
+
+## 18. 一覧ボタンのレスポンシブ表示・JWW色再現とByLayer設計・イタリック復元・背景グリッド個人設定・描画ちらつき緩和
+
+### 18.1 実施内容
+1. **図面一覧の「共有」「編集」ボタンのレスポンシブ表示（`src/app/projects/ProjectsClient.tsx`）**
+   - 左ペイン（プロジェクト行・フォルダ行）は従来通り **ペンアイコンのみ** を維持。
+   - 右ペイン図面一覧行の **`共有`**・**`編集`** ボタンを、`lg:`（1024px）以上では **アイコン＋ラベル（`共有` / `編集`）**、`lg` 未満（タブレット・スマホ幅）では **アイコンのみ**（`title="共有"` / `title="編集"`、`aria-label` 付き）に切り替わるよう改修。
+
+2. **色管理の統一（ByLayer基本＋オブジェクト個別上書き可）とJWW画面パレット色再現**
+   - **原因特定**：実 `.jww` 図面が白・グレー主体になっていた主因は、`src/lib/cad/jww-dxf.ts` の `resolvePenHex()` が **`printerPenHex`（モノクロ印刷設定時に1〜8番がすべて黒 `0x000000` になる場合あり）を `screenPenHex` より先に参照していたこと**、および `penHex === layer.color` のときに `"BYLAYER"` へ畳み込んでいたこと、さらに `colorRefToReadableHex()` で高輝度色（`lum > 210`）を減光していたことであった。
+   - **修正内容（`src/lib/cad/jww-dxf.ts`、`src/app/editor/[drawingId]/CadEditorClient.tsx`）**：
+     - `resolvePenHex()` を **`penColor === 10` 個別色 → SXF 257色画面パレット → `screenPenHex`（0x00BBGGRR 画面表示パレット最優先）→ `printerPenHex` → 既定フォールバック** の順序に是正。
+     - JWW 取込時は解決した画面色を **オブジェクト色として全図形に明示保持** し、レイヤー色変更や別レイヤー移動でも元の見た目が崩れないようにした。
+     - 新規作図時の既定値は **ByLayer** を維持しつつ、右パネル「座標配置」タブに選択要素の **色設定（カラーピッカー個別上書き / `ByLayerに戻す`）** UIを追加。
+     - DXF 入出力でもグループコード `62`（ACI色）の書き出し・復元に対応。
+
+3. **JWW文字のイタリック（斜体）属性の復元（`src/lib/cad/types.ts`、`src/lib/cad/jww-dxf.ts`、`src/lib/cad/renderer.ts`）**
+   - `TextEntity` に `italic?: boolean` / `bold?: boolean` を追加。
+   - `CDataMoji` および `CDataSunpou` 内 `m_Moji` の `m_nMojiShu` 上位桁フラグ（`+10000` 斜体・`+20000` 太字）およびフォント名キーワード（`italic` / `oblique` / `斜体`）を抽出・保持する `extractJwwMojiStyle()` を実装。
+   - Canvas2D レンダラー（`renderCadScene` — キャンバス・ブラウザ印刷・PDF出力共通）で `ctx.font` に `italic` / `bold` を反映。
+   - JWW 出力（`m_nMojiShu` エンコード）および DXF 入出力（グループコード `51` 斜体傾角）での往復保持にも対応。
+
+4. **個人設定画面への「背景グリッド表示 ON/OFF」集約（既定 `OFF`）**
+   - `User.showCanvasGrid Boolean @default(false)` を追加（マイグレーション `20261222051000_add_user_show_canvas_grid` 適用・Prisma再生成済み）。
+   - `PATCH /api/settings/profile`・`AppPreferencesProvider`・`/settings` 個人設定セクションに **`背景グリッド表示` ON/OFF トグル**（既定 `OFF`、トグル操作で即時DB永続化）を追加。
+   - `CadEditorClient`（メインおよびタブレットルーペ）と `PublicQrViewerClient` で同設定を参照し、既定 `OFF` で無地背景として見やすく描画。
+
+5. **初回表示時・リサイズ時の描画ちらつき緩和（`src/app/editor/[drawingId]/CadEditorClient.tsx`、`src/app/v/[token]/PublicQrViewerClient.tsx`）**
+   - 初回ズームフィットを `useEffect` から **`useLayoutEffect`** へ変更し、初回ペイント前のダミー倍率一瞬表示を解消。
+   - キャンバス描画および `ResizeObserver` を `requestAnimationFrame` で1フレームに集約し、**ピクセル寸法（`width` / `height`）が実際に変化したときのみ** `canvas.width` / `canvas.height`（ルーペキャンバス含む）を再代入するガードを追加。
+
+6. **回帰テスト強化・マニュアル自動同期**
+   - `scripts/verify-jww-dxf.ts` に「モノクロ印刷設定（`printerPens[1..8] = 0x000000`）下での画面パレット色再現」「Ver.803 `CDataMoji` 斜体復元（`m_nMojiShu = 10002`）」「Ver.600 JWW および DXF 往復での色・斜体保持」アサーションを追加。
+   - `npm run generate:manual` により `/manual`（`src/generated/manual-data.json` および `ManualClient.tsx`）へ最新仕様を同期。
+
+### 18.2 DBスキーマ変更・環境変数追加の有無
+- **DBスキーマ変更**：あり（`User.showCanvasGrid Boolean @default(false)` 追加マイグレーション適用済み）。
+- **環境変数追加**：なし（既存ポート `3020` 維持）。
+
+### 18.3 検証結果
+- `npm run generate:manual` / `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build`：**すべてエラー 0 件で PASS**
+- 実機ブラウザ検証（`http://localhost:3020` Headless Chrome CDP + スクリーンショット 3 枚確認）：
+  - `/projects` の `共有` / `編集` ボタンが PC 幅（`1440px`）でアイコン＋ラベル、タブレット幅（`768px`）でアイコンのみとなり、左ツリーはペンアイコンのみを維持していることを確認（`verify-task15-projects-pc.png`、`verify-task15-projects-tablet.png`）。
+  - `/settings` の `背景グリッド表示` トグルが既定 `OFF` であり、ON切替永続化・再読込反映・OFF復帰が動作することを確認。
+  - モノクロプリンタペン設定＋斜体文字入りの複合縮尺 `.jww` を再取込し、画面パレット色（`#000000`, `#00c0c0`, `#00c000`, `#c0c000`）がオブジェクト色として保持され、斜体文字および無地背景（グリッド非表示）で描画されることを確認（`verify-task15-jww-colors-italic-nogrid.png`）。
+  - 未定義パス・未認証保護 API のステルス 0 バイト HTTP 404 および他社登録商標混入ゼロを確認。
+
+### 18.4 変更・新規作成ファイル一覧
+- `prisma/schema.prisma`
+- `prisma/migrations/20261222051000_add_user_show_canvas_grid/migration.sql`（新規）
+- `src/components/AppPreferencesProvider.tsx`
+- `src/app/api/settings/profile/route.ts`
+- `src/app/settings/page.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/editor/[drawingId]/page.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `src/lib/cad/types.ts`
+- `src/lib/cad/jww-dxf.ts`
+- `src/lib/cad/renderer.ts`
+- `scripts/verify-jww-dxf.ts`
+- `scripts/generate-manual.ts`
+- `src/app/manual/ManualClient.tsx`
+- `src/generated/manual-data.json`（自動生成更新）
+- `output/result.md`

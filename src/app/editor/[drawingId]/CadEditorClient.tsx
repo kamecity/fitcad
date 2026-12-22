@@ -3,6 +3,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -113,6 +114,7 @@ export function CadEditorClient({
   canEditCad = true,
   canComment = true,
   currentUserId = "",
+  initialShowGrid = false,
   userOutputDefaults = { paperSize: "A3", scale: "1:100" },
   initialTitle,
   initialDrawingTitle = "",
@@ -133,6 +135,7 @@ export function CadEditorClient({
   canEditCad?: boolean;
   canComment?: boolean;
   currentUserId?: string;
+  initialShowGrid?: boolean;
   userOutputDefaults?: {
     paperSize: PaperSize;
     scale: string;
@@ -151,13 +154,26 @@ export function CadEditorClient({
     updatedDate: string;
   };
 }) {
-  const { t, resolvedDark, inputMode } = useAppPreferences();
+  const { t, resolvedDark, inputMode, setShowGrid } = useAppPreferences();
+  const editorShowGrid = Boolean(initialShowGrid);
+
+  useEffect(() => {
+    setShowGrid(editorShowGrid);
+  }, [editorShowGrid, setShowGrid]);
+
   const router = useRouter();
 
   const editorRootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const initialFitDoneRef = useRef(false);
+  const canvasPixelSizeRef = useRef<{ w: number; h: number; dpr: number }>({
+    w: 0,
+    h: 0,
+    dpr: 0,
+  });
+  const renderRafRef = useRef<number | null>(null);
+  const resizeRafRef = useRef<number | null>(null);
   const lastTouchTimestampRef = useRef(0);
 
   // Document & Undo/Redo History
@@ -662,28 +678,26 @@ export function CadEditorClient({
     }
   }, [effectiveDoc]);
 
-  // Auto-fit once on initial mount
-  useEffect(() => {
+  // Auto-fit synchronously BEFORE first paint so canvas never flickers at a dummy initial viewport
+  useLayoutEffect(() => {
     if (initialFitDoneRef.current) return;
-    const id = requestAnimationFrame(() => {
-      const canvas = canvasRef.current;
-      if (canvas?.parentElement) {
-        const { clientWidth, clientHeight } = canvas.parentElement;
-        if (clientWidth > 20 && clientHeight > 20) {
-          setVp(computeFitViewport(effectiveDoc, clientWidth, clientHeight));
-          initialFitDoneRef.current = true;
-        }
+    const canvas = canvasRef.current;
+    if (canvas?.parentElement) {
+      const { clientWidth, clientHeight } = canvas.parentElement;
+      if (clientWidth > 20 && clientHeight > 20) {
+        setVp(computeFitViewport(effectiveDoc, clientWidth, clientHeight));
+        initialFitDoneRef.current = true;
       }
-    });
-    return () => cancelAnimationFrame(id);
+    }
   }, [effectiveDoc]);
 
   // Fullscreen API Toggle & State Sync
   useEffect(() => {
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
-      requestAnimationFrame(() => {
-        // Trigger canvas resize re-paint after entering/exiting fullscreen
+      if (resizeRafRef.current !== null) cancelAnimationFrame(resizeRafRef.current);
+      resizeRafRef.current = requestAnimationFrame(() => {
+        resizeRafRef.current = null;
         setVp((prev) => ({ ...prev }));
       });
     };
@@ -691,15 +705,33 @@ export function CadEditorClient({
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
-  // ResizeObserver on canvas container so window resize, tablet rotation, or Edit/View toolbar toggle immediately updates canvas dimensions
+  // Coalesced ResizeObserver on canvas container (skips no-op size notifications to prevent flicker spikes)
   useEffect(() => {
     const parent = canvasRef.current?.parentElement;
     if (!parent || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      setVp((prev) => ({ ...prev }));
+      const nw = parent.clientWidth;
+      const nh = parent.clientHeight;
+      if (
+        nw === canvasPixelSizeRef.current.w &&
+        nh === canvasPixelSizeRef.current.h
+      ) {
+        return;
+      }
+      if (resizeRafRef.current !== null) cancelAnimationFrame(resizeRafRef.current);
+      resizeRafRef.current = requestAnimationFrame(() => {
+        resizeRafRef.current = null;
+        setVp((prev) => ({ ...prev }));
+      });
     });
     ro.observe(parent);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      if (resizeRafRef.current !== null) {
+        cancelAnimationFrame(resizeRafRef.current);
+        resizeRafRef.current = null;
+      }
+    };
   }, []);
 
   const handleToggleFullscreen = useCallback(async () => {
@@ -2337,78 +2369,104 @@ export function CadEditorClient({
     };
   }, [effectiveDoc]);
 
-  // Main Canvas + Tablet Offset Loupe Rendering
+  // Main Canvas + Tablet Offset Loupe Rendering (rAF-coalesced & resize-guarded to eliminate flicker)
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const parent = canvas.parentElement;
-    if (!parent) return;
+    if (renderRafRef.current !== null) {
+      cancelAnimationFrame(renderRafRef.current);
+    }
+    renderRafRef.current = requestAnimationFrame(() => {
+      renderRafRef.current = null;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const parent = canvas.parentElement;
+      if (!parent) return;
 
-    const dpr = window.devicePixelRatio || 1;
-    const w = parent.clientWidth;
-    const h = parent.clientHeight;
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
-    canvas.style.width = `${w}px`;
-    canvas.style.height = `${h}px`;
+      const dpr = window.devicePixelRatio || 1;
+      const w = parent.clientWidth;
+      const h = parent.clientHeight;
+      if (w <= 0 || h <= 0) return;
 
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const targetW = Math.round(w * dpr);
+      const targetH = Math.round(h * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+        canvas.style.width = `${w}px`;
+        canvas.style.height = `${h}px`;
+      }
+      canvasPixelSizeRef.current = { w, h, dpr };
 
-    renderCadScene(ctx, w, h, effectiveDoc, vp, {
-      darkCanvas: resolvedDark,
-      selectedIds,
-      previewEntity,
-      previewEntities,
-      dynamicRubberBand,
-      selectionMarquee,
-      measurePoints: measurePts,
-      qrImageElement: qrCanvasImg,
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      renderCadScene(ctx, w, h, effectiveDoc, vp, {
+        darkCanvas: resolvedDark,
+        hideBackgroundGrid: !editorShowGrid,
+        selectedIds,
+        previewEntity,
+        previewEntities,
+        dynamicRubberBand,
+        selectionMarquee,
+        measurePoints: measurePts,
+        qrImageElement: qrCanvasImg,
+      });
+
+      // Draw Snap Indicator Marker (端点□・中点△・交点×・中心○・垂線∟・最近接◇)
+      if (activeSnap) {
+        drawSnapMarker(ctx, activeSnap, vp);
+      }
+
+      // Draw Offset Magnifier Loupe in Tablet Mode while finger is down
+      if (effectiveMode === "tablet" && loupeActive && loupeCanvasRef.current) {
+        const lCanvas = loupeCanvasRef.current;
+        const lSize = 136;
+        const lTarget = Math.round(lSize * dpr);
+        if (lCanvas.width !== lTarget || lCanvas.height !== lTarget) {
+          lCanvas.width = lTarget;
+          lCanvas.height = lTarget;
+        }
+        const lCtx = lCanvas.getContext("2d");
+        if (lCtx) {
+          lCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          const magZoom = vp.zoom * 2.4;
+          const loupeVp: ViewportTransform = {
+            zoom: magZoom,
+            panX: lSize / 2 - effectiveTargetWorld.x * magZoom,
+            panY: lSize / 2 + effectiveTargetWorld.y * magZoom,
+          };
+          renderCadScene(lCtx, lSize, lSize, effectiveDoc, loupeVp, {
+            darkCanvas: resolvedDark,
+            hideBackgroundGrid: !editorShowGrid,
+            selectedIds,
+            previewEntity,
+            previewEntities,
+            measurePoints: measurePts,
+          });
+          // Precision crosshair inside loupe
+          lCtx.strokeStyle = "#10b981";
+          lCtx.lineWidth = 1.4;
+          lCtx.beginPath();
+          lCtx.moveTo(lSize / 2 - 16, lSize / 2);
+          lCtx.lineTo(lSize / 2 + 16, lSize / 2);
+          lCtx.moveTo(lSize / 2, lSize / 2 - 16);
+          lCtx.lineTo(lSize / 2, lSize / 2 + 16);
+          lCtx.stroke();
+        }
+      }
     });
 
-    // Draw Snap Indicator Marker (端点□・中点△・交点×・中心○・垂線∟・最近接◇)
-    if (activeSnap) {
-      drawSnapMarker(ctx, activeSnap, vp);
-    }
-
-    // Draw Offset Magnifier Loupe in Tablet Mode while finger is down
-    if (effectiveMode === "tablet" && loupeActive && loupeCanvasRef.current) {
-      const lCanvas = loupeCanvasRef.current;
-      const lSize = 136;
-      lCanvas.width = lSize * dpr;
-      lCanvas.height = lSize * dpr;
-      const lCtx = lCanvas.getContext("2d");
-      if (lCtx) {
-        lCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        const magZoom = vp.zoom * 2.4;
-        const loupeVp: ViewportTransform = {
-          zoom: magZoom,
-          panX: lSize / 2 - effectiveTargetWorld.x * magZoom,
-          panY: lSize / 2 + effectiveTargetWorld.y * magZoom,
-        };
-        renderCadScene(lCtx, lSize, lSize, effectiveDoc, loupeVp, {
-          darkCanvas: resolvedDark,
-          selectedIds,
-          previewEntity,
-          previewEntities,
-          measurePoints: measurePts,
-        });
-        // Precision crosshair inside loupe
-        lCtx.strokeStyle = "#10b981";
-        lCtx.lineWidth = 1.4;
-        lCtx.beginPath();
-        lCtx.moveTo(lSize / 2 - 16, lSize / 2);
-        lCtx.lineTo(lSize / 2 + 16, lSize / 2);
-        lCtx.moveTo(lSize / 2, lSize / 2 - 16);
-        lCtx.lineTo(lSize / 2, lSize / 2 + 16);
-        lCtx.stroke();
+    return () => {
+      if (renderRafRef.current !== null) {
+        cancelAnimationFrame(renderRafRef.current);
+        renderRafRef.current = null;
       }
-    }
+    };
   }, [
     effectiveDoc,
     vp,
     resolvedDark,
+    editorShowGrid,
     selectedIds,
     previewEntity,
     previewEntities,
@@ -4415,6 +4473,79 @@ export function CadEditorClient({
                 <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-2.5 border border-slate-200 dark:border-slate-800">
                   選択中の要素数: <b>{selectedIds.size}</b> 件
                 </div>
+
+                {!isViewMode && (
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-2.5 space-y-1.5">
+                    <div className="font-bold">
+                      要素の色設定（ByLayer基本・個別上書き）
+                    </div>
+                    {(() => {
+                      const chosen = doc.entities.filter((e) =>
+                        selectedIds.has(e.id)
+                      );
+                      const colors = new Set(
+                        chosen.map((e) => e.color || "BYLAYER")
+                      );
+                      const singleColor =
+                        colors.size === 1 ? Array.from(colors)[0] : null;
+                      const pickerVal =
+                        singleColor && singleColor.startsWith("#")
+                          ? singleColor
+                          : "#2563eb";
+                      return (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-500 truncate">
+                            現在:{" "}
+                            <b>
+                              {chosen.length === 0
+                                ? "未選択"
+                                : singleColor === "BYLAYER"
+                                  ? "ByLayer"
+                                  : singleColor || "混在"}
+                            </b>
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <input
+                              type="color"
+                              disabled={chosen.length === 0}
+                              value={pickerVal}
+                              title="選択要素の色を個別指定で上書き"
+                              onChange={(e) => {
+                                const nextHex = e.target.value;
+                                commitDocUpdate((prev) => ({
+                                  ...prev,
+                                  entities: prev.entities.map((ent) =>
+                                    selectedIds.has(ent.id)
+                                      ? { ...ent, color: nextHex }
+                                      : ent
+                                  ),
+                                }));
+                              }}
+                              className="h-6 w-8 rounded border border-slate-300 dark:border-slate-700 cursor-pointer disabled:opacity-40"
+                            />
+                            <button
+                              type="button"
+                              disabled={chosen.length === 0}
+                              onClick={() => {
+                                commitDocUpdate((prev) => ({
+                                  ...prev,
+                                  entities: prev.entities.map((ent) =>
+                                    selectedIds.has(ent.id)
+                                      ? { ...ent, color: "BYLAYER" }
+                                      : ent
+                                  ),
+                                }));
+                              }}
+                              className="rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-[10px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                            >
+                              ByLayerに戻す
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
 
                 <div className="space-y-1.5">
                   <div className="font-bold">整列（アライン: 2要素以上選択）</div>

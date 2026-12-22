@@ -27,6 +27,8 @@ interface PreferencesContextValue {
   theme: ThemePreference;
   resolvedDark: boolean;
   setTheme: (theme: ThemePreference) => void;
+  showGrid: boolean;
+  setShowGrid: (show: boolean) => void;
   inputMode: InputModePreference;
   setInputMode: (mode: InputModePreference) => void;
 }
@@ -38,12 +40,15 @@ const PreferencesContext = createContext<PreferencesContextValue>({
   theme: "system",
   resolvedDark: false,
   setTheme: () => {},
+  showGrid: false,
+  setShowGrid: () => {},
   inputMode: "auto",
   setInputMode: () => {},
 });
 
 const LANG_STORAGE_KEY = "fitcad_lang";
 const THEME_STORAGE_KEY = "fitcad_theme";
+const GRID_STORAGE_KEY = "fitcad_show_grid";
 const INPUT_MODE_STORAGE_KEY = "fitcad_input_mode";
 
 export function AppPreferencesProvider({
@@ -53,6 +58,7 @@ export function AppPreferencesProvider({
 }) {
   const [language, setLanguageState] = useState<SupportedLanguage>("ja");
   const [theme, setThemeState] = useState<ThemePreference>("system");
+  const [showGrid, setShowGridState] = useState<boolean>(false);
   const [inputMode, setInputModeState] = useState<InputModePreference>("auto");
   const [systemDark, setSystemDark] = useState(false);
 
@@ -61,6 +67,7 @@ export function AppPreferencesProvider({
     const syncFromStorage = () => {
       const savedLang = window.localStorage.getItem(LANG_STORAGE_KEY);
       const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+      const savedGrid = window.localStorage.getItem(GRID_STORAGE_KEY);
       const savedInput = window.localStorage.getItem(INPUT_MODE_STORAGE_KEY);
 
       if (isSupportedLanguage(savedLang)) {
@@ -72,6 +79,9 @@ export function AppPreferencesProvider({
         savedTheme === "system"
       ) {
         setThemeState(savedTheme);
+      }
+      if (savedGrid === "true" || savedGrid === "false") {
+        setShowGridState(savedGrid === "true");
       }
       if (
         savedInput === "auto" ||
@@ -120,6 +130,11 @@ export function AppPreferencesProvider({
     window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
   }, []);
 
+  const setShowGrid = useCallback((nextShow: boolean) => {
+    setShowGridState(nextShow);
+    window.localStorage.setItem(GRID_STORAGE_KEY, nextShow ? "true" : "false");
+  }, []);
+
   const setInputMode = useCallback((nextMode: InputModePreference) => {
     setInputModeState(nextMode);
     window.localStorage.setItem(INPUT_MODE_STORAGE_KEY, nextMode);
@@ -138,6 +153,8 @@ export function AppPreferencesProvider({
       theme,
       resolvedDark,
       setTheme,
+      showGrid,
+      setShowGrid,
       inputMode,
       setInputMode,
     }),
@@ -148,6 +165,8 @@ export function AppPreferencesProvider({
       theme,
       resolvedDark,
       setTheme,
+      showGrid,
+      setShowGrid,
       inputMode,
       setInputMode,
     ]

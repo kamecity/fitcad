@@ -38,7 +38,7 @@ export function PublicQrViewerClient({
   requiresPasscode: boolean;
   initialDrawing: SharedDrawingPayload | null;
 }) {
-  const { t, resolvedDark } = useAppPreferences();
+  const { t, resolvedDark, showGrid } = useAppPreferences();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -284,30 +284,39 @@ export function PublicQrViewerClient({
   };
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !doc) return;
-    const parent = canvas.parentElement;
-    if (!parent) return;
+    const rafId = requestAnimationFrame(() => {
+      const canvas = canvasRef.current;
+      if (!canvas || !doc) return;
+      const parent = canvas.parentElement;
+      if (!parent) return;
 
-    const dpr = window.devicePixelRatio || 1;
-    const w = parent.clientWidth;
-    const h = parent.clientHeight;
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
-    canvas.style.width = `${w}px`;
-    canvas.style.height = `${h}px`;
+      const dpr = window.devicePixelRatio || 1;
+      const w = parent.clientWidth;
+      const h = parent.clientHeight;
+      if (w <= 0 || h <= 0) return;
+      const tw = Math.round(w * dpr);
+      const th = Math.round(h * dpr);
+      if (canvas.width !== tw || canvas.height !== th) {
+        canvas.width = tw;
+        canvas.height = th;
+        canvas.style.width = `${w}px`;
+        canvas.style.height = `${h}px`;
+      }
 
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    renderCadScene(ctx, w, h, doc, vp, {
-      darkCanvas: resolvedDark,
-      selectedIds: new Set(),
-      measurePoints: measurePts,
-      qrImageElement: qrImg,
+      renderCadScene(ctx, w, h, doc, vp, {
+        darkCanvas: resolvedDark,
+        hideBackgroundGrid: !showGrid,
+        selectedIds: new Set(),
+        measurePoints: measurePts,
+        qrImageElement: qrImg,
+      });
     });
-  }, [doc, vp, resolvedDark, measurePts, qrImg]);
+    return () => cancelAnimationFrame(rafId);
+  }, [doc, vp, resolvedDark, showGrid, measurePts, qrImg]);
 
   if (!unlocked || !drawing || !doc) {
     return (
