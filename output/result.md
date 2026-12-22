@@ -1113,3 +1113,64 @@
 - `src/app/manual/ManualClient.tsx`
 - `src/generated/manual-data.json`
 - `output/result.md`
+
+---
+
+## 23. 画面枠ズレ修正・コメント吹き出し＆スレッド化・タスク一覧新設・ゲスト端末記憶・所有区分＆コピー機能
+
+### 実施内容
+1. **画面枠（A系図面枠）ズレ修正**
+   - `src/lib/cad/renderer.ts` に `computeRobustEntityBounds(doc)`（20要素以上で IQR 外れ値を除外した有効図形外接矩形算出）を追加し、`getTitleFrameWorldRect` を実図形本体中心＋下端帯状表題欄オフセット基準で配置するように修正（縮尺未上書き時は A系縦横比を維持したまま自動拡大整列）。
+   - `computeDynamicZoomLimits` も有効図形本体矩形を優先するよう改善し、実 JWW 中央原点図面（`A00 プラン図` 等）で枠が右上へ大きくズレていた問題を解消。
+2. **端末別のベース線幅表示モード維持**
+   - コミット `e9e4eaa` の端末別線幅設定（PC既定 `thin` / タブレット・スマホ既定 `standard` / `localStorage` 上書き / 印刷・PDF非影響）を維持し、2層キャンバス上の `mousemove` 計測で `baseDelta = 0`・`reactDelta = 0` を再確認。
+3. **コメント UI 刷新（上層吹き出し・スレッド返信・3ステータス自動遷移）**
+   - `prisma/schema.prisma` およびマイグレーション（`20261222061000_add_comment_answered_guest_device_and_collaborators`）を適用し、`ANSWERED`（回答あり）・`sourceDrawingId`・`GuestDevice`・`GuestSharedDrawing`・`DrawingCollaborator` を追加。
+   - `src/lib/cad/renderer.ts` の上層オーバーレイ（`renderCadOverlayScene` / `drawOverlayCommentBalloons`）でピンと吹き出しを軽量描画。`CadEditorClient.tsx` では DOM ピン要素（`CanvasCommentPinsOverlay`）を撤去し、座標ヒットテストと `hoveredCommentIdRef` によってホバー時のベース層再描画 `0` 回・React再レンダリング `0` 回を維持。
+   - `src/components/EditorCommentsAndModals.tsx` を3ステータス（`OPEN`＝依頼中 / `ANSWERED`＝回答あり / `RESOLVED`＝クローズ）＋4フィルタタブ＋返信自動遷移（送信で `ANSWERED` 確認待ちへ）＋ゲスト初回名入力対応へ更新。
+4. **図面横断タスク一覧画面（`/tasks`）の新設**
+   - `GET /api/tasks`、`src/app/tasks/page.tsx`、`src/app/tasks/TasksClient.tsx` を新設し、`MemberHeader.tsx` に `タスク一覧` 導線を追加。
+   - 自テナントの閲覧可能図面および `DrawingCollaborator` 共有図面のコメントを横断集計し、4ステータスフィルタ・キーワード絞り込み・6列ソート・行クリックによる `/editor/[drawingId]?commentId=...` ディープリンク（自動パン＆強調表示）を実装。
+5. **アカウント不要のゲスト共有・端末記憶（HTTPOnly Cookie）・ログイン統合**
+   - `src/lib/guest-device.ts`、`POST /api/public/share/[token]/session`、`/api/public/share/[token]/comments(/[commentId])`、`GET /api/public/guest/overview` を実装し、`src/app/v/[token]/PublicQrViewerClient.tsx` にコメント追加・吹き出し・返信・本人クローズ・初回名記憶を統合。
+   - ゲスト専用ポータル `src/app/guest/page.tsx` / `GuestPortalClient.tsx` を新設（未発行・無効 Cookie 時は `src/proxy.ts` と `src/lib/stealth-404.ts` により0バイト HTTP 404）。`dev-login` / `google` ログイン時に `mergeGuestDeviceIntoUser` で閲覧履歴・コメントをアカウントへ自動統合。
+6. **所有区分バッジ・アカウント指定共有・容量確認付きコピー**
+   - `src/lib/drawing-access.ts`、`GET/POST/DELETE /api/drawings/[drawingId]/collaborators`、`GET /api/projects`、`POST /api/drawings/[drawingId]/copy` を整備。
+   - `src/app/projects/ProjectsClient.tsx` に左ツリー `他者から共有 (N)` ノード、所有区分バッジ（`オーナー` / `他者共有` / `同期共有`）、`共有` モーダル内の「アカウント指定で共有」UI、他者共有図面向けの **`自分へコピー` 容量確認モーダル**（残り図面枠・残りDB容量の消費前後プレビュー・上限超過ガード付き）を実装。
+7. **マニュアル自動同期**
+   - `scripts/generate-manual.ts` を更新し `npm run generate:manual` で `src/generated/manual-data.json` を最新化（他社登録商標 0件）。
+
+### 検証結果
+- `npm run generate:manual`：PASS（`sig=40eec6a4ac0a`, tools=20, langs=9）
+- `npx tsc --noEmit`：PASS（0エラー）
+- `npm run lint`：PASS（0エラー / 0警告）
+- `npm run verify:jww`：PASS（Ver.600 / Ver.803 / DXF CP932 / 同梱サンプル15本・22,564図形・リジェクト0・巨大誤認識円0）
+- `npm run build`：PASS（全38ルート正常ビルド）
+- Headless Chrome CDP E2E（`scratch/verify-task20-all-cdp.mjs`）：全8項目 PASS
+  - ステルス 0バイト HTTP 404（`/nonexistent-stealth-t20`, `/tasks`, `/guest`, `/api/tasks`, `/api/public/guest/overview`, `/api/projects`, `/manual`）：PASS
+  - 知財クリーンルーム商標スキャン（`AutoCAD` / `Autodesk` / `Jw_cad`）：PASS（0件）
+  - Task 1 & 2（実 JWW 図面 `A00 プラン図` 枠整列＋`mousemove` 25回）：`baseDelta=0`, `reactDelta=0` PASS
+  - Task 3（`OPEN` 依頼中 → 返信送信 → `ANSWERED` 回答あり自動遷移 → `RESOLVED` クローズ＋ホバー `baseDelta=0`, `reactDelta=0`）：PASS
+  - Task 4（`/tasks` フィルタ・ソート・ディープリンク）：PASS
+  - Task 5（ゲスト初回名記憶 → 2回目省略 → `/guest` ポータル → ログイン自動統合）：PASS
+  - Task 6（法人→個人共有 → `他者共有` バッジ → 容量確認モーダル → `同期共有` コピー作成・クォータ更新）：PASS
+  - 検証後の一時テストデータ（コメント・共有リンク・コラボレーター・ゲスト端末・コピー図面・クォータ集計）はクリーンアップ済み
+- 確認スクリーンショット：`verify-task20-frame-aligned.png`、`verify-task20-comment-balloon-thread.png`、`verify-task20-tasks-page.png`、`verify-task20-guest-portal.png`、`verify-task20-ownership-copy-modal.png`
+- 開発サーバー状態：`http://localhost:3020` 常駐稼働中
+
+### 主な変更ファイル一覧
+- `prisma/schema.prisma`、`prisma/migrations/20261222061000_add_comment_answered_guest_device_and_collaborators/migration.sql`
+- `src/lib/cad/renderer.ts`、`src/lib/guest-device.ts`、`src/lib/drawing-access.ts`、`src/proxy.ts`
+- `src/app/api/auth/dev-login/route.ts`、`src/app/api/auth/google/route.ts`
+- `src/app/api/drawings/[drawingId]/comments/route.ts`、`src/app/api/drawings/[drawingId]/comments/[commentId]/route.ts`
+- `src/app/api/drawings/[drawingId]/collaborators/route.ts`、`src/app/api/drawings/[drawingId]/copy/route.ts`
+- `src/app/api/projects/route.ts`、`src/app/api/tasks/route.ts`
+- `src/app/api/public/share/[token]/session/route.ts`、`src/app/api/public/share/[token]/comments/route.ts`、`src/app/api/public/share/[token]/comments/[commentId]/route.ts`、`src/app/api/public/guest/overview/route.ts`
+- `src/components/MemberHeader.tsx`、`src/components/EditorCommentsAndModals.tsx`
+- `src/app/editor/[drawingId]/page.tsx`、`src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/tasks/page.tsx`、`src/app/tasks/TasksClient.tsx`
+- `src/app/guest/page.tsx`、`src/app/guest/GuestPortalClient.tsx`
+- `src/app/v/[token]/page.tsx`、`src/app/v/[token]/PublicQrViewerClient.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `scripts/generate-manual.ts`、`src/generated/manual-data.json`
+- `output/result.md`

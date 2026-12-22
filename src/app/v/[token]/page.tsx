@@ -17,8 +17,12 @@ export const viewport: Viewport = {
 
 export default async function PublicShareViewerPage(context: {
   params: Promise<{ token: string }>;
+  searchParams: Promise<{ commentId?: string }>;
 }) {
-  const { token } = await context.params;
+  const [{ token }, sp] = await Promise.all([
+    context.params,
+    context.searchParams,
+  ]);
 
   const share = await prisma.shareLink.findFirst({
     where: {
@@ -98,6 +102,9 @@ export default async function PublicShareViewerPage(context: {
     <PublicQrViewerClient
       token={token}
       requiresPasscode={Boolean(share.passcodeHash)}
+      initialFocusCommentId={
+        typeof sp.commentId === "string" ? sp.commentId : undefined
+      }
       initialDrawing={
         share.passcodeHash
           ? null

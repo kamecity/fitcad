@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { generateUniqueTenantCode } from "@/lib/quota";
+import { GUEST_COOKIE_NAME, mergeGuestDeviceIntoUser } from "@/lib/guest-device";
 import { createDefaultCadDocument } from "@/lib/cad/types";
 import {
   SESSION_COOKIE_NAME,
@@ -133,6 +134,12 @@ export async function POST(request: NextRequest) {
             : {}),
         },
       });
+    }
+
+    // Merge anonymous guest device history into this account if present
+    const guestToken = request.cookies.get(GUEST_COOKIE_NAME)?.value;
+    if (guestToken) {
+      await mergeGuestDeviceIntoUser(guestToken, user).catch(() => {});
     }
 
     const token = signSessionToken({

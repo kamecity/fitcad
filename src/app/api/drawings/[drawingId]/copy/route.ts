@@ -8,6 +8,7 @@ import {
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
+import { resolveAuthenticatedDrawingAccess } from "@/lib/drawing-access";
 import { resolveTargetProjectWithAccess } from "@/lib/projects-access";
 import { createStealth404Response } from "@/lib/stealth-404";
 
@@ -21,19 +22,14 @@ export async function POST(
   }
 
   const { drawingId } = await context.params;
-  const source = await prisma.drawing.findFirst({
-    where: { id: drawingId, tenantId: ctx.tenant.id, deletedAt: null },
-  });
-  if (!source) return createStealth404Response();
-
-  const srcProj = await resolveTargetProjectWithAccess(
-    ctx.tenant.id,
-    source.projectId,
-    ctx.user
-  );
-  if (!srcProj || !srcProj.access.canView) {
+  const srcAccess = await resolveAuthenticatedDrawingAccess(drawingId, ctx.user);
+  if (!srcAccess || !srcAccess.access.canView) {
     return createStealth404Response();
   }
+
+  const source = srcAccess.drawing;
+  const isCrossTenantCopy = source.tenantId !== ctx.tenant.id;
+  const dataSizeBytes = source.dataSizeBytes || 0;
 
   const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
   if (
@@ -41,7 +37,16 @@ export async function POST(
     quota.userUsedDrawings >= quota.userEffectiveMaxDrawings
   ) {
     return NextResponse.json(
-      { error: "図面登録数の上限に達しているため複製できません。" },
+      { error: "図面登録数の上限に達しているためコピーできません。" },
+      { status: 400 }
+    );
+  }
+  if (
+    quota.tenantUsedDbBytes + dataSizeBytes > quota.tenantMaxDbBytes ||
+    quota.userUsedDbBytes + dataSizeBytes > quota.userEffectiveMaxDbBytes
+  ) {
+    return NextResponse.json(
+      { error: "ストレージ容量（DB使用容量）の上限を超えるためコピーできません。" },
       { status: 400 }
     );
   }
@@ -53,10 +58,14 @@ export async function POST(
     newDrawingTitle?: string;
   };
 
-  let targetFolderId =
-    body.targetFolderId !== undefined ? body.targetFolderId : source.folderId;
-  let targetProjectId =
-    body.targetProjectId !== undefined
+  let targetFolderId: string | null = isCrossTenantCopy
+    ? null
+    : body.targetFolderId !== undefined
+      ? body.targetFolderId
+      : source.folderId;
+  let targetProjectId: string | null = isCrossTenantCopy
+    ? body.targetProjectId || null
+    : body.targetProjectId !== undefined
       ? body.targetProjectId
       : source.projectId;
 
@@ -83,7 +92,7 @@ export async function POST(
   );
   if (!dstProj || !dstProj.access.canEditCad) {
     return NextResponse.json(
-      { error: "複製先プロジェクトの編集権限がありません。" },
+      { error: "コピー先プロジェクトの編集権限がありません。" },
       { status: 403 }
     );
   }
@@ -94,7 +103,6 @@ export async function POST(
       ? body.newDrawingTitle.trim()
       : source.drawingTitle || "";
 
-  const dataSizeBytes = source.dataSizeBytes;
   const contentHash =
     source.contentHash ||
     crypto
@@ -102,12 +110,18 @@ export async function POST(
       .update(JSON.stringify(source.cadData))
       .digest("hex");
 
+  // 他者共有図面からのコピー、または既に同期共有コピーの複製は sourceDrawingId を記録して「同期共有」区分にする
+  const nextSourceDrawingId = isCrossTenantCopy
+    ? source.id
+    : source.sourceDrawingId || null;
+
   const copied = await prisma.$transaction(async (tx) => {
     const d = await tx.drawing.create({
       data: {
         tenantId: ctx.tenant.id,
         projectId: dstProj.project.id,
         folderId: targetFolderId,
+        sourceDrawingId: nextSourceDrawingId,
         createdByUserId: ctx.user.id,
         title: newTitle,
         drawingTitle: newDrawingTitle,
@@ -124,7 +138,9 @@ export async function POST(
       data: {
         drawingId: d.id,
         revisionNo: 1,
-        comment: `「${source.title}」からコピー作成`,
+        comment: isCrossTenantCopy
+          ? `他者共有「${source.title}」から自アカウントへ同期共有コピー`
+          : `「${source.title}」からコピー作成`,
         cadData: source.cadData as object,
         dataSizeBytes,
         createdById: ctx.user.id,
@@ -137,11 +153,13 @@ export async function POST(
 
   return NextResponse.json({
     ok: true,
+    ownershipKind: copied.sourceDrawingId ? "SYNCED_COPY" : "OWNER",
     drawing: {
       id: copied.id,
       title: copied.title,
       projectId: copied.projectId,
       folderId: copied.folderId,
+      dataSizeBytes: copied.dataSizeBytes,
     },
   });
 }

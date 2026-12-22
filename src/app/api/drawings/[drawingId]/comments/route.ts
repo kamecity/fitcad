@@ -2,13 +2,13 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
-import { resolveTargetProjectWithAccess } from "@/lib/projects-access";
+import { resolveAuthenticatedDrawingAccess } from "@/lib/drawing-access";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 /**
  * 図面本体（CADエンティティ）とは完全に分離したピン留めコメントAPI
- * - JWW形式 / DXF形式エクスポートおよびデフォルト印刷には一切混入しない
- * - tenantId と所属プロジェクトの閲覧・コメント権限を検証する
+ * - 自テナント図面・他テナント共有図面（DrawingCollaborator）の双方に対応
+ * - DXF形式 / JWW形式エクスポートおよびデフォルト印刷には一切混入しない
  */
 export async function GET(
   _request: NextRequest,
@@ -18,25 +18,14 @@ export async function GET(
   if (!ctx) return createStealth404Response();
 
   const { drawingId } = await context.params;
-  const drawing = await prisma.drawing.findFirst({
-    where: { id: drawingId, tenantId: ctx.tenant.id, deletedAt: null },
-    select: { id: true, projectId: true },
-  });
-  if (!drawing) return createStealth404Response();
-
-  const projInfo = await resolveTargetProjectWithAccess(
-    ctx.tenant.id,
-    drawing.projectId,
-    ctx.user
-  );
-  if (!projInfo || !projInfo.access.canView) {
+  const accessInfo = await resolveAuthenticatedDrawingAccess(drawingId, ctx.user);
+  if (!accessInfo || !accessInfo.access.canView) {
     return createStealth404Response();
   }
 
   const comments = await prisma.drawingComment.findMany({
     where: {
-      tenantId: ctx.tenant.id,
-      drawingId: drawing.id,
+      drawingId: accessInfo.drawing.id,
     },
     include: {
       replies: {
@@ -56,6 +45,7 @@ export async function GET(
       status: c.status,
       authorId: c.authorId,
       authorName: c.authorName,
+      isGuestAuthor: Boolean(c.guestDeviceId && !c.authorId),
       resolvedAt: c.resolvedAt,
       resolvedByName: c.resolvedByName,
       createdAt: c.createdAt,
@@ -65,6 +55,7 @@ export async function GET(
         body: r.body,
         authorId: r.authorId,
         authorName: r.authorName,
+        isGuestAuthor: Boolean(r.guestDeviceId && !r.authorId),
         createdAt: r.createdAt,
       })),
     })),
@@ -79,18 +70,8 @@ export async function POST(
   if (!ctx) return createStealth404Response();
 
   const { drawingId } = await context.params;
-  const drawing = await prisma.drawing.findFirst({
-    where: { id: drawingId, tenantId: ctx.tenant.id, deletedAt: null },
-    select: { id: true, projectId: true },
-  });
-  if (!drawing) return createStealth404Response();
-
-  const projInfo = await resolveTargetProjectWithAccess(
-    ctx.tenant.id,
-    drawing.projectId,
-    ctx.user
-  );
-  if (!projInfo || !projInfo.access.canComment) {
+  const accessInfo = await resolveAuthenticatedDrawingAccess(drawingId, ctx.user);
+  if (!accessInfo || !accessInfo.access.canComment) {
     return createStealth404Response();
   }
 
@@ -125,15 +106,15 @@ export async function POST(
 
   const created = await prisma.$transaction(async (tx) => {
     const agg = await tx.drawingComment.aggregate({
-      where: { drawingId: drawing.id },
+      where: { drawingId: accessInfo.drawing.id },
       _max: { pinNo: true },
     });
     const nextPinNo = (agg._max.pinNo ?? 0) + 1;
 
     return tx.drawingComment.create({
       data: {
-        tenantId: ctx.tenant.id,
-        drawingId: drawing.id,
+        tenantId: accessInfo.drawing.tenantId,
+        drawingId: accessInfo.drawing.id,
         pinNo: nextPinNo,
         worldX: Math.round(worldX * 100) / 100,
         worldY: Math.round(worldY * 100) / 100,
@@ -159,6 +140,7 @@ export async function POST(
       status: created.status,
       authorId: created.authorId,
       authorName: created.authorName,
+      isGuestAuthor: false,
       resolvedAt: created.resolvedAt,
       resolvedByName: created.resolvedByName,
       createdAt: created.createdAt,

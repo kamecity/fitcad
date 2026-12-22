@@ -16,7 +16,7 @@ export async function GET() {
 
   const workProject = await ensureTenantWorkProject(ctx.tenant.id);
 
-  const [projectsRaw, foldersRaw, drawingsRaw, tenantUsers, quota] =
+  const [projectsRaw, foldersRaw, drawingsRaw, sharedCollabsRaw, tenantUsers, quota] =
     await Promise.all([
       prisma.project.findMany({
         where: { tenantId: ctx.tenant.id, deletedAt: null },
@@ -53,7 +53,34 @@ export async function GET() {
             select: {
               revisions: true,
               shareLinks: true,
-              comments: { where: { status: "OPEN" } },
+              comments: { where: { status: { in: ["OPEN", "ANSWERED"] } } },
+            },
+          },
+        },
+        orderBy: { updatedAt: "desc" },
+      }),
+      prisma.drawingCollaborator.findMany({
+        where: {
+          userId: ctx.user.id,
+          drawing: {
+            tenantId: { not: ctx.tenant.id },
+            deletedAt: null,
+            tenant: { isActive: true },
+          },
+        },
+        include: {
+          drawing: {
+            include: {
+              createdBy: { select: { displayName: true } },
+              tenant: { select: { name: true } },
+              project: { select: { name: true } },
+              _count: {
+                select: {
+                  revisions: true,
+                  shareLinks: true,
+                  comments: { where: { status: { in: ["OPEN", "ANSWERED"] } } },
+                },
+              },
             },
           },
         },
@@ -117,7 +144,7 @@ export async function GET() {
       sortOrder: f.sortOrder,
     }));
 
-  const drawings = drawingsRaw
+  const ownDrawings = drawingsRaw
     .filter((d) =>
       accessibleProjectIds.has(d.projectId || workProject.id)
     )
@@ -128,6 +155,11 @@ export async function GET() {
         id: d.id,
         projectId: pid,
         folderId: d.folderId,
+        ownershipKind: (d.sourceDrawingId ? "SYNCED_COPY" : "OWNER") as
+          | "OWNER"
+          | "SYNCED_COPY"
+          | "SHARED_WITH_ME",
+        ownerTenantName: ctx.tenant.name,
         title: d.title,
         drawingTitle: d.drawingTitle || "",
         drawingNumber: d.drawingNumber,
@@ -144,6 +176,31 @@ export async function GET() {
       };
     });
 
+  const sharedDrawings = sharedCollabsRaw.map((sc) => {
+    const d = sc.drawing;
+    return {
+      id: d.id,
+      projectId: `shared-${d.tenantId}`,
+      folderId: null as string | null,
+      ownershipKind: "SHARED_WITH_ME" as const,
+      ownerTenantName: d.tenant.name,
+      sharedProjectName: d.project?.name || d.tenant.name,
+      title: d.title,
+      drawingTitle: d.drawingTitle || "",
+      drawingNumber: d.drawingNumber,
+      scale: d.scale,
+      paperSize: d.paperSize,
+      currentRevisionNo: d.currentRevisionNo,
+      dataSizeBytes: d.dataSizeBytes,
+      authorName: d.createdBy.displayName,
+      revisionCount: d._count.revisions,
+      shareCount: d._count.shareLinks,
+      openCommentCount: d._count.comments,
+      canEditCad: false,
+      updatedAt: d.updatedAt,
+    };
+  });
+
   return NextResponse.json({
     hasCadAccess: hasCadLicenseRole(ctx.user.tenantRole),
     workProjectId: workProject.id,
@@ -153,7 +210,8 @@ export async function GET() {
     },
     projects,
     folders,
-    drawings,
+    drawings: [...ownDrawings, ...sharedDrawings],
+    sharedWithMeCount: sharedDrawings.length,
     tenantUsers,
     quota,
   });

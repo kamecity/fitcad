@@ -20,6 +20,7 @@ import {
   Search,
   Share2,
   Trash2,
+  Users,
 } from "lucide-react";
 import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
 import { AdSlot } from "@/components/AdSlot";
@@ -75,6 +76,9 @@ interface DrawingRow {
   id: string;
   projectId: string;
   folderId: string | null;
+  ownershipKind?: "OWNER" | "SYNCED_COPY" | "SHARED_WITH_ME";
+  ownerTenantName?: string;
+  sharedProjectName?: string;
   title: string; // ファイル名（一覧表示・検索・ダウンロード時の管理名）
   drawingTitle: string; // 図面名称（表題欄用。空欄時は title をフォールバック表示）
   drawingNumber: string;
@@ -88,6 +92,26 @@ interface DrawingRow {
   openCommentCount: number;
   canEditCad: boolean;
   updatedAt: string;
+}
+
+interface DrawingCollaboratorItem {
+  id: string;
+  userId: string;
+  email: string;
+  displayName: string;
+  tenantName: string;
+  tenantCode: string;
+  role: string;
+  createdAt: string;
+}
+
+const SHARED_VIRTUAL_PROJECT_ID = "__SHARED__";
+
+function formatBytesCompact(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+  return `${Math.max(0.1, bytes / 1024).toFixed(1)} KB`;
 }
 
 interface ShareLinkItem {
@@ -267,6 +291,23 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
   const [qrExpireDays, setQrExpireDays] = useState("14");
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
   const [copiedUrlToken, setCopiedUrlToken] = useState<string | null>(null);
+  const [sharedWithMeCount, setSharedWithMeCount] = useState(0);
+
+  // Collaborator account sharing inside "共有" modal
+  const [collaborators, setCollaborators] = useState<DrawingCollaboratorItem[]>(
+    []
+  );
+  const [collabEmailInput, setCollabEmailInput] = useState("");
+  const [collabBusy, setCollabBusy] = useState(false);
+  const [collabError, setCollabError] = useState<string | null>(null);
+
+  // Copy-to-my-account capacity confirmation modal (for SHARED_WITH_ME drawings)
+  const [copyConfirmDrawing, setCopyConfirmDrawing] =
+    useState<DrawingRow | null>(null);
+  const [copyConfirmTargetProjectId, setCopyConfirmTargetProjectId] =
+    useState("");
+  const [copyConfirmNewTitle, setCopyConfirmNewTitle] = useState("");
+  const [copyConfirmBusy, setCopyConfirmBusy] = useState(false);
 
   // Revision modal
   const [revDrawing, setRevDrawing] = useState<DrawingRow | null>(null);
@@ -282,6 +323,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
       projects: ProjectRow[];
       folders: FolderRow[];
       drawings: DrawingRow[];
+      sharedWithMeCount?: number;
       tenantUsers: TenantUserOption[];
       quota: EffectiveQuotaSummary;
     }) => {
@@ -289,7 +331,13 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
       setWorkProjectId(json.workProjectId);
       setProjects(json.projects || []);
       setFolders(json.folders || []);
-      setDrawings(json.drawings || []);
+      const list = json.drawings || [];
+      setDrawings(list);
+      setSharedWithMeCount(
+        typeof json.sharedWithMeCount === "number"
+          ? json.sharedWithMeCount
+          : list.filter((d) => d.ownershipKind === "SHARED_WITH_ME").length
+      );
       setTenantUsers(json.tenantUsers || []);
       setQuota(json.quota);
       if (json.userOutputDefaults) {
@@ -376,12 +424,17 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
 
   const visibleDrawings = useMemo(() => {
     let scoped: DrawingRow[];
-    if (selectedFolderId) {
+    if (selectedProjectId === SHARED_VIRTUAL_PROJECT_ID) {
+      scoped = drawings.filter((d) => d.ownershipKind === "SHARED_WITH_ME");
+    } else if (selectedFolderId) {
       scoped = drawings.filter((d) => d.folderId === selectedFolderId);
     } else if (selectedProjectId) {
       // プロジェクト直下（folderId === null）の図面を表示
       scoped = drawings.filter(
-        (d) => d.projectId === selectedProjectId && d.folderId === null
+        (d) =>
+          d.ownershipKind !== "SHARED_WITH_ME" &&
+          d.projectId === selectedProjectId &&
+          d.folderId === null
       );
     } else {
       scoped = drawings;
@@ -1032,7 +1085,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     setJwwDialogTarget(null);
   };
 
-  // ---- Unified "共有" Modal (QR / Pinned PDF / Share URL Copy) ----
+  // ---- Unified "共有" Modal (QR / Pinned PDF / Share URL Copy / Account Collaborators) ----
   const openShareDrawingModal = async (d: DrawingRow) => {
     setShareModalDrawing(d);
     setQrRevisionMode("latest");
@@ -1040,10 +1093,118 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     setQrLabel(`${d.title} 現場閲覧QR`);
     setQrPasscode("");
     setCopiedUrlToken(null);
-    const res = await fetch(`/api/drawings/${d.id}/share`);
-    if (res.ok) {
-      const json = (await res.json()) as { links: ShareLinkItem[] };
+    setCollaborators([]);
+    setCollabEmailInput("");
+    setCollabError(null);
+    const [shareRes, collabRes] = await Promise.all([
+      fetch(`/api/drawings/${d.id}/share`),
+      d.canEditCad && d.ownershipKind !== "SHARED_WITH_ME"
+        ? fetch(`/api/drawings/${d.id}/collaborators`)
+        : Promise.resolve(null),
+    ]);
+    if (shareRes.ok) {
+      const json = (await shareRes.json()) as { links: ShareLinkItem[] };
       setQrLinks(json.links);
+    }
+    if (collabRes && collabRes.ok) {
+      const cJson = (await collabRes.json()) as {
+        collaborators: DrawingCollaboratorItem[];
+      };
+      setCollaborators(cJson.collaborators || []);
+    }
+  };
+
+  const handleInviteCollaborator = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!shareModalDrawing || !collabEmailInput.trim()) return;
+    setCollabBusy(true);
+    setCollabError(null);
+    try {
+      const res = await fetch(
+        `/api/drawings/${shareModalDrawing.id}/collaborators`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: collabEmailInput.trim() }),
+        }
+      );
+      const data = (await res.json()) as {
+        ok?: boolean;
+        collaborator?: DrawingCollaboratorItem;
+        error?: string;
+      };
+      if (!res.ok || !data.collaborator) {
+        setCollabError(data.error || "招待に失敗しました。");
+        return;
+      }
+      const added = data.collaborator;
+      setCollaborators((prev) => [
+        added,
+        ...prev.filter((c) => c.userId !== added.userId),
+      ]);
+      setCollabEmailInput("");
+      setStatusMsg(
+        `${added.displayName} (${added.email}) へ共有招待しました。`
+      );
+    } finally {
+      setCollabBusy(false);
+    }
+  };
+
+  const handleRemoveCollaborator = async (userId: string) => {
+    if (!shareModalDrawing) return;
+    setCollabBusy(true);
+    setCollabError(null);
+    try {
+      const res = await fetch(
+        `/api/drawings/${shareModalDrawing.id}/collaborators?userId=${encodeURIComponent(userId)}`,
+        { method: "DELETE" }
+      );
+      if (res.ok) {
+        setCollaborators((prev) => prev.filter((c) => c.userId !== userId));
+      }
+    } finally {
+      setCollabBusy(false);
+    }
+  };
+
+  const openCopyToMineModal = (d: DrawingRow) => {
+    const editableProjects = projects.filter((p) => p.canEditCad);
+    setCopyConfirmDrawing(d);
+    setCopyConfirmTargetProjectId(
+      editableProjects.find((p) => p.id === workProjectId)?.id ||
+        editableProjects[0]?.id ||
+        workProjectId
+    );
+    setCopyConfirmNewTitle(`${d.title} (コピー)`);
+  };
+
+  const handleConfirmCopyToMine = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!copyConfirmDrawing) return;
+    setCopyConfirmBusy(true);
+    try {
+      const res = await fetch(`/api/drawings/${copyConfirmDrawing.id}/copy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetProjectId: copyConfirmTargetProjectId || null,
+          newTitle:
+            copyConfirmNewTitle.trim() || `${copyConfirmDrawing.title} (コピー)`,
+        }),
+      });
+      const out = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) {
+        setStatusMsg(out.error || "コピーに失敗しました。");
+        return;
+      }
+      setStatusMsg(
+        `「${copyConfirmDrawing.title}」を自分のアカウントへ同期共有コピーしました。`
+      );
+      setCopyConfirmDrawing(null);
+      await loadProjects();
+    } finally {
+      setCopyConfirmBusy(false);
     }
   };
 
@@ -1378,6 +1539,26 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
               <span className="text-[10px] opacity-80">({drawings.length})</span>
             </button>
 
+            <button
+              type="button"
+              data-testid="tree-shared-with-me-btn"
+              onClick={() => {
+                setSelectedProjectId(SHARED_VIRTUAL_PROJECT_ID);
+                setSelectedFolderId(null);
+              }}
+              className={`w-full text-left rounded-md px-2.5 py-1.5 text-xs font-semibold flex items-center justify-between transition ${
+                selectedProjectId === SHARED_VIRTUAL_PROJECT_ID
+                  ? "bg-purple-600 text-white"
+                  : "text-purple-800 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/40"
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Users className="h-3.5 w-3.5 shrink-0" />
+                <span>他者から共有</span>
+              </span>
+              <span className="text-[10px] opacity-85">({sharedWithMeCount})</span>
+            </button>
+
             <div className="text-[10px] text-slate-400 px-1">
               図面行をプロジェクト/フォルダへD&amp;Dで移動（Ctrl/Alt+D&amp;Dで複製）
             </div>
@@ -1651,7 +1832,12 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                 aria-label="現在地パンくず"
                 className="flex flex-wrap items-center gap-1.5 text-xs font-bold min-w-0"
               >
-                {!activeSelectedProject ? (
+                {selectedProjectId === SHARED_VIRTUAL_PROJECT_ID ? (
+                  <span className="inline-flex items-center gap-1.5 text-purple-700 dark:text-purple-300">
+                    <Users className="h-4 w-4 shrink-0" />
+                    <span>他者から共有</span>
+                  </span>
+                ) : !activeSelectedProject ? (
                   <span className="inline-flex items-center gap-1.5 text-slate-800 dark:text-slate-100">
                     <Layers className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
                     <span>すべての図面</span>
@@ -1953,29 +2139,37 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                       {visibleDrawings.map((d) => {
                         const isDragging = draggedIds.includes(d.id);
                         const updatedJst = formatUpdatedAtJst(d.updatedAt);
+                        const ownKind = d.ownershipKind || "OWNER";
+                        const isSharedWithMe = ownKind === "SHARED_WITH_ME";
+                        const canDragRow = hasCadAccess && !isSharedWithMe;
 
                         return (
                           <tr
                             key={d.id}
                             data-drawing-id={d.id}
-                            draggable={hasCadAccess}
-                            onDragStart={(e) => handleDrawingDragStart(e, d)}
+                            draggable={canDragRow}
+                            onDragStart={(e) => {
+                              if (!canDragRow) return;
+                              handleDrawingDragStart(e, d);
+                            }}
                             onDragEnd={handleDrawingDragEnd}
                             className={`hover:bg-slate-50/90 dark:hover:bg-slate-800/40 transition ${
                               isDragging ? "opacity-45" : ""
-                            } ${hasCadAccess ? "cursor-grab active:cursor-grabbing" : ""}`}
+                            } ${canDragRow ? "cursor-grab active:cursor-grabbing" : ""}`}
                           >
                             <td className="py-1.5 pl-3 pr-1 align-middle">
                               <input
                                 type="checkbox"
+                                disabled={isSharedWithMe}
                                 checked={checkedDrawingIds.has(d.id)}
                                 onChange={(e) => {
+                                  if (isSharedWithMe) return;
                                   const next = new Set(checkedDrawingIds);
                                   if (e.target.checked) next.add(d.id);
                                   else next.delete(d.id);
                                   setCheckedDrawingIds(next);
                                 }}
-                                className="h-3.5 w-3.5 rounded border-slate-300"
+                                className="h-3.5 w-3.5 rounded border-slate-300 disabled:opacity-40"
                               />
                             </td>
                             <td className="py-1.5 px-2 align-middle whitespace-nowrap">
@@ -1983,7 +2177,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                                 {d.drawingNumber}
                               </span>
                             </td>
-                            <td className="py-1.5 px-2 align-middle max-w-[320px]">
+                            <td className="py-1.5 px-2 align-middle max-w-[360px]">
                               <div className="flex items-center gap-1.5 truncate">
                                 <span
                                   className="font-bold truncate"
@@ -1991,9 +2185,32 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                                 >
                                   {d.title}
                                 </span>
+                                <span
+                                  data-testid={`ownership-badge-${d.id}`}
+                                  title={
+                                    isSharedWithMe && d.ownerTenantName
+                                      ? `共有元: ${d.ownerTenantName}`
+                                      : ownKind === "SYNCED_COPY"
+                                        ? "共有図面から自分のアカウントへコピー済み"
+                                        : "自テナント所有"
+                                  }
+                                  className={`shrink-0 rounded border px-1.5 py-0.2 text-[9px] font-bold ${
+                                    isSharedWithMe
+                                      ? "border-purple-300 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300"
+                                      : ownKind === "SYNCED_COPY"
+                                        ? "border-teal-300 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300"
+                                        : "border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                                  }`}
+                                >
+                                  {isSharedWithMe
+                                    ? "他者共有"
+                                    : ownKind === "SYNCED_COPY"
+                                      ? "同期共有"
+                                      : "オーナー"}
+                                </span>
                                 {d.openCommentCount > 0 && (
                                   <span
-                                    title={`未解決ピンコメント ${d.openCommentCount}件`}
+                                    title={`要対応ピンコメント ${d.openCommentCount}件`}
                                     className="rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-[10px] font-bold shrink-0"
                                   >
                                     💬{d.openCommentCount}
@@ -2024,31 +2241,48 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                                   href={`/editor/${d.id}`}
                                   className="rounded bg-blue-600 hover:bg-blue-700 px-2.5 py-1 text-[11px] font-bold text-white"
                                 >
-                                  {d.canEditCad ? "開く" : "閲覧"}
+                                  {d.canEditCad && !isSharedWithMe ? "開く" : "閲覧"}
                                 </Link>
-                                <button
-                                  type="button"
-                                  data-testid={`row-share-btn-${d.id}`}
-                                  onClick={() => void openShareDrawingModal(d)}
-                                  title="共有"
-                                  aria-label="共有"
-                                  className="inline-flex items-center justify-center gap-1 rounded border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 p-1.5 lg:px-2 lg:py-1 text-[11px] font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950"
-                                >
-                                  <Share2 className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
-                                  <span className="hidden lg:inline">共有</span>
-                                </button>
-                                {hasCadAccess && (
-                                  <button
-                                    type="button"
-                                    data-testid={`row-edit-btn-${d.id}`}
-                                    onClick={() => openEditModal(d)}
-                                    title="編集"
-                                    aria-label="編集"
-                                    className="inline-flex items-center justify-center gap-1 rounded border border-slate-300 dark:border-slate-700 p-1.5 lg:px-2 lg:py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                  >
-                                    <Pencil className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
-                                    <span className="hidden lg:inline">編集</span>
-                                  </button>
+                                {isSharedWithMe ? (
+                                  hasCadAccess && (
+                                    <button
+                                      type="button"
+                                      data-testid={`row-copy-to-mine-btn-${d.id}`}
+                                      onClick={() => openCopyToMineModal(d)}
+                                      className="inline-flex items-center gap-1 rounded border border-purple-400 dark:border-purple-700 bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 px-2 py-1 text-[11px] font-bold hover:bg-purple-100 dark:hover:bg-purple-900/50"
+                                      title="容量消費を確認して自分のアカウントへコピー"
+                                    >
+                                      <Copy className="h-3 w-3" />
+                                      <span>自分へコピー</span>
+                                    </button>
+                                  )
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      data-testid={`row-share-btn-${d.id}`}
+                                      onClick={() => void openShareDrawingModal(d)}
+                                      title="共有"
+                                      aria-label="共有"
+                                      className="inline-flex items-center justify-center gap-1 rounded border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 p-1.5 lg:px-2 lg:py-1 text-[11px] font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                                    >
+                                      <Share2 className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
+                                      <span className="hidden lg:inline">共有</span>
+                                    </button>
+                                    {hasCadAccess && (
+                                      <button
+                                        type="button"
+                                        data-testid={`row-edit-btn-${d.id}`}
+                                        onClick={() => openEditModal(d)}
+                                        title="編集"
+                                        aria-label="編集"
+                                        className="inline-flex items-center justify-center gap-1 rounded border border-slate-300 dark:border-slate-700 p-1.5 lg:px-2 lg:py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                      >
+                                        <Pencil className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
+                                        <span className="hidden lg:inline">編集</span>
+                                      </button>
+                                    )}
+                                  </>
                                 )}
                                 <a
                                   href={`/api/drawings/${d.id}/export?format=dxf`}
@@ -3055,9 +3289,214 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                 ))
               )}
             </div>
+
+            {/* Section 4: Account Collaborator Share (Cross-tenant registered users) */}
+            {shareModalDrawing.canEditCad &&
+              shareModalDrawing.ownershipKind !== "SHARED_WITH_ME" && (
+                <div
+                  data-testid="collaborator-share-section"
+                  className="space-y-2.5 rounded-xl bg-purple-50/60 dark:bg-purple-950/20 p-4 border border-purple-200 dark:border-purple-900"
+                >
+                  <div>
+                    <div className="font-bold text-purple-900 dark:text-purple-200 flex items-center gap-1.5">
+                      <Users className="h-4 w-4" />
+                      <span>アカウント指定で共有</span>
+                    </div>
+                    <p className="text-[11px] text-purple-800/80 dark:text-purple-300/80 mt-0.5">
+                      登録済み他アカウントのメールアドレスを指定すると、相手の図面一覧「他者から共有」に表示されます（閲覧とコメントが可能）。
+                    </p>
+                  </div>
+                  <form
+                    onSubmit={(e) => void handleInviteCollaborator(e)}
+                    className="flex flex-wrap gap-2"
+                  >
+                    <input
+                      type="email"
+                      required
+                      data-testid="collaborator-email-input"
+                      value={collabEmailInput}
+                      onChange={(e) => setCollabEmailInput(e.target.value)}
+                      placeholder="例：partner@example.com"
+                      className="flex-1 min-w-[200px] rounded-lg border border-purple-300 dark:border-purple-800 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      data-testid="collaborator-invite-btn"
+                      disabled={collabBusy || !collabEmailInput.trim()}
+                      className="rounded-lg bg-purple-600 hover:bg-purple-700 px-3.5 py-1.5 font-bold text-white disabled:opacity-50"
+                    >
+                      招待
+                    </button>
+                  </form>
+                  {collabError && (
+                    <div className="text-[11px] text-red-600 dark:text-red-400 font-semibold">
+                      {collabError}
+                    </div>
+                  )}
+                  {collaborators.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      {collaborators.map((c) => (
+                        <div
+                          key={c.id}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-white dark:bg-slate-900 border border-purple-200 dark:border-purple-900/70 px-3 py-1.5"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold truncate">
+                              {c.displayName}（{c.tenantName}）
+                            </div>
+                            <div className="text-[10px] text-slate-500 truncate">
+                              {c.email}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={collabBusy}
+                            onClick={() => void handleRemoveCollaborator(c.userId)}
+                            className="rounded border border-slate-300 dark:border-slate-700 px-2 py-0.5 text-[10px] text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0"
+                          >
+                            解除
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
           </div>
         </div>
       )}
+
+      {/* Modal: Copy Shared Drawing to My Account (with Storage Quota Preview & Confirmation) */}
+      {copyConfirmDrawing && quota && (() => {
+        const addBytes = copyConfirmDrawing.dataSizeBytes || 0;
+        const remainDrawingsBefore = Math.max(
+          0,
+          Math.min(
+            quota.tenantMaxDrawings - quota.tenantUsedDrawings,
+            quota.userEffectiveMaxDrawings - quota.userUsedDrawings
+          )
+        );
+        const remainDrawingsAfter = remainDrawingsBefore - 1;
+        const remainBytesBefore = Math.max(
+          0,
+          Math.min(
+            quota.tenantMaxDbBytes - quota.tenantUsedDbBytes,
+            quota.userEffectiveMaxDbBytes - quota.userUsedDbBytes
+          )
+        );
+        const remainBytesAfter = remainBytesBefore - addBytes;
+        const overLimit = remainDrawingsAfter < 0 || remainBytesAfter < 0;
+        const editableProjects = projects.filter((p) => p.canEditCad);
+
+        return (
+          <div
+            data-testid="copy-capacity-modal"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          >
+            <form
+              onSubmit={(e) => void handleConfirmCopyToMine(e)}
+              className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl"
+            >
+              <div>
+                <h2 className="font-bold text-base flex items-center gap-1.5">
+                  <Copy className="h-4 w-4 text-purple-600" />
+                  <span>自分のアカウントへコピー</span>
+                </h2>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  他者共有図面を自アカウントへ複製します（コピー後は「同期共有」区分となり自由に編集できます）。
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block mb-1 font-semibold">コピー先プロジェクト</label>
+                  <select
+                    value={copyConfirmTargetProjectId}
+                    onChange={(e) =>
+                      setCopyConfirmTargetProjectId(e.target.value)
+                    }
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
+                  >
+                    {editableProjects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block mb-1 font-semibold">新しいファイル名</label>
+                  <input
+                    type="text"
+                    required
+                    value={copyConfirmNewTitle}
+                    onChange={(e) => setCopyConfirmNewTitle(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 space-y-2">
+                <div className="font-bold text-[11px] text-slate-700 dark:text-slate-200">
+                  コピー時の容量消費確認
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">消費する図面数</span>
+                  <span className="font-bold">+1枚</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">残り図面枠</span>
+                  <span className="font-mono">
+                    {remainDrawingsBefore}枚 →{" "}
+                    <b className={remainDrawingsAfter < 0 ? "text-red-600" : "text-emerald-700 dark:text-emerald-400"}>
+                      {remainDrawingsAfter}枚
+                    </b>
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">消費するDB容量</span>
+                  <span className="font-bold">+{formatBytesCompact(addBytes)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">残りDB容量</span>
+                  <span className="font-mono">
+                    {formatBytesCompact(remainBytesBefore)} →{" "}
+                    <b className={remainBytesAfter < 0 ? "text-red-600" : "text-emerald-700 dark:text-emerald-400"}>
+                      {formatBytesCompact(Math.max(0, remainBytesAfter))}
+                    </b>
+                  </span>
+                </div>
+              </div>
+
+              {overLimit && (
+                <div className="rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/60 p-2.5 text-[11px] font-semibold text-red-700 dark:text-red-300">
+                  図面数またはDB容量の上限を超えるためコピーできません。不要な図面を削除するかプラン上限をご確認ください。
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={copyConfirmBusy}
+                  onClick={() => setCopyConfirmDrawing(null)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="submit"
+                  data-testid="copy-capacity-confirm-btn"
+                  disabled={copyConfirmBusy || overLimit}
+                  className="rounded-lg bg-purple-600 hover:bg-purple-700 px-4 py-2 font-bold text-white disabled:opacity-50"
+                >
+                  {copyConfirmBusy ? "コピー中..." : "容量消費を確認してコピー"}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       {/* Modal: JWW One-Time Output Paper & Scale Dialog */}
       {jwwDialogTarget && (

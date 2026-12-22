@@ -1,12 +1,19 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import QRCode from "qrcode";
-import { Maximize2 } from "lucide-react";
+import { FolderOpen, MapPin, Maximize2, MessageSquare } from "lucide-react";
 import {
   LanguageThemeControls,
   useAppPreferences,
 } from "@/components/AppPreferencesProvider";
+import {
+  CommentsListDrawer,
+  NewPinCommentDialog,
+  type DrawingCommentItem,
+  type DrawingCommentStatus,
+} from "@/components/EditorCommentsAndModals";
 import type { CadDocument, Point2D } from "@/lib/cad/types";
 import { findBestSnapPoint } from "@/lib/cad/geometry";
 import {
@@ -14,6 +21,8 @@ import {
   computeFitViewport,
   renderCadScene,
   screenToWorld,
+  worldToScreen,
+  type OverlayCommentItem,
   type ViewportTransform,
 } from "@/lib/cad/renderer";
 
@@ -32,10 +41,12 @@ interface SharedDrawingPayload {
 export function PublicQrViewerClient({
   token,
   requiresPasscode,
+  initialFocusCommentId,
   initialDrawing,
 }: {
   token: string;
   requiresPasscode: boolean;
+  initialFocusCommentId?: string;
   initialDrawing: SharedDrawingPayload | null;
 }) {
   const { t, resolvedDark, showGrid, lineWidthMode } = useAppPreferences();
@@ -61,15 +72,104 @@ export function PublicQrViewerClient({
   const [measureActive, setMeasureActive] = useState(false);
   const [measurePts, setMeasurePts] = useState<Point2D[]>([]);
   const initialFitDoneRef = useRef(false);
+  const focusAppliedRef = useRef(false);
+
+  // Guest Device Session & Comments
+  const [guestDisplayName, setGuestDisplayName] = useState("");
+  const [guestSessionReady, setGuestSessionReady] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [guestSharedCount, setGuestSharedCount] = useState(0);
+  const [guestTaskCount, setGuestTaskCount] = useState(0);
+  const [comments, setComments] = useState<DrawingCommentItem[]>([]);
+  const [commentsPanelOpen, setCommentsPanelOpen] = useState(
+    Boolean(initialFocusCommentId)
+  );
+  const [commentFilterMode, setCommentFilterMode] = useState<
+    "all" | DrawingCommentStatus
+  >("all");
+  const [activeCommentId, setActiveCommentId] = useState<string | null>(
+    initialFocusCommentId || null
+  );
+  const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null);
+  const [showCommentBalloons, setShowCommentBalloons] = useState(
+    Boolean(initialFocusCommentId)
+  );
+  const [pinAddMode, setPinAddMode] = useState(false);
+  const [pendingPinPoint, setPendingPinPoint] = useState<Point2D | null>(null);
+  const [pinBusy, setPinBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const dragRef = useRef<{
     panning: boolean;
+    moved: boolean;
+    startX: number;
+    startY: number;
     lastX: number;
     lastY: number;
     pinchDist?: number;
     midSx?: number;
     midSy?: number;
-  }>({ panning: false, lastX: 0, lastY: 0 });
+  }>({ panning: false, moved: false, startX: 0, startY: 0, lastX: 0, lastY: 0 });
+
+  const unresolvedCount = useMemo(
+    () => comments.filter((c) => c.status !== "RESOLVED").length,
+    [comments]
+  );
+
+  const overlayComments = useMemo<OverlayCommentItem[]>(() => {
+    const filtered =
+      commentFilterMode === "all"
+        ? comments
+        : comments.filter(
+            (c) => c.status === commentFilterMode || c.id === activeCommentId
+          );
+    return filtered.map((c) => ({
+      id: c.id,
+      pinNo: c.pinNo,
+      worldX: c.worldX,
+      worldY: c.worldY,
+      body: c.body,
+      status: c.status,
+      authorName: c.authorName,
+      replyCount: c.replies.length,
+    }));
+  }, [comments, commentFilterMode, activeCommentId]);
+
+  // Register/refresh anonymous guest device cookie & load comments
+  useEffect(() => {
+    if (!unlocked) return;
+    let cancelled = false;
+    fetch(`/api/public/share/${token}/session`, {
+      method: "POST",
+      credentials: "include",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            guestDisplayName?: string | null;
+            isAuthenticated?: boolean;
+            sharedCount?: number;
+            taskCount?: number;
+            comments?: DrawingCommentItem[];
+          } | null
+        ) => {
+          if (cancelled || !data) return;
+          setGuestDisplayName(data.guestDisplayName || "");
+          setIsAuthenticated(Boolean(data.isAuthenticated));
+          setGuestSharedCount(data.sharedCount || 0);
+          setGuestTaskCount(data.taskCount || 0);
+          setComments(data.comments || []);
+          setGuestSessionReady(true);
+        }
+      )
+      .catch(() => {
+        if (!cancelled) setGuestSessionReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [unlocked, token]);
 
   const handleZoomFit = useCallback(() => {
     const canvas = canvasRef.current;
@@ -95,6 +195,27 @@ export function PublicQrViewerClient({
     });
     return () => cancelAnimationFrame(id);
   }, [unlocked, doc]);
+
+  // Deep-link focus once comments are loaded
+  useEffect(() => {
+    if (!initialFocusCommentId || focusAppliedRef.current || comments.length === 0) return;
+    const target = comments.find((c) => c.id === initialFocusCommentId);
+    const canvas = canvasRef.current;
+    if (!target || !canvas?.parentElement) return;
+    focusAppliedRef.current = true;
+    const cw = canvas.parentElement.clientWidth || 800;
+    const ch = canvas.parentElement.clientHeight || 600;
+    queueMicrotask(() => {
+      setActiveCommentId(target.id);
+      setCommentsPanelOpen(true);
+      setShowCommentBalloons(true);
+      setVp((prev) => ({
+        ...prev,
+        panX: cw / 2 - target.worldX * prev.zoom,
+        panY: ch / 2 + target.worldY * prev.zoom,
+      }));
+    });
+  }, [initialFocusCommentId, comments]);
 
   // Generate QR image if frame embeds QR
   useEffect(() => {
@@ -126,20 +247,16 @@ export function PublicQrViewerClient({
     };
   }, [doc?.titleBlock?.qrEmbed?.enabled, doc?.titleBlock?.qrEmbed?.shareToken, token]);
 
-  // Prevent browser page-wide pinch zoom on Safari/iPadOS/Android/Desktop Trackpad
+  // Prevent browser page-wide pinch zoom
   useEffect(() => {
     const preventGesture = (ev: Event) => {
       ev.preventDefault();
     };
     const preventPageMultiTouch = (ev: TouchEvent) => {
-      if (ev.touches.length >= 2) {
-        ev.preventDefault();
-      }
+      if (ev.touches.length >= 2) ev.preventDefault();
     };
     const preventPageCtrlWheel = (ev: WheelEvent) => {
-      if (ev.ctrlKey) {
-        ev.preventDefault();
-      }
+      if (ev.ctrlKey) ev.preventDefault();
     };
 
     document.addEventListener("gesturestart", preventGesture, { passive: false });
@@ -239,6 +356,9 @@ export function PublicQrViewerClient({
         const t0 = e.touches[0];
         const dx = t0.clientX - dragRef.current.lastX;
         const dy = t0.clientY - dragRef.current.lastY;
+        if (Math.hypot(t0.clientX - dragRef.current.startX, t0.clientY - dragRef.current.startY) > 4) {
+          dragRef.current.moved = true;
+        }
         dragRef.current.lastX = t0.clientX;
         dragRef.current.lastY = t0.clientY;
         setVp((prev) => ({
@@ -283,6 +403,166 @@ export function PublicQrViewerClient({
     setUnlocked(true);
   };
 
+  const hitTestPin = useCallback(
+    (sx: number, sy: number): OverlayCommentItem | null => {
+      for (let i = overlayComments.length - 1; i >= 0; i--) {
+        const c = overlayComments[i];
+        const sp = worldToScreen({ x: c.worldX, y: c.worldY }, vp);
+        if (Math.hypot(sx - sp.x, sy - (sp.y - 16)) <= 18 || Math.hypot(sx - sp.x, sy - sp.y) <= 12) {
+          return c;
+        }
+      }
+      return null;
+    },
+    [overlayComments, vp]
+  );
+
+  const handleCreateGuestComment = useCallback(
+    async (bodyText: string, guestNameInput?: string) => {
+      if (!pendingPinPoint) return;
+      setPinBusy(true);
+      setNotice(null);
+      try {
+        const res = await fetch(`/api/public/share/${token}/comments`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            worldX: pendingPinPoint.x,
+            worldY: pendingPinPoint.y,
+            body: bodyText,
+            guestName: guestNameInput || guestDisplayName,
+          }),
+        });
+        const out = (await res.json()) as {
+          ok?: boolean;
+          guestDisplayName?: string;
+          comment?: DrawingCommentItem;
+          error?: string;
+        };
+        if (!res.ok || !out.comment) {
+          setNotice(out.error || "コメント投稿に失敗しました。");
+          return;
+        }
+        if (out.guestDisplayName) {
+          setGuestDisplayName(out.guestDisplayName);
+        }
+        const created = out.comment;
+        setComments((prev) => [...prev, created]);
+        setGuestTaskCount((n) => n + 1);
+        setActiveCommentId(created.id);
+        setPendingPinPoint(null);
+        setPinAddMode(false);
+        setCommentsPanelOpen(true);
+        setNotice(`コメント #${created.pinNo} を投稿しました（依頼中）。`);
+      } finally {
+        setPinBusy(false);
+      }
+    },
+    [token, pendingPinPoint, guestDisplayName]
+  );
+
+  const handleReplyGuestComment = useCallback(
+    async (commentId: string, bodyText: string, guestNameInput?: string) => {
+      const res = await fetch(
+        `/api/public/share/${token}/comments/${commentId}`,
+        {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            body: bodyText,
+            guestName: guestNameInput || guestDisplayName,
+          }),
+        }
+      );
+      const out = (await res.json()) as {
+        ok?: boolean;
+        guestDisplayName?: string;
+        commentStatus?: DrawingCommentStatus;
+        commentUpdatedAt?: string;
+        reply?: DrawingCommentItem["replies"][number];
+        error?: string;
+      };
+      if (!res.ok || !out.reply) {
+        setNotice(out.error || "返信送信に失敗しました。");
+        return;
+      }
+      if (out.guestDisplayName) {
+        setGuestDisplayName(out.guestDisplayName);
+      }
+      const added = out.reply;
+      const nextStatus: DrawingCommentStatus = out.commentStatus || "ANSWERED";
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === commentId
+            ? {
+                ...c,
+                status: nextStatus,
+                resolvedAt: null,
+                resolvedByName: null,
+                updatedAt: out.commentUpdatedAt || added.createdAt,
+                replies: [...c.replies, added],
+              }
+            : c
+        )
+      );
+      setNotice("返信を送信しました（ステータスが「回答あり」へ更新されました）。");
+    },
+    [token, guestDisplayName]
+  );
+
+  const handleToggleGuestResolve = useCallback(
+    async (commentId: string, nextStatus: DrawingCommentStatus) => {
+      const res = await fetch(
+        `/api/public/share/${token}/comments/${commentId}`,
+        {
+          method: "PATCH",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: nextStatus }),
+        }
+      );
+      const out = (await res.json()) as {
+        ok?: boolean;
+        status?: DrawingCommentStatus;
+        resolvedAt?: string | null;
+        resolvedByName?: string | null;
+        error?: string;
+      };
+      if (!res.ok || !out.status) {
+        setNotice(out.error || "ステータス変更に失敗しました。");
+        return;
+      }
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === commentId
+            ? {
+                ...c,
+                status: out.status!,
+                resolvedAt: out.resolvedAt ?? null,
+                resolvedByName: out.resolvedByName ?? null,
+              }
+            : c
+        )
+      );
+    },
+    [token]
+  );
+
+  const handleJumpToComment = useCallback((c: DrawingCommentItem) => {
+    setActiveCommentId(c.id);
+    const parent = canvasRef.current?.parentElement;
+    if (!parent) return;
+    const cw = parent.clientWidth || 800;
+    const ch = parent.clientHeight || 600;
+    setVp((prev) => ({
+      ...prev,
+      panX: cw / 2 - c.worldX * prev.zoom,
+      panY: ch / 2 + c.worldY * prev.zoom,
+    }));
+  }, []);
+
   useEffect(() => {
     const rafId = requestAnimationFrame(() => {
       const canvas = canvasRef.current;
@@ -314,10 +594,26 @@ export function PublicQrViewerClient({
         selectedIds: new Set(),
         measurePoints: measurePts,
         qrImageElement: qrImg,
+        overlayComments,
+        hoveredCommentId,
+        activeCommentId,
+        showCommentBalloons,
       });
     });
     return () => cancelAnimationFrame(rafId);
-  }, [doc, vp, resolvedDark, showGrid, lineWidthMode, measurePts, qrImg]);
+  }, [
+    doc,
+    vp,
+    resolvedDark,
+    showGrid,
+    lineWidthMode,
+    measurePts,
+    qrImg,
+    overlayComments,
+    hoveredCommentId,
+    activeCommentId,
+    showCommentBalloons,
+  ]);
 
   if (!unlocked || !drawing || !doc) {
     return (
@@ -379,11 +675,71 @@ export function PublicQrViewerClient({
             </div>
             <div className="text-[11px] text-slate-500">
               {drawing.companyName} | {drawing.paperSize} / {drawing.scale}
+              {guestDisplayName ? ` | 閲覧名: ${guestDisplayName}` : ""}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {guestSessionReady && (
+            <Link
+              href={isAuthenticated ? "/projects" : "/guest"}
+              data-testid="guest-portal-link"
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              <span>
+                {isAuthenticated
+                  ? "図面一覧へ"
+                  : `共有図面とタスク (${guestSharedCount}/${guestTaskCount})`}
+              </span>
+            </Link>
+          )}
+          <button
+            type="button"
+            data-testid="guest-pin-add-toggle"
+            onClick={() => {
+              setMeasureActive(false);
+              setPinAddMode((v) => !v);
+            }}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+              pinAddMode
+                ? "border-rose-600 bg-rose-600 text-white"
+                : "border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300"
+            }`}
+          >
+            <MapPin className="h-3.5 w-3.5" />
+            <span>{pinAddMode ? "コメント追加: ON" : "コメント追加"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCommentBalloons((v) => !v)}
+            className={`rounded-lg border px-2 py-1.5 text-xs font-bold ${
+              showCommentBalloons
+                ? "border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300"
+                : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+            }`}
+          >
+            吹き出し
+          </button>
+          <button
+            type="button"
+            data-testid="guest-comments-toggle"
+            onClick={() => setCommentsPanelOpen((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold ${
+              commentsPanelOpen
+                ? "border-rose-600 bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300"
+                : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+            }`}
+          >
+            <MessageSquare className="h-3.5 w-3.5" />
+            <span>コメント</span>
+            {unresolvedCount > 0 && (
+              <span className="rounded-full bg-rose-600 text-white px-1.5 text-[10px] font-extrabold">
+                {unresolvedCount}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={handleZoomFit}
@@ -395,10 +751,11 @@ export function PublicQrViewerClient({
           <button
             type="button"
             onClick={() => {
+              setPinAddMode(false);
               setMeasureActive((v) => !v);
               setMeasurePts([]);
             }}
-            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+            className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
               measureActive
                 ? "bg-pink-600 text-white"
                 : "border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
@@ -410,9 +767,22 @@ export function PublicQrViewerClient({
         </div>
       </header>
 
+      {notice && (
+        <div className="shrink-0 bg-blue-50 dark:bg-blue-950/60 border-b border-blue-200 dark:border-blue-900 px-4 py-1 text-[11px] text-blue-800 dark:text-blue-200 flex items-center justify-between">
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="font-bold opacity-70 hover:opacity-100"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       <div className="flex-1 flex overflow-hidden">
         {/* Layer Visibility Toggle Panel */}
-        <aside className="w-48 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 overflow-y-auto space-y-1 text-xs">
+        <aside className="hidden sm:block w-48 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 overflow-y-auto space-y-1 text-xs">
           <div className="font-bold text-[11px] text-slate-500 uppercase tracking-wider mb-1">
             レイヤー表示切替 ({doc.layers.length})
           </div>
@@ -444,12 +814,17 @@ export function PublicQrViewerClient({
           ))}
         </aside>
 
-        {/* Interactive Read-Only Canvas (Canvas-Only Pinch-Zoom, Pan, 2-Point Measure) */}
+        {/* Interactive Read-Only Canvas (Canvas-Only Pinch-Zoom, Pan, Measure, Comment Pins) */}
         <div className="flex-1 relative overflow-hidden">
           <canvas
             ref={canvasRef}
+            data-testid="guest-viewer-canvas"
             style={{ touchAction: "none" }}
-            className="touch-none block cursor-grab active:cursor-grabbing"
+            className={`touch-none block ${
+              pinAddMode
+                ? "cursor-cell"
+                : "cursor-grab active:cursor-grabbing"
+            }`}
             onMouseDown={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
               const sx = e.clientX - rect.left;
@@ -464,26 +839,64 @@ export function PublicQrViewerClient({
                 );
                 return;
               }
+              if (!pinAddMode && e.button === 0) {
+                const hit = hitTestPin(sx, sy);
+                if (hit) {
+                  setActiveCommentId(hit.id);
+                  setCommentsPanelOpen(true);
+                  return;
+                }
+              }
               dragRef.current = {
                 panning: true,
+                moved: false,
+                startX: e.clientX,
+                startY: e.clientY,
                 lastX: e.clientX,
                 lastY: e.clientY,
               };
             }}
             onMouseMove={(e) => {
-              if (!dragRef.current.panning) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const sx = e.clientX - rect.left;
+              const sy = e.clientY - rect.top;
+              if (!dragRef.current.panning) {
+                const hit = hitTestPin(sx, sy);
+                const nextId = hit ? hit.id : null;
+                if (nextId !== hoveredCommentId) {
+                  setHoveredCommentId(nextId);
+                }
+                return;
+              }
               const dx = e.clientX - dragRef.current.lastX;
               const dy = e.clientY - dragRef.current.lastY;
+              if (Math.hypot(e.clientX - dragRef.current.startX, e.clientY - dragRef.current.startY) > 4) {
+                dragRef.current.moved = true;
+              }
               dragRef.current.lastX = e.clientX;
               dragRef.current.lastY = e.clientY;
-              setVp((prev) => ({
-                ...prev,
-                panX: prev.panX + dx,
-                panY: prev.panY + dy,
-              }));
+              if (!pinAddMode || dragRef.current.moved) {
+                setVp((prev) => ({
+                  ...prev,
+                  panX: prev.panX + dx,
+                  panY: prev.panY + dy,
+                }));
+              }
             }}
-            onMouseUp={() => {
+            onMouseUp={(e) => {
+              const wasMoved = dragRef.current.moved;
               dragRef.current.panning = false;
+              if (pinAddMode && !wasMoved && e.button === 0) {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const wp = screenToWorld(
+                  { x: e.clientX - rect.left, y: e.clientY - rect.top },
+                  vp
+                );
+                setPendingPinPoint({
+                  x: Math.round(wp.x * 10) / 10,
+                  y: Math.round(wp.y * 10) / 10,
+                });
+              }
             }}
             onTouchStart={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
@@ -503,6 +916,9 @@ export function PublicQrViewerClient({
                 }
                 dragRef.current = {
                   panning: true,
+                  moved: false,
+                  startX: t0.clientX,
+                  startY: t0.clientY,
                   lastX: t0.clientX,
                   lastY: t0.clientY,
                 };
@@ -521,6 +937,7 @@ export function PublicQrViewerClient({
               }
             }}
             onTouchEnd={(e) => {
+              const wasMoved = dragRef.current.moved;
               if (e.touches.length < 2) {
                 dragRef.current.pinchDist = undefined;
                 dragRef.current.midSx = undefined;
@@ -528,11 +945,52 @@ export function PublicQrViewerClient({
               }
               if (e.touches.length === 0) {
                 dragRef.current.panning = false;
+                if (pinAddMode && !wasMoved && e.changedTouches.length > 0) {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const t0 = e.changedTouches[0];
+                  const wp = screenToWorld(
+                    { x: t0.clientX - rect.left, y: t0.clientY - rect.top },
+                    vp
+                  );
+                  setPendingPinPoint({
+                    x: Math.round(wp.x * 10) / 10,
+                    y: Math.round(wp.y * 10) / 10,
+                  });
+                }
               }
             }}
           />
+
+          {commentsPanelOpen && (
+            <CommentsListDrawer
+              comments={comments}
+              filterMode={commentFilterMode}
+              onChangeFilterMode={setCommentFilterMode}
+              activeCommentId={activeCommentId}
+              canEditCad={false}
+              canComment={true}
+              currentUserId=""
+              guestMode={!isAuthenticated}
+              savedGuestName={guestDisplayName}
+              onJumpToComment={handleJumpToComment}
+              onReply={handleReplyGuestComment}
+              onToggleResolve={handleToggleGuestResolve}
+              onClose={() => setCommentsPanelOpen(false)}
+            />
+          )}
         </div>
       </div>
+
+      {pendingPinPoint && (
+        <NewPinCommentDialog
+          point={pendingPinPoint}
+          busy={pinBusy}
+          requireGuestName={!isAuthenticated && !guestDisplayName}
+          initialGuestName={guestDisplayName}
+          onSubmit={handleCreateGuestComment}
+          onCancel={() => setPendingPinPoint(null)}
+        />
+      )}
     </div>
   );
 }

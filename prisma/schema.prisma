@@ -43,8 +43,9 @@ enum ProjectMemberRole {
 }
 
 enum DrawingCommentStatus {
-  OPEN
-  RESOLVED
+  OPEN     // 依頼中（未回答）
+  ANSWERED // 回答あり（確認待ち）
+  RESOLVED // クローズ（完了）
 }
 
 model SystemConfig {
@@ -184,6 +185,7 @@ model User {
   revisions             DrawingRevision[]
   drawingComments       DrawingComment[]
   commentReplies        DrawingCommentReply[]
+  collaborations        DrawingCollaborator[]
 
   @@unique([tenantId, email])
   @@index([email])
@@ -257,6 +259,7 @@ model Drawing {
   tenantId          String
   projectId         String?
   folderId          String?
+  sourceDrawingId   String?   // 他者共有図面を自アカウントへコピーした際の元図面ID（同期共有判定用）
   createdByUserId   String
   title             String    // ファイル名（一覧表示・検索・ダウンロード時の管理名）
   drawingTitle      String    @default("") // 図面名称（表題欄・印刷・PDF用タイトル。空欄時は title をフォールバック表示）
@@ -284,9 +287,12 @@ model Drawing {
   revisions         DrawingRevision[]
   shareLinks        ShareLink[]
   comments          DrawingComment[]
+  collaborators     DrawingCollaborator[]
+  guestAccess       GuestSharedDrawing[]
 
   @@index([tenantId, projectId, folderId])
   @@index([tenantId, syncVersion])
+  @@index([sourceDrawingId])
 }
 
 model DrawingComment {
@@ -298,7 +304,8 @@ model DrawingComment {
   worldY         Float
   body           String
   status         DrawingCommentStatus  @default(OPEN)
-  authorId       String
+  authorId       String?
+  guestDeviceId  String?
   authorName     String
   resolvedAt     DateTime?
   resolvedByName String?
@@ -307,25 +314,80 @@ model DrawingComment {
 
   tenant         Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   drawing        Drawing               @relation(fields: [drawingId], references: [id], onDelete: Cascade)
-  author         User                  @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  author         User?                 @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  guestDevice    GuestDevice?          @relation(fields: [guestDeviceId], references: [id], onDelete: SetNull)
   replies        DrawingCommentReply[]
 
   @@index([drawingId, pinNo])
   @@index([tenantId, drawingId, status])
+  @@index([guestDeviceId])
+  @@index([status, updatedAt])
 }
 
 model DrawingCommentReply {
-  id         String         @id @default(cuid())
-  commentId  String
-  body       String
-  authorId   String
-  authorName String
-  createdAt  DateTime       @default(now())
+  id            String         @id @default(cuid())
+  commentId     String
+  body          String
+  authorId      String?
+  guestDeviceId String?
+  authorName    String
+  createdAt     DateTime       @default(now())
 
-  comment    DrawingComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
-  author     User           @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  comment       DrawingComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  author        User?          @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  guestDevice   GuestDevice?   @relation(fields: [guestDeviceId], references: [id], onDelete: SetNull)
 
   @@index([commentId, createdAt])
+  @@index([guestDeviceId])
+}
+
+model GuestDevice {
+  id           String               @id @default(cuid())
+  token        String               @unique
+  displayName  String               @default("")
+  mergedUserId String?
+  mergedAt     DateTime?
+  lastSeenAt   DateTime             @default(now())
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  sharedAccess GuestSharedDrawing[]
+  comments     DrawingComment[]
+  replies      DrawingCommentReply[]
+
+  @@index([mergedUserId])
+}
+
+model GuestSharedDrawing {
+  id            String      @id @default(cuid())
+  guestDeviceId String
+  drawingId     String
+  shareLinkId   String?
+  shareToken    String
+  lastViewedAt  DateTime    @default(now())
+  createdAt     DateTime    @default(now())
+
+  guestDevice   GuestDevice @relation(fields: [guestDeviceId], references: [id], onDelete: Cascade)
+  drawing       Drawing     @relation(fields: [drawingId], references: [id], onDelete: Cascade)
+
+  @@unique([guestDeviceId, drawingId])
+  @@index([drawingId])
+}
+
+model DrawingCollaborator {
+  id          String            @id @default(cuid())
+  drawingId   String
+  userId      String
+  role        ProjectMemberRole @default(VIEWER_COMMENTER)
+  invitedById String?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  drawing     Drawing           @relation(fields: [drawingId], references: [id], onDelete: Cascade)
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([drawingId, userId])
+  @@index([userId])
 }
 
 model DrawingRevision {

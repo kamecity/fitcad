@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
-import { resolveTargetProjectWithAccess } from "@/lib/projects-access";
+import { resolveAuthenticatedDrawingAccess } from "@/lib/drawing-access";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 /**
- * ピン留めコメントへの返信追加（POST）、解決済/未解決ステータス切替（PATCH）、削除（DELETE）
+ * ピン留めコメントへのスレッド返信追加（POST: 自動で ANSWERED=回答あり へ遷移）、
+ * 3ステータス切替（PATCH: OPEN/ANSWERED/RESOLVED）、削除（DELETE）
  */
 export async function POST(
   request: NextRequest,
@@ -16,27 +17,18 @@ export async function POST(
   if (!ctx) return createStealth404Response();
 
   const { drawingId, commentId } = await context.params;
+  const accessInfo = await resolveAuthenticatedDrawingAccess(drawingId, ctx.user);
+  if (!accessInfo || !accessInfo.access.canComment) {
+    return createStealth404Response();
+  }
+
   const comment = await prisma.drawingComment.findFirst({
     where: {
       id: commentId,
-      drawingId,
-      tenantId: ctx.tenant.id,
-      drawing: { deletedAt: null },
-    },
-    include: {
-      drawing: { select: { projectId: true } },
+      drawingId: accessInfo.drawing.id,
     },
   });
   if (!comment) return createStealth404Response();
-
-  const projInfo = await resolveTargetProjectWithAccess(
-    ctx.tenant.id,
-    comment.drawing.projectId,
-    ctx.user
-  );
-  if (!projInfo || !projInfo.access.canComment) {
-    return createStealth404Response();
-  }
 
   const payload = (await request.json().catch(() => ({}))) as {
     body?: unknown;
@@ -57,22 +49,39 @@ export async function POST(
     );
   }
 
-  const reply = await prisma.drawingCommentReply.create({
-    data: {
-      commentId: comment.id,
-      body: replyText,
-      authorId: ctx.user.id,
-      authorName: ctx.user.displayName,
-    },
-  });
+  // 返信が付いた時点で自動的に「回答あり（ANSWERED）」へ遷移させる（クローズ済でも再回答時は確認待ちへ戻す）
+  const nextStatus = "ANSWERED" as const;
+
+  const [reply, updatedComment] = await prisma.$transaction([
+    prisma.drawingCommentReply.create({
+      data: {
+        commentId: comment.id,
+        body: replyText,
+        authorId: ctx.user.id,
+        authorName: ctx.user.displayName,
+      },
+    }),
+    prisma.drawingComment.update({
+      where: { id: comment.id },
+      data: {
+        status: nextStatus,
+        resolvedAt: null,
+        resolvedByName: null,
+      },
+      select: { status: true, updatedAt: true },
+    }),
+  ]);
 
   return NextResponse.json({
     ok: true,
+    commentStatus: updatedComment.status,
+    commentUpdatedAt: updatedComment.updatedAt,
     reply: {
       id: reply.id,
       body: reply.body,
       authorId: reply.authorId,
       authorName: reply.authorName,
+      isGuestAuthor: false,
       createdAt: reply.createdAt,
     },
   });
@@ -86,46 +95,41 @@ export async function PATCH(
   if (!ctx) return createStealth404Response();
 
   const { drawingId, commentId } = await context.params;
+  const accessInfo = await resolveAuthenticatedDrawingAccess(drawingId, ctx.user);
+  if (!accessInfo || !accessInfo.access.canView) {
+    return createStealth404Response();
+  }
+
   const comment = await prisma.drawingComment.findFirst({
     where: {
       id: commentId,
-      drawingId,
-      tenantId: ctx.tenant.id,
-      drawing: { deletedAt: null },
-    },
-    include: {
-      drawing: { select: { projectId: true } },
+      drawingId: accessInfo.drawing.id,
     },
   });
   if (!comment) return createStealth404Response();
 
-  const projInfo = await resolveTargetProjectWithAccess(
-    ctx.tenant.id,
-    comment.drawing.projectId,
-    ctx.user
-  );
-  if (!projInfo || !projInfo.access.canView) {
-    return createStealth404Response();
-  }
-
-  // 解決切替は CAD編集権限保持者 または コメント投稿者本人に許可
-  if (!projInfo.access.canEditCad && comment.authorId !== ctx.user.id) {
+  // クローズ/ステータス変更は 図面オーナー（自テナントCAD編集権限者）または コメント作成者本人
+  if (!accessInfo.access.canEditCad && comment.authorId !== ctx.user.id) {
     return NextResponse.json(
-      { error: "コメントの解決ステータスを変更する権限がありません。" },
+      { error: "コメントのステータスを変更する権限がありません。" },
       { status: 403 }
     );
   }
 
   const payload = (await request.json().catch(() => ({}))) as {
-    status?: "OPEN" | "RESOLVED";
+    status?: "OPEN" | "ANSWERED" | "RESOLVED";
   };
 
-  const nextStatus: "OPEN" | "RESOLVED" =
-    payload.status === "OPEN" || payload.status === "RESOLVED"
-      ? payload.status
-      : comment.status === "OPEN"
-        ? "RESOLVED"
-        : "OPEN";
+  let nextStatus: "OPEN" | "ANSWERED" | "RESOLVED";
+  if (
+    payload.status === "OPEN" ||
+    payload.status === "ANSWERED" ||
+    payload.status === "RESOLVED"
+  ) {
+    nextStatus = payload.status;
+  } else {
+    nextStatus = comment.status === "RESOLVED" ? "OPEN" : "RESOLVED";
+  }
 
   const updated = await prisma.drawingComment.update({
     where: { id: comment.id },
@@ -142,6 +146,7 @@ export async function PATCH(
     status: updated.status,
     resolvedAt: updated.resolvedAt,
     resolvedByName: updated.resolvedByName,
+    updatedAt: updated.updatedAt,
   });
 }
 
@@ -153,29 +158,20 @@ export async function DELETE(
   if (!ctx) return createStealth404Response();
 
   const { drawingId, commentId } = await context.params;
+  const accessInfo = await resolveAuthenticatedDrawingAccess(drawingId, ctx.user);
+  if (!accessInfo || !accessInfo.access.canView) {
+    return createStealth404Response();
+  }
+
   const comment = await prisma.drawingComment.findFirst({
     where: {
       id: commentId,
-      drawingId,
-      tenantId: ctx.tenant.id,
-      drawing: { deletedAt: null },
-    },
-    include: {
-      drawing: { select: { projectId: true } },
+      drawingId: accessInfo.drawing.id,
     },
   });
   if (!comment) return createStealth404Response();
 
-  const projInfo = await resolveTargetProjectWithAccess(
-    ctx.tenant.id,
-    comment.drawing.projectId,
-    ctx.user
-  );
-  if (!projInfo || !projInfo.access.canView) {
-    return createStealth404Response();
-  }
-
-  if (!projInfo.access.canEditCad && comment.authorId !== ctx.user.id) {
+  if (!accessInfo.access.canEditCad && comment.authorId !== ctx.user.id) {
     return NextResponse.json(
       { error: "コメントを削除する権限がありません。" },
       { status: 403 }

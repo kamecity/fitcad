@@ -16,11 +16,46 @@ import {
 import { worldToScreen, type ViewportTransform } from "@/lib/cad/renderer";
 import type { PaperSize, Point2D } from "@/lib/cad/types";
 
+export type DrawingCommentStatus = "OPEN" | "ANSWERED" | "RESOLVED";
+
+export const COMMENT_STATUS_META: Record<
+  DrawingCommentStatus,
+  {
+    label: string;
+    shortLabel: string;
+    badgeClass: string;
+    dotClass: string;
+  }
+> = {
+  OPEN: {
+    label: "依頼中（未回答）",
+    shortLabel: "依頼中",
+    badgeClass:
+      "bg-rose-100 dark:bg-rose-950/80 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-800",
+    dotClass: "bg-rose-600",
+  },
+  ANSWERED: {
+    label: "回答あり（確認待ち）",
+    shortLabel: "回答あり",
+    badgeClass:
+      "bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800",
+    dotClass: "bg-amber-600",
+  },
+  RESOLVED: {
+    label: "クローズ（完了）",
+    shortLabel: "クローズ",
+    badgeClass:
+      "bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800",
+    dotClass: "bg-emerald-600",
+  },
+};
+
 export interface DrawingCommentReplyItem {
   id: string;
   body: string;
-  authorId: string;
+  authorId: string | null;
   authorName: string;
+  isGuestAuthor?: boolean;
   createdAt: string;
 }
 
@@ -30,12 +65,15 @@ export interface DrawingCommentItem {
   worldX: number;
   worldY: number;
   body: string;
-  status: "OPEN" | "RESOLVED";
-  authorId: string;
+  status: DrawingCommentStatus;
+  authorId: string | null;
   authorName: string;
+  isGuestAuthor?: boolean;
+  isOwnGuestComment?: boolean;
   resolvedAt: string | null;
   resolvedByName: string | null;
   createdAt: string;
+  updatedAt?: string;
   replies: DrawingCommentReplyItem[];
 }
 
@@ -74,7 +112,7 @@ export function CanvasCommentPinsOverlay({
 }: {
   comments: DrawingCommentItem[];
   vp: ViewportTransform;
-  filterMode: "open" | "all";
+  filterMode: "all" | DrawingCommentStatus;
   activeCommentId: string | null;
   onSelectPin: (comment: DrawingCommentItem) => void;
 }) {
@@ -83,7 +121,7 @@ export function CanvasCommentPinsOverlay({
       comments.filter(
         (c) =>
           filterMode === "all" ||
-          c.status === "OPEN" ||
+          c.status === filterMode ||
           c.id === activeCommentId
       ),
     [comments, filterMode, activeCommentId]
@@ -99,7 +137,13 @@ export function CanvasCommentPinsOverlay({
       {visiblePins.map((c) => {
         const scr = worldToScreen({ x: c.worldX, y: c.worldY }, vp);
         const isHighlighted = activeCommentId === c.id;
-        const isResolved = c.status === "RESOLVED";
+        const meta = COMMENT_STATUS_META[c.status] || COMMENT_STATUS_META.OPEN;
+        const triangleBorderClass =
+          c.status === "RESOLVED"
+            ? "border-t-emerald-600"
+            : c.status === "ANSWERED"
+              ? "border-t-amber-600"
+              : "border-t-rose-600";
 
         return (
           <button
@@ -119,28 +163,22 @@ export function CanvasCommentPinsOverlay({
               top: `${scr.y}px`,
               transform: "translate(-50%, -100%)",
             }}
-            title={`#${c.pinNo} (${c.status === "OPEN" ? "未解決" : "解決済"}) ${c.authorName}: ${c.body}`}
+            title={`#${c.pinNo} (${meta.shortLabel}) ${c.authorName}: ${c.body}`}
             className={`pointer-events-auto absolute flex flex-col items-center group transition-transform ${
               isHighlighted ? "z-30 scale-125" : "z-10 hover:scale-110"
             }`}
           >
             <span
-              className={`inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full text-[11px] font-extrabold shadow-lg border-2 ${
-                isResolved
-                  ? "bg-emerald-600 text-white border-white"
-                  : "bg-rose-600 text-white border-white"
-              } ${
+              className={`inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full text-[11px] font-extrabold shadow-lg border-2 text-white border-white ${meta.dotClass} ${
                 isHighlighted
                   ? "ring-4 ring-amber-300 dark:ring-amber-400"
                   : ""
               }`}
             >
-              {isResolved ? `✓${c.pinNo}` : c.pinNo}
+              {c.status === "RESOLVED" ? `✓${c.pinNo}` : c.pinNo}
             </span>
             <span
-              className={`w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[6px] -mt-0.5 ${
-                isResolved ? "border-t-emerald-600" : "border-t-rose-600"
-              }`}
+              className={`w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[6px] -mt-0.5 ${triangleBorderClass}`}
             />
           </button>
         );
@@ -150,33 +188,48 @@ export function CanvasCommentPinsOverlay({
 }
 
 /**
- * 新規ピン配置時のコメント入力ポップオーバー
+ * 新規ピン配置時のコメント入力ポップオーバー（ゲスト初回時のお名前入力に対応）
  */
 export function NewPinCommentDialog({
   point,
   busy,
+  requireGuestName = false,
+  initialGuestName = "",
   onSubmit,
   onCancel,
 }: {
   point: Point2D;
   busy: boolean;
-  onSubmit: (body: string) => Promise<void>;
+  requireGuestName?: boolean;
+  initialGuestName?: string;
+  onSubmit: (body: string, guestName?: string) => Promise<void>;
   onCancel: () => void;
 }) {
   const [text, setText] = useState("");
+  const [guestName, setGuestName] = useState(initialGuestName);
+  const nameRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    textareaRef.current?.focus();
-  }, []);
+    if (requireGuestName && !initialGuestName) {
+      nameRef.current?.focus();
+    } else {
+      textareaRef.current?.focus();
+    }
+  }, [requireGuestName, initialGuestName]);
+
+  const needNameNow = requireGuestName && !guestName.trim();
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 select-auto">
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (!text.trim() || busy) return;
-          void onSubmit(text.trim());
+          if (!text.trim() || busy || needNameNow) return;
+          void onSubmit(
+            text.trim(),
+            requireGuestName ? guestName.trim() : undefined
+          );
         }}
         className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3 text-xs shadow-2xl"
       >
@@ -189,6 +242,28 @@ export function NewPinCommentDialog({
             X:{Math.round(point.x)} / Y:{Math.round(point.y)} mm
           </span>
         </div>
+
+        {requireGuestName && !initialGuestName && (
+          <div className="space-y-1">
+            <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200">
+              お名前（会社名や担当者名）<span className="text-rose-600 ml-0.5">*</span>
+            </label>
+            <input
+              ref={nameRef}
+              type="text"
+              required
+              maxLength={60}
+              value={guestName}
+              onChange={(e) => setGuestName(e.target.value)}
+              placeholder="例：山田電設 山田"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+            />
+            <p className="text-[10px] text-slate-500">
+              初回のみ入力すると、この端末に記憶され次回から省略できます。
+            </p>
+          </div>
+        )}
+
         <textarea
           ref={textareaRef}
           required
@@ -209,7 +284,7 @@ export function NewPinCommentDialog({
           </button>
           <button
             type="submit"
-            disabled={busy || !text.trim()}
+            disabled={busy || !text.trim() || needNameNow}
             className="rounded-lg bg-rose-600 hover:bg-rose-700 px-4 py-1.5 font-bold text-white disabled:opacity-50"
           >
             {busy ? "登録中..." : "ピンを配置して投稿"}
@@ -221,7 +296,7 @@ export function NewPinCommentDialog({
 }
 
 /**
- * PC / タブレット / スマホ共通のコメント一覧パネル（未解決のみ / すべてフィルタ＋双方向ジャンプ＋返信＋解決済切替）
+ * PC / タブレット / スマホ共通のコメント一覧パネル（3ステータスフィルタ＋双方向ジャンプ＋スレッド返信＋クローズ）
  */
 export function CommentsListDrawer({
   comments,
@@ -231,6 +306,8 @@ export function CommentsListDrawer({
   canEditCad,
   canComment,
   currentUserId,
+  guestMode = false,
+  savedGuestName = "",
   onJumpToComment,
   onReply,
   onToggleResolve,
@@ -238,34 +315,52 @@ export function CommentsListDrawer({
   onClose,
 }: {
   comments: DrawingCommentItem[];
-  filterMode: "open" | "all";
-  onChangeFilterMode: (mode: "open" | "all") => void;
+  filterMode: "all" | DrawingCommentStatus;
+  onChangeFilterMode: (mode: "all" | DrawingCommentStatus) => void;
   activeCommentId: string | null;
   canEditCad: boolean;
   canComment: boolean;
   currentUserId: string;
+  guestMode?: boolean;
+  savedGuestName?: string;
   onJumpToComment: (comment: DrawingCommentItem) => void;
-  onReply: (commentId: string, body: string) => Promise<void>;
+  onReply: (
+    commentId: string,
+    body: string,
+    guestName?: string
+  ) => Promise<void>;
   onToggleResolve: (
     commentId: string,
-    nextStatus: "OPEN" | "RESOLVED"
+    nextStatus: DrawingCommentStatus
   ) => Promise<void>;
-  onDeleteComment: (commentId: string) => Promise<void>;
+  onDeleteComment?: (commentId: string) => Promise<void>;
   onClose: () => void;
 }) {
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [guestReplyName, setGuestReplyName] = useState(savedGuestName);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const openCount = useMemo(
-    () => comments.filter((c) => c.status === "OPEN").length,
-    [comments]
-  );
+  const effectiveGuestName = savedGuestName || guestReplyName.trim();
+
+  const counts = useMemo(() => {
+    let open = 0;
+    let answered = 0;
+    let resolved = 0;
+    for (const c of comments) {
+      if (c.status === "OPEN") open += 1;
+      else if (c.status === "ANSWERED") answered += 1;
+      else resolved += 1;
+    }
+    return { all: comments.length, open, answered, resolved };
+  }, [comments]);
+
+  const unresolvedCount = counts.open + counts.answered;
 
   const filtered = useMemo(
     () =>
-      filterMode === "open"
-        ? comments.filter((c) => c.status === "OPEN")
-        : comments,
+      filterMode === "all"
+        ? comments
+        : comments.filter((c) => c.status === filterMode),
     [comments, filterMode]
   );
 
@@ -277,17 +372,49 @@ export function CommentsListDrawer({
     }
   }, [activeCommentId]);
 
+  const filterTabs: {
+    key: "all" | DrawingCommentStatus;
+    label: string;
+    count: number;
+    activeClass: string;
+  }[] = [
+    {
+      key: "all",
+      label: "すべて",
+      count: counts.all,
+      activeClass: "bg-slate-800 dark:bg-blue-600 text-white",
+    },
+    {
+      key: "OPEN",
+      label: "依頼中",
+      count: counts.open,
+      activeClass: "bg-rose-600 text-white",
+    },
+    {
+      key: "ANSWERED",
+      label: "回答あり",
+      count: counts.answered,
+      activeClass: "bg-amber-600 text-white",
+    },
+    {
+      key: "RESOLVED",
+      label: "クローズ",
+      count: counts.resolved,
+      activeClass: "bg-emerald-600 text-white",
+    },
+  ];
+
   return (
     <aside
       data-testid="comments-list-panel"
-      className="absolute top-0 right-0 bottom-0 z-30 w-full sm:w-88 border-l border-slate-200 dark:border-slate-800 bg-white/98 dark:bg-slate-900/98 backdrop-blur shadow-2xl flex flex-col text-xs select-auto"
+      className="absolute top-0 right-0 bottom-0 z-30 w-full sm:w-96 border-l border-slate-200 dark:border-slate-800 bg-white/98 dark:bg-slate-900/98 backdrop-blur shadow-2xl flex flex-col text-xs select-auto"
     >
       <div className="shrink-0 px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-bold text-sm">
           <MessageSquare className="h-4 w-4 text-rose-600" />
-          <span>ピン留めコメント一覧</span>
+          <span>コメント一覧</span>
           <span className="rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 px-2 py-0.5 text-[10px]">
-            未解決 {openCount}
+            要対応 {unresolvedCount}
           </span>
         </div>
         <button
@@ -300,44 +427,58 @@ export function CommentsListDrawer({
         </button>
       </div>
 
-      {/* Filter Tabs: 未解決のみ / すべて */}
-      <div className="shrink-0 px-3 py-2 border-b border-slate-200 dark:border-slate-800 grid grid-cols-2 gap-1.5 bg-slate-50 dark:bg-slate-950/60">
-        <button
-          type="button"
-          onClick={() => onChangeFilterMode("open")}
-          className={`rounded-lg py-1.5 font-bold transition ${
-            filterMode === "open"
-              ? "bg-rose-600 text-white shadow-xs"
-              : "bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
-          }`}
-        >
-          未解決のみ ({openCount})
-        </button>
-        <button
-          type="button"
-          onClick={() => onChangeFilterMode("all")}
-          className={`rounded-lg py-1.5 font-bold transition ${
-            filterMode === "all"
-              ? "bg-slate-800 dark:bg-blue-600 text-white shadow-xs"
-              : "bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
-          }`}
-        >
-          すべて ({comments.length})
-        </button>
+      {/* 4 Filter Tabs: すべて / 依頼中 / 回答あり / クローズ */}
+      <div className="shrink-0 px-2.5 py-2 border-b border-slate-200 dark:border-slate-800 grid grid-cols-4 gap-1 bg-slate-50 dark:bg-slate-950/60">
+        {filterTabs.map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            data-testid={`comments-filter-${tab.key}`}
+            onClick={() => onChangeFilterMode(tab.key)}
+            className={`rounded-lg py-1.5 px-1 text-[10px] font-bold transition truncate ${
+              filterMode === tab.key
+                ? `${tab.activeClass} shadow-xs`
+                : "bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+            }`}
+          >
+            {tab.label} ({tab.count})
+          </button>
+        ))}
       </div>
+
+      {guestMode && !savedGuestName && (
+        <div className="shrink-0 px-3 py-2 border-b border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 space-y-1">
+          <div className="text-[10px] font-bold text-amber-800 dark:text-amber-300">
+            初回返信時はお名前を入力してください（この端末に記憶されます）
+          </div>
+          <input
+            type="text"
+            maxLength={60}
+            value={guestReplyName}
+            onChange={(e) => setGuestReplyName(e.target.value)}
+            placeholder="例：山田電設 山田"
+            className="w-full rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-800 px-2.5 py-1 text-[11px]"
+          />
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
         {filtered.length === 0 ? (
           <div className="py-10 text-center text-slate-500">
-            {filterMode === "open"
-              ? "未解決のピン留めコメントはありません。"
-              : "まだピン留めコメントはありません。閲覧モードの「コメント追加」から図面上に配置できます。"}
+            {filterMode === "all"
+              ? "まだピン留めコメントはありません。「コメント追加」から図面上に配置できます。"
+              : `「${COMMENT_STATUS_META[filterMode].shortLabel}」のコメントはありません。`}
           </div>
         ) : (
           filtered.map((c) => {
             const isSelected = activeCommentId === c.id;
-            const canResolveOrDelete =
-              canEditCad || c.authorId === currentUserId;
+            const meta =
+              COMMENT_STATUS_META[c.status] || COMMENT_STATUS_META.OPEN;
+            const isAuthor =
+              (currentUserId && c.authorId === currentUserId) ||
+              Boolean(c.isOwnGuestComment);
+            const canResolve = canEditCad || isAuthor;
+            const canDelete = Boolean(onDeleteComment) && !guestMode && (canEditCad || (currentUserId && c.authorId === currentUserId));
             const draft = replyDrafts[c.id] || "";
 
             return (
@@ -348,22 +489,29 @@ export function CommentsListDrawer({
                 onClick={() => onJumpToComment(c)}
                 className={`rounded-xl border p-3 space-y-2 transition cursor-pointer ${
                   isSelected
-                    ? "border-rose-500 bg-rose-50/50 dark:bg-rose-950/30 ring-1 ring-rose-500"
+                    ? "border-blue-500 bg-blue-50/40 dark:bg-blue-950/30 ring-1 ring-blue-500"
                     : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                     <span
-                      className={`shrink-0 inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full text-[11px] font-extrabold text-white ${
-                        c.status === "RESOLVED"
-                          ? "bg-emerald-600"
-                          : "bg-rose-600"
-                      }`}
+                      className={`shrink-0 inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full text-[11px] font-extrabold text-white ${meta.dotClass}`}
                     >
                       #{c.pinNo}
                     </span>
+                    <span
+                      data-testid={`comment-status-badge-${c.pinNo}`}
+                      className={`shrink-0 inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-bold ${meta.badgeClass}`}
+                    >
+                      {meta.shortLabel}
+                    </span>
                     <span className="font-bold truncate">{c.authorName}</span>
+                    {c.isGuestAuthor && (
+                      <span className="rounded bg-slate-200 dark:bg-slate-700 px-1 py-0.5 text-[9px] font-semibold text-slate-600 dark:text-slate-300">
+                        ゲスト
+                      </span>
+                    )}
                     <span className="text-[10px] text-slate-400 shrink-0">
                       {new Date(c.createdAt).toLocaleString("ja-JP", {
                         month: "numeric",
@@ -374,66 +522,71 @@ export function CommentsListDrawer({
                     </span>
                   </div>
 
-                  {canResolveOrDelete && (
+                  {(canResolve || canDelete) && (
                     <div
                       className="flex items-center gap-1 shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <button
-                        type="button"
-                        disabled={busyId === c.id}
-                        onClick={async () => {
-                          setBusyId(c.id);
-                          try {
-                            await onToggleResolve(
-                              c.id,
-                              c.status === "OPEN" ? "RESOLVED" : "OPEN"
-                            );
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
-                        className={`inline-flex items-center gap-0.5 rounded px-2 py-0.5 text-[10px] font-bold border ${
-                          c.status === "OPEN"
-                            ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100"
-                            : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100"
-                        }`}
-                      >
-                        {c.status === "OPEN" ? (
-                          <>
-                            <CheckCircle2 className="h-3 w-3" />
-                            <span>解決済みにする</span>
-                          </>
-                        ) : (
-                          <>
-                            <RotateCcw className="h-3 w-3" />
-                            <span>未解決に戻す</span>
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === c.id}
-                        title="コメントを削除"
-                        onClick={async () => {
-                          if (
-                            !window.confirm(
-                              `コメント #${c.pinNo} を削除しますか？`
-                            )
-                          ) {
-                            return;
-                          }
-                          setBusyId(c.id);
-                          try {
-                            await onDeleteComment(c.id);
-                          } finally {
-                            setBusyId(null);
-                          }
-                        }}
-                        className="rounded p-1 text-slate-400 hover:text-red-600"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {canResolve && (
+                        <button
+                          type="button"
+                          data-testid={`comment-resolve-btn-${c.pinNo}`}
+                          disabled={busyId === c.id}
+                          onClick={async () => {
+                            setBusyId(c.id);
+                            try {
+                              await onToggleResolve(
+                                c.id,
+                                c.status === "RESOLVED" ? "OPEN" : "RESOLVED"
+                              );
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className={`inline-flex items-center gap-0.5 rounded px-2 py-0.5 text-[10px] font-bold border ${
+                            c.status !== "RESOLVED"
+                              ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100"
+                              : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100"
+                          }`}
+                        >
+                          {c.status !== "RESOLVED" ? (
+                            <>
+                              <CheckCircle2 className="h-3 w-3" />
+                              <span>クローズ</span>
+                            </>
+                          ) : (
+                            <>
+                              <RotateCcw className="h-3 w-3" />
+                              <span>再開</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                      {canDelete && onDeleteComment && (
+                        <button
+                          type="button"
+                          disabled={busyId === c.id}
+                          title="コメントを削除"
+                          onClick={async () => {
+                            if (
+                              !window.confirm(
+                                `コメント #${c.pinNo} を削除しますか？`
+                              )
+                            ) {
+                              return;
+                            }
+                            setBusyId(c.id);
+                            try {
+                              await onDeleteComment(c.id);
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="rounded p-1 text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -448,8 +601,13 @@ export function CommentsListDrawer({
                   </span>
                   {c.status === "RESOLVED" && (
                     <span className="text-emerald-600 dark:text-emerald-400 font-sans font-semibold">
-                      解決済み
+                      クローズ済
                       {c.resolvedByName ? ` (${c.resolvedByName})` : ""}
+                    </span>
+                  )}
+                  {c.status === "ANSWERED" && (
+                    <span className="text-amber-700 dark:text-amber-400 font-sans font-semibold">
+                      確認待ち
                     </span>
                   )}
                 </div>
@@ -463,9 +621,16 @@ export function CommentsListDrawer({
                         className="rounded-lg bg-slate-50 dark:bg-slate-950/70 px-2.5 py-1.5"
                       >
                         <div className="flex items-center justify-between text-[10px] text-slate-500">
-                          <b className="text-slate-700 dark:text-slate-200">
-                            {r.authorName}
-                          </b>
+                          <span className="inline-flex items-center gap-1">
+                            <b className="text-slate-700 dark:text-slate-200">
+                              {r.authorName}
+                            </b>
+                            {r.isGuestAuthor && (
+                              <span className="rounded bg-slate-200 dark:bg-slate-700 px-1 py-0.2 text-[9px]">
+                                ゲスト
+                              </span>
+                            )}
+                          </span>
                           <span>
                             {new Date(r.createdAt).toLocaleString("ja-JP", {
                               month: "numeric",
@@ -490,9 +655,14 @@ export function CommentsListDrawer({
                     onSubmit={async (e) => {
                       e.preventDefault();
                       if (!draft.trim() || busyId === c.id) return;
+                      if (guestMode && !effectiveGuestName) return;
                       setBusyId(c.id);
                       try {
-                        await onReply(c.id, draft.trim());
+                        await onReply(
+                          c.id,
+                          draft.trim(),
+                          guestMode ? effectiveGuestName : undefined
+                        );
                         setReplyDrafts((prev) => ({ ...prev, [c.id]: "" }));
                       } finally {
                         setBusyId(null);
@@ -502,6 +672,7 @@ export function CommentsListDrawer({
                   >
                     <input
                       type="text"
+                      data-testid={`comment-reply-input-${c.pinNo}`}
                       value={draft}
                       onChange={(e) =>
                         setReplyDrafts((prev) => ({
@@ -509,12 +680,17 @@ export function CommentsListDrawer({
                           [c.id]: e.target.value,
                         }))
                       }
-                      placeholder="返信を入力..."
+                      placeholder="返信を入力（送信で「回答あり」に自動切替）"
                       className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-[11px]"
                     />
                     <button
                       type="submit"
-                      disabled={!draft.trim() || busyId === c.id}
+                      data-testid={`comment-reply-submit-${c.pinNo}`}
+                      disabled={
+                        !draft.trim() ||
+                        busyId === c.id ||
+                        (guestMode && !effectiveGuestName)
+                      }
                       className="rounded-lg bg-slate-800 dark:bg-blue-600 text-white px-2.5 py-1 font-bold disabled:opacity-40"
                       title="返信を送信"
                     >

@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { createStealth404Response } from "@/lib/stealth-404";
 import { createDefaultCadDocument } from "@/lib/cad/types";
 import { generateUniqueTenantCode } from "@/lib/quota";
+import { GUEST_COOKIE_NAME, mergeGuestDeviceIntoUser } from "@/lib/guest-device";
 import {
   DEVICE_COOKIE_NAME,
   isLocalDevLoginEnabled,
@@ -44,6 +45,12 @@ export async function POST(request: NextRequest) {
         where: { id: corpUser.id },
         data: { lastLoginAt: new Date() },
       });
+
+      // Merge anonymous guest device history into this account if present
+      const guestToken = request.cookies.get(GUEST_COOKIE_NAME)?.value;
+      if (guestToken) {
+        await mergeGuestDeviceIntoUser(guestToken, corpUser).catch(() => {});
+      }
 
       const token = signSessionToken({
         userId: corpUser.id,
@@ -165,6 +172,12 @@ export async function POST(request: NextRequest) {
       where: { id: devUser.id },
       data: { lastLoginAt: new Date() },
     });
+  }
+
+  // Merge anonymous guest device history into this account if present
+  const guestToken = request.cookies.get(GUEST_COOKIE_NAME)?.value;
+  if (guestToken) {
+    await mergeGuestDeviceIntoUser(guestToken, devUser).catch(() => {});
   }
 
   const token = signSessionToken({

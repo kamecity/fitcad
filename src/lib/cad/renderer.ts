@@ -59,6 +59,17 @@ function applyDashPattern(
   }
 }
 
+export interface OverlayCommentItem {
+  id: string;
+  pinNo: number;
+  worldX: number;
+  worldY: number;
+  body: string;
+  status: "OPEN" | "ANSWERED" | "RESOLVED";
+  authorName: string;
+  replyCount: number;
+}
+
 export interface RenderOptions {
   darkCanvas: boolean;
   selectedIds: Set<string>;
@@ -81,6 +92,10 @@ export interface RenderOptions {
   skipSelectedHighlightOnBase?: boolean;
   activeSnap?: SnapCandidate | null;
   lineWidthMode?: LineWidthDisplayMode;
+  overlayComments?: OverlayCommentItem[];
+  hoveredCommentId?: string | null;
+  activeCommentId?: string | null;
+  showCommentBalloons?: boolean;
   overrideFrameSpec?: {
     enabled: boolean;
     paperSize: PaperSize;
@@ -88,6 +103,72 @@ export interface RenderOptions {
     scale: string;
     worldBounds?: { fx: number; fy: number; frameW: number; frameH: number };
   };
+}
+
+/**
+ * 遠方ノイズ・孤立シンボル等の極端な外れ値を IQR（四分位範囲）で除外し、
+ * 図面本体の有効外接矩形（バウンディングボックス）を算出する
+ */
+export function computeRobustEntityBounds(
+  doc: CadDocument
+): BoundingBox2D | null {
+  const visibleLayers = new Set(
+    doc.layers.filter((l) => l.visible).map((l) => l.id)
+  );
+  const bbs: BoundingBox2D[] = [];
+  for (let i = 0; i < doc.entities.length; i++) {
+    const e = doc.entities[i];
+    if (!visibleLayers.has(e.layerId)) continue;
+    const bb = getEntityBoundingBox(e);
+    if (
+      !Number.isFinite(bb.minX) ||
+      !Number.isFinite(bb.minY) ||
+      !Number.isFinite(bb.maxX) ||
+      !Number.isFinite(bb.maxY)
+    ) {
+      continue;
+    }
+    bbs.push(bb);
+  }
+  if (bbs.length === 0) return null;
+
+  let chosen = bbs;
+  if (bbs.length >= 20) {
+    const cxs = bbs.map((b) => (b.minX + b.maxX) / 2).sort((a, b) => a - b);
+    const cys = bbs.map((b) => (b.minY + b.maxY) / 2).sort((a, b) => a - b);
+    const q1x = cxs[Math.floor(cxs.length * 0.25)];
+    const q3x = cxs[Math.floor(cxs.length * 0.75)];
+    const q1y = cys[Math.floor(cys.length * 0.25)];
+    const q3y = cys[Math.floor(cys.length * 0.75)];
+    const iqrX = Math.max(1000, q3x - q1x);
+    const iqrY = Math.max(1000, q3y - q1y);
+    const loX = q1x - 3.5 * iqrX;
+    const hiX = q3x + 3.5 * iqrX;
+    const loY = q1y - 3.5 * iqrY;
+    const hiY = q3y + 3.5 * iqrY;
+
+    const filtered = bbs.filter((b) => {
+      const cx = (b.minX + b.maxX) / 2;
+      const cy = (b.minY + b.maxY) / 2;
+      return cx >= loX && cx <= hiX && cy >= loY && cy <= hiY;
+    });
+    if (filtered.length >= Math.max(5, Math.floor(bbs.length * 0.5))) {
+      chosen = filtered;
+    }
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < chosen.length; i++) {
+    const bb = chosen[i];
+    if (bb.minX < minX) minX = bb.minX;
+    if (bb.minY < minY) minY = bb.minY;
+    if (bb.maxX > maxX) maxX = bb.maxX;
+    if (bb.maxY > maxY) maxY = bb.maxY;
+  }
+  return { minX, minY, maxX, maxY };
 }
 
 export function getTitleFrameWorldRect(
@@ -103,13 +184,46 @@ export function getTitleFrameWorldRect(
   // 図面フレームはA系（横長 √2:1）の縦横比で統一
   const orientation: PaperOrientation = override?.orientation || "landscape";
   const scaleStr = override?.scale || tb.scale || "1:100";
-  const scaleDenom = Math.max(1, Number(scaleStr.split(":")[1]) || 100);
+  let scaleDenom = Math.max(1, Number(scaleStr.split(":")[1]) || 100);
   const sheet = getPaperSheetMm(paperSize, orientation);
-  const frameW = sheet.widthMm * scaleDenom;
-  const frameH = sheet.heightMm * scaleDenom;
+
+  const core = computeRobustEntityBounds(doc);
+  if (!core) {
+    // 空図面（白紙／図面枠あり新規作成）は既定原点付近に配置
+    return {
+      fx: -2200,
+      fy: -1800,
+      frameW: sheet.widthMm * scaleDenom,
+      frameH: sheet.heightMm * scaleDenom,
+      scaleDenom,
+    };
+  }
+
+  const coreW = Math.max(400, core.maxX - core.minX);
+  const coreH = Math.max(400, core.maxY - core.minY);
+  const coreCx = (core.minX + core.maxX) / 2;
+  const coreCy = (core.minY + core.maxY) / 2;
+
+  let frameW = sheet.widthMm * scaleDenom;
+  let frameH = sheet.heightMm * scaleDenom;
+
+  // 明示的な縮尺上書きが無い場合、実図形本体が枠からはみ出すなら A系縦横比を維持したまま自動拡大整列
+  if (!override?.scale) {
+    const neededDenomW = coreW / (sheet.widthMm * 0.92);
+    const neededDenomH = coreH / (sheet.heightMm * 0.84);
+    const neededDenom = Math.max(neededDenomW, neededDenomH);
+    if (neededDenom > scaleDenom) {
+      scaleDenom = Math.ceil(neededDenom);
+      frameW = sheet.widthMm * scaleDenom;
+      frameH = sheet.heightMm * scaleDenom;
+    }
+  }
+
+  // 下端帯状表題欄の高さを考慮して本体中心に一致させる（JWW中央原点図面の右上ズレ解消）
+  const stripReserve = 12 * scaleDenom;
   return {
-    fx: -2200,
-    fy: -1800,
+    fx: coreCx - frameW / 2,
+    fy: coreCy - frameH / 2 - stripReserve * 0.35,
     frameW,
     frameH,
     scaleDenom,
@@ -309,34 +423,26 @@ export function computeDynamicZoomLimits(
   let maxX = -Infinity;
   let maxY = -Infinity;
 
+  // 外れ値耐性のある本体図形バウンディングボックスを優先使用（離れたノイズ要素やズレ枠への引きずりを防止）
+  const robustBounds = computeRobustEntityBounds(doc);
+  if (robustBounds) {
+    minX = robustBounds.minX;
+    minY = robustBounds.minY;
+    maxX = robustBounds.maxX;
+    maxY = robustBounds.maxY;
+  } else if (precomputedBounds) {
+    minX = precomputedBounds.minX;
+    minY = precomputedBounds.minY;
+    maxX = precomputedBounds.maxX;
+    maxY = precomputedBounds.maxY;
+  }
+
   if (doc.titleBlock?.enabled) {
     const f = getTitleFrameWorldRect(doc);
     minX = Math.min(minX, f.fx);
     minY = Math.min(minY, f.fy);
     maxX = Math.max(maxX, f.fx + f.frameW);
     maxY = Math.max(maxY, f.fy + f.frameH);
-  }
-
-  if (precomputedBounds !== undefined) {
-    if (precomputedBounds) {
-      if (precomputedBounds.minX < minX) minX = precomputedBounds.minX;
-      if (precomputedBounds.minY < minY) minY = precomputedBounds.minY;
-      if (precomputedBounds.maxX > maxX) maxX = precomputedBounds.maxX;
-      if (precomputedBounds.maxY > maxY) maxY = precomputedBounds.maxY;
-    }
-  } else {
-    const visibleLayers = new Set(
-      doc.layers.filter((l) => l.visible).map((l) => l.id)
-    );
-    for (let i = 0; i < doc.entities.length; i++) {
-      const e = doc.entities[i];
-      if (!visibleLayers.has(e.layerId)) continue;
-      const bb = getEntityBoundingBox(e);
-      if (bb.minX < minX) minX = bb.minX;
-      if (bb.minY < minY) minY = bb.minY;
-      if (bb.maxX > maxX) maxX = bb.maxX;
-      if (bb.maxY > maxY) maxY = bb.maxY;
-    }
   }
 
   if (!Number.isFinite(minX) || !Number.isFinite(maxX)) {
@@ -772,6 +878,155 @@ function drawOverlayInternals(
   if (opts.activeSnap) {
     drawSnapMarker(ctx, opts.activeSnap, vp);
   }
+
+  // 7. Lightweight Comment Pins & Speech Balloons (Upper Overlay Canvas — ZERO base redraw / ZERO React rerender on hover)
+  if (opts.overlayComments && opts.overlayComments.length > 0) {
+    drawOverlayCommentBalloons(
+      ctx,
+      opts.overlayComments,
+      vp,
+      Boolean(opts.darkCanvas),
+      opts.hoveredCommentId || null,
+      opts.activeCommentId || null,
+      Boolean(opts.showCommentBalloons)
+    );
+  }
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
+function drawOverlayCommentBalloons(
+  ctx: CanvasRenderingContext2D,
+  comments: OverlayCommentItem[],
+  vp: ViewportTransform,
+  darkCanvas: boolean,
+  hoveredId: string | null,
+  activeId: string | null,
+  expandAllBalloons: boolean
+) {
+  const statusPalette = {
+    OPEN: { bg: "#e11d48", label: "依頼中", lightBg: "#fff1f2", text: "#be123c" },
+    ANSWERED: { bg: "#d97706", label: "回答あり", lightBg: "#fffbeb", text: "#b45309" },
+    RESOLVED: { bg: "#059669", label: "クローズ", lightBg: "#ecfdf5", text: "#047857" },
+  };
+
+  // Draw pins first (normal pins, then active/hovered on top)
+  const ordered = [...comments].sort((a, b) => {
+    const scoreA = a.id === hoveredId ? 2 : a.id === activeId ? 1 : 0;
+    const scoreB = b.id === hoveredId ? 2 : b.id === activeId ? 1 : 0;
+    return scoreA - scoreB;
+  });
+
+  for (let i = 0; i < ordered.length; i++) {
+    const c = ordered[i];
+    const sp = worldToScreen({ x: c.worldX, y: c.worldY }, vp);
+    const pal = statusPalette[c.status] || statusPalette.OPEN;
+    const isHot = c.id === hoveredId || c.id === activeId;
+    const pinR = isHot ? 13 : 11;
+    const pinCy = sp.y - pinR - 5;
+
+    ctx.save();
+    // Highlight halo
+    if (isHot) {
+      ctx.fillStyle = "rgba(251, 191, 36, 0.32)";
+      ctx.beginPath();
+      ctx.arc(sp.x, pinCy, pinR + 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Pointer triangle touching exact world coordinate
+    ctx.fillStyle = pal.bg;
+    ctx.beginPath();
+    ctx.moveTo(sp.x - 5, sp.y - 8);
+    ctx.lineTo(sp.x + 5, sp.y - 8);
+    ctx.lineTo(sp.x, sp.y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Pin badge circle
+    ctx.beginPath();
+    ctx.arc(sp.x, pinCy, pinR, 0, Math.PI * 2);
+    ctx.fillStyle = pal.bg;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `bold ${isHot ? 11 : 10}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(c.status === "RESOLVED" ? `✓${c.pinNo}` : String(c.pinNo), sp.x, pinCy + 0.5);
+
+    // Speech balloon callout (shown on hover, active selection, or expanded comment mode)
+    if (isHot || expandAllBalloons) {
+      const bodyRaw = c.body.replace(/\s+/g, " ").trim();
+      const bodyShort = bodyRaw.length > 22 ? bodyRaw.slice(0, 22) + "…" : bodyRaw;
+      const meta = `#${c.pinNo} ${pal.label} | ${c.authorName}${c.replyCount > 0 ? ` (返信${c.replyCount})` : ""}`;
+
+      ctx.font = "bold 10px sans-serif";
+      const metaW = ctx.measureText(meta).width;
+      ctx.font = "11px sans-serif";
+      const bodyW = ctx.measureText(bodyShort).width;
+      const boxW = Math.min(260, Math.max(138, Math.max(metaW, bodyW) + 18));
+      const boxH = 40;
+      const bx = sp.x + pinR + 8;
+      const by = pinCy - boxH / 2 - 4;
+
+      // Connector stem from pin to balloon
+      ctx.strokeStyle = pal.bg;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(sp.x + pinR - 1, pinCy);
+      ctx.lineTo(bx, by + boxH * 0.58);
+      ctx.stroke();
+
+      // Drop shadow & balloon body
+      ctx.shadowColor = "rgba(15, 23, 42, 0.2)";
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 2;
+      ctx.fillStyle = darkCanvas ? "rgba(15, 23, 42, 0.96)" : "rgba(255, 255, 255, 0.98)";
+      drawRoundedRectPath(ctx, bx, by, boxW, boxH, 8);
+      ctx.fill();
+      ctx.shadowColor = "transparent";
+      ctx.lineWidth = isHot ? 2 : 1.2;
+      ctx.strokeStyle = pal.bg;
+      ctx.stroke();
+
+      // Balloon text
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.font = "bold 10px sans-serif";
+      ctx.fillStyle = darkCanvas ? "#f8fafc" : pal.text;
+      ctx.fillText(meta, bx + 9, by + 6, boxW - 18);
+
+      ctx.font = "11px sans-serif";
+      ctx.fillStyle = darkCanvas ? "#cbd5e1" : "#1e293b";
+      ctx.fillText(bodyShort, bx + 9, by + 21, boxW - 18);
+    }
+
+    ctx.restore();
+  }
 }
 
 /**
@@ -971,7 +1226,8 @@ export function renderCadOverlayScene(
     !opts.dynamicRubberBand &&
     (!opts.measurePoints || opts.measurePoints.length === 0) &&
     !opts.selectionMarquee &&
-    !opts.activeSnap
+    !opts.activeSnap &&
+    (!opts.overlayComments || opts.overlayComments.length === 0)
   ) {
     return;
   }

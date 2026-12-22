@@ -35,13 +35,13 @@ import {
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
 import { CadToolIcon } from "@/components/CadToolIcon";
 import {
-  CanvasCommentPinsOverlay,
   CommentsListDrawer,
   EditorJwwExportDialog,
   InEditorDrawingSwitcher,
   NewPinCommentDialog,
   UnsavedSwitchConfirmDialog,
   type DrawingCommentItem,
+  type DrawingCommentStatus,
   type SwitcherDataPayload,
 } from "@/components/EditorCommentsAndModals";
 import { analyzePaperAndScale } from "@/lib/cad/paper-scale-calc";
@@ -100,6 +100,8 @@ import {
   renderCadOverlayScene,
   renderCadScene,
   screenToWorld,
+  worldToScreen,
+  type OverlayCommentItem,
   type ViewportTransform,
 } from "@/lib/cad/renderer";
 
@@ -113,6 +115,8 @@ export function CadEditorClient({
     isDefaultWork: true,
     isExternallyManaged: false,
   },
+  ownershipKind = "OWNER",
+  initialFocusCommentId,
   canEditCad = true,
   canComment = true,
   currentUserId = "",
@@ -134,6 +138,8 @@ export function CadEditorClient({
     isDefaultWork: boolean;
     isExternallyManaged: boolean;
   };
+  ownershipKind?: "OWNER" | "SYNCED_COPY" | "SHARED_WITH_ME";
+  initialFocusCommentId?: string;
   canEditCad?: boolean;
   canComment?: boolean;
   currentUserId?: string;
@@ -225,11 +231,20 @@ export function CadEditorClient({
   // Pinned Comments & List Drawer state (separated from CAD entities, JWW/DXF, and default Print/PDF)
   const [comments, setComments] =
     useState<DrawingCommentItem[]>(initialComments);
-  const [commentsPanelOpen, setCommentsPanelOpen] = useState(false);
-  const [commentFilterMode, setCommentFilterMode] = useState<"open" | "all">(
-    "open"
+  const [commentsPanelOpen, setCommentsPanelOpen] = useState(
+    Boolean(initialFocusCommentId)
   );
-  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
+  const [commentFilterMode, setCommentFilterMode] = useState<
+    "all" | DrawingCommentStatus
+  >("all");
+  const [activeCommentId, setActiveCommentId] = useState<string | null>(
+    initialFocusCommentId || null
+  );
+  const [showCommentBalloons, setShowCommentBalloons] = useState(
+    Boolean(initialFocusCommentId)
+  );
+  const hoveredCommentIdRef = useRef<string | null>(null);
+  const focusCommentAppliedRef = useRef(false);
   const [pinAddMode, setPinAddMode] = useState(false);
   const [pendingPinPoint, setPendingPinPoint] = useState<Point2D | null>(null);
   const [pinCreateBusy, setPinCreateBusy] = useState(false);
@@ -241,9 +256,28 @@ export function CadEditorClient({
   const [showJwwExportModal, setShowJwwExportModal] = useState(false);
 
   const openCommentsCount = useMemo(
-    () => comments.filter((c) => c.status === "OPEN").length,
+    () => comments.filter((c) => c.status !== "RESOLVED").length,
     [comments]
   );
+
+  const overlayComments = useMemo<OverlayCommentItem[]>(() => {
+    const filtered =
+      commentFilterMode === "all"
+        ? comments
+        : comments.filter(
+            (c) => c.status === commentFilterMode || c.id === activeCommentId
+          );
+    return filtered.map((c) => ({
+      id: c.id,
+      pinNo: c.pinNo,
+      worldX: c.worldX,
+      worldY: c.worldY,
+      body: c.body,
+      status: c.status,
+      authorName: c.authorName,
+      replyCount: c.replies.length,
+    }));
+  }, [comments, commentFilterMode, activeCommentId]);
 
   const isDirty = useMemo(
     () =>
@@ -727,11 +761,26 @@ export function CadEditorClient({
     if (canvas?.parentElement) {
       const { clientWidth, clientHeight } = canvas.parentElement;
       if (clientWidth > 20 && clientHeight > 20) {
-        setVp(computeFitViewport(effectiveDoc, clientWidth, clientHeight));
+        const fitted = computeFitViewport(effectiveDoc, clientWidth, clientHeight);
+        if (initialFocusCommentId && !focusCommentAppliedRef.current) {
+          const target = comments.find((c) => c.id === initialFocusCommentId);
+          if (target) {
+            focusCommentAppliedRef.current = true;
+            const focusZoom = Math.max(fitted.zoom * 1.4, fitted.zoom);
+            setVp({
+              zoom: focusZoom,
+              panX: clientWidth / 2 - target.worldX * focusZoom,
+              panY: clientHeight / 2 + target.worldY * focusZoom,
+            });
+            initialFitDoneRef.current = true;
+            return;
+          }
+        }
+        setVp(fitted);
         initialFitDoneRef.current = true;
       }
     }
-  }, [effectiveDoc]);
+  }, [effectiveDoc, initialFocusCommentId, comments]);
 
   // Fullscreen API Toggle & State Sync
   useEffect(() => {
@@ -2467,6 +2516,10 @@ export function CadEditorClient({
       measurePoints: measurePts,
       spatialIndex,
       activeSnap: isViewMode ? null : activeSnapRef.current,
+      overlayComments,
+      hoveredCommentId: hoveredCommentIdRef.current,
+      activeCommentId,
+      showCommentBalloons,
     });
 
     // Imperative DOM update: Bottom status bar X/Y coordinate readout (0 React re-renders)
@@ -2565,6 +2618,9 @@ export function CadEditorClient({
     dynAngleLocked,
     effectiveMode,
     loupeActive,
+    overlayComments,
+    activeCommentId,
+    showCommentBalloons,
   ]);
 
   const scheduleOverlayRender = useCallback(() => {
@@ -2814,13 +2870,28 @@ export function CadEditorClient({
   const handleSelectCanvasPin = useCallback(
     (comment: DrawingCommentItem) => {
       setActiveCommentId(comment.id);
-      if (comment.status === "RESOLVED" && commentFilterMode === "open") {
+      if (commentFilterMode !== "all" && comment.status !== commentFilterMode) {
         setCommentFilterMode("all");
       }
       setCommentsPanelOpen(true);
       setRightPanelOpen(false);
     },
     [commentFilterMode]
+  );
+
+  const hitTestCommentPinAtScreen = useCallback(
+    (sx: number, sy: number): OverlayCommentItem | null => {
+      for (let i = overlayComments.length - 1; i >= 0; i--) {
+        const c = overlayComments[i];
+        const sp = worldToScreen({ x: c.worldX, y: c.worldY }, vp);
+        const pinCy = sp.y - 16;
+        if (Math.hypot(sx - sp.x, sy - pinCy) <= 18 || Math.hypot(sx - sp.x, sy - sp.y) <= 12) {
+          return c;
+        }
+      }
+      return null;
+    },
+    [overlayComments, vp]
   );
 
   const handleCreatePinComment = useCallback(
@@ -2873,6 +2944,8 @@ export function CadEditorClient({
       );
       const out = (await res.json()) as {
         ok?: boolean;
+        commentStatus?: DrawingCommentStatus;
+        commentUpdatedAt?: string;
         reply?: DrawingCommentItem["replies"][number];
         error?: string;
       };
@@ -2881,17 +2954,28 @@ export function CadEditorClient({
         return;
       }
       const added = out.reply;
+      const nextStatus: DrawingCommentStatus = out.commentStatus || "ANSWERED";
       setComments((prev) =>
         prev.map((c) =>
-          c.id === commentId ? { ...c, replies: [...c.replies, added] } : c
+          c.id === commentId
+            ? {
+                ...c,
+                status: nextStatus,
+                resolvedAt: null,
+                resolvedByName: null,
+                updatedAt: out.commentUpdatedAt || added.createdAt,
+                replies: [...c.replies, added],
+              }
+            : c
         )
       );
+      setStatusNotice("返信を送信し、ステータスを「回答あり（確認待ち）」へ更新しました。");
     },
     [drawingId]
   );
 
   const handleToggleResolveComment = useCallback(
-    async (commentId: string, nextStatus: "OPEN" | "RESOLVED") => {
+    async (commentId: string, nextStatus: DrawingCommentStatus) => {
       const res = await fetch(
         `/api/drawings/${drawingId}/comments/${commentId}`,
         {
@@ -2902,7 +2986,7 @@ export function CadEditorClient({
       );
       const out = (await res.json()) as {
         ok?: boolean;
-        status?: "OPEN" | "RESOLVED";
+        status?: DrawingCommentStatus;
         resolvedAt?: string | null;
         resolvedByName?: string | null;
         error?: string;
@@ -2925,8 +3009,10 @@ export function CadEditorClient({
       );
       setStatusNotice(
         out.status === "RESOLVED"
-          ? "コメントを解決済みに更新しました。"
-          : "コメントを未解決に戻しました。"
+          ? "コメントをクローズ（完了）に更新しました。"
+          : out.status === "ANSWERED"
+            ? "コメントを回答あり（確認待ち）に更新しました。"
+            : "コメントを依頼中（未回答）へ再開しました。"
       );
     },
     [drawingId]
@@ -3179,7 +3265,31 @@ export function CadEditorClient({
             </button>
           )}
 
-          {/* Comments List Drawer Toggle (Available in both View & Edit modes with unresolved count badge) */}
+          {/* Comments Balloon Toggle & List Drawer Toggle (Available in both View & Edit modes with unresolved count badge) */}
+          {ownershipKind !== "OWNER" && (
+            <span
+              className={`rounded px-2 py-1 text-[10px] font-bold border ${
+                ownershipKind === "SHARED_WITH_ME"
+                  ? "border-purple-300 bg-purple-50 text-purple-700 dark:border-purple-800 dark:bg-purple-950/60 dark:text-purple-300"
+                  : "border-teal-300 bg-teal-50 text-teal-700 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-300"
+              }`}
+            >
+              {ownershipKind === "SHARED_WITH_ME" ? "他者共有（閲覧）" : "同期共有"}
+            </span>
+          )}
+          <button
+            type="button"
+            data-testid="comments-balloon-toggle"
+            onClick={() => setShowCommentBalloons((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 font-bold transition ${
+              showCommentBalloons
+                ? "border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300"
+                : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700"
+            }`}
+            title="コメント吹き出しの全表示/ホバー表示を切替（上層オーバーレイ描画）"
+          >
+            <span>吹き出し</span>
+          </button>
           <button
             type="button"
             data-testid="comments-panel-toggle"
@@ -3674,12 +3784,26 @@ export function CadEditorClient({
               // Ignore synthetic mouse events emitted by mobile browsers right after touch gestures
               if (Date.now() - lastTouchTimestampRef.current < 450) return;
 
-              // View Mode Mouse Handling: Right-click cancels pinAddMode; Left-drag pans (or drops comment pin when pinAddMode is ON)
+              // View Mode Mouse Handling: Right-click cancels pinAddMode; Pin click opens thread; Left-drag pans (or drops comment pin when pinAddMode is ON)
               if (isViewMode) {
                 if (e.button === 2) {
                   e.preventDefault();
                   setPinAddMode(false);
                   return;
+                }
+                if (e.button === 0 && !pinAddMode) {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const sx = e.clientX - rect.left;
+                  const sy = e.clientY - rect.top;
+                  const hitPin = hitTestCommentPinAtScreen(sx, sy);
+                  if (hitPin) {
+                    const target = comments.find((c) => c.id === hitPin.id);
+                    if (target) {
+                      e.preventDefault();
+                      handleSelectCanvasPin(target);
+                      return;
+                    }
+                  }
                 }
                 if (e.button === 1 || e.button === 0) {
                   e.preventDefault();
@@ -3756,6 +3880,15 @@ export function CadEditorClient({
                       selectedIds.size === 0));
 
                 if (inSelectionPhase) {
+                  // Select mode also lets users click a comment pin on the overlay canvas
+                  const hitPin = hitTestCommentPinAtScreen(sx, sy);
+                  if (hitPin) {
+                    const target = comments.find((c) => c.id === hitPin.id);
+                    if (target) {
+                      handleSelectCanvasPin(target);
+                      return;
+                    }
+                  }
                   const rawWorld = screenToWorld({ x: sx, y: sy }, vp);
                   const tol = 14 / vp.zoom;
                   const hitEnt = pickEntityFromIndex(spatialIndex, rawWorld, tol);
@@ -3834,7 +3967,14 @@ export function CadEditorClient({
                     }));
                   }
                 } else {
-                  scheduleOverlayRender();
+                  const hit = hitTestCommentPinAtScreen(sx, sy);
+                  const nextHoverId = hit ? hit.id : null;
+                  if (hoveredCommentIdRef.current !== nextHoverId) {
+                    hoveredCommentIdRef.current = nextHoverId;
+                    scheduleOverlayRender();
+                  } else if (coordDisplayRef.current) {
+                    coordDisplayRef.current.textContent = `X:${cursorWorldRef.current.x.toFixed(1)} Y:${cursorWorldRef.current.y.toFixed(1)} mm`;
+                  }
                 }
                 lastMoveMsRef.current = performance.now() - tStart;
                 return;
@@ -3871,6 +4011,8 @@ export function CadEditorClient({
 
               const pt = computeSnappedWorldPoint(sx, sy, e.shiftKey);
               cursorWorldRef.current = pt;
+              const hitPinEdit = hitTestCommentPinAtScreen(sx, sy);
+              hoveredCommentIdRef.current = hitPinEdit ? hitPinEdit.id : null;
               scheduleOverlayRender();
               lastMoveMsRef.current = performance.now() - tStart;
             }}
@@ -4084,21 +4226,12 @@ export function CadEditorClient({
             }}
           />
 
-          {/* Layer 2 (Overlay Canvas): Temporary previews, rubber-band, snap markers, selection highlights & marquee */}
+          {/* Layer 2 (Overlay Canvas): Temporary previews, rubber-band, snap markers, selection highlights, marquee & comment pins/balloons */}
           <canvas
             ref={overlayCanvasRef}
             data-testid="cad-overlay-canvas"
             style={{ touchAction: "none" }}
             className="pointer-events-none absolute inset-0 block"
-          />
-
-          {/* Pinned Comment Markers Overlay (Separated from CAD entities, DXF/JWW, and default Print/PDF) */}
-          <CanvasCommentPinsOverlay
-            comments={comments}
-            vp={vp}
-            filterMode={commentFilterMode}
-            activeCommentId={activeCommentId}
-            onSelectPin={handleSelectCanvasPin}
           />
 
           {/* Floating Dynamic Input HUD (Edit mode only; position & unlocked values updated imperatively on rAF) */}

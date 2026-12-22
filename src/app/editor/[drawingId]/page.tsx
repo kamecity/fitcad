@@ -10,8 +10,8 @@ import {
 import {
   ensureTenantWorkProject,
   resolveProjectAccess,
-  resolveTargetProjectWithAccess,
 } from "@/lib/projects-access";
+import { resolveAuthenticatedDrawingAccess } from "@/lib/drawing-access";
 import { CadEditorClient } from "./CadEditorClient";
 
 export const viewport: Viewport = {
@@ -23,6 +23,7 @@ export const viewport: Viewport = {
 
 export default async function EditorPage(context: {
   params: Promise<{ drawingId: string }>;
+  searchParams: Promise<{ commentId?: string }>;
 }) {
   const ctx = await getAuthenticatedContext();
   if (!ctx) {
@@ -31,38 +32,26 @@ export default async function EditorPage(context: {
 
   const workProject = await ensureTenantWorkProject(ctx.tenant.id);
 
-  const { drawingId } = await context.params;
-  const drawing = await prisma.drawing.findFirst({
-    where: {
-      id: drawingId,
-      tenantId: ctx.tenant.id,
-      deletedAt: null,
-    },
-    include: {
-      createdBy: { select: { displayName: true } },
-    },
-  });
+  const [{ drawingId }, sp] = await Promise.all([
+    context.params,
+    context.searchParams,
+  ]);
 
-  if (!drawing) {
-    notFound();
-  }
-
-  const projInfo = await resolveTargetProjectWithAccess(
-    ctx.tenant.id,
-    drawing.projectId || workProject.id,
+  const accessInfo = await resolveAuthenticatedDrawingAccess(
+    drawingId,
     ctx.user
   );
-
-  if (!projInfo || !projInfo.access.canView) {
-    // 閲覧権限のないプロジェクト図面への直接アクセスは 0バイト 404
+  if (!accessInfo || !accessInfo.access.canView) {
+    // 閲覧権限のないプロジェクト・他テナント図面への直接アクセスは 0バイト 404
     notFound();
   }
+
+  const { drawing } = accessInfo;
 
   const [initialCommentsRaw, allProjectsRaw, allFoldersRaw, allDrawingsRaw] =
     await Promise.all([
       prisma.drawingComment.findMany({
         where: {
-          tenantId: ctx.tenant.id,
           drawingId: drawing.id,
         },
         include: {
@@ -136,7 +125,7 @@ export default async function EditorPage(context: {
       currentRevisionNo: d.currentRevisionNo,
     }));
 
-  const liveCompanyName = ctx.tenant.name;
+  const liveCompanyName = accessInfo.drawing.tenant.name;
   const liveAuthorName =
     drawing.createdBy?.displayName || ctx.user.displayName;
   const liveUpdatedDate = formatCadDateYmd(drawing.updatedAt);
@@ -154,13 +143,17 @@ export default async function EditorPage(context: {
     <CadEditorClient
       drawingId={drawing.id}
       currentProject={{
-        id: projInfo.project.id,
-        name: projInfo.project.name,
-        isDefaultWork: projInfo.project.isDefaultWork,
-        isExternallyManaged: projInfo.access.isExternallyManaged,
+        id: accessInfo.projectId,
+        name: accessInfo.projectName,
+        isDefaultWork: accessInfo.isDefaultWork,
+        isExternallyManaged: accessInfo.access.isExternallyManaged,
       }}
-      canEditCad={projInfo.access.canEditCad}
-      canComment={projInfo.access.canComment}
+      ownershipKind={accessInfo.ownershipKind}
+      initialFocusCommentId={
+        typeof sp.commentId === "string" ? sp.commentId : undefined
+      }
+      canEditCad={accessInfo.access.canEditCad}
+      canComment={accessInfo.access.canComment}
       currentUserId={ctx.user.id}
       initialShowGrid={Boolean(ctx.user.showCanvasGrid)}
       userOutputDefaults={{
@@ -181,6 +174,7 @@ export default async function EditorPage(context: {
         status: c.status,
         authorId: c.authorId,
         authorName: c.authorName,
+        isGuestAuthor: Boolean(c.guestDeviceId && !c.authorId),
         resolvedAt: c.resolvedAt ? c.resolvedAt.toISOString() : null,
         resolvedByName: c.resolvedByName,
         createdAt: c.createdAt.toISOString(),
@@ -189,6 +183,7 @@ export default async function EditorPage(context: {
           body: r.body,
           authorId: r.authorId,
           authorName: r.authorName,
+          isGuestAuthor: Boolean(r.guestDeviceId && !r.authorId),
           createdAt: r.createdAt.toISOString(),
         })),
       }))}
@@ -200,7 +195,7 @@ export default async function EditorPage(context: {
       liveDynamicMeta={{
         companyName: liveCompanyName,
         authorName: liveAuthorName,
-        projectName: projInfo.project.name,
+        projectName: accessInfo.projectName,
         updatedDate: liveUpdatedDate,
       }}
     />

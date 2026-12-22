@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookOpen } from "lucide-react";
+import { BookOpen, CheckSquare } from "lucide-react";
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
 
 export interface NavUserSummary {
@@ -21,7 +21,7 @@ export function MemberHeader({
   activeRoute,
 }: {
   user: NavUserSummary;
-  activeRoute: "projects" | "settings" | "manual" | "sysadmin";
+  activeRoute: "projects" | "tasks" | "settings" | "manual" | "sysadmin";
 }) {
   const { t } = useAppPreferences();
   const router = useRouter();
@@ -85,6 +85,17 @@ export function MemberHeader({
               }`}
             >
               {t("nav.projects")}
+            </Link>
+            <Link
+              href="/tasks"
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition ${
+                activeRoute === "tasks"
+                  ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              }`}
+            >
+              <CheckSquare className="h-3.5 w-3.5" />
+              <span>タスク一覧</span>
             </Link>
             <Link
               href="/settings"

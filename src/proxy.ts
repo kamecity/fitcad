@@ -13,6 +13,7 @@ import {
   extractProxyDeviceId,
   resolveClientIpFromHeaders,
 } from "@/lib/auth-guard";
+import { GUEST_COOKIE_NAME } from "@/lib/guest-device";
 import { resolveProjectAccess } from "@/lib/projects-access";
 
 // 公開固定ルート（未ログインでもアクセス可能）
@@ -22,9 +23,10 @@ const PUBLIC_API_PATTERNS = [
 ];
 
 // 会員エリア（有効なセッションクッキー＋DB有効ユーザー必須。未認可時は必ず 0バイト 404 を返す）
-const MEMBER_EXACT_PATHS = new Set(["/projects", "/settings", "/manual"]);
+const MEMBER_EXACT_PATHS = new Set(["/projects", "/tasks", "/settings", "/manual"]);
 const MEMBER_API_PATTERNS = [
   /^\/api\/projects(\/[A-Za-z0-9_-]+)?$/,
+  /^\/api\/tasks$/,
   /^\/api\/folders(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/drawings$/,
   /^\/api\/drawings\/bulk-delete$/,
@@ -32,7 +34,7 @@ const MEMBER_API_PATTERNS = [
   /^\/api\/drawings\/export-zip$/,
   /^\/api\/drawings\/import$/,
   /^\/api\/drawings\/[A-Za-z0-9_-]+$/,
-  /^\/api\/drawings\/[A-Za-z0-9_-]+\/(copy|revisions|export|share)$/,
+  /^\/api\/drawings\/[A-Za-z0-9_-]+\/(copy|revisions|export|share|collaborators)$/,
   /^\/api\/drawings\/[A-Za-z0-9_-]+\/comments(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/share\/[A-Za-z0-9_-]+$/,
   /^\/api\/settings\/(profile|tenant|users)$/,
@@ -89,13 +91,35 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 2. QR閲覧専用ビュー (`/v/[token]`) および公開共有API (`/api/public/share/[token]`)
+  // 2. QR閲覧専用ビュー (`/v/[token]`) および公開共有API (`/api/public/share/[token](/session|/comments(/[id])?)?`)
   // 無効トークン・期限切れ・削除済図面の場合は proxy 層で直接 0バイト 404 を返す（RSC HTML ボディを出さない）
   const qrPageMatch = path.match(/^\/v\/([A-Za-z0-9_-]{8,128})$/);
-  const qrApiMatch = path.match(/^\/api\/public\/share\/([A-Za-z0-9_-]{8,128})$/);
+  const qrApiMatch = path.match(
+    /^\/api\/public\/share\/([A-Za-z0-9_-]{8,128})(\/session|\/comments(\/[A-Za-z0-9_-]+)?)?$/
+  );
   if (qrPageMatch || qrApiMatch) {
-    if (qrApiMatch && request.method !== "POST") {
-      return createStealth404Response();
+    if (qrApiMatch) {
+      const subPath = qrApiMatch[2] || "";
+      if (!subPath && request.method !== "POST") {
+        return createStealth404Response();
+      }
+      if (subPath === "/session" && request.method !== "POST") {
+        return createStealth404Response();
+      }
+      if (
+        subPath === "/comments" &&
+        request.method !== "GET" &&
+        request.method !== "POST"
+      ) {
+        return createStealth404Response();
+      }
+      if (
+        subPath.startsWith("/comments/") &&
+        request.method !== "POST" &&
+        request.method !== "PATCH"
+      ) {
+        return createStealth404Response();
+      }
     }
     const token = qrPageMatch ? qrPageMatch[1] : qrApiMatch![1];
     const share = await prisma.shareLink.findUnique({
@@ -119,6 +143,23 @@ export async function proxy(request: NextRequest) {
       !share.drawing.tenant.isActive ||
       (share.expiresAt && share.expiresAt.getTime() < Date.now())
     ) {
+      return createStealth404Response();
+    }
+    return NextResponse.next();
+  }
+
+  // 2b. ゲスト端末ポータル (`/guest`, `/api/public/guest/overview`):
+  // 有効な fitcad_guest_token クッキー（DBに実在する GuestDevice）必須。未所持・無効時は 0バイト 404
+  if (path === "/guest" || path === "/api/public/guest/overview") {
+    const guestToken = request.cookies.get(GUEST_COOKIE_NAME)?.value;
+    if (!guestToken || guestToken.length < 16 || guestToken.length > 128) {
+      return createStealth404Response();
+    }
+    const guest = await prisma.guestDevice.findUnique({
+      where: { token: guestToken },
+      select: { id: true },
+    });
+    if (!guest) {
       return createStealth404Response();
     }
     return NextResponse.next();
@@ -203,6 +244,11 @@ export async function proxy(request: NextRequest) {
         select: {
           tenantId: true,
           deletedAt: true,
+          tenant: { select: { isActive: true } },
+          collaborators: {
+            where: { userId: session.userId },
+            select: { id: true },
+          },
           project: {
             select: {
               isDefaultWork: true,
@@ -224,9 +270,17 @@ export async function proxy(request: NextRequest) {
       !user.tenant.isActive ||
       !drawing ||
       drawing.deletedAt !== null ||
-      drawing.tenantId !== user.tenantId
+      !drawing.tenant.isActive
     ) {
       return createStealth404Response();
+    }
+
+    if (drawing.tenantId !== user.tenantId) {
+      // Cross-tenant access permitted ONLY if explicitly added as DrawingCollaborator
+      if (drawing.collaborators.length === 0) {
+        return createStealth404Response();
+      }
+      return NextResponse.next();
     }
 
     if (drawing.project && !drawing.project.deletedAt) {
