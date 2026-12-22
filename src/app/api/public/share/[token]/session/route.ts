@@ -116,6 +116,7 @@ export async function POST(
     ok: true,
     guestDisplayName: authCtx ? authCtx.user.displayName : guest.displayName,
     isAuthenticated: Boolean(authCtx),
+    allowComments: share.allowComments,
     guestDeviceId: guest.id,
     sharedCount,
     taskCount,

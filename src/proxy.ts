@@ -34,7 +34,7 @@ const MEMBER_API_PATTERNS = [
   /^\/api\/drawings\/export-zip$/,
   /^\/api\/drawings\/import$/,
   /^\/api\/drawings\/[A-Za-z0-9_-]+$/,
-  /^\/api\/drawings\/[A-Za-z0-9_-]+\/(copy|revisions|export|share|collaborators)$/,
+  /^\/api\/drawings\/[A-Za-z0-9_-]+\/(copy|revisions|export|share|collaborators|sync)$/,
   /^\/api\/drawings\/[A-Za-z0-9_-]+\/comments(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/share\/[A-Za-z0-9_-]+$/,
   /^\/api\/settings\/(profile|tenant|users)$/,
@@ -247,7 +247,7 @@ export async function proxy(request: NextRequest) {
           tenant: { select: { isActive: true } },
           collaborators: {
             where: { userId: session.userId },
-            select: { id: true },
+            select: { id: true, isSynced: true },
           },
           project: {
             select: {
@@ -264,23 +264,24 @@ export async function proxy(request: NextRequest) {
       }),
     ]);
 
-    if (
-      !user ||
-      !user.isActive ||
-      !user.tenant.isActive ||
-      !drawing ||
-      drawing.deletedAt !== null ||
-      !drawing.tenant.isActive
-    ) {
+    if (!user || !user.isActive || !user.tenant.isActive || !drawing) {
       return createStealth404Response();
     }
 
     if (drawing.tenantId !== user.tenantId) {
-      // Cross-tenant access permitted ONLY if explicitly added as DrawingCollaborator
-      if (drawing.collaborators.length === 0) {
+      // Cross-tenant access: REFERENCE requires live source; SYNCED survives source deletion
+      const collab = drawing.collaborators[0];
+      if (!collab) {
+        return createStealth404Response();
+      }
+      if ((drawing.deletedAt !== null || !drawing.tenant.isActive) && !collab.isSynced) {
         return createStealth404Response();
       }
       return NextResponse.next();
+    }
+
+    if (drawing.deletedAt !== null || !drawing.tenant.isActive) {
+      return createStealth404Response();
     }
 
     if (drawing.project && !drawing.project.deletedAt) {

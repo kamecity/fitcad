@@ -1232,3 +1232,69 @@
 - `src/app/manual/ManualClient.tsx`
 - `src/generated/manual-data.json`
 - `output/result.md`
+
+## 25. 印刷UIシンプル化（横/縦・フィット既定）・編集/閲覧画面QR共有・QR出力位置右下固定・参照/同期/複製の3区分整理
+
+### 実施内容
+1. **印刷・PDF出力モーダルのUIシンプル化**
+   - `src/app/editor/[drawingId]/CadEditorClient.tsx`：
+     - 用紙の向きを `横` / `縦` の2択のみに簡素化（`√2:1` 等の補足表記を削除）。
+     - 用紙サイズ表記を `A2 (594×420 mm)` 等のシンプル表記に統一。
+     - 縮尺と拡大縮小モードで `用紙にフィット` を左側・既定値（初期選択固定）に、`実寸縮尺を指定` を右側に配置。
+     - 下部ボタンを `プリンタ印刷` と `PDFダウンロード` に一本化し、`版固定PDF` ボタンを廃止して `閲覧ビューQRコードを用紙右下に埋め込む` チェックボックスに連動させた。
+   - `src/lib/cad/types.ts`：`PrintConfig.scaleMode` の既定値を `"fit"` に統一。
+2. **PDF出力時のQRコード配置を出力用紙の右下へ固定**
+   - `src/lib/cad/pdf-print.ts`：`drawPrintSheetBottomRightQr` を新設し、図面座標や縮尺・向きに依存せず出力用紙の右下コーナー（余白 `8mm`、クワイエットゾーン `2.5mm`、白背景、細枠線、ラベル付き、サイズ `22〜38mm`）へ固定描画するよう変更。エディタの印刷プレビューキャンバスにも同一ロジックで反映した。
+3. **編集・閲覧の両モードおよび `/v/[token]` 上部バーへの「共有（QR）」ボタン常設**
+   - `src/app/editor/[drawingId]/CadEditorClient.tsx`：`編集`・`閲覧` どちらのモードでも常時 `共有` ボタン（`editor-share-qr-btn`）を表示し、大きなQRコード表示・リンクコピー・コメント投稿許可（`allowComments`）トグル・オーナー限定メール招待を備えた `editor-share-qr-modal` を実装。
+   - `src/app/api/drawings/[drawingId]/share/route.ts`：`resolvePublicOrigin` ヘルパーを追加し、`x-forwarded-host` / `host` ヘッダーを参照して `0.0.0.0` を `localhost` へ正規化することで、QRコードおよびコピー用URLが常に有効なオリジンになるよう修正。
+   - `src/app/v/[token]/PublicQrViewerClient.tsx`：上部バーに `共有` ボタン（`viewer-share-qr-btn`）とQRモーダルを追加し、`allowComments: false` 時は新規コメント追加・返信UIを抑止。
+   - `src/app/api/share/[shareId]/route.ts`、`src/app/api/public/share/[token]/session/route.ts`、`comments/route.ts`、`comments/[commentId]/route.ts`：`allowComments` の更新・返却および `POST` コメント/返信時のサーバー側 `403` ガードを追加。
+4. **所有・共有区分の3段階整理（参照 / 同期 / 複製）と図面一覧の「所有者」列**
+   - DBマイグレーション `prisma/migrations/20261222073500_add_share_allow_comments_and_collaborator_sync/migration.sql` を作成・適用（`ShareLink.allowComments`、`DrawingCollaborator` の同期スナップショットカラム `isSynced`、`synced*`、`sourceDeleted`）。
+   - `src/app/api/drawings/[drawingId]/sync/route.ts`（新規）：`POST` で同一行を `参照` から `同期` 状態へ切り替え（容量チェック＋スナップショット取得）、`DELETE` で同期解除。
+   - `src/lib/drawing-access.ts`、`src/lib/quota.ts`、`src/app/api/drawings/[drawingId]/route.ts`、`bulk-delete/route.ts`、`projects/route.ts`、`tasks/route.ts`、`src/proxy.ts`：`OWNER` / `REFERENCE` / `SYNCED` / `DUPLICATED` の4区分統一、元図面更新時の同期自動反映、元図面削除時の同期データ保護（`sourceDeleted: true` で閲覧継続）、同期分のDB容量カウントを実装。
+   - `src/app/projects/ProjectsClient.tsx`・`src/app/tasks/TasksClient.tsx`：`所有者` 列（`オーナー` / `参照` / `同期` / `複製`）と `同期する` / `解除` / `複製する` 操作（容量確認モーダル連動）を追加し、`版固定` を `複製` に統合して廃止。
+5. **マニュアル自動同期**
+   - `scripts/generate-manual.ts`、`src/app/manual/ManualClient.tsx`、`src/generated/manual-data.json` を最新仕様へ更新（`sig=b8e6eb1dd4f5`）。
+
+### 検証結果
+- `npm run generate:manual`：PASS（`sig=b8e6eb1dd4f5`, tools=20, langs=9）
+- `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build`：すべて PASS（0エラー・0警告・全38ルート正常ビルド・公式サンプル `.jww` 全15件 22,564図形同期OK・拒否0件・巨大円0件）
+- Headless Chrome CDP E2E（`verify-task22-all-cdp.mjs`）：全6項目 PASS
+  - `[1/6]` ステルス0バイト HTTP 404（`/nonexistent-stealth-t22`, `/api/projects`, `/manual`, `/tasks`, `/guest`）：PASS
+  - `[2/6]` 知財クリーンルーム商標スキャン（0件）：PASS
+  - `[3/6]` 印刷モーダル簡素化（`A2 (594×420 mm)`・`横`/`縦`・`用紙にフィット` 左側かつ既定アクティブ・`版固定PDF` 廃止）および右下QR実測（`width=311, height=220, darkInBR=336`）：PASS
+  - `[4/6]` 編集モード・閲覧モード双方および `/v/[token]` での `共有` QR表示（URL `http://localhost:3020/v/...`、`0.0.0.0` 非混入）：PASS
+  - `[5/6]` `所有者` 列、`参照` → `同期`（同一行遷移）、`複製`（新規行追加）、元削除後の同期閲覧生存：PASS
+  - `[6/6]` `/manual` 反映確認：PASS
+  - 検証後の一時テストレコード削除およびクォータ再計算：完了
+- 確認スクリーンショット：`verify-task22-print-modal-qr-br.png`、`verify-task22-editor-share-qr.png`、`verify-task22-projects-ownership-sync.png`、`verify-task22-projects-duplicated.png`
+- 開発サーバー状態：`http://localhost:3020` 常駐稼働中
+
+### 変更ファイル一覧
+- `prisma/schema.prisma`
+- `prisma/migrations/20261222073500_add_share_allow_comments_and_collaborator_sync/migration.sql`（新規）
+- `src/app/api/drawings/[drawingId]/sync/route.ts`（新規）
+- `src/app/api/drawings/[drawingId]/route.ts`
+- `src/app/api/drawings/[drawingId]/share/route.ts`
+- `src/app/api/drawings/bulk-delete/route.ts`
+- `src/app/api/projects/route.ts`
+- `src/app/api/public/share/[token]/comments/[commentId]/route.ts`
+- `src/app/api/public/share/[token]/comments/route.ts`
+- `src/app/api/public/share/[token]/session/route.ts`
+- `src/app/api/share/[shareId]/route.ts`
+- `src/app/api/tasks/route.ts`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/manual/ManualClient.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/tasks/TasksClient.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `src/generated/manual-data.json`
+- `src/lib/cad/pdf-print.ts`
+- `src/lib/cad/types.ts`
+- `src/lib/drawing-access.ts`
+- `src/lib/quota.ts`
+- `src/proxy.ts`
+- `scripts/generate-manual.ts`
+- `output/result.md`

@@ -300,6 +300,39 @@ export async function PATCH(
 
   await recalculateTenantAndUserUsage(ctx.tenant.id, ctx.user.id);
 
+  // Propagate latest drawing data to all "同期" (isSynced: true) collaborators automatically
+  const syncedCollabs = await prisma.drawingCollaborator.findMany({
+    where: { drawingId: drawing.id, isSynced: true },
+    select: {
+      id: true,
+      user: { select: { id: true, tenantId: true } },
+    },
+  });
+  if (syncedCollabs.length > 0) {
+    await prisma.drawingCollaborator.updateMany({
+      where: { drawingId: drawing.id, isSynced: true },
+      data: {
+        syncedTitle: updated.title,
+        syncedDrawingTitle: updated.drawingTitle,
+        syncedDrawingNumber: updated.drawingNumber,
+        syncedScale: updated.scale,
+        syncedPaperSize: updated.paperSize,
+        syncedRevisionNo: updated.currentRevisionNo,
+        syncedCadData: updated.cadData as unknown as object,
+        syncedDataSizeBytes: updated.dataSizeBytes,
+        syncedAt: new Date(),
+        sourceDeleted: false,
+      },
+    });
+    const seen = new Set<string>();
+    for (const sc of syncedCollabs) {
+      const k = `${sc.user.tenantId}:${sc.user.id}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      await recalculateTenantAndUserUsage(sc.user.tenantId, sc.user.id);
+    }
+  }
+
   return NextResponse.json({
     ok: true,
     currentRevisionNo: updated.currentRevisionNo,
@@ -333,15 +366,32 @@ export async function DELETE(
   }
 
   await prisma.$transaction(async (tx) => {
+    const syncedCount = await tx.drawingCollaborator.count({
+      where: { drawingId: drawing.id, isSynced: true },
+    });
+
     await tx.drawingRevision.deleteMany({
       where: { drawingId: drawing.id },
     });
     await tx.shareLink.deleteMany({
       where: { drawingId: drawing.id },
     });
-    await tx.drawingComment.deleteMany({
-      where: { drawingId: drawing.id },
+
+    // Reference-only collaborators disappear when source is deleted; Synced collaborators retain their copy + comments
+    await tx.drawingCollaborator.deleteMany({
+      where: { drawingId: drawing.id, isSynced: false },
     });
+    if (syncedCount > 0) {
+      await tx.drawingCollaborator.updateMany({
+        where: { drawingId: drawing.id, isSynced: true },
+        data: { sourceDeleted: true },
+      });
+    } else {
+      await tx.drawingComment.deleteMany({
+        where: { drawingId: drawing.id },
+      });
+    }
+
     const d = await tx.drawing.update({
       where: { id: drawing.id },
       data: {

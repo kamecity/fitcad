@@ -96,6 +96,12 @@ export async function POST(
   const { token } = await context.params;
   const share = await resolveActiveShare(token);
   if (!share) return createStealth404Response();
+  if (!share.allowComments) {
+    return NextResponse.json(
+      { error: "この共有リンクではコメント投稿が無効化されています。" },
+      { status: 403 }
+    );
+  }
 
   const incomingGuestToken = request.cookies.get(GUEST_COOKIE_NAME)?.value;
   const guest = await getOrCreateGuestDevice(incomingGuestToken);

@@ -64,15 +64,24 @@ export async function GET() {
           userId: ctx.user.id,
           drawing: {
             tenantId: { not: ctx.tenant.id },
-            deletedAt: null,
-            tenant: { isActive: true },
           },
+          OR: [
+            {
+              drawing: {
+                deletedAt: null,
+                tenant: { isActive: true },
+              },
+            },
+            {
+              isSynced: true,
+            },
+          ],
         },
         include: {
           drawing: {
             include: {
               createdBy: { select: { displayName: true } },
-              tenant: { select: { name: true } },
+              tenant: { select: { name: true, isActive: true } },
               project: { select: { name: true } },
               _count: {
                 select: {
@@ -155,11 +164,13 @@ export async function GET() {
         id: d.id,
         projectId: pid,
         folderId: d.folderId,
-        ownershipKind: (d.sourceDrawingId ? "SYNCED_COPY" : "OWNER") as
+        ownershipKind: (d.sourceDrawingId ? "DUPLICATED" : "OWNER") as
           | "OWNER"
-          | "SYNCED_COPY"
-          | "SHARED_WITH_ME",
+          | "REFERENCE"
+          | "SYNCED"
+          | "DUPLICATED",
         ownerTenantName: ctx.tenant.name,
+        sourceDeleted: false,
         title: d.title,
         drawingTitle: d.drawingTitle || "",
         drawingNumber: d.drawingNumber,
@@ -178,26 +189,41 @@ export async function GET() {
 
   const sharedDrawings = sharedCollabsRaw.map((sc) => {
     const d = sc.drawing;
+    const isSourceDeleted = Boolean(
+      sc.sourceDeleted || d.deletedAt !== null || !d.tenant.isActive
+    );
+    const useSnapshot = sc.isSynced && isSourceDeleted;
     return {
       id: d.id,
       projectId: `shared-${d.tenantId}`,
       folderId: null as string | null,
-      ownershipKind: "SHARED_WITH_ME" as const,
+      ownershipKind: (sc.isSynced ? "SYNCED" : "REFERENCE") as
+        | "REFERENCE"
+        | "SYNCED",
       ownerTenantName: d.tenant.name,
       sharedProjectName: d.project?.name || d.tenant.name,
-      title: d.title,
-      drawingTitle: d.drawingTitle || "",
-      drawingNumber: d.drawingNumber,
-      scale: d.scale,
-      paperSize: d.paperSize,
-      currentRevisionNo: d.currentRevisionNo,
-      dataSizeBytes: d.dataSizeBytes,
+      sourceDeleted: isSourceDeleted,
+      title: useSnapshot ? sc.syncedTitle || d.title : d.title,
+      drawingTitle: useSnapshot
+        ? sc.syncedDrawingTitle ?? d.drawingTitle ?? ""
+        : d.drawingTitle || "",
+      drawingNumber: useSnapshot
+        ? sc.syncedDrawingNumber || d.drawingNumber
+        : d.drawingNumber,
+      scale: useSnapshot ? sc.syncedScale || d.scale : d.scale,
+      paperSize: useSnapshot ? sc.syncedPaperSize || d.paperSize : d.paperSize,
+      currentRevisionNo: useSnapshot
+        ? sc.syncedRevisionNo ?? d.currentRevisionNo
+        : d.currentRevisionNo,
+      dataSizeBytes: sc.isSynced
+        ? sc.syncedDataSizeBytes || d.dataSizeBytes
+        : d.dataSizeBytes,
       authorName: d.createdBy.displayName,
       revisionCount: d._count.revisions,
       shareCount: d._count.shareLinks,
       openCommentCount: d._count.comments,
       canEditCad: false,
-      updatedAt: d.updatedAt,
+      updatedAt: useSnapshot && sc.syncedAt ? sc.syncedAt : d.updatedAt,
     };
   });
 

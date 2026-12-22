@@ -27,13 +27,21 @@ export async function GET() {
     prisma.drawingCollaborator.findMany({
       where: {
         userId: ctx.user.id,
-        drawing: {
-          deletedAt: null,
-          tenant: { isActive: true },
-        },
+        OR: [
+          {
+            drawing: {
+              deletedAt: null,
+              tenant: { isActive: true },
+            },
+          },
+          { isSynced: true },
+        ],
       },
       select: {
         drawingId: true,
+        isSynced: true,
+        syncedTitle: true,
+        syncedDrawingNumber: true,
       },
     }),
   ]);
@@ -52,16 +60,16 @@ export async function GET() {
     }
   }
 
+  const sharedCollabMap = new Map(collabs.map((c) => [c.drawingId, c]));
   const sharedDrawingIds = collabs.map((c) => c.drawingId);
 
   const comments = await prisma.drawingComment.findMany({
     where: {
-      drawing: {
-        deletedAt: null,
-        tenant: { isActive: true },
-      },
       OR: [
-        { tenantId: ctx.tenant.id },
+        {
+          tenantId: ctx.tenant.id,
+          drawing: { deletedAt: null, tenant: { isActive: true } },
+        },
         ...(sharedDrawingIds.length > 0
           ? [{ drawingId: { in: sharedDrawingIds } }]
           : []),
@@ -99,10 +107,15 @@ export async function GET() {
       const projMeta = isOwnTenant
         ? viewableProjectMap.get(c.drawing.projectId || workProject.id)
         : undefined;
+      const collabMeta = !isOwnTenant
+        ? sharedCollabMap.get(c.drawing.id)
+        : undefined;
       const ownershipKind = !isOwnTenant
-        ? "SHARED_WITH_ME"
+        ? collabMeta?.isSynced
+          ? "SYNCED"
+          : "REFERENCE"
         : c.drawing.sourceDrawingId
-          ? "SYNCED_COPY"
+          ? "DUPLICATED"
           : "OWNER";
 
       return {
@@ -111,8 +124,14 @@ export async function GET() {
         projectName: isOwnTenant
           ? projMeta?.name || c.drawing.project?.name || "作業用"
           : `${c.drawing.project?.name || c.drawing.tenant.name}（共有）`,
-        drawingNumber: c.drawing.drawingNumber,
-        drawingTitle: c.drawing.title,
+        drawingNumber:
+          !isOwnTenant && collabMeta?.syncedDrawingNumber
+            ? collabMeta.syncedDrawingNumber
+            : c.drawing.drawingNumber,
+        drawingTitle:
+          !isOwnTenant && collabMeta?.syncedTitle
+            ? collabMeta.syncedTitle
+            : c.drawing.title,
         ownershipKind,
         pinNo: c.pinNo,
         worldX: c.worldX,

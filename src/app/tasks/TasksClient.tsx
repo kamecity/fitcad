@@ -24,7 +24,7 @@ interface TaskItem {
   projectName: string;
   drawingNumber: string;
   drawingTitle: string;
-  ownershipKind: "OWNER" | "SYNCED_COPY" | "SHARED_WITH_ME";
+  ownershipKind: "OWNER" | "REFERENCE" | "SYNCED" | "DUPLICATED";
   pinNo: number;
   worldX: number;
   worldY: number;
@@ -61,13 +61,18 @@ const OWNERSHIP_BADGE: Record<
     className:
       "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700",
   },
-  SHARED_WITH_ME: {
-    label: "他者共有",
+  REFERENCE: {
+    label: "参照",
     className:
       "bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border-purple-300 dark:border-purple-800",
   },
-  SYNCED_COPY: {
-    label: "同期共有",
+  SYNCED: {
+    label: "同期",
+    className:
+      "bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-300 dark:border-sky-800",
+  },
+  DUPLICATED: {
+    label: "複製",
     className:
       "bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border-teal-300 dark:border-teal-800",
   },

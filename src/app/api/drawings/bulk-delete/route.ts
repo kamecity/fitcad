@@ -90,11 +90,25 @@ export async function POST(request: NextRequest) {
     await tx.shareLink.deleteMany({
       where: { drawingId: { in: validIds } },
     });
-    await tx.drawingComment.deleteMany({
-      where: { drawingId: { in: validIds } },
+    await tx.drawingCollaborator.deleteMany({
+      where: { drawingId: { in: validIds }, isSynced: false },
     });
 
     for (const target of targets) {
+      const syncedCount = await tx.drawingCollaborator.count({
+        where: { drawingId: target.id, isSynced: true },
+      });
+      if (syncedCount > 0) {
+        await tx.drawingCollaborator.updateMany({
+          where: { drawingId: target.id, isSynced: true },
+          data: { sourceDeleted: true },
+        });
+      } else {
+        await tx.drawingComment.deleteMany({
+          where: { drawingId: target.id },
+        });
+      }
+
       const updated = await tx.drawing.update({
         where: { id: target.id },
         data: {

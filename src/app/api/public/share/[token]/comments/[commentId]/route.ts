@@ -42,6 +42,12 @@ export async function POST(
     where: { id: commentId, drawingId: share.drawing.id },
   });
   if (!comment) return createStealth404Response();
+  if (!share.allowComments) {
+    return NextResponse.json(
+      { error: "この共有リンクではコメント返信が無効化されています。" },
+      { status: 403 }
+    );
+  }
 
   const incomingGuestToken = request.cookies.get(GUEST_COOKIE_NAME)?.value;
   const guest = await getOrCreateGuestDevice(incomingGuestToken);

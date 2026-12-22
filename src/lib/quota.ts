@@ -160,14 +160,25 @@ export async function recalculateTenantAndUserUsage(
     _sum: { dataSizeBytes: true },
   });
 
+  // Count synced shared drawings (同期) toward recipient tenant storage & count quota
+  const tenantSyncedAgg = await prisma.drawingCollaborator.aggregate({
+    where: {
+      isSynced: true,
+      user: { tenantId },
+    },
+    _count: { _all: true },
+    _sum: { syncedDataSizeBytes: true },
+  });
+
   const totalTenantBytes =
     BigInt(tenantAgg._sum.dataSizeBytes ?? 0) +
-    BigInt(revAgg._sum.dataSizeBytes ?? 0);
+    BigInt(revAgg._sum.dataSizeBytes ?? 0) +
+    BigInt(tenantSyncedAgg._sum.syncedDataSizeBytes ?? 0);
 
   await prisma.tenant.update({
     where: { id: tenantId },
     data: {
-      usedDrawingCount: tenantAgg._count._all,
+      usedDrawingCount: tenantAgg._count._all + tenantSyncedAgg._count._all,
       usedDbBytes: totalTenantBytes,
     },
   });
@@ -185,13 +196,22 @@ export async function recalculateTenantAndUserUsage(
       },
       _sum: { dataSizeBytes: true },
     });
+    const userSyncedAgg = await prisma.drawingCollaborator.aggregate({
+      where: {
+        isSynced: true,
+        userId,
+      },
+      _count: { _all: true },
+      _sum: { syncedDataSizeBytes: true },
+    });
     await prisma.user.update({
       where: { id: userId },
       data: {
-        usedDrawingCount: userAgg._count._all,
+        usedDrawingCount: userAgg._count._all + userSyncedAgg._count._all,
         usedDbBytes:
           BigInt(userAgg._sum.dataSizeBytes ?? 0) +
-          BigInt(userRevAgg._sum.dataSizeBytes ?? 0),
+          BigInt(userRevAgg._sum.dataSizeBytes ?? 0) +
+          BigInt(userSyncedAgg._sum.syncedDataSizeBytes ?? 0),
       },
     });
   }

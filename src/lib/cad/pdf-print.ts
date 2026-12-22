@@ -32,6 +32,65 @@ function loadImageElement(dataUrl: string): Promise<HTMLImageElement> {
 }
 
 /**
+ * 出力用紙（PDFページ／印刷シート）の右下コーナー基準でQRコードを描画する
+ * - 図面データ座標・縮尺・縦横向きに依存せず、常に用紙右下に白背景＋クワイエットゾーン＋細枠付きで収める
+ */
+export function drawPrintSheetBottomRightQr(
+  ctx: CanvasRenderingContext2D,
+  canvasW: number,
+  canvasH: number,
+  pxPerMm: number,
+  sheetWidthMm: number,
+  sheetHeightMm: number,
+  qrImg: HTMLImageElement | HTMLCanvasElement,
+  opts?: { monochrome?: boolean; label?: string }
+): { x: number; y: number; width: number; height: number } {
+  const marginMm = 8;
+  const qrMm = Math.min(38, Math.max(22, Math.min(sheetWidthMm, sheetHeightMm) * 0.08));
+  const quietMm = 2.5;
+  const labelMm = 4;
+
+  const qrPx = qrMm * pxPerMm;
+  const quietPx = quietMm * pxPerMm;
+  const labelPx = labelMm * pxPerMm;
+  const marginPx = marginMm * pxPerMm;
+
+  const boxW = qrPx + quietPx * 2;
+  const boxH = qrPx + quietPx * 2 + labelPx;
+  const boxX = Math.max(marginPx * 0.25, canvasW - marginPx - boxW);
+  const boxY = Math.max(marginPx * 0.25, canvasH - marginPx - boxH);
+
+  ctx.save();
+  // Pure white quiet zone background
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(boxX, boxY, boxW, boxH);
+
+  // Crisp thin border
+  ctx.strokeStyle = opts?.monochrome ? "#000000" : "#334155";
+  ctx.lineWidth = Math.max(1, pxPerMm * 0.28);
+  ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+  // QR code image
+  ctx.drawImage(qrImg, boxX + quietPx, boxY + quietPx, qrPx, qrPx);
+
+  // Caption label
+  const fontPx = Math.max(6, Math.min(18, pxPerMm * 2.15));
+  ctx.fillStyle = opts?.monochrome ? "#000000" : "#0f172a";
+  ctx.font = `bold ${fontPx}px sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(
+    opts?.label || "FitCAD 閲覧QR",
+    boxX + boxW / 2,
+    boxY + quietPx + qrPx + quietPx * 0.35 + labelPx * 0.42,
+    boxW - quietPx
+  );
+  ctx.restore();
+
+  return { x: boxX, y: boxY, width: boxW, height: boxH };
+}
+
+/**
  * 独立した出力設定（用紙サイズ A4〜A1 / 縦横向き / 実寸縮尺または用紙フィット）および
  * 図面枠埋め込みQRコードを合成した高解像度PDFまたはブラウザ印刷を実行する
  */
@@ -144,16 +203,17 @@ export async function renderPrintableSheetCanvas(options: {
     };
   }
 
-  // Ensure QR config is active on clone if requested for PDF output
+  // Disable world-space/title-strip QR inside renderCadScene so QR never overlaps drawing center;
+  // draw QR strictly at the output paper bottom-right corner after rendering the sheet.
   const renderDoc: CadDocument = {
     ...doc,
     titleBlock: {
       ...doc.titleBlock,
       qrEmbed: {
-        enabled: Boolean(printConfig.includeQrCode && qrImg),
+        enabled: false,
         shareToken: doc.titleBlock?.qrEmbed?.shareToken || "",
-        mode: doc.titleBlock?.qrEmbed?.mode || "latest",
-        pinnedRevisionNo: doc.titleBlock?.qrEmbed?.pinnedRevisionNo ?? null,
+        mode: "latest",
+        pinnedRevisionNo: null,
         placement: doc.titleBlock?.qrEmbed?.placement || "titleBlock",
         customPosMm: doc.titleBlock?.qrEmbed?.customPosMm,
         sizeMm: doc.titleBlock?.qrEmbed?.sizeMm || 22,
@@ -164,12 +224,13 @@ export async function renderPrintableSheetCanvas(options: {
   const ctx = offscreen.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D context unavailable");
 
+  const effectiveColorMode = printConfig.colorMode || "color_adjusted";
+
   renderCadScene(ctx, canvasW, canvasH, renderDoc, vp, {
     darkCanvas: false, // Print & PDF always use clean white engineering paper
-    printColorMode: printConfig.colorMode || "color_adjusted",
+    printColorMode: effectiveColorMode,
     selectedIds: new Set(),
-    qrImageElement: qrImg,
-    qrBadgeLabel: options.qrBadgeLabel,
+    qrImageElement: null,
     hideBackgroundGrid: true,
     hideClashMarkers: true,
     overrideFrameSpec: {
@@ -180,6 +241,22 @@ export async function renderPrintableSheetCanvas(options: {
       worldBounds: frameBounds,
     },
   });
+
+  if (printConfig.includeQrCode && qrImg) {
+    drawPrintSheetBottomRightQr(
+      ctx,
+      canvasW,
+      canvasH,
+      pxPerMm,
+      sheet.widthMm,
+      sheet.heightMm,
+      qrImg,
+      {
+        monochrome: effectiveColorMode === "monochrome",
+        label: options.qrBadgeLabel || "FitCAD 閲覧QR",
+      }
+    );
+  }
 
   // Fallback check if titleFrame is off but QR is on
   void getTitleFrameWorldRect;

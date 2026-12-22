@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
-import { hasCadLicenseRole } from "@/lib/quota";
+import { resolveAuthenticatedDrawingAccess } from "@/lib/drawing-access";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 function hashPasscode(passcode: string): string {
@@ -12,6 +12,18 @@ function hashPasscode(passcode: string): string {
     .createHash("sha256")
     .update(`fitcad-qr:${passcode}`)
     .digest("hex");
+}
+
+function resolvePublicOrigin(request: NextRequest): string {
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const host = forwardedHost || request.headers.get("host")?.trim();
+  if (host) {
+    const safeHost = host.replace(/^0\.0\.0\.0(?=:|$)/, "localhost");
+    const protoHeader = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+    const proto = protoHeader || request.nextUrl.protocol.replace(":", "") || "http";
+    return `${proto}://${safeHost}`;
+  }
+  return request.nextUrl.origin.replace("://0.0.0.0", "://localhost");
 }
 
 export async function GET(
@@ -22,20 +34,24 @@ export async function GET(
   if (!ctx) return createStealth404Response();
 
   const { drawingId } = await context.params;
-  const drawing = await prisma.drawing.findFirst({
-    where: { id: drawingId, tenantId: ctx.tenant.id, deletedAt: null },
-    include: { shareLinks: { orderBy: { createdAt: "desc" } } },
-  });
-  if (!drawing) return createStealth404Response();
+  const accessInfo = await resolveAuthenticatedDrawingAccess(drawingId, ctx.user);
+  if (!accessInfo || !accessInfo.access.canView) {
+    return createStealth404Response();
+  }
 
-  const origin = request.nextUrl.origin;
+  const shareLinks = await prisma.shareLink.findMany({
+    where: { drawingId: accessInfo.drawing.id },
+    orderBy: { createdAt: "desc" },
+  });
+
+  const origin = resolvePublicOrigin(request);
 
   const links = await Promise.all(
-    drawing.shareLinks.map(async (s) => {
+    shareLinks.map(async (s) => {
       const url = `${origin}/v/${s.token}`;
       const qrDataUrl = await QRCode.toDataURL(url, {
-        margin: 1,
-        width: 240,
+        margin: 2,
+        width: 320,
       });
       return {
         id: s.id,
@@ -47,13 +63,15 @@ export async function GET(
         hasPasscode: Boolean(s.passcodeHash),
         expiresAt: s.expiresAt,
         isActive: s.isActive,
+        allowComments: s.allowComments,
         accessCount: s.accessCount,
       };
     })
   );
 
   return NextResponse.json({
-    currentRevisionNo: drawing.currentRevisionNo,
+    currentRevisionNo: accessInfo.drawing.currentRevisionNo,
+    canManageShare: accessInfo.access.canEditCad,
     links,
   });
 }
@@ -63,42 +81,21 @@ export async function POST(
   context: { params: Promise<{ drawingId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx || !hasCadLicenseRole(ctx.user.tenantRole)) {
+  if (!ctx) return createStealth404Response();
+
+  const { drawingId } = await context.params;
+  const accessInfo = await resolveAuthenticatedDrawingAccess(drawingId, ctx.user);
+  if (!accessInfo || !accessInfo.access.canEditCad) {
     return createStealth404Response();
   }
 
-  const { drawingId } = await context.params;
-  const drawing = await prisma.drawing.findFirst({
-    where: { id: drawingId, tenantId: ctx.tenant.id, deletedAt: null },
-  });
-  if (!drawing) return createStealth404Response();
-
+  const drawing = accessInfo.drawing;
   const body = (await request.json().catch(() => ({}))) as {
     label?: string;
     passcode?: string;
     expiresInDays?: number | null;
-    revisionMode?: "latest" | "pinned";
-    pinnedRevisionNo?: number | null;
+    allowComments?: boolean;
   };
-
-  let pinnedRevisionNo: number | null = null;
-  if (body.revisionMode === "pinned") {
-    const targetRev =
-      typeof body.pinnedRevisionNo === "number" && body.pinnedRevisionNo > 0
-        ? body.pinnedRevisionNo
-        : drawing.currentRevisionNo;
-
-    const revExists = await prisma.drawingRevision.findUnique({
-      where: {
-        drawingId_revisionNo: {
-          drawingId: drawing.id,
-          revisionNo: targetRev,
-        },
-      },
-      select: { id: true },
-    });
-    pinnedRevisionNo = revExists ? targetRev : drawing.currentRevisionNo;
-  }
 
   const token = crypto.randomBytes(16).toString("base64url");
   const expiresAt =
@@ -108,26 +105,24 @@ export async function POST(
   const passcodeHash = body.passcode?.trim()
     ? hashPasscode(body.passcode.trim())
     : null;
-
-  const defaultLabel =
-    pinnedRevisionNo !== null
-      ? `${drawing.title} (Rev.${pinnedRevisionNo} 版固定)`
-      : `${drawing.title} (最新版追従)`;
+  const allowComments =
+    typeof body.allowComments === "boolean" ? body.allowComments : true;
 
   const created = await prisma.shareLink.create({
     data: {
       drawingId: drawing.id,
       token,
-      label: (body.label || defaultLabel).trim(),
-      pinnedRevisionNo,
+      label: (body.label || `${drawing.title} 共有QR`).trim(),
+      pinnedRevisionNo: null,
       passcodeHash,
       expiresAt,
       isActive: true,
+      allowComments,
     },
   });
 
-  const url = `${request.nextUrl.origin}/v/${created.token}`;
-  const qrDataUrl = await QRCode.toDataURL(url, { margin: 1, width: 240 });
+  const url = `${resolvePublicOrigin(request)}/v/${created.token}`;
+  const qrDataUrl = await QRCode.toDataURL(url, { margin: 2, width: 320 });
 
   return NextResponse.json({
     ok: true,
@@ -141,6 +136,7 @@ export async function POST(
       hasPasscode: Boolean(created.passcodeHash),
       expiresAt: created.expiresAt,
       isActive: created.isActive,
+      allowComments: created.allowComments,
       accessCount: created.accessCount,
     },
   });

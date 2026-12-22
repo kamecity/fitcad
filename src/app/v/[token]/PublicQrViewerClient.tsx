@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import QRCode from "qrcode";
-import { FolderOpen, MapPin, Maximize2, MessageSquare } from "lucide-react";
+import { FolderOpen, MapPin, Maximize2, MessageSquare, QrCode, Share2 } from "lucide-react";
 import {
   LanguageThemeControls,
   useAppPreferences,
@@ -78,6 +78,10 @@ export function PublicQrViewerClient({
   const [guestDisplayName, setGuestDisplayName] = useState("");
   const [guestSessionReady, setGuestSessionReady] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [allowComments, setAllowComments] = useState(true);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [shareQrDataUrl, setShareQrDataUrl] = useState("");
+  const [shareUrlCopied, setShareUrlCopied] = useState(false);
   const [guestSharedCount, setGuestSharedCount] = useState(0);
   const [guestTaskCount, setGuestTaskCount] = useState(0);
   const [comments, setComments] = useState<DrawingCommentItem[]>([]);
@@ -149,6 +153,7 @@ export function PublicQrViewerClient({
           data: {
             guestDisplayName?: string | null;
             isAuthenticated?: boolean;
+            allowComments?: boolean;
             sharedCount?: number;
             taskCount?: number;
             comments?: DrawingCommentItem[];
@@ -157,6 +162,9 @@ export function PublicQrViewerClient({
           if (cancelled || !data) return;
           setGuestDisplayName(data.guestDisplayName || "");
           setIsAuthenticated(Boolean(data.isAuthenticated));
+          if (typeof data.allowComments === "boolean") {
+            setAllowComments(data.allowComments);
+          }
           setGuestSharedCount(data.sharedCount || 0);
           setGuestTaskCount(data.taskCount || 0);
           setComments(data.comments || []);
@@ -697,20 +705,42 @@ export function PublicQrViewerClient({
           )}
           <button
             type="button"
-            data-testid="guest-pin-add-toggle"
-            onClick={() => {
-              setMeasureActive(false);
-              setPinAddMode((v) => !v);
+            data-testid="viewer-share-qr-btn"
+            onClick={async () => {
+              setShowShareModal(true);
+              setShareUrlCopied(false);
+              if (typeof window !== "undefined") {
+                const cleanUrl = `${window.location.origin}/v/${token}`;
+                const dataUrl = await QRCode.toDataURL(cleanUrl, {
+                  margin: 2,
+                  width: 320,
+                });
+                setShareQrDataUrl(dataUrl);
+              }
             }}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
-              pinAddMode
-                ? "border-rose-600 bg-rose-600 text-white"
-                : "border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300"
-            }`}
+            className="inline-flex items-center gap-1 rounded-lg border border-emerald-400 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100"
           >
-            <MapPin className="h-3.5 w-3.5" />
-            <span>{pinAddMode ? "コメント追加: ON" : "コメント追加"}</span>
+            <QrCode className="h-3.5 w-3.5" />
+            <span>共有</span>
           </button>
+          {allowComments && (
+            <button
+              type="button"
+              data-testid="guest-pin-add-toggle"
+              onClick={() => {
+                setMeasureActive(false);
+                setPinAddMode((v) => !v);
+              }}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                pinAddMode
+                  ? "border-rose-600 bg-rose-600 text-white"
+                  : "border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300"
+              }`}
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              <span>{pinAddMode ? "コメント追加: ON" : "コメント追加"}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowCommentBalloons((v) => !v)}
@@ -968,7 +998,7 @@ export function PublicQrViewerClient({
               onChangeFilterMode={setCommentFilterMode}
               activeCommentId={activeCommentId}
               canEditCad={false}
-              canComment={true}
+              canComment={allowComments}
               currentUserId=""
               guestMode={!isAuthenticated}
               savedGuestName={guestDisplayName}
@@ -981,7 +1011,7 @@ export function PublicQrViewerClient({
         </div>
       </div>
 
-      {pendingPinPoint && (
+      {pendingPinPoint && allowComments && (
         <NewPinCommentDialog
           point={pendingPinPoint}
           busy={pinBusy}
@@ -990,6 +1020,60 @@ export function PublicQrViewerClient({
           onSubmit={handleCreateGuestComment}
           onCancel={() => setPendingPinPoint(null)}
         />
+      )}
+
+      {showShareModal && (
+        <div
+          data-testid="viewer-share-qr-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 select-auto"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="font-bold text-base flex items-center gap-1.5">
+                  <Share2 className="h-4 w-4 text-emerald-600" />
+                  <span>この図面を共有（QR）</span>
+                </h2>
+                <p className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[240px]">
+                  [{drawing.drawingNumber}] {drawing.title}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowShareModal(false)}
+                className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1"
+              >
+                閉じる
+              </button>
+            </div>
+            {shareQrDataUrl && (
+              <div className="flex flex-col items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-4">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={shareQrDataUrl}
+                  alt="共有QRコード"
+                  className="h-52 w-52 object-contain"
+                />
+                <div className="text-[11px] text-slate-600 font-semibold">
+                  カメラで読み取って同じ図面を開けます
+                </div>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                if (typeof window === "undefined") return;
+                const cleanUrl = `${window.location.origin}/v/${token}`;
+                await navigator.clipboard.writeText(cleanUrl);
+                setShareUrlCopied(true);
+                setTimeout(() => setShareUrlCopied(false), 1800);
+              }}
+              className="w-full rounded-lg bg-blue-600 hover:bg-blue-700 py-2 font-bold text-white"
+            >
+              {shareUrlCopied ? "URLをコピーしました" : "共有URLをコピー"}
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

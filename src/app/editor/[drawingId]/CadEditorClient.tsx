@@ -29,7 +29,10 @@ import {
   PanelRightOpen,
   Pencil,
   Printer,
+  QrCode,
+  Share2,
   Unlock,
+  Users,
   X,
 } from "lucide-react";
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
@@ -71,6 +74,7 @@ import {
 } from "@/lib/cad/types";
 import { PRINT_COLOR_MODE_OPTIONS } from "@/lib/cad/print-color";
 import {
+  drawPrintSheetBottomRightQr,
   exportCadDocumentToPdf,
   openBrowserPrintDialog,
 } from "@/lib/cad/pdf-print";
@@ -143,7 +147,7 @@ export function CadEditorClient({
     isDefaultWork: boolean;
     isExternallyManaged: boolean;
   };
-  ownershipKind?: "OWNER" | "SYNCED_COPY" | "SHARED_WITH_ME";
+  ownershipKind?: "OWNER" | "REFERENCE" | "SYNCED" | "DUPLICATED";
   initialFocusCommentId?: string;
   canEditCad?: boolean;
   canComment?: boolean;
@@ -426,7 +430,7 @@ export function CadEditorClient({
       initialDocument.titleBlock?.paperSize ||
       "A3",
     orientation: "landscape",
-    scaleMode: initialDocument.printConfig?.scaleMode || "fixed",
+    scaleMode: "fit",
     scale:
       initialDocument.printConfig?.scale ||
       userOutputDefaults.scale ||
@@ -445,10 +449,21 @@ export function CadEditorClient({
       token: string;
       label: string;
       url: string;
+      qrDataUrl?: string;
       pinnedRevisionNo: number | null;
       isActive: boolean;
+      allowComments?: boolean;
     }>
   >([]);
+  const [showShareQrModal, setShowShareQrModal] = useState(false);
+  const [shareQrBusy, setShareQrBusy] = useState(false);
+  const [shareQrDataUrl, setShareQrDataUrl] = useState<string>("");
+  const [shareQrCopied, setShareQrCopied] = useState(false);
+  const [shareCollabEmail, setShareCollabEmail] = useState("");
+  const [shareCollabBusy, setShareCollabBusy] = useState(false);
+  const [shareCollabMsg, setShareCollabMsg] = useState<string | null>(null);
+  const [printPreviewQrImg, setPrintPreviewQrImg] =
+    useState<HTMLImageElement | null>(null);
   const [qrCanvasImg, setQrCanvasImg] = useState<HTMLImageElement | null>(null);
   const [placingCustomQrPos, setPlacingCustomQrPos] = useState(false);
 
@@ -3041,6 +3056,68 @@ export function CadEditorClient({
     [drawingId]
   );
 
+  const openEditorShareQrModal = useCallback(async () => {
+    setShowShareQrModal(true);
+    setShareQrCopied(false);
+    setShareCollabMsg(null);
+    setShareQrBusy(true);
+    try {
+      const res = await fetch(`/api/drawings/${drawingId}/share`);
+      let activeList: typeof shareLinks = [];
+      if (res.ok) {
+        const json = (await res.json()) as { links?: typeof shareLinks };
+        activeList = (json.links || []).filter((l) => l.isActive);
+      }
+      if (activeList.length === 0 && canEditCad) {
+        const createRes = await fetch(`/api/drawings/${drawingId}/share`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            label: `${title} 共有QR`,
+            expiresInDays: 0,
+            allowComments: true,
+          }),
+        });
+        if (createRes.ok) {
+          const created = (await createRes.json()) as {
+            link: (typeof shareLinks)[number];
+          };
+          activeList = [created.link];
+        }
+      }
+      setShareLinks(activeList);
+      const firstUrl = activeList[0]?.url;
+      if (firstUrl) {
+        const qrUrl =
+          activeList[0]?.qrDataUrl ||
+          (await QRCode.toDataURL(firstUrl, { margin: 2, width: 320 }));
+        setShareQrDataUrl(qrUrl);
+      } else {
+        setShareQrDataUrl("");
+      }
+    } finally {
+      setShareQrBusy(false);
+    }
+  }, [drawingId, canEditCad, title]);
+
+  const handleToggleShareAllowComments = useCallback(
+    async (linkId: string, nextAllow: boolean) => {
+      const res = await fetch(`/api/share/${linkId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ allowComments: nextAllow }),
+      });
+      if (res.ok) {
+        setShareLinks((prev) =>
+          prev.map((l) =>
+            l.id === linkId ? { ...l, allowComments: nextAllow } : l
+          )
+        );
+      }
+    },
+    []
+  );
+
   // Bidirectional Paper ⇔ Scale Recommendation Analysis for Print / PDF Modal
   const paperScaleAnalysis = useMemo(
     () =>
@@ -3053,7 +3130,36 @@ export function CadEditorClient({
     [effectiveDoc, printCfg.paperSize, printCfg.scale, printCfg.includeTitleFrame]
   );
 
-  // Live white-paper Print / PDF color mode preview (rendered only while modal is open; screen canvases untouched)
+  // Prepare preview QR image when Print modal is open & QR embedding is checked
+  useEffect(() => {
+    if (!showPrintModal || !printCfg.includeQrCode) {
+      queueMicrotask(() => setPrintPreviewQrImg(null));
+      return;
+    }
+    let cancelled = false;
+    const targetUrl =
+      activeQrShareUrl ||
+      (typeof window !== "undefined"
+        ? `${window.location.origin}/v/preview`
+        : "https://fitcadapp.com/v/preview");
+    void QRCode.toDataURL(targetUrl, {
+      margin: 1,
+      width: 220,
+      errorCorrectionLevel: "M",
+    }).then((dataUrl) => {
+      if (cancelled) return;
+      const img = new Image();
+      img.onload = () => {
+        if (!cancelled) setPrintPreviewQrImg(img);
+      };
+      img.src = dataUrl;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [showPrintModal, printCfg.includeQrCode, activeQrShareUrl]);
+
+  // Live white-paper Print / PDF color mode & bottom-right QR preview (rendered only while modal is open; screen canvases untouched)
   useEffect(() => {
     if (!showPrintModal) return;
     const rafId = requestAnimationFrame(() => {
@@ -3121,10 +3227,25 @@ export function CadEditorClient({
       };
       const activeMode: PrintColorMode = printCfg.colorMode || "color_adjusted";
 
-      renderCadScene(ctx, w, h, effectiveDoc, previewVp, {
+      const previewDoc: CadDocument = {
+        ...effectiveDoc,
+        titleBlock: {
+          ...effectiveDoc.titleBlock,
+          qrEmbed: {
+            enabled: false,
+            shareToken: "",
+            mode: "latest",
+            placement: "titleBlock",
+            sizeMm: 22,
+          },
+        },
+      };
+
+      renderCadScene(ctx, w, h, previewDoc, previewVp, {
         darkCanvas: false,
         printColorMode: activeMode,
         selectedIds: new Set(),
+        qrImageElement: null,
         hideBackgroundGrid: true,
         hideClashMarkers: true,
         overrideFrameSpec: {
@@ -3135,9 +3256,25 @@ export function CadEditorClient({
           worldBounds: frameBounds,
         },
       });
+
+      if (printCfg.includeQrCode && printPreviewQrImg) {
+        drawPrintSheetBottomRightQr(
+          ctx,
+          w,
+          h,
+          pxPerMm,
+          sheet.widthMm,
+          sheet.heightMm,
+          printPreviewQrImg,
+          {
+            monochrome: activeMode === "monochrome",
+            label: "FitCAD 閲覧QR",
+          }
+        );
+      }
     });
     return () => cancelAnimationFrame(rafId);
-  }, [showPrintModal, effectiveDoc, printCfg]);
+  }, [showPrintModal, effectiveDoc, printCfg, printPreviewQrImg]);
 
   // Numeric Move / Rotate / Benchmark Coordinate Placement / Copy to Layer
   const handleNumericMove = () => {
@@ -3358,18 +3495,34 @@ export function CadEditorClient({
             </button>
           )}
 
-          {/* Comments Balloon Toggle & List Drawer Toggle (Available in both View & Edit modes with unresolved count badge) */}
+          {/* Comments Balloon Toggle, List Drawer & Always-Visible Share (QR) Button (Both Edit & View modes) */}
           {ownershipKind !== "OWNER" && (
             <span
               className={`rounded px-2 py-1 text-[10px] font-bold border ${
-                ownershipKind === "SHARED_WITH_ME"
+                ownershipKind === "REFERENCE"
                   ? "border-purple-300 bg-purple-50 text-purple-700 dark:border-purple-800 dark:bg-purple-950/60 dark:text-purple-300"
-                  : "border-teal-300 bg-teal-50 text-teal-700 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-300"
+                  : ownershipKind === "SYNCED"
+                    ? "border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
+                    : "border-teal-300 bg-teal-50 text-teal-700 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-300"
               }`}
             >
-              {ownershipKind === "SHARED_WITH_ME" ? "他者共有（閲覧）" : "同期共有"}
+              {ownershipKind === "REFERENCE"
+                ? "参照（閲覧）"
+                : ownershipKind === "SYNCED"
+                  ? "同期（閲覧）"
+                  : "複製"}
             </span>
           )}
+          <button
+            type="button"
+            data-testid="editor-share-qr-btn"
+            onClick={() => void openEditorShareQrModal()}
+            className="inline-flex items-center gap-1 rounded-lg border border-emerald-400 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 px-2.5 py-1.5 font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition"
+            title="QRコードを大きく表示して現場で共有"
+          >
+            <QrCode className="h-3.5 w-3.5" />
+            <span>共有</span>
+          </button>
           <button
             type="button"
             data-testid="comments-balloon-toggle"
@@ -5689,7 +5842,7 @@ export function CadEditorClient({
             <div className="grid sm:grid-cols-2 gap-3">
               <div>
                 <label className="block mb-1 font-semibold">
-                  出力用紙サイズ（A系横 √2:1）
+                  出力用紙サイズ
                 </label>
                 <select
                   data-testid="print-paper-select"
@@ -5697,24 +5850,24 @@ export function CadEditorClient({
                   onChange={(e) =>
                     setPrintCfg((p) => ({
                       ...p,
-                      orientation: "landscape",
                       paperSize: e.target.value as PaperSize,
                     }))
                   }
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-bold"
                 >
-                  <option value="A4">A4 横 (297×210 mm)</option>
-                  <option value="A3">A3 横 (420×297 mm)</option>
-                  <option value="A2">A2 横 (594×420 mm)</option>
-                  <option value="A1">A1 横 (841×594 mm)</option>
+                  <option value="A4">A4 (297×210 mm)</option>
+                  <option value="A3">A3 (420×297 mm)</option>
+                  <option value="A2">A2 (594×420 mm)</option>
+                  <option value="A1">A1 (841×594 mm)</option>
                 </select>
               </div>
 
               <div>
                 <label className="block mb-1 font-semibold">
-                  用紙の向き（A系フレーム基準）
+                  用紙の向き
                 </label>
                 <select
+                  data-testid="print-orientation-select"
                   value={printCfg.orientation}
                   onChange={(e) =>
                     setPrintCfg((p) => ({
@@ -5724,8 +5877,8 @@ export function CadEditorClient({
                   }
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-bold"
                 >
-                  <option value="landscape">横 (A系標準 √2:1)</option>
-                  <option value="portrait">縦 (Portrait)</option>
+                  <option value="landscape">横</option>
+                  <option value="portrait">縦</option>
                 </select>
               </div>
             </div>
@@ -5777,22 +5930,7 @@ export function CadEditorClient({
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() =>
-                    setPrintCfg((p) => ({ ...p, scaleMode: "fixed" }))
-                  }
-                  className={`rounded-xl border p-2.5 text-left ${
-                    printCfg.scaleMode === "fixed"
-                      ? "border-blue-600 bg-blue-50 dark:bg-blue-950/60 font-bold"
-                      : "border-slate-300 dark:border-slate-700"
-                  }`}
-                >
-                  <div>実寸縮尺を指定</div>
-                  <div className="text-[10px] text-slate-500 font-normal">
-                    1:20 / 1:50 / 1:100 等の正確な建築縮尺で出力
-                  </div>
-                </button>
-                <button
-                  type="button"
+                  data-testid="print-scale-mode-fit"
                   onClick={() =>
                     setPrintCfg((p) => ({ ...p, scaleMode: "fit" }))
                   }
@@ -5805,6 +5943,23 @@ export function CadEditorClient({
                   <div>用紙にフィット</div>
                   <div className="text-[10px] text-slate-500 font-normal">
                     作図範囲全体を選択した用紙サイズへ自動拡大縮小
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="print-scale-mode-fixed"
+                  onClick={() =>
+                    setPrintCfg((p) => ({ ...p, scaleMode: "fixed" }))
+                  }
+                  className={`rounded-xl border p-2.5 text-left ${
+                    printCfg.scaleMode === "fixed"
+                      ? "border-blue-600 bg-blue-50 dark:bg-blue-950/60 font-bold"
+                      : "border-slate-300 dark:border-slate-700"
+                  }`}
+                >
+                  <div>実寸縮尺を指定</div>
+                  <div className="text-[10px] text-slate-500 font-normal">
+                    1:20 / 1:50 / 1:100 等の正確な建築縮尺で出力
                   </div>
                 </button>
               </div>
@@ -5942,6 +6097,7 @@ export function CadEditorClient({
               <label className="flex items-center gap-1.5 font-medium">
                 <input
                   type="checkbox"
+                  data-testid="print-include-qr-checkbox"
                   checked={printCfg.includeQrCode}
                   onChange={(e) =>
                     setPrintCfg((p) => ({
@@ -5950,7 +6106,7 @@ export function CadEditorClient({
                     }))
                   }
                 />
-                閲覧ビューQRコードを埋め込む
+                閲覧ビューQRコードを用紙右下に埋め込む
               </label>
             </div>
 
@@ -5961,12 +6117,32 @@ export function CadEditorClient({
                 onClick={async () => {
                   setPrintBusy(true);
                   try {
+                    let url = activeQrShareUrl;
+                    if (printCfg.includeQrCode && !url && canEditCad) {
+                      const res = await fetch(
+                        `/api/drawings/${drawingId}/share`,
+                        {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            label: `${title} 共有QR`,
+                            expiresInDays: 0,
+                            allowComments: true,
+                          }),
+                        }
+                      );
+                      if (res.ok) {
+                        const out = (await res.json()) as {
+                          link: { url: string };
+                        };
+                        url = out.link.url;
+                        await refreshShareLinks();
+                      }
+                    }
                     await openBrowserPrintDialog({
                       doc: effectiveDoc,
                       printConfig: printCfg,
-                      shareUrl: printCfg.includeQrCode
-                        ? activeQrShareUrl || null
-                        : null,
+                      shareUrl: printCfg.includeQrCode ? url || null : null,
                       paperSize: printCfg.paperSize,
                       orientation: printCfg.orientation,
                     });
@@ -5974,28 +6150,29 @@ export function CadEditorClient({
                     setPrintBusy(false);
                   }
                 }}
-                className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
               >
                 プリンタ印刷
               </button>
 
               <button
                 type="button"
+                data-testid="print-pdf-download-btn"
                 disabled={printBusy}
                 onClick={async () => {
                   setPrintBusy(true);
                   try {
                     let url = activeQrShareUrl;
-                    if (printCfg.includeQrCode && !url) {
+                    if (printCfg.includeQrCode && !url && canEditCad) {
                       const res = await fetch(
                         `/api/drawings/${drawingId}/share`,
                         {
                           method: "POST",
                           headers: { "Content-Type": "application/json" },
                           body: JSON.stringify({
-                            label: `${title} 最新版追従QR`,
-                            revisionMode: "latest",
+                            label: `${title} 共有QR`,
                             expiresInDays: 0,
+                            allowComments: true,
                           }),
                         }
                       );
@@ -6018,59 +6195,172 @@ export function CadEditorClient({
                     setPrintBusy(false);
                   }
                 }}
-                className="rounded-lg bg-blue-600 hover:bg-blue-700 px-3.5 py-2 font-bold text-white disabled:opacity-50"
+                className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 font-bold text-white disabled:opacity-50"
               >
                 PDFダウンロード
               </button>
+            </div>
+          </div>
+        </div>
+      )}
 
+      {/* Modal: Always-Available Share QR Code (Accessible in both Edit & View modes for site tablets) */}
+      {showShareQrModal && (
+        <div
+          data-testid="editor-share-qr-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 select-auto"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="font-bold text-base flex items-center gap-1.5">
+                  <Share2 className="h-4 w-4 text-emerald-600" />
+                  <span>図面を共有（QRコード）</span>
+                </h2>
+                <p className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[300px]">
+                  [{drawingNumber}] {title}
+                </p>
+              </div>
               <button
                 type="button"
-                disabled={printBusy}
-                onClick={async () => {
-                  setPrintBusy(true);
-                  try {
-                    let pinnedUrl = shareLinks.find(
-                      (l) => l.pinnedRevisionNo === revisionNo
-                    )?.url;
-                    if (!pinnedUrl) {
-                      const res = await fetch(
-                        `/api/drawings/${drawingId}/share`,
-                        {
-                          method: "POST",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({
-                            label: `${title} (Rev.${revisionNo} 版固定PDF証跡QR)`,
-                            revisionMode: "pinned",
-                            pinnedRevisionNo: revisionNo,
-                            expiresInDays: 0,
-                          }),
-                        }
-                      );
-                      if (res.ok) {
-                        const out = (await res.json()) as {
-                          link: { url: string };
-                        };
-                        pinnedUrl = out.link.url;
-                        await refreshShareLinks();
-                      }
-                    }
-                    await exportCadDocumentToPdf({
-                      doc: effectiveDoc,
-                      printConfig: { ...printCfg, includeQrCode: true },
-                      shareUrl: pinnedUrl || null,
-                      qrBadgeLabel: `QR:Rev.${revisionNo}版固定`,
-                      fileName: `${drawingNumber}_${title}_Rev${revisionNo}_固定版.pdf`,
-                    });
-                    setShowPrintModal(false);
-                  } finally {
-                    setPrintBusy(false);
-                  }
-                }}
-                className="rounded-lg bg-amber-600 hover:bg-amber-700 px-3.5 py-2 font-bold text-white disabled:opacity-50"
+                onClick={() => setShowShareQrModal(false)}
+                className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
-                QR埋込 版固定PDF出力 (Rev.{revisionNo})
+                閉じる
               </button>
             </div>
+
+            {shareQrBusy ? (
+              <div className="py-12 text-center text-slate-500">
+                QRコードを準備中...
+              </div>
+            ) : shareLinks[0] && shareQrDataUrl ? (
+              <div className="space-y-4">
+                <div className="flex flex-col items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-4">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={shareQrDataUrl}
+                    alt="共有QRコード"
+                    className="h-56 w-56 object-contain"
+                  />
+                  <div className="text-[11px] text-slate-600 font-semibold">
+                    スマートフォンのカメラで読み取ると図面を開けます
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={shareLinks[0].url}
+                    className="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 font-mono text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(shareLinks[0].url);
+                      setShareQrCopied(true);
+                      setTimeout(() => setShareQrCopied(false), 1800);
+                    }}
+                    className="shrink-0 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1.5 font-bold text-white"
+                  >
+                    {shareQrCopied ? "コピー完了" : "リンクをコピー"}
+                  </button>
+                </div>
+
+                {canEditCad && (
+                  <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2.5">
+                    <div>
+                      <div className="font-bold">コメント投稿を許可</div>
+                      <div className="text-[10px] text-slate-500">
+                        OFFにすると共有リンクからの新規コメントと返信を停止します
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      data-testid="share-allow-comments-toggle"
+                      checked={shareLinks[0].allowComments !== false}
+                      onChange={(e) =>
+                        void handleToggleShareAllowComments(
+                          shareLinks[0].id,
+                          e.target.checked
+                        )
+                      }
+                      className="h-4 w-4 rounded border-slate-300 accent-emerald-600"
+                    />
+                  </label>
+                )}
+
+                {canEditCad && ownershipKind === "OWNER" && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!shareCollabEmail.trim()) return;
+                      setShareCollabBusy(true);
+                      setShareCollabMsg(null);
+                      try {
+                        const res = await fetch(
+                          `/api/drawings/${drawingId}/collaborators`,
+                          {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                              email: shareCollabEmail.trim(),
+                            }),
+                          }
+                        );
+                        const data = (await res.json()) as {
+                          error?: string;
+                          collaborator?: { displayName: string };
+                        };
+                        if (!res.ok) {
+                          setShareCollabMsg(data.error || "招待に失敗しました。");
+                        } else {
+                          setShareCollabMsg(
+                            `${data.collaborator?.displayName || shareCollabEmail} へ「参照」共有しました。`
+                          );
+                          setShareCollabEmail("");
+                        }
+                      } finally {
+                        setShareCollabBusy(false);
+                      }
+                    }}
+                    className="space-y-1.5 border-t border-slate-200 dark:border-slate-800 pt-3"
+                  >
+                    <div className="font-bold flex items-center gap-1 text-purple-800 dark:text-purple-300">
+                      <Users className="h-3.5 w-3.5" />
+                      <span>アカウント指定で「参照」共有</span>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="email"
+                        required
+                        value={shareCollabEmail}
+                        onChange={(e) => setShareCollabEmail(e.target.value)}
+                        placeholder="partner@example.com"
+                        className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={shareCollabBusy}
+                        className="shrink-0 rounded-lg bg-purple-600 hover:bg-purple-700 px-3 py-1.5 font-bold text-white disabled:opacity-50"
+                      >
+                        招待
+                      </button>
+                    </div>
+                    {shareCollabMsg && (
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                        {shareCollabMsg}
+                      </div>
+                    )}
+                  </form>
+                )}
+              </div>
+            ) : (
+              <div className="py-8 text-center text-slate-500">
+                まだ有効な共有リンクが発行されていません。オーナーが共有リンクを発行するとここにQRコードが表示されます。
+              </div>
+            )}
           </div>
         </div>
       )}

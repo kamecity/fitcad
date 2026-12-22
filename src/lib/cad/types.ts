@@ -463,7 +463,7 @@ export function createInitialCadDocument(options: {
     printConfig: {
       paperSize,
       orientation,
-      scaleMode: "fixed",
+      scaleMode: "fit",
       scale,
       includeTitleFrame: initialState === "framed",
       includeQrCode: true,
@@ -737,7 +737,7 @@ export function createDefaultCadDocument(
     printConfig: {
       paperSize: "A3",
       orientation: "landscape",
-      scaleMode: "fixed",
+      scaleMode: "fit",
       scale: "1:50",
       includeTitleFrame: true,
       includeQrCode: true,

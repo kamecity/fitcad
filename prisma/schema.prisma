@@ -375,19 +375,31 @@ model GuestSharedDrawing {
 }
 
 model DrawingCollaborator {
-  id          String            @id @default(cuid())
-  drawingId   String
-  userId      String
-  role        ProjectMemberRole @default(VIEWER_COMMENTER)
-  invitedById String?
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
+  id                  String            @id @default(cuid())
+  drawingId           String
+  userId              String
+  role                ProjectMemberRole @default(VIEWER_COMMENTER)
+  invitedById         String?
+  isSynced            Boolean           @default(false)
+  syncedTitle         String?
+  syncedDrawingTitle  String?
+  syncedDrawingNumber String?
+  syncedScale         String?
+  syncedPaperSize     String?
+  syncedRevisionNo    Int?
+  syncedCadData       Json?
+  syncedDataSizeBytes Int               @default(0)
+  syncedAt            DateTime?
+  sourceDeleted       Boolean           @default(false)
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
 
-  drawing     Drawing           @relation(fields: [drawingId], references: [id], onDelete: Cascade)
-  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  drawing             Drawing           @relation(fields: [drawingId], references: [id], onDelete: Cascade)
+  user                User              @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([drawingId, userId])
   @@index([userId])
+  @@index([drawingId, isSynced])
 }
 
 model DrawingRevision {
@@ -415,6 +427,7 @@ model ShareLink {
   passcodeHash     String?
   expiresAt        DateTime?
   isActive         Boolean   @default(true)
+  allowComments    Boolean   @default(true)
   accessCount      Int       @default(0)
   lastAccessedAt   DateTime?
   createdAt        DateTime  @default(now())
