@@ -3091,8 +3091,19 @@ export function CadEditorClient({
             </>
           )}
 
+          <a
+            href={`/api/drawings/${drawingId}/export?format=dxf`}
+            data-testid="editor-dxf-export-btn"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-bold hover:bg-slate-100 dark:hover:bg-slate-700"
+            title="DXF形式をダウンロード"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>DXF出力</span>
+          </a>
+
           <button
             type="button"
+            data-testid="editor-jww-export-btn"
             onClick={() => setShowJwwExportModal(true)}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-bold hover:bg-slate-100 dark:hover:bg-slate-700"
             title="出力用紙サイズと縮尺を指定してJWW形式をダウンロード"

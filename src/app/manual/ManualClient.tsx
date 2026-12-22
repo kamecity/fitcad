@@ -104,7 +104,7 @@ export function ManualClient({
                 href="#sec-projects"
                 className="rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950 px-2.5 py-1"
               >
-                2. 図面管理とJWW/DXF互換
+                2. 図面管理とDXF/JWW互換
               </a>
               <a
                 href="#sec-cad"
@@ -167,7 +167,7 @@ export function ManualClient({
                 に集約されています。新規作図は<b>ByLayer（レイヤー色参照）</b>を基本とし、選択要素は個別色で上書き可能です。JWW形式取込時は画面表示パレットの線色と文字のイタリック（斜体）属性を保持します。
               </p>
               <p className="text-slate-500">
-                ダークモード選択時はCADキャンバスの背景および黒系線色が自動反転して視認性を確保しつつ、印刷・PDF・JWW形式/DXF形式出力の実データ色はそのまま保持されます。
+                ダークモード選択時はCADキャンバスの背景および黒系線色が自動反転して視認性を確保しつつ、印刷・PDF・DXF形式/JWW形式出力の実データ色はそのまま保持されます。
               </p>
             </div>
 
@@ -176,7 +176,7 @@ export function ManualClient({
                 A系（横長 √2:1）下端帯状フレームと動的データ連動
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                図面枠はB系を排除して<b>A系（横長 √2:1）</b>の縦横比に統一され、エディタ上でワンクリックで表示/非表示を切り替えられます。下端1行帯状の表題欄は図形として固定焼き込みされず、表題欄の<b>工事名は常に所属プロジェクト名を直接参照</b>します。また管理用の<b>ファイル名</b>と表題欄用の<b>図面名称</b>を分離管理でき（図面名称が空欄の場合はファイル名を自動表示）、会社名・プロジェクト名・表示名を変更すると表示・印刷・PDF・JWW形式/DXF形式出力すべてに最新値が自動反映されます。
+                図面枠はB系を排除して<b>A系（横長 √2:1）</b>の縦横比に統一され、エディタ上でワンクリックで表示/非表示を切り替えられます。下端1行帯状の表題欄は図形として固定焼き込みされず、表題欄の<b>工事名は常に所属プロジェクト名を直接参照</b>します。また管理用の<b>ファイル名</b>と表題欄用の<b>図面名称</b>を分離管理でき（図面名称が空欄の場合はファイル名を自動表示）、会社名・プロジェクト名・表示名を変更すると表示・印刷・PDF・DXF形式/JWW形式出力すべてに最新値が自動反映されます。
               </p>
               <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px] text-slate-600 dark:text-slate-300 pt-1">
                 {manual.dynamicFrameFields.map((item) => (
@@ -197,7 +197,7 @@ export function ManualClient({
           <div className="flex items-center gap-2">
             <FolderKanban className="h-4 w-4 text-blue-600" />
             <h2 className="text-base font-bold">
-              2. 図面管理と JWW / DXF / ZIP 入出力
+              2. 図面管理と DXF / JWW / ZIP 入出力
             </h2>
           </div>
 
@@ -216,7 +216,7 @@ export function ManualClient({
                 「共有」「編集（ペンアイコン）」モーダル集約と更新日表示
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                一覧の操作列は<code>開く</code>・<code>共有</code>（QRコード発行、版固定PDF作成、共有URLコピー）・<code>編集</code>（ファイル名、表題欄用の図面名称、図面番号の編集、複製、削除）・<code>JWW</code>・<code>DXF</code>に整理され、PC幅では共有・編集ボタンにアイコンとラベル、タブレット・スマホ幅ではアイコンのみを表示します（左ツリーはペンアイコンのみ維持）。更新日は日本時間基準で当日<code>HH:mm</code>、当年<code>MM/DD HH:mm</code>、昨年以前<code>YYYY/MM/DD</code>で表示され、ホバー時にフル日時を確認できます。
+                一覧は<code>ファイル名</code>の1行表示で、<code>図面番号</code>・<code>ファイル名</code>・<code>更新日</code>の見出しクリックにより昇順（▲）/降順（▼）ソートが可能です（初期値は更新日降順、図面番号とファイル名は自然順比較）。操作列は<code>開く</code>・<code>共有</code>（QRコード発行、版固定PDF作成、共有URLコピー）・<code>編集</code>（ファイル名、表題欄用の図面名称、図面番号の編集、複製、削除）・<code>DXF</code>・<code>JWW</code>のDXF優先配置で、PC幅では共有・編集ボタンにアイコンとラベル、タブレット・スマホ幅ではアイコンのみを表示します（左ツリーはペンアイコンのみ維持）。更新日は日本時間基準で当日<code>HH:mm</code>、当年<code>MM/DD HH:mm</code>、昨年以前<code>YYYY/MM/DD</code>で表示され、ホバー時にフル日時を確認できます。
               </p>
             </div>
 
@@ -285,7 +285,7 @@ export function ManualClient({
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">
               <div className="font-bold">編集 / 閲覧モード切替とピン留めコメント連動</div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                PCアクセス時は<b>「編集モード」</b>、タブレット・スマホアクセス時は<b>「閲覧モード」</b>で自動起動し、上部バーでワンタップ切替できます。閲覧モードでは<b>「コメント追加」</b>ON時のみ番号付きピンを配置でき、一覧クリックで該当ピンへ自動パン、ピンクリックで該当スレッドを開く双方向ジャンプに対応します（JWW形式/DXF形式や印刷には混入しません）。
+                PCアクセス時は<b>「編集モード」</b>、タブレット・スマホアクセス時は<b>「閲覧モード」</b>で自動起動し、上部バーでワンタップ切替できます。閲覧モードでは<b>「コメント追加」</b>ON時のみ番号付きピンを配置でき、一覧クリックで該当ピンへ自動パン、ピンクリックで該当スレッドを開く双方向ジャンプに対応します（DXF形式/JWW形式や印刷には混入しません）。
               </p>
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">

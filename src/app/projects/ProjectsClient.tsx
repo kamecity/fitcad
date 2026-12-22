@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  ArrowUpDown,
   Briefcase,
   ChevronRight,
   Copy,
@@ -160,6 +161,19 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     new Set()
   );
   const [searchQuery, setSearchQuery] = useState("");
+  const [sortField, setSortField] = useState<
+    "drawingNumber" | "title" | "updatedAt"
+  >("updatedAt");
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
+
+  const handleToggleSort = (field: "drawingNumber" | "title" | "updatedAt") => {
+    if (sortField === field) {
+      setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setSortField(field);
+      setSortDirection(field === "updatedAt" ? "desc" : "asc");
+    }
+  };
 
   const [checkedDrawingIds, setCheckedDrawingIds] = useState<Set<string>>(
     new Set()
@@ -374,14 +388,68 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     }
 
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return scoped;
-    return scoped.filter(
-      (d) =>
-        d.title.toLowerCase().includes(q) ||
-        d.drawingTitle.toLowerCase().includes(q) ||
-        d.drawingNumber.toLowerCase().includes(q)
-    );
-  }, [drawings, selectedProjectId, selectedFolderId, searchQuery]);
+    const filtered = q
+      ? scoped.filter(
+          (d) =>
+            d.title.toLowerCase().includes(q) ||
+            d.drawingTitle.toLowerCase().includes(q) ||
+            d.drawingNumber.toLowerCase().includes(q)
+        )
+      : scoped;
+
+    const dir = sortDirection === "asc" ? 1 : -1;
+    const sorted = [...filtered].sort((a, b) => {
+      if (sortField === "drawingNumber") {
+        const cmp = (a.drawingNumber || "")
+          .trim()
+          .localeCompare((b.drawingNumber || "").trim(), "ja", {
+            numeric: true,
+            sensitivity: "base",
+          });
+        if (cmp !== 0) return cmp * dir;
+        const tCmp = (a.title || "")
+          .trim()
+          .localeCompare((b.title || "").trim(), "ja", {
+            numeric: true,
+            sensitivity: "base",
+          });
+        if (tCmp !== 0) return tCmp;
+        return (
+          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+        );
+      }
+      if (sortField === "title") {
+        const cmp = (a.title || "")
+          .trim()
+          .localeCompare((b.title || "").trim(), "ja", {
+            numeric: true,
+            sensitivity: "base",
+          });
+        if (cmp !== 0) return cmp * dir;
+        return (
+          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+        );
+      }
+      const timeCmp =
+        new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime();
+      if (timeCmp !== 0) return timeCmp * dir;
+      return (a.title || "")
+        .trim()
+        .localeCompare((b.title || "").trim(), "ja", {
+          numeric: true,
+          sensitivity: "base",
+        });
+    });
+
+    return sorted;
+  }, [
+    drawings,
+    selectedProjectId,
+    selectedFolderId,
+    searchQuery,
+    sortField,
+    sortDirection,
+  ]);
 
   const editableProjects = useMemo(
     () => projects.filter((p) => p.canEditCad),
@@ -1219,14 +1287,14 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                   onClick={() => fileInputRef.current?.click()}
                   className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
                 >
-                  JWW/DXF読込
+                  DXF/JWW読込
                 </button>
                 <button
                   type="button"
                   onClick={() => handleExportZip(false)}
                   className="rounded-md border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100"
                 >
-                  {t("projects.exportZip")} (JWW+DXF)
+                  {t("projects.exportZip")} (DXF+JWW)
                 </button>
                 {checkedDrawingIds.size > 0 && (
                   <button
@@ -1726,8 +1794,8 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
               {visibleDrawings.length === 0 ? (
                 <div className="p-10 text-center text-xs text-slate-500">
                   {activeSelectedProject && !selectedFolderId
-                    ? `「${activeSelectedProject.name}」直下に図面はありません。「新規図面作成」・「JWW/DXF読込」または左ツリーのプロジェクト行へのドラッグ＆ドロップで直下に配置できます。`
-                    : "この場所には図面がありません。「新規図面作成」または「JWW/DXF読込」、あるいは左ツリーへのドラッグ＆ドロップで図面を配置できます。"}
+                    ? `「${activeSelectedProject.name}」直下に図面はありません。「新規図面作成」・「DXF/JWW読込」または左ツリーのプロジェクト行へのドラッグ＆ドロップで直下に配置できます。`
+                    : "この場所には図面がありません。「新規図面作成」または「DXF/JWW読込」、あるいは左ツリーへのドラッグ＆ドロップで図面を配置できます。"}
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -1756,10 +1824,126 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                             className="h-3.5 w-3.5 rounded border-slate-300"
                           />
                         </th>
-                        <th className="py-2 px-2 whitespace-nowrap">図面番号</th>
-                        <th className="py-2 px-2">ファイル名 / 格納先</th>
+                        <th
+                          className="py-2 px-2 whitespace-nowrap"
+                          aria-sort={
+                            sortField === "drawingNumber"
+                              ? sortDirection === "asc"
+                                ? "ascending"
+                                : "descending"
+                              : "none"
+                          }
+                        >
+                          <button
+                            type="button"
+                            data-testid="sort-col-drawingNumber"
+                            data-sort-dir={
+                              sortField === "drawingNumber"
+                                ? sortDirection
+                                : "none"
+                            }
+                            onClick={() => handleToggleSort("drawingNumber")}
+                            className={`inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 transition ${
+                              sortField === "drawingNumber"
+                                ? "text-blue-600 dark:text-blue-400 font-bold"
+                                : ""
+                            }`}
+                          >
+                            <span>図面番号</span>
+                            {sortField === "drawingNumber" ? (
+                              <span
+                                aria-hidden="true"
+                                className="text-[10px] leading-none"
+                              >
+                                {sortDirection === "asc" ? "▲" : "▼"}
+                              </span>
+                            ) : (
+                              <ArrowUpDown
+                                aria-hidden="true"
+                                className="h-3 w-3 opacity-45"
+                              />
+                            )}
+                          </button>
+                        </th>
+                        <th
+                          className="py-2 px-2"
+                          aria-sort={
+                            sortField === "title"
+                              ? sortDirection === "asc"
+                                ? "ascending"
+                                : "descending"
+                              : "none"
+                          }
+                        >
+                          <button
+                            type="button"
+                            data-testid="sort-col-title"
+                            data-sort-dir={
+                              sortField === "title" ? sortDirection : "none"
+                            }
+                            onClick={() => handleToggleSort("title")}
+                            className={`inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 transition ${
+                              sortField === "title"
+                                ? "text-blue-600 dark:text-blue-400 font-bold"
+                                : ""
+                            }`}
+                          >
+                            <span>ファイル名</span>
+                            {sortField === "title" ? (
+                              <span
+                                aria-hidden="true"
+                                className="text-[10px] leading-none"
+                              >
+                                {sortDirection === "asc" ? "▲" : "▼"}
+                              </span>
+                            ) : (
+                              <ArrowUpDown
+                                aria-hidden="true"
+                                className="h-3 w-3 opacity-45"
+                              />
+                            )}
+                          </button>
+                        </th>
                         <th className="py-2 px-2 whitespace-nowrap">最新Rev</th>
-                        <th className="py-2 px-2 whitespace-nowrap">更新日</th>
+                        <th
+                          className="py-2 px-2 whitespace-nowrap"
+                          aria-sort={
+                            sortField === "updatedAt"
+                              ? sortDirection === "asc"
+                                ? "ascending"
+                                : "descending"
+                              : "none"
+                          }
+                        >
+                          <button
+                            type="button"
+                            data-testid="sort-col-updatedAt"
+                            data-sort-dir={
+                              sortField === "updatedAt" ? sortDirection : "none"
+                            }
+                            onClick={() => handleToggleSort("updatedAt")}
+                            className={`inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 transition ${
+                              sortField === "updatedAt"
+                                ? "text-blue-600 dark:text-blue-400 font-bold"
+                                : ""
+                            }`}
+                          >
+                            <span>更新日</span>
+                            {sortField === "updatedAt" ? (
+                              <span
+                                aria-hidden="true"
+                                className="text-[10px] leading-none"
+                              >
+                                {sortDirection === "asc" ? "▲" : "▼"}
+                              </span>
+                            ) : (
+                              <ArrowUpDown
+                                aria-hidden="true"
+                                className="h-3 w-3 opacity-45"
+                              />
+                            )}
+                          </button>
+                        </th>
                         <th className="py-2 pr-3 pl-2 text-right whitespace-nowrap">
                           操作
                         </th>
@@ -1767,15 +1951,8 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                       {visibleDrawings.map((d) => {
-                        const proj = projectMap.get(d.projectId);
-                        const folder = d.folderId
-                          ? folderMap.get(d.folderId)
-                          : null;
                         const isDragging = draggedIds.includes(d.id);
                         const updatedJst = formatUpdatedAtJst(d.updatedAt);
-                        const hasDistinctDrawingTitle =
-                          Boolean(d.drawingTitle.trim()) &&
-                          d.drawingTitle.trim() !== d.title.trim();
 
                         return (
                           <tr
@@ -1808,7 +1985,10 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                             </td>
                             <td className="py-1.5 px-2 align-middle max-w-[320px]">
                               <div className="flex items-center gap-1.5 truncate">
-                                <span className="font-bold truncate">
+                                <span
+                                  className="font-bold truncate"
+                                  title={d.title}
+                                >
                                   {d.title}
                                 </span>
                                 {d.openCommentCount > 0 && (
@@ -1819,13 +1999,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                                     💬{d.openCommentCount}
                                   </span>
                                 )}
-                              </div>
-                              <div className="text-[10px] text-slate-400 truncate">
-                                {proj?.name || "作業用"}
-                                {folder ? ` / ${folder.name}` : "（直下）"}
-                                {hasDistinctDrawingTitle
-                                  ? ` | 表題欄: ${d.drawingTitle}`
-                                  : ""}
                               </div>
                             </td>
                             <td className="py-1.5 px-2 align-middle whitespace-nowrap">
@@ -1877,21 +2050,23 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                                     <span className="hidden lg:inline">編集</span>
                                   </button>
                                 )}
+                                <a
+                                  href={`/api/drawings/${d.id}/export?format=dxf`}
+                                  data-testid={`row-dxf-btn-${d.id}`}
+                                  className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-[11px] font-mono hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  title="DXF形式ダウンロード"
+                                >
+                                  DXF
+                                </a>
                                 <button
                                   type="button"
+                                  data-testid={`row-jww-btn-${d.id}`}
                                   onClick={() => openJwwOutputModal(d)}
                                   className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-[11px] font-mono hover:bg-slate-100 dark:hover:bg-slate-800"
                                   title="出力時の用紙サイズと縮尺を指定してJWW形式ダウンロード"
                                 >
                                   JWW
                                 </button>
-                                <a
-                                  href={`/api/drawings/${d.id}/export?format=dxf`}
-                                  className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-[11px] font-mono hover:bg-slate-100 dark:hover:bg-slate-800"
-                                  title="DXF形式ダウンロード"
-                                >
-                                  DXF
-                                </a>
                               </div>
                             </td>
                           </tr>

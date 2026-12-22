@@ -195,7 +195,7 @@ export function NewPinCommentDialog({
           rows={3}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="現場確認事項や納まり修正指示を入力してください（JWW形式/DXF形式や印刷データには混入しません）"
+          placeholder="現場確認事項や納まり修正指示を入力してください（DXF形式/JWW形式や印刷データには混入しません）"
           className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
         />
         <div className="flex justify-end gap-2">

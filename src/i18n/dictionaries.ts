@@ -39,7 +39,7 @@ const jaDict = {
   "lp.heroBadge": "現場施工管理向け Web 2D CAD",
   "lp.heroTitle": "現場実測から納まり検討、QR図面共有までをひとつに",
   "lp.heroDesc":
-    "プラン図・施工図・納まり図の作成から、通り芯基準調整、設備干渉確認、JWW/DXF入出力、現場タブレット閲覧まで直感的に完結します。",
+    "プラン図・施工図・納まり図の作成から、通り芯基準調整、設備干渉確認、DXF/JWW入出力、現場タブレット閲覧まで直感的に完結します。",
   "lp.ctaStart": "無料で始める（ログイン）",
   "lp.feature1Title": "PCと現場タブレットの両対応",
   "lp.feature1Desc":
@@ -47,9 +47,9 @@ const jaDict = {
   "lp.feature2Title": "実測基準調整と干渉チェック",
   "lp.feature2Desc":
     "通り芯・端点・交点スナップに加え、躯体レイヤーと設備スリーブ配管レイヤーの重ね合わせ干渉チェックを標準搭載しています。",
-  "lp.feature3Title": "JWW/DXF互換とQR即時共有",
+  "lp.feature3Title": "DXF/JWW互換とQR即時共有",
   "lp.feature3Desc":
-    "CP932文字コードや特殊建築記号（⌀・±・㎡）を正規化してJWW/DXF入出力に対応。有効期限とパスコード付きQRコードで協力会社へ安全に共有できます。",
+    "CP932文字コードや特殊建築記号（⌀・±・㎡）を正規化してDXF/JWW入出力に対応。有効期限とパスコード付きQRコードで協力会社へ安全に共有できます。",
   "lp.planTitle": "契約プラン体系",
   "login.title": "FitCAD ログイン",
   "login.desc":
@@ -60,7 +60,7 @@ const jaDict = {
   "projects.title": "図面管理ダッシュボード",
   "projects.newFolder": "新規フォルダ",
   "projects.newDrawing": "新規図面作成",
-  "projects.importCad": "JWW/DXF読込",
+  "projects.importCad": "DXF/JWW読込",
   "projects.exportZip": "選択図面をZIP出力",
   "projects.allDrawings": "すべての図面",
   "projects.openEditor": "CADエディタを開く",
@@ -106,7 +106,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.heroBadge": "Web 2D CAD for Construction Management",
     "lp.heroTitle": "From Site Measurements & Detailing to QR Drawing Sharing",
     "lp.heroDesc":
-      "Create floor plans, shop drawings, and details, align field benchmarks, run MEP clash checks, convert JWW/DXF, and share drawings on site tablets.",
+      "Create floor plans, shop drawings, and details, align field benchmarks, run MEP clash checks, convert DXF/JWW, and share drawings on site tablets.",
     "lp.ctaStart": "Get Started Free (Sign In)",
     "lp.feature1Title": "PC & Field Tablet Dual Mode",
     "lp.feature1Desc":
@@ -114,9 +114,9 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.feature2Title": "Benchmark Alignment & Clash Check",
     "lp.feature2Desc":
       "Grid axis, endpoint, and intersection snaps combined with structural vs. MEP sleeve layer clash detection.",
-    "lp.feature3Title": "JWW/DXF Compatibility & Instant QR Share",
+    "lp.feature3Title": "DXF/JWW Compatibility & Instant QR Share",
     "lp.feature3Desc":
-      "CP932 encoding and architectural symbol normalization for JWW/DXF, plus expiring passcode-protected QR view links.",
+      "CP932 encoding and architectural symbol normalization for DXF/JWW, plus expiring passcode-protected QR view links.",
     "lp.planTitle": "Subscription Plans",
     "login.title": "Sign In to FitCAD",
     "login.desc":
@@ -127,7 +127,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "projects.title": "Drawing Management Dashboard",
     "projects.newFolder": "New Folder",
     "projects.newDrawing": "New Drawing",
-    "projects.importCad": "Import JWW/DXF",
+    "projects.importCad": "Import DXF/JWW",
     "projects.exportZip": "Export ZIP",
     "projects.allDrawings": "All Drawings",
     "projects.openEditor": "Open CAD Editor",
@@ -167,7 +167,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.heroBadge": "施工现场专用 Web 2D CAD",
     "lp.heroTitle": "从现场实测、节点深化到二维码图纸共享一站完成",
     "lp.heroDesc":
-      "支持平面图、施工图与节点大样绘制，轴网基准校正、机电碰撞检查、JWW/DXF 兼容转换及现场平板浏览。",
+      "支持平面图、施工图与节点大样绘制，轴网基准校正、机电碰撞检查、DXF/JWW 兼容转换及现场平板浏览。",
     "lp.ctaStart": "免费开始使用（登录）",
     "lp.feature1Title": "PC 与现场平板双模式",
     "lp.feature1Desc":
@@ -175,7 +175,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.feature2Title": "实测基准校正与碰撞检查",
     "lp.feature2Desc":
       "提供轴线、端点、交点捕捉，内置结构图层与机电套管图层叠加碰撞高亮检测。",
-    "lp.feature3Title": "JWW/DXF 兼容与二维码共享",
+    "lp.feature3Title": "DXF/JWW 兼容与二维码共享",
     "lp.feature3Desc":
       "支持 CP932 编码及建筑特殊符号规范化转换，可生成带有效期与密码的只读二维码链接。",
     "lp.planTitle": "方案与套餐",
@@ -188,7 +188,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "projects.title": "图纸管理控制台",
     "projects.newFolder": "新建文件夹",
     "projects.newDrawing": "新建图纸",
-    "projects.importCad": "导入 JWW/DXF",
+    "projects.importCad": "导入 DXF/JWW",
     "projects.exportZip": "批量导出 ZIP",
     "projects.allDrawings": "全部图纸",
     "projects.openEditor": "打开 CAD 编辑器",
@@ -228,7 +228,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.heroBadge": "工地施工管理 Web 2D CAD",
     "lp.heroTitle": "從現場實測、收頭檢討到 QR 圖面共享一次到位",
     "lp.heroDesc":
-      "支援平面圖、施工圖與收頭詳圖繪製，軸線基準調整、機電干涉檢查、JWW/DXF 相容轉換與平板現場檢視。",
+      "支援平面圖、施工圖與收頭詳圖繪製，軸線基準調整、機電干涉檢查、DXF/JWW 相容轉換與平板現場檢視。",
     "lp.ctaStart": "免費開始（登入）",
     "lp.feature1Title": "PC 與工地平板雙模式",
     "lp.feature1Desc":
@@ -236,7 +236,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.feature2Title": "實測基準調整與干涉檢查",
     "lp.feature2Desc":
       "具備軸線、端點、交點鎖點功能，並內建結構與機電套管圖層疊合干涉檢查。",
-    "lp.feature3Title": "JWW/DXF 相容與 QR 即時共享",
+    "lp.feature3Title": "DXF/JWW 相容與 QR 即時共享",
     "lp.feature3Desc":
       "自動正規化 CP932 編碼與建築特殊符號，並可發行附有效期限與密碼的唯讀 QR 連結。",
     "lp.planTitle": "方案一覽",
@@ -249,7 +249,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "projects.title": "圖面管理儀表板",
     "projects.newFolder": "新增資料夾",
     "projects.newDrawing": "新增圖面",
-    "projects.importCad": "匯入 JWW/DXF",
+    "projects.importCad": "匯入 DXF/JWW",
     "projects.exportZip": "批次匯出 ZIP",
     "projects.allDrawings": "所有圖面",
     "projects.openEditor": "開啟 CAD 編輯器",
@@ -289,7 +289,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.heroBadge": "현장 시공관리 전용 Web 2D CAD",
     "lp.heroTitle": "현장 실측부터 상세도 검토, QR 도면 공유까지 하나로",
     "lp.heroDesc":
-      "평면도·시공도·상세도 작성, 중심선 기준 보정, 설비 간섭 체크, JWW/DXF 입출력 및 현장 태블릿 뷰어를 통합 제공합니다.",
+      "평면도·시공도·상세도 작성, 중심선 기준 보정, 설비 간섭 체크, DXF/JWW 입출력 및 현장 태블릿 뷰어를 통합 제공합니다.",
     "lp.ctaStart": "무료로 시작하기 (로그인)",
     "lp.feature1Title": "PC 및 현장 태블릿 모드 분리",
     "lp.feature1Desc":
@@ -297,7 +297,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.feature2Title": "실측 기준 조정 및 간섭 체크",
     "lp.feature2Desc":
       "중심선·끝점·교점 스냅과 골조·설비 슬리브 레이어 중첩 간섭 확인 기능을 기본 탑재했습니다.",
-    "lp.feature3Title": "JWW/DXF 호환 및 QR 즉시 공유",
+    "lp.feature3Title": "DXF/JWW 호환 및 QR 즉시 공유",
     "lp.feature3Desc":
       "CP932 인코딩 및 건축 특수기호 정규화를 지원하며 만료일·비밀번호가 설정된 QR 링크로 안전하게 공유합니다.",
     "lp.planTitle": "요금 플랜 안내",
@@ -310,7 +310,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "projects.title": "도면 관리 대시보드",
     "projects.newFolder": "새 폴더",
     "projects.newDrawing": "새 도면 작성",
-    "projects.importCad": "JWW/DXF 가져오기",
+    "projects.importCad": "DXF/JWW 가져오기",
     "projects.exportZip": "ZIP 일괄 내보내기",
     "projects.allDrawings": "전체 도면",
     "projects.openEditor": "CAD 편집기 열기",
@@ -350,7 +350,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.heroBadge": "Web 2D CAD cho kỹ sư công trường",
     "lp.heroTitle": "Từ đo đạc thực tế, bản vẽ chi tiết đến chia sẻ QR tại công trường",
     "lp.heroDesc":
-      "Thiết kế mặt bằng, bản vẽ thi công, hiệu chỉnh trục chuẩn, kiểm tra va chạm MEP, tương thích JWW/DXF và xem trên máy tính bảng.",
+      "Thiết kế mặt bằng, bản vẽ thi công, hiệu chỉnh trục chuẩn, kiểm tra va chạm MEP, tương thích DXF/JWW và xem trên máy tính bảng.",
     "lp.ctaStart": "Bắt đầu miễn phí (Đăng nhập)",
     "lp.feature1Title": "Chế độ PC và Máy tính bảng riêng biệt",
     "lp.feature1Desc":
@@ -358,7 +358,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.feature2Title": "Căn chỉnh mốc thực tế và kiểm tra va chạm",
     "lp.feature2Desc":
       "Bắt điểm trục, đầu mút, giao điểm cùng tính năng chồng lớp kết cấu và ống MEP để phát hiện xung đột.",
-    "lp.feature3Title": "Tương thích JWW/DXF và chia sẻ mã QR",
+    "lp.feature3Title": "Tương thích DXF/JWW và chia sẻ mã QR",
     "lp.feature3Desc":
       "Chuẩn hóa mã CP932 và ký hiệu xây dựng, phát hành liên kết QR chỉ đọc có mật khẩu và thời hạn.",
     "lp.planTitle": "Các gói dịch vụ",
@@ -371,7 +371,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "projects.title": "Bảng quản lý bản vẽ",
     "projects.newFolder": "Thư mục mới",
     "projects.newDrawing": "Tạo bản vẽ mới",
-    "projects.importCad": "Nhập JWW/DXF",
+    "projects.importCad": "Nhập DXF/JWW",
     "projects.exportZip": "Xuất ZIP",
     "projects.allDrawings": "Tất cả bản vẽ",
     "projects.openEditor": "Mở trình sửa CAD",
@@ -411,7 +411,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.heroBadge": "လုပ်ငန်းခွင်အင်ဂျင်နီယာသုံး Web 2D CAD",
     "lp.heroTitle": "လုပ်ငန်းခွင်တိုင်းတာမှုမှ အသေးစိတ်ပုံဆွဲခြင်းနှင့် QR မျှဝေခြင်းအထိ",
     "lp.heroDesc":
-      "အဆောက်အဦပုံစံ၊ ဆောက်လုပ်ရေးပုံ၊ ဝင်ရိုးချိန်ညှိခြင်း၊ MEP အဟန့်အတားစစ်ဆေးခြင်းနှင့် JWW/DXF ပြောင်းလဲခြင်းတို့ကို တစ်နေရာတည်းတွင် လုပ်ဆောင်နိုင်သည်။",
+      "အဆောက်အဦပုံစံ၊ ဆောက်လုပ်ရေးပုံ၊ ဝင်ရိုးချိန်ညှိခြင်း၊ MEP အဟန့်အတားစစ်ဆေးခြင်းနှင့် DXF/JWW ပြောင်းလဲခြင်းတို့ကို တစ်နေရာတည်းတွင် လုပ်ဆောင်နိုင်သည်။",
     "lp.ctaStart": "အခမဲ့စတင်ရန် (ဝင်ရောက်မည်)",
     "lp.feature1Title": "PC နှင့် တက်ဘလက် နှစ်မျိုးလုံးသုံးနိုင်ခြင်း",
     "lp.feature1Desc":
@@ -419,7 +419,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.feature2Title": "တိုင်းတာချက်ညှိခြင်းနှင့် အဟန့်အတားစစ်ဆေးခြင်း",
     "lp.feature2Desc":
       "ဝင်ရိုးနှင့် ဆုံမှတ်ဖမ်းယူခြင်းအပြင် Structure နှင့် MEP အလွှာထပ်၍ စစ်ဆေးနိုင်သည်။",
-    "lp.feature3Title": "JWW/DXF ချိတ်ဆက်မှုနှင့် QR မျှဝေခြင်း",
+    "lp.feature3Title": "DXF/JWW ချိတ်ဆက်မှုနှင့် QR မျှဝေခြင်း",
     "lp.feature3Desc":
       "CP932 စာလုံးကုဒ်နှင့် ဆောက်လုပ်ရေးသင်္ကေတများ ပံ့ပိုးပြီး လျှို့ဝှက်နံပါတ်ပါ QR လင့်ခ်ဖြင့် မျှဝေနိုင်သည်။",
     "lp.planTitle": "အစီအစဉ်များ",
@@ -432,7 +432,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "projects.title": "ပုံစံများ စီမံခန့်ခွဲမှု",
     "projects.newFolder": "ဖိုဒါအသစ်",
     "projects.newDrawing": "ပုံအသစ်ဆွဲရန်",
-    "projects.importCad": "JWW/DXF သွင်းရန်",
+    "projects.importCad": "DXF/JWW သွင်းရန်",
     "projects.exportZip": "ZIP ထုတ်ရန်",
     "projects.allDrawings": "ပုံအားလုံး",
     "projects.openEditor": "CAD Editor ဖွင့်ရန်",
@@ -472,7 +472,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.heroBadge": "Web 2D CAD untuk Manajemen Lapangan",
     "lp.heroTitle": "Dari Pengukuran Lapangan, Shop Drawing, hingga Berbagi QR",
     "lp.heroDesc":
-      "Buat denah dan detail konstruksi, sesuaikan as referensi lapangan, cek bentrokan MEP, konversi JWW/DXF, dan tinjau langsung di tablet proyek.",
+      "Buat denah dan detail konstruksi, sesuaikan as referensi lapangan, cek bentrokan MEP, konversi DXF/JWW, dan tinjau langsung di tablet proyek.",
     "lp.ctaStart": "Mulai Gratis (Masuk)",
     "lp.feature1Title": "Mode Ganda PC & Tablet Proyek",
     "lp.feature1Desc":
@@ -480,7 +480,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.feature2Title": "Penyesuaian As & Cek Bentrokan",
     "lp.feature2Desc":
       "Snap ujung, titik tengah, perpotongan, dan as kolom lengkap dengan deteksi bentrokan lapisan struktur vs MEP.",
-    "lp.feature3Title": "Kompatibel JWW/DXF & Berbagi QR",
+    "lp.feature3Title": "Kompatibel DXF/JWW & Berbagi QR",
     "lp.feature3Desc":
       "Normalisasi kode CP932 dan simbol teknik, dilengkapi tautan QR baca-saja dengan kode sandi dan masa berlaku.",
     "lp.planTitle": "Pilihan Paket",
@@ -493,7 +493,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "projects.title": "Dasbor Manajemen Gambar",
     "projects.newFolder": "Folder Baru",
     "projects.newDrawing": "Gambar Baru",
-    "projects.importCad": "Impor JWW/DXF",
+    "projects.importCad": "Impor DXF/JWW",
     "projects.exportZip": "Ekspor ZIP",
     "projects.allDrawings": "Semua Gambar",
     "projects.openEditor": "Buka Editor CAD",
@@ -533,7 +533,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.heroBadge": "Web 2D CAD para sa Construction Site",
     "lp.heroTitle": "Mula Aktwal na Sukat sa Site, Detalye, hanggang QR Sharing",
     "lp.heroDesc":
-      "Gumawa ng floor plan at shop drawing, mag-align ng grid benchmark, mag-clash check ng MEP, mag-convert ng JWW/DXF, at tingnan sa tablet.",
+      "Gumawa ng floor plan at shop drawing, mag-align ng grid benchmark, mag-clash check ng MEP, mag-convert ng DXF/JWW, at tingnan sa tablet.",
     "lp.ctaStart": "Magsimula nang Libre (Login)",
     "lp.feature1Title": "PC at Tablet Mode",
     "lp.feature1Desc":
@@ -541,7 +541,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "lp.feature2Title": "Benchmark Alignment at Clash Check",
     "lp.feature2Desc":
       "May snap sa grid axis, endpoint, at intersection kasama ang structural at MEP layer clash checking.",
-    "lp.feature3Title": "JWW/DXF Support at Instant QR Share",
+    "lp.feature3Title": "DXF/JWW Support at Instant QR Share",
     "lp.feature3Desc":
       "CP932 at engineering symbol normalization na may read-only QR link na protektado ng passcode at expiration.",
     "lp.planTitle": "Mga Subscription Plan",
@@ -554,7 +554,7 @@ export const DICTIONARIES: Record<SupportedLanguage, Dictionary> = {
     "projects.title": "Dashboard ng mga Plano",
     "projects.newFolder": "Bagong Folder",
     "projects.newDrawing": "Bagong Plano",
-    "projects.importCad": "Mag-import ng JWW/DXF",
+    "projects.importCad": "Mag-import ng DXF/JWW",
     "projects.exportZip": "I-export bilang ZIP",
     "projects.allDrawings": "Lahat ng Plano",
     "projects.openEditor": "Buksan ang CAD Editor",

@@ -68,7 +68,7 @@ export async function POST(request: NextRequest) {
 
   if (!file || !(file instanceof File)) {
     return NextResponse.json(
-      { error: "JWW形式またはDXF形式のファイルを選択してください" },
+      { error: "DXF形式またはJWW形式のファイルを選択してください" },
       { status: 400 }
     );
   }

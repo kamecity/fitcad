@@ -968,3 +968,52 @@
 - `src/generated/manual-data.json`
 - `src/lib/projects-access.ts`
 - `output/result.md`
+
+---
+
+## 20. 図面一覧の格納先表記削除・ソート機能追加・DXF優先配置と表記統一
+
+### 実施内容
+1. **図面一覧の格納先表記削除と「ファイル名」1行表示化**
+   - `src/app/projects/ProjectsClient.tsx` の列見出しを `ファイル名 / 格納先` から `ファイル名` へ変更。
+   - 右ペイン上部のパンくずと重複していた名称下の格納先サブ行（`プロジェクト / フォルダ`・`（直下）`・`表題欄` 表示）を削除し、各行を1行の `ファイル名` 表示へ整理（ホバー時 `title` 属性でフルファイル名表示）。
+2. **図面一覧のソート機能追加**
+   - `図面番号`・`ファイル名`・`更新日` の3列にヘッダークリックで昇順（`▲`）↔ 降順（`▼`）を切り替えるソート UI を追加（`aria-sort` および `ArrowUpDown` 非アクティブアイコン付き）。
+   - 初期状態は `更新日` 降順（新しい順）。
+   - 比較ルール：`図面番号`・`ファイル名` は `localeCompare(..., 'ja', { numeric: true, sensitivity: 'base' })` による自然順比較、`更新日` はタイムスタンプ比較。
+3. **UI 全体の DXF 優先配置と表記統一**
+   - 図面一覧行操作ボタンを左から `DXF` → `JWW` の順に配置変更。
+   - 図面一覧上部ボタンおよび空状態文言を `DXF/JWW読込`・`選択図面をZIP出力 (DXF+JWW)` へ統一。
+   - エディタ上部バー（`src/app/editor/[drawingId]/CadEditorClient.tsx`）に `DXF出力` ボタンを追加し、左から `DXF出力` → `JWW出力` の順へ整理。
+   - `src/app/api/drawings/import/route.ts`、`src/components/EditorCommentsAndModals.tsx`、`src/app/settings/SettingsClient.tsx`、`src/app/layout.tsx`、`src/i18n/dictionaries.ts`（全9言語）の `JWW/DXF` 表記をすべて `DXF/JWW` 優先へ統一。
+4. **マニュアル自動同期**
+   - `scripts/generate-manual.ts` の出力形式表を `.dxf` 先頭・`.jww` 2番目へ並び替え、一覧1行表示・ソート機能・`DXF` 優先操作列・`.zip`（`DXF形式 + JWW形式`）へ更新。
+   - `src/app/manual/ManualClient.tsx` を同様に更新し、`npm run generate:manual` で `src/generated/manual-data.json` を最新化（署名 `2b75ae8bcfa9`）。
+
+### 検証結果
+- `npm run generate:manual`：PASS（`sig=2b75ae8bcfa9`, `tools=20`, `langs=9`）
+- `npx tsc --noEmit`：PASS（エラー 0 件）
+- `npm run lint`：PASS（エラー・警告 0 件）
+- `npm run verify:jww`：PASS（Ver.600 / Ver.803 / DXF AC1009 / 参照15ファイル全件）
+- `npm run build`：PASS（Next.js 16.5.0 Turbopack 本番ビルド成功）
+- 実機ブラウザ確認（Headless Chrome CDP / `http://localhost:3020`）：
+  - ステルス 0 バイト HTTP 404（`/nonexistent-stealth-t17`, `/api/projects`, `/manual`）：PASS
+  - 知財クリーンルーム商標スキャン（`AutoCAD` / `Autodesk` / `Jw_cad`）：PASS（0 件）
+  - `/projects` 列見出し：`図面番号` / `ファイル名` / `最新Rev` / `更新日 ▼` / `操作`（格納先サブ表記 0 件、1行表示）
+  - ソート動作確認：初期 `更新日` 降順 → `更新日` 昇順 → `図面番号` 昇順/降順（自然順） → `ファイル名` 昇順/降順（自然順）すべて PASS
+  - DXF 優先配置：上部 `DXF/JWW読込`・`選択図面をZIP出力 (DXF+JWW)`、行操作 `DXF` → `JWW`（`dxfLeft < jwwLeft`）、エディタ `DXF出力` → `JWW出力`、`/manual` の `.dxf` 先頭表示と `DXF / JWW / ZIP` 見出しすべて PASS
+  - 確認スクリーンショット：`verify-task17-projects-sort-dxf-first.png`
+- 開発サーバー状態：`http://localhost:3020` 常駐稼働中
+
+### 変更ファイル一覧
+- `scripts/generate-manual.ts`
+- `src/app/api/drawings/import/route.ts`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/layout.tsx`
+- `src/app/manual/ManualClient.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/components/EditorCommentsAndModals.tsx`
+- `src/generated/manual-data.json`
+- `src/i18n/dictionaries.ts`
+- `output/result.md`

@@ -499,7 +499,7 @@ export function SettingsClient({
                 ワークスペース基本設定・図面枠連動
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                会社名を変更すると、既存図面の下端表題欄（キャンバス・印刷・PDF・JWW形式/DXF形式出力）へ自動的に最新反映されます（表題欄の工事名は所属プロジェクト名が直接参照されます）。
+                会社名を変更すると、既存図面の下端表題欄（キャンバス・印刷・PDF・DXF形式/JWW形式出力）へ自動的に最新反映されます（表題欄の工事名は所属プロジェクト名が直接参照されます）。
               </p>
             </div>
             <div className="grid sm:grid-cols-2 gap-4">
