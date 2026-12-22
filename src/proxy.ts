@@ -23,7 +23,13 @@ const PUBLIC_API_PATTERNS = [
 ];
 
 // 会員エリア（有効なセッションクッキー＋DB有効ユーザー必須。未認可時は必ず 0バイト 404 を返す）
-const MEMBER_EXACT_PATHS = new Set(["/projects", "/tasks", "/settings", "/manual"]);
+const MEMBER_EXACT_PATHS = new Set([
+  "/projects",
+  "/tasks",
+  "/settings",
+  "/device-settings",
+  "/manual",
+]);
 const MEMBER_API_PATTERNS = [
   /^\/api\/projects(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/tasks$/,
@@ -37,7 +43,7 @@ const MEMBER_API_PATTERNS = [
   /^\/api\/drawings\/[A-Za-z0-9_-]+\/(copy|revisions|export|share|collaborators|sync)$/,
   /^\/api\/drawings\/[A-Za-z0-9_-]+\/comments(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/share\/[A-Za-z0-9_-]+$/,
-  /^\/api\/settings\/(profile|tenant|users)$/,
+  /^\/api\/settings\/(profile|tenant|users|device)$/,
   /^\/api\/settings\/users\/[A-Za-z0-9_-]+$/,
   /^\/api\/sync\/(pull|push)$/,
   /^\/api\/ads$/,

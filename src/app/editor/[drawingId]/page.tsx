@@ -12,6 +12,7 @@ import {
   resolveProjectAccess,
 } from "@/lib/projects-access";
 import { resolveAuthenticatedDrawingAccess } from "@/lib/drawing-access";
+import { normalizeUserDeviceSettings } from "@/lib/device-settings";
 import { CadEditorClient } from "./CadEditorClient";
 
 export const viewport: Viewport = {
@@ -141,6 +142,14 @@ export default async function EditorPage(context: {
     ? (ctx.user.defaultOutputPaperSize as PaperSize)
     : "A3";
 
+  const initialDeviceSettings = normalizeUserDeviceSettings(
+    ctx.user.deviceSettings,
+    {
+      preferredTheme: ctx.user.preferredTheme,
+      showCanvasGrid: ctx.user.showCanvasGrid,
+    }
+  );
+
   return (
     <CadEditorClient
       drawingId={drawing.id}
@@ -157,7 +166,7 @@ export default async function EditorPage(context: {
       canEditCad={accessInfo.access.canEditCad}
       canComment={accessInfo.access.canComment}
       initialIsProtected={Boolean(drawing.isProtected)}
-      canToggleProtect={accessInfo.canToggleProtect}
+      initialDeviceSettings={initialDeviceSettings}
       currentUserId={ctx.user.id}
       initialShowGrid={Boolean(ctx.user.showCanvasGrid)}
       userOutputDefaults={{

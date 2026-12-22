@@ -5,6 +5,7 @@ import {
   Briefcase,
   CheckCircle2,
   ChevronDown,
+  Lock,
   MapPin,
   MessageSquare,
   RotateCcw,
@@ -848,10 +849,12 @@ export function InEditorDrawingSwitcher({
         <span className="font-bold truncate">{title}</span>
         {isProtected && (
           <span
+            data-testid="editor-protected-badge"
             title="保護中（編集と削除はロックされています）"
-            className="rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-1 py-0.2 text-[10px] font-bold shrink-0"
+            className="inline-flex items-center gap-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-[10px] font-bold shrink-0"
           >
-            保護
+            <Lock className="h-2.5 w-2.5" />
+            <span>保護</span>
           </span>
         )}
         <ChevronDown className="h-3.5 w-3.5 text-slate-500 shrink-0" />

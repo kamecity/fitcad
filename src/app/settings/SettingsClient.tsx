@@ -1,15 +1,11 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { MonitorSmartphone } from "lucide-react";
 import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
-import {
-  useAppPreferences,
-  type InputModePreference,
-  type LineWidthDisplayMode,
-  type ThemePreference,
-} from "@/components/AppPreferencesProvider";
-import { LINE_WIDTH_MODE_CONFIG } from "@/lib/cad/line-width-mode";
+import { useAppPreferences } from "@/components/AppPreferencesProvider";
 import {
   LANGUAGE_LABELS,
   SUPPORTED_LANGUAGES,
@@ -36,7 +32,12 @@ const ROLE_LABELS: Record<CorpUserRow["tenantRole"], string> = {
   ADMIN_ONLY: "管理者ユーザ（管理設定のみ / 課金対象外）",
 };
 
-const OUTPUT_PAPER_OPTIONS = ["A4", "A3", "A2", "A1"] as const;
+const OUTPUT_PAPER_OPTIONS = [
+  { value: "A4", label: "A4 (297×210 mm)" },
+  { value: "A3", label: "A3 (420×297 mm)" },
+  { value: "A2", label: "A2 (594×420 mm)" },
+  { value: "A1", label: "A1 (841×594 mm)" },
+] as const;
 const OUTPUT_SCALE_OPTIONS = [
   "1:10",
   "1:20",
@@ -85,38 +86,13 @@ export function SettingsClient({
   quota: EffectiveQuotaSummary;
   initialCorpUsers: CorpUserRow[];
 }) {
-  const {
-    t,
-    language,
-    theme,
-    inputMode,
-    setLanguage,
-    setTheme,
-    setShowGrid,
-    shortcutsEnabled,
-    setShortcutsEnabled,
-    setInputMode,
-    lineWidthMode,
-    lineWidthOverride,
-    detectedLineWidthMode,
-    setLineWidthOverride,
-  } = useAppPreferences();
+  const { t, language, setLanguage } = useAppPreferences();
   const router = useRouter();
 
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [prefLang, setPrefLang] = useState<SupportedLanguage>(
     (profile.preferredLanguage as SupportedLanguage) || language || "ja"
   );
-  const [prefTheme, setPrefTheme] = useState<ThemePreference>(
-    (profile.preferredTheme as ThemePreference) || theme || "system"
-  );
-  const [prefShowGrid, setPrefShowGrid] = useState<boolean>(
-    Boolean(profile.showCanvasGrid)
-  );
-
-  useEffect(() => {
-    setShowGrid(Boolean(profile.showCanvasGrid));
-  }, [profile.showCanvasGrid, setShowGrid]);
   const [defaultOutputPaperSize, setDefaultOutputPaperSize] = useState(
     profile.defaultOutputPaperSize || "A3"
   );
@@ -145,35 +121,14 @@ export function SettingsClient({
       body: JSON.stringify({
         displayName,
         preferredLanguage: prefLang,
-        preferredTheme: prefTheme,
-        showCanvasGrid: prefShowGrid,
         defaultOutputPaperSize,
         defaultOutputScale,
       }),
     });
     if (res.ok) {
       setLanguage(prefLang);
-      setTheme(prefTheme);
-      setShowGrid(prefShowGrid);
       setStatusMsg(
-        `個人設定・背景グリッド（${prefShowGrid ? "ON" : "OFF"}）・出力既定値（${defaultOutputPaperSize} / ${defaultOutputScale}）を保存し、全画面へ反映しました。`
-      );
-      router.refresh();
-    }
-  };
-
-  const handleToggleGrid = async () => {
-    const next = !prefShowGrid;
-    setPrefShowGrid(next);
-    setShowGrid(next);
-    const res = await fetch("/api/settings/profile", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ showCanvasGrid: next }),
-    });
-    if (res.ok) {
-      setStatusMsg(
-        `背景グリッド表示を ${next ? "ON（表示）" : "OFF（非表示）"} に更新しました。`
+        `アカウント設定・出力既定値（${defaultOutputPaperSize} / ${defaultOutputScale}）を保存しました。`
       );
       router.refresh();
     }
@@ -348,15 +303,25 @@ export function SettingsClient({
           </div>
         </section>
 
-        {/* Personal Profile & Default Output Paper / Scale Settings */}
+        {/* Account & Output Defaults (Device settings moved to /device-settings) */}
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
-          <div>
-            <h2 className="font-bold text-base">{t("settings.profileTab")}</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              表示言語（9言語）・カラーテーマ・CAD入力モード既定値・出力時の既定用紙サイズと既定縮尺を一括管理します。作図は常に1:1実寸座標で行い、JWW形式ダウンロードや印刷PDF出力時にこの既定値が初期選択されます。
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="font-bold text-base">アカウントと出力既定設定</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                表示名（図面枠作成者欄と動的連動）・表示言語（9言語）・出力時の既定用紙サイズと既定縮尺を管理します。テーマや線幅、グリッド、ショートカット、Undo/Redoボタン表示は「端末設定」で管理します。
+              </p>
+            </div>
+            <Link
+              href="/device-settings"
+              data-testid="open-device-settings-link"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-3 py-1.5 text-xs font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 whitespace-nowrap"
+            >
+              <MonitorSmartphone className="h-3.5 w-3.5" />
+              <span>端末設定を開く →</span>
+            </Link>
           </div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
               <label className="block text-xs font-medium mb-1">
                 表示名（図面枠の作成者欄に動的連動）
@@ -390,172 +355,17 @@ export function SettingsClient({
             </div>
             <div>
               <label className="block text-xs font-medium mb-1">
-                カラーテーマ設定
+                出力時の既定用紙サイズ
               </label>
               <select
-                value={prefTheme}
-                onChange={(e) => {
-                  const next = e.target.value as ThemePreference;
-                  setPrefTheme(next);
-                  setTheme(next);
-                }}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
-              >
-                <option value="system">システム連動</option>
-                <option value="light">ライトモード</option>
-                <option value="dark">ダークモード</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">
-                背景グリッド表示（エディタ既定OFF）
-              </label>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={prefShowGrid}
-                data-testid="toggle-show-grid"
-                onClick={() => void handleToggleGrid()}
-                className={`w-full flex items-center justify-between rounded-lg border px-3 py-2 text-sm font-semibold transition ${
-                  prefShowGrid
-                    ? "border-blue-500 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300"
-                    : "border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
-                }`}
-              >
-                <span>{prefShowGrid ? "ON（表示）" : "OFF（非表示）"}</span>
-                <span
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition ${
-                    prefShowGrid ? "bg-blue-600" : "bg-slate-300 dark:bg-slate-600"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition ${
-                      prefShowGrid ? "translate-x-4.5" : "translate-x-1"
-                    }`}
-                  />
-                </span>
-              </button>
-            </div>
-            <div data-testid="line-width-mode-section">
-              <label className="block text-xs font-medium mb-1">
-                線の表示太さ（この端末）
-              </label>
-              <div className="grid grid-cols-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-xs font-semibold">
-                {(["thin", "standard", "bold"] as LineWidthDisplayMode[]).map(
-                  (mode) => {
-                    const active = lineWidthMode === mode;
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        data-testid={`line-width-opt-${mode}`}
-                        aria-pressed={active}
-                        onClick={() => setLineWidthOverride(mode)}
-                        className={`rounded-md py-1.5 transition ${
-                          active
-                            ? "bg-blue-600 text-white shadow-xs"
-                            : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-                        }`}
-                      >
-                        {LINE_WIDTH_MODE_CONFIG[mode].label}
-                      </button>
-                    );
-                  }
-                )}
-              </div>
-              <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                <span data-testid="line-width-status">
-                  {lineWidthOverride === null
-                    ? `自動（端末既定: ${LINE_WIDTH_MODE_CONFIG[detectedLineWidthMode].label}）`
-                    : "この端末で上書き中"}
-                </span>
-                {lineWidthOverride !== null && (
-                  <button
-                    type="button"
-                    data-testid="line-width-reset-btn"
-                    onClick={() => setLineWidthOverride(null)}
-                    className="font-semibold text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
-                  >
-                    端末既定に戻す
-                  </button>
-                )}
-              </div>
-              <p className="mt-0.5 text-[10px] text-slate-400">
-                画面表示のみ適用（印刷とPDF出力およびDXF/JWW出力線幅には非影響）
-              </p>
-            </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">
-                キーボードショートカット（この端末）
-              </label>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={shortcutsEnabled}
-                data-testid="toggle-shortcuts-enabled"
-                onClick={() => {
-                  const next = !shortcutsEnabled;
-                  setShortcutsEnabled(next);
-                  setStatusMsg(
-                    `キーボードショートカット（この端末）を ${next ? "ON（有効）" : "OFF（無効）"} に切り替えました。`
-                  );
-                }}
-                className={`w-full flex items-center justify-between rounded-lg border px-3 py-2 text-sm font-semibold transition ${
-                  shortcutsEnabled
-                    ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
-                    : "border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
-                }`}
-              >
-                <span>{shortcutsEnabled ? "ON（有効）" : "OFF（無効）"}</span>
-                <span
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition ${
-                    shortcutsEnabled
-                      ? "bg-emerald-600"
-                      : "bg-slate-300 dark:bg-slate-600"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition ${
-                      shortcutsEnabled ? "translate-x-4.5" : "translate-x-1"
-                    }`}
-                  />
-                </span>
-              </button>
-              <p className="mt-0.5 text-[10px] text-slate-400">
-                端末ごとにブラウザへ保存されます（文字入力欄フォーカス中は自動一時停止）
-              </p>
-            </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">
-                CAD入力モード既定値
-              </label>
-              <select
-                value={inputMode}
-                onChange={(e) => {
-                  const next = e.target.value as InputModePreference;
-                  setInputMode(next);
-                }}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
-              >
-                <option value="auto">{t("editor.autoMode")}</option>
-                <option value="pc">{t("editor.pcMode")}（マウスとキーボード）</option>
-                <option value="tablet">
-                  {t("editor.tabletMode")}（タッチとルーペ）
-                </option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">
-                出力時の既定用紙サイズ（A系横）
-              </label>
-              <select
+                data-testid="default-output-paper-select"
                 value={defaultOutputPaperSize}
                 onChange={(e) => setDefaultOutputPaperSize(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
               >
-                {OUTPUT_PAPER_OPTIONS.map((p) => (
-                  <option key={p} value={p}>
-                    {p}（A系 √2:1）
+                {OUTPUT_PAPER_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
                   </option>
                 ))}
               </select>

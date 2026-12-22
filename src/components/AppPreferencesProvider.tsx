@@ -23,8 +23,15 @@ import {
   saveLineWidthModeOverride,
   type LineWidthDisplayMode,
 } from "@/lib/cad/line-width-mode";
+import {
+  DEVICE_SETTINGS_STORAGE_KEY,
+  detectCurrentDeviceKind,
+  normalizeUserDeviceSettings,
+  type DeviceKind,
+  type UserDeviceSettingsMatrix,
+} from "@/lib/device-settings";
 
-export type { LineWidthDisplayMode };
+export type { LineWidthDisplayMode, DeviceKind, UserDeviceSettingsMatrix };
 export type ThemePreference = "light" | "dark" | "system";
 export type InputModePreference = "auto" | "pc" | "tablet";
 
@@ -39,12 +46,16 @@ interface PreferencesContextValue {
   setShowGrid: (show: boolean) => void;
   shortcutsEnabled: boolean;
   setShortcutsEnabled: (enabled: boolean) => void;
+  showUndoRedoButtons: boolean;
   inputMode: InputModePreference;
   setInputMode: (mode: InputModePreference) => void;
   lineWidthMode: LineWidthDisplayMode;
   lineWidthOverride: LineWidthDisplayMode | null;
   detectedLineWidthMode: LineWidthDisplayMode;
   setLineWidthOverride: (mode: LineWidthDisplayMode | null) => void;
+  currentDeviceKind: DeviceKind;
+  deviceSettings: UserDeviceSettingsMatrix | null;
+  setDeviceSettings: (next: UserDeviceSettingsMatrix) => void;
 }
 
 const PreferencesContext = createContext<PreferencesContextValue>({
@@ -58,12 +69,16 @@ const PreferencesContext = createContext<PreferencesContextValue>({
   setShowGrid: () => {},
   shortcutsEnabled: true,
   setShortcutsEnabled: () => {},
+  showUndoRedoButtons: false,
   inputMode: "auto",
   setInputMode: () => {},
   lineWidthMode: "standard",
   lineWidthOverride: null,
   detectedLineWidthMode: "standard",
   setLineWidthOverride: () => {},
+  currentDeviceKind: "pc",
+  deviceSettings: null,
+  setDeviceSettings: () => {},
 });
 
 const LANG_STORAGE_KEY = "fitcad_lang";
@@ -86,10 +101,47 @@ export function AppPreferencesProvider({
     useState<LineWidthDisplayMode | null>(null);
   const [detectedLineWidthMode, setDetectedLineWidthMode] =
     useState<LineWidthDisplayMode>("standard");
+  const [currentDeviceKind, setCurrentDeviceKind] = useState<DeviceKind>("pc");
+  const [deviceSettings, setDeviceSettingsState] =
+    useState<UserDeviceSettingsMatrix | null>(null);
   const [systemDark, setSystemDark] = useState(false);
+
+  const persistDeviceCache = useCallback((next: UserDeviceSettingsMatrix) => {
+    try {
+      window.localStorage.setItem(
+        DEVICE_SETTINGS_STORAGE_KEY,
+        JSON.stringify(next)
+      );
+      const dk = detectCurrentDeviceKind();
+      const active = next.profiles[dk];
+      window.localStorage.setItem(THEME_STORAGE_KEY, active.theme);
+      window.localStorage.setItem(
+        GRID_STORAGE_KEY,
+        active.showGrid ? "true" : "false"
+      );
+      window.localStorage.setItem(
+        SHORTCUTS_ENABLED_STORAGE_KEY,
+        active.shortcutsEnabled ? "true" : "false"
+      );
+      window.localStorage.setItem(INPUT_MODE_STORAGE_KEY, active.inputMode);
+      saveLineWidthModeOverride(active.lineWidthMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const setDeviceSettings = useCallback(
+    (next: UserDeviceSettingsMatrix) => {
+      setDeviceSettingsState(next);
+      persistDeviceCache(next);
+    },
+    [persistDeviceCache]
+  );
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    let mounted = true;
+
     const syncFromStorage = () => {
       const savedLang = window.localStorage.getItem(LANG_STORAGE_KEY);
       const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
@@ -98,6 +150,9 @@ export function AppPreferencesProvider({
         SHORTCUTS_ENABLED_STORAGE_KEY
       );
       const savedInput = window.localStorage.getItem(INPUT_MODE_STORAGE_KEY);
+      const savedDeviceJson = window.localStorage.getItem(
+        DEVICE_SETTINGS_STORAGE_KEY
+      );
 
       if (isSupportedLanguage(savedLang)) {
         setLanguageState(savedLang);
@@ -122,14 +177,52 @@ export function AppPreferencesProvider({
       ) {
         setInputModeState(savedInput);
       }
+      if (savedDeviceJson) {
+        try {
+          const parsed = JSON.parse(savedDeviceJson) as unknown;
+          setDeviceSettingsState(normalizeUserDeviceSettings(parsed));
+        } catch {
+          // ignore invalid cache
+        }
+      }
       setLineWidthOverrideState(readLineWidthModeOverride());
       setDetectedLineWidthMode(detectDefaultLineWidthMode());
+      setCurrentDeviceKind(detectCurrentDeviceKind());
     };
 
     queueMicrotask(() => {
       syncFromStorage();
       setSystemDark(mq.matches);
     });
+
+    // Hydrate authoritative per-user device settings matrix from DB when authenticated
+    void fetch("/api/auth/me")
+      .then(async (res) => {
+        if (!mounted || !res.ok) return;
+        const json = (await res.json()) as {
+          authenticated?: boolean;
+          user?: {
+            preferredTheme?: string;
+            showCanvasGrid?: boolean;
+            deviceSettings?: unknown;
+          };
+        };
+        if (!mounted || !json.authenticated || !json.user?.deviceSettings) {
+          return;
+        }
+        const normalized = normalizeUserDeviceSettings(
+          json.user.deviceSettings,
+          {
+            preferredTheme: json.user.preferredTheme,
+            showCanvasGrid: json.user.showCanvasGrid,
+          }
+        );
+        setDeviceSettingsState(normalized);
+        persistDeviceCache(normalized);
+      })
+      .catch(() => {
+        // ignore network errors on offline/public view
+      });
 
     const listener = (e: MediaQueryListEvent) => setSystemDark(e.matches);
     const onStorage = (e: StorageEvent) => {
@@ -140,20 +233,44 @@ export function AppPreferencesProvider({
     };
     const onResize = () => {
       setDetectedLineWidthMode(detectDefaultLineWidthMode());
+      setCurrentDeviceKind(detectCurrentDeviceKind());
     };
     mq.addEventListener("change", listener);
     window.addEventListener("storage", onStorage);
     window.addEventListener("resize", onResize);
     return () => {
+      mounted = false;
       mq.removeEventListener("change", listener);
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("resize", onResize);
     };
-  }, []);
+  }, [persistDeviceCache]);
 
-  const resolvedDark = theme === "dark" || (theme === "system" && systemDark);
-  const lineWidthMode: LineWidthDisplayMode =
-    lineWidthOverride ?? detectedLineWidthMode;
+  const activeDeviceProfile = deviceSettings
+    ? deviceSettings.profiles[currentDeviceKind]
+    : null;
+
+  const effectiveTheme: ThemePreference = activeDeviceProfile
+    ? activeDeviceProfile.theme
+    : theme;
+  const effectiveShowGrid: boolean = activeDeviceProfile
+    ? activeDeviceProfile.showGrid
+    : showGrid;
+  const effectiveShortcutsEnabled: boolean = activeDeviceProfile
+    ? activeDeviceProfile.shortcutsEnabled
+    : shortcutsEnabled;
+  const effectiveShowUndoRedoButtons: boolean = activeDeviceProfile
+    ? activeDeviceProfile.showUndoRedoButtons
+    : currentDeviceKind !== "pc";
+  const effectiveInputMode: InputModePreference = activeDeviceProfile
+    ? activeDeviceProfile.inputMode
+    : inputMode;
+  const effectiveLineWidthMode: LineWidthDisplayMode = activeDeviceProfile
+    ? activeDeviceProfile.lineWidthMode
+    : (lineWidthOverride ?? detectedLineWidthMode);
+
+  const resolvedDark =
+    effectiveTheme === "dark" || (effectiveTheme === "system" && systemDark);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -174,11 +291,50 @@ export function AppPreferencesProvider({
   const setTheme = useCallback((nextTheme: ThemePreference) => {
     setThemeState(nextTheme);
     window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+    setDeviceSettingsState((prev) => {
+      if (!prev) return prev;
+      const dk = detectCurrentDeviceKind();
+      const val = prev.linked.theme
+        ? {
+            pc: { ...prev.profiles.pc, theme: nextTheme },
+            tablet: { ...prev.profiles.tablet, theme: nextTheme },
+            mobile: { ...prev.profiles.mobile, theme: nextTheme },
+          }
+        : {
+            ...prev.profiles,
+            [dk]: { ...prev.profiles[dk], theme: nextTheme },
+          };
+      const next = { ...prev, profiles: val };
+      try {
+        window.localStorage.setItem(
+          DEVICE_SETTINGS_STORAGE_KEY,
+          JSON.stringify(next)
+        );
+      } catch {
+        // ignore
+      }
+      return next;
+    });
   }, []);
 
   const setShowGrid = useCallback((nextShow: boolean) => {
     setShowGridState(nextShow);
     window.localStorage.setItem(GRID_STORAGE_KEY, nextShow ? "true" : "false");
+    setDeviceSettingsState((prev) => {
+      if (!prev) return prev;
+      const dk = detectCurrentDeviceKind();
+      const val = prev.linked.showGrid
+        ? {
+            pc: { ...prev.profiles.pc, showGrid: nextShow },
+            tablet: { ...prev.profiles.tablet, showGrid: nextShow },
+            mobile: { ...prev.profiles.mobile, showGrid: nextShow },
+          }
+        : {
+            ...prev.profiles,
+            [dk]: { ...prev.profiles[dk], showGrid: nextShow },
+          };
+      return { ...prev, profiles: val };
+    });
   }, []);
 
   const setShortcutsEnabled = useCallback((nextEnabled: boolean) => {
@@ -212,37 +368,45 @@ export function AppPreferencesProvider({
       language,
       setLanguage,
       t,
-      theme,
+      theme: effectiveTheme,
       resolvedDark,
       setTheme,
-      showGrid,
+      showGrid: effectiveShowGrid,
       setShowGrid,
-      shortcutsEnabled,
+      shortcutsEnabled: effectiveShortcutsEnabled,
       setShortcutsEnabled,
-      inputMode,
+      showUndoRedoButtons: effectiveShowUndoRedoButtons,
+      inputMode: effectiveInputMode,
       setInputMode,
-      lineWidthMode,
+      lineWidthMode: effectiveLineWidthMode,
       lineWidthOverride,
       detectedLineWidthMode,
       setLineWidthOverride,
+      currentDeviceKind,
+      deviceSettings,
+      setDeviceSettings,
     }),
     [
       language,
       setLanguage,
       t,
-      theme,
+      effectiveTheme,
       resolvedDark,
       setTheme,
-      showGrid,
+      effectiveShowGrid,
       setShowGrid,
-      shortcutsEnabled,
+      effectiveShortcutsEnabled,
       setShortcutsEnabled,
-      inputMode,
+      effectiveShowUndoRedoButtons,
+      effectiveInputMode,
       setInputMode,
-      lineWidthMode,
+      effectiveLineWidthMode,
       lineWidthOverride,
       detectedLineWidthMode,
       setLineWidthOverride,
+      currentDeviceKind,
+      deviceSettings,
+      setDeviceSettings,
     ]
   );
 

@@ -165,6 +165,7 @@ model User {
   showCanvasGrid        Boolean    @default(false)    // エディタ背景グリッド表示（既定OFF）
   defaultOutputPaperSize String    @default("A3")     // A1 | A2 | A3 | A4 (A系出力既定用紙)
   defaultOutputScale    String     @default("1:100")  // 出力時の既定縮尺
+  deviceSettings        Json?                         // 端末別設定マトリクス（pc / tablet / mobile + linked 全端末連動フラグ）
   externalMemberId      String?                       // 外部ポータル連携用メンバー識別子（一般UI非表示）
   isActive              Boolean    @default(true)
 

@@ -13,7 +13,6 @@ import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import {
   BookOpen,
-  Copy,
   Download,
   Edit3,
   Eye,
@@ -29,7 +28,6 @@ import {
   MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
-  Pencil,
   Printer,
   QrCode,
   Share2,
@@ -37,7 +35,10 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useAppPreferences } from "@/components/AppPreferencesProvider";
+import {
+  useAppPreferences,
+  type UserDeviceSettingsMatrix,
+} from "@/components/AppPreferencesProvider";
 import { CadToolIcon } from "@/components/CadToolIcon";
 import {
   CommentsListDrawer,
@@ -131,9 +132,8 @@ export function CadEditorClient({
   canEditCad = true,
   canComment = true,
   initialIsProtected = false,
-  canToggleProtect = false,
+  initialDeviceSettings,
   currentUserId = "",
-  initialShowGrid = false,
   userOutputDefaults = { paperSize: "A3", scale: "1:100" },
   initialTitle,
   initialDrawingTitle = "",
@@ -156,6 +156,7 @@ export function CadEditorClient({
   canComment?: boolean;
   initialIsProtected?: boolean;
   canToggleProtect?: boolean;
+  initialDeviceSettings?: UserDeviceSettingsMatrix;
   currentUserId?: string;
   initialShowGrid?: boolean;
   userOutputDefaults?: {
@@ -180,15 +181,18 @@ export function CadEditorClient({
     t,
     resolvedDark,
     inputMode,
-    setShowGrid,
+    showGrid,
     shortcutsEnabled,
+    showUndoRedoButtons,
     lineWidthMode,
+    setDeviceSettings,
   } = useAppPreferences();
-  const editorShowGrid = Boolean(initialShowGrid);
 
   useEffect(() => {
-    setShowGrid(editorShowGrid);
-  }, [editorShowGrid, setShowGrid]);
+    if (initialDeviceSettings) {
+      setDeviceSettings(initialDeviceSettings);
+    }
+  }, [initialDeviceSettings, setDeviceSettings]);
 
   const router = useRouter();
 
@@ -228,18 +232,12 @@ export function CadEditorClient({
   const [doc, setDoc] = useState<CadDocument>(initialDocument);
   const [undoStack, setUndoStack] = useState<CadDocument[]>([]);
   const [redoStack, setRedoStack] = useState<CadDocument[]>([]);
-  const [title, setTitle] = useState(initialTitle);
+  const [title] = useState(initialTitle);
   const [drawingTitle, setDrawingTitle] = useState(initialDrawingTitle);
-  const [drawingNumber, setDrawingNumber] = useState(initialDrawingNumber);
-  const [savedTitle, setSavedTitle] = useState(initialTitle);
+  const [drawingNumber] = useState(initialDrawingNumber);
   const [savedDrawingTitle, setSavedDrawingTitle] =
     useState(initialDrawingTitle);
-  const [savedDrawingNumber, setSavedDrawingNumber] =
-    useState(initialDrawingNumber);
-  const [editingMetaInline, setEditingMetaInline] = useState(false);
-  const [isProtected, setIsProtected] = useState(initialIsProtected);
-  const [protectBusy, setProtectBusy] = useState(false);
-  const [dupBusy, setDupBusy] = useState(false);
+  const isProtected = initialIsProtected;
   const canEditDrawing = canEditCad && !isProtected;
   const [currentUpdatedDate, setCurrentUpdatedDate] = useState(
     liveDynamicMeta.updatedDate
@@ -306,19 +304,8 @@ export function CadEditorClient({
     () =>
       canEditDrawing &&
       (undoStack.length > 0 ||
-        title.trim() !== savedTitle.trim() ||
-        drawingTitle.trim() !== savedDrawingTitle.trim() ||
-        drawingNumber.trim() !== savedDrawingNumber.trim()),
-    [
-      canEditDrawing,
-      undoStack.length,
-      title,
-      savedTitle,
-      drawingTitle,
-      savedDrawingTitle,
-      drawingNumber,
-      savedDrawingNumber,
-    ]
+        drawingTitle.trim() !== savedDrawingTitle.trim()),
+    [canEditDrawing, undoStack.length, drawingTitle, savedDrawingTitle]
   );
 
   // Right Panel is COLLAPSED by default to maximize drawing area; opens on demand as slide-in drawer
@@ -2541,7 +2528,7 @@ export function CadEditorClient({
 
     renderCadOverlayScene(ctx, w, h, effectiveDoc, vp, {
       darkCanvas: resolvedDark,
-      hideBackgroundGrid: !editorShowGrid,
+      hideBackgroundGrid: !showGrid,
       lineWidthMode,
       selectedIds: isViewMode ? new Set<string>() : selectedIds,
       previewEntity,
@@ -2610,7 +2597,7 @@ export function CadEditorClient({
           };
           renderCadScene(lCtx, lSize, lSize, effectiveDoc, loupeVp, {
             darkCanvas: resolvedDark,
-            hideBackgroundGrid: !editorShowGrid,
+            hideBackgroundGrid: !showGrid,
             lineWidthMode,
             selectedIds,
             previewEntity,
@@ -2644,7 +2631,7 @@ export function CadEditorClient({
     effectiveDoc,
     vp,
     resolvedDark,
-    editorShowGrid,
+    showGrid,
     lineWidthMode,
     selectedIds,
     measurePts,
@@ -2725,7 +2712,7 @@ export function CadEditorClient({
 
       renderCadBaseScene(ctx, w, h, effectiveDoc, vp, {
         darkCanvas: resolvedDark,
-        hideBackgroundGrid: !editorShowGrid,
+        hideBackgroundGrid: !showGrid,
         lineWidthMode,
         selectedIds: new Set<string>(),
         skipSelectedHighlightOnBase: true,
@@ -2750,7 +2737,7 @@ export function CadEditorClient({
     effectiveDoc,
     vp,
     resolvedDark,
-    editorShowGrid,
+    showGrid,
     lineWidthMode,
     spatialIndex,
     qrCanvasImg,
@@ -2814,9 +2801,7 @@ export function CadEditorClient({
       setStatusNotice(out.error || "保存に失敗しました");
       return false;
     }
-    setSavedTitle(title);
     setSavedDrawingTitle(drawingTitle);
-    setSavedDrawingNumber(drawingNumber);
     setUndoStack([]);
     setRedoStack([]);
     setCurrentUpdatedDate(formatCadDateYmd(out.updatedAt || new Date()));
@@ -2854,72 +2839,6 @@ export function CadEditorClient({
     },
     [canEditDrawing, isProtected, resetDynamicInput, rightTab]
   );
-
-  // Toggle Drawing Protection (edit & delete lock; view/comment/share/copy stay available)
-  const handleToggleProtect = async () => {
-    if (!canToggleProtect || protectBusy) return;
-    const next = !isProtected;
-    setProtectBusy(true);
-    setStatusNotice(null);
-    try {
-      const res = await fetch(`/api/drawings/${drawingId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isProtected: next }),
-      });
-      const out = (await res.json()) as {
-        ok?: boolean;
-        isProtected?: boolean;
-        error?: string;
-      };
-      if (!res.ok) {
-        setStatusNotice(out.error || "保護設定の変更に失敗しました。");
-        return;
-      }
-      setIsProtected(Boolean(out.isProtected));
-      if (out.isProtected) {
-        setEditorMode("view");
-        setEditingMetaInline(false);
-        setDraftPoints([]);
-        resetDynamicInput();
-        setSelectedIds(new Set());
-        setTool("select");
-        setStatusNotice(
-          "この図面を保護（編集・削除ロック）しました。閲覧・コメント・共有・複製は可能です。"
-        );
-      } else {
-        setStatusNotice("保護を解除しました。編集・保存が可能です。");
-      }
-    } finally {
-      setProtectBusy(false);
-    }
-  };
-
-  // Duplicate current drawing into an editable copy (especially helpful when viewing a protected drawing)
-  const handleDuplicateFromEditor = async () => {
-    if (!canEditCad || dupBusy) return;
-    setDupBusy(true);
-    setStatusNotice(null);
-    try {
-      const res = await fetch(`/api/drawings/${drawingId}/copy`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      const out = (await res.json()) as {
-        ok?: boolean;
-        drawing?: { id: string };
-        error?: string;
-      };
-      if (!res.ok || !out.drawing?.id) {
-        setStatusNotice(out.error || "複製に失敗しました。");
-        return;
-      }
-      router.push(`/editor/${out.drawing.id}`);
-    } finally {
-      setDupBusy(false);
-    }
-  };
 
   // Navigate to another drawing while carrying over editorMode & commentsPanelOpen
   const performNavigateToDrawing = useCallback(
@@ -3468,52 +3387,6 @@ export function CadEditorClient({
             onRequestSwitch={handleRequestDrawingSwitch}
           />
 
-          {/* Inline Drawing Number, File Name & Title Block Drawing Name Editor in Edit Mode */}
-          {!isViewMode && (
-            <>
-              <button
-                type="button"
-                onClick={() => setEditingMetaInline((v) => !v)}
-                className={`rounded-lg border px-2 py-1.5 font-semibold transition ${
-                  editingMetaInline
-                    ? "border-blue-600 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300"
-                    : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                }`}
-                title="図面番号・ファイル名・図面名称（表題欄用）を編集"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-              </button>
-              {editingMetaInline && (
-                <div className="flex items-center gap-1">
-                  <input
-                    type="text"
-                    value={drawingNumber}
-                    onChange={(e) => setDrawingNumber(e.target.value)}
-                    placeholder="図面番号"
-                    title="図面番号"
-                    className="w-20 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 font-mono font-bold"
-                  />
-                  <input
-                    type="text"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="ファイル名"
-                    title="ファイル名（一覧・検索・ダウンロード用）"
-                    className="w-36 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 font-bold"
-                  />
-                  <input
-                    type="text"
-                    value={drawingTitle}
-                    onChange={(e) => setDrawingTitle(e.target.value)}
-                    placeholder={`図面名称（空欄時は ${title}）`}
-                    title="図面名称（表題欄・印刷用 / 空欄時はファイル名を表示）"
-                    className="w-40 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1"
-                  />
-                </div>
-              )}
-            </>
-          )}
-
           {/* Edit / View Mode Toggle (PC default: Edit, Mobile/Tablet default: View) */}
           <div
             data-testid="editor-mode-toggle"
@@ -3594,57 +3467,6 @@ export function CadEditorClient({
                   ? "同期（閲覧）"
                   : "複製"}
             </span>
-          )}
-          {/* Protection Badge / Toggle (Lock edit & delete while allowing view, comment, share, duplicate) */}
-          {canToggleProtect ? (
-            <button
-              type="button"
-              data-testid="editor-protect-toggle"
-              disabled={protectBusy}
-              aria-pressed={isProtected}
-              onClick={() => void handleToggleProtect()}
-              title={
-                isProtected
-                  ? "保護中（編集と削除をロック中） / クリックで解除"
-                  : "図面を保護（上書き保存と削除をロック）"
-              }
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 font-bold transition disabled:opacity-50 ${
-                isProtected
-                  ? "border-amber-500 bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300"
-                  : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
-              }`}
-            >
-              {isProtected ? (
-                <Lock className="h-3.5 w-3.5" />
-              ) : (
-                <Unlock className="h-3.5 w-3.5" />
-              )}
-              <span>保護</span>
-            </button>
-          ) : (
-            isProtected && (
-              <span
-                data-testid="editor-protected-badge"
-                title="保護中（編集と削除はロックされています）"
-                className="inline-flex items-center gap-1 rounded-lg border border-amber-500 bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 px-2 py-1.5 font-bold"
-              >
-                <Lock className="h-3.5 w-3.5" />
-                <span>保護</span>
-              </span>
-            )
-          )}
-          {isProtected && canEditCad && (
-            <button
-              type="button"
-              data-testid="editor-duplicate-btn"
-              disabled={dupBusy}
-              onClick={() => void handleDuplicateFromEditor()}
-              title="この図面を複製して編集可能なコピーを作成"
-              className="inline-flex items-center gap-1 rounded-lg border border-teal-400 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300 px-2 py-1.5 font-bold hover:bg-teal-100 dark:hover:bg-teal-900/50 transition disabled:opacity-50"
-            >
-              <Copy className="h-3.5 w-3.5" />
-              <span>複製</span>
-            </button>
           )}
           <button
             type="button"
@@ -3727,29 +3549,37 @@ export function CadEditorClient({
 
           {!isViewMode && (
             <>
-              <button
-                type="button"
-                onClick={handleUndo}
-                disabled={undoStack.length === 0}
-                className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1.5 disabled:opacity-40"
-              >
-                Undo
-              </button>
-              <button
-                type="button"
-                onClick={handleRedo}
-                disabled={redoStack.length === 0}
-                className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1.5 disabled:opacity-40"
-              >
-                Redo
-              </button>
+              {showUndoRedoButtons && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="editor-undo-btn"
+                    onClick={handleUndo}
+                    disabled={undoStack.length === 0}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1.5 disabled:opacity-40"
+                    title="元に戻す [Ctrl+Z]"
+                  >
+                    Undo
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="editor-redo-btn"
+                    onClick={handleRedo}
+                    disabled={redoStack.length === 0}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1.5 disabled:opacity-40"
+                    title="やり直す [Ctrl+Y]"
+                  >
+                    Redo
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 data-testid="editor-save-btn"
                 disabled={saving}
                 onClick={() => void handleSaveDrawing()}
                 className="rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1.5 font-bold text-white disabled:opacity-50"
-                title="図面を上書き保存します（確定版を残す場合は複製して保護をONにしてください）"
+                title="図面を上書き保存します（確定版を残す場合は図面一覧から複製して保護をONにしてください）"
               >
                 {saving ? "保存中..." : "保存"}
               </button>
@@ -3841,238 +3671,7 @@ export function CadEditorClient({
         </nav>
       )}
 
-      {/* Secondary Parameter, Snap & A-Series Frame Toggle Bar (Shown ONLY in Edit Mode) */}
-      {!isViewMode && (
-      <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-testid="editor-snap-toggle"
-            aria-pressed={snapEnabled}
-            onClick={() => setSnapEnabled((v) => !v)}
-            className={`rounded px-2.5 py-1 font-semibold transition ${
-              snapEnabled
-                ? "bg-emerald-600 text-white"
-                : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-            }`}
-            title="オブジェクトスナップ [F3]（端□・中△・交×・心○・垂∟・近◇） / クリックまたはF3キーでON/OFF切替"
-          >
-            スナップ
-          </button>
-          <button
-            type="button"
-            data-testid="editor-ortho-toggle"
-            aria-pressed={orthoToggle}
-            onClick={() => setOrthoToggle((v) => !v)}
-            className={`rounded px-2.5 py-1 font-semibold transition ${
-              orthoToggle
-                ? "bg-blue-600 text-white"
-                : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-            }`}
-            title="直交モード [F8 / Shift]（0°・90°・180°・270°固定） / クリックまたはF8キーでON/OFF切替（Shift押下中は一時直交）"
-          >
-            直交
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              commitDocUpdate((prev) => ({
-                ...prev,
-                titleBlock: {
-                  ...prev.titleBlock,
-                  orientation: "landscape",
-                  enabled: !prev.titleBlock.enabled,
-                },
-              }))
-            }
-            className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-semibold border ${
-              doc.titleBlock.enabled
-                ? "border-slate-700 bg-slate-800 text-white dark:border-slate-500"
-                : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-            }`}
-            title="A系横長（√2:1）下端帯状図面フレームの表示と非表示を切り替え"
-          >
-            <Frame className="h-3 w-3" />
-            <span>A系図面枠: {doc.titleBlock.enabled ? "表示" : "非表示"}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={selectedIds.size === 0}
-            onClick={() => {
-              setAwaitingCopyBasePoint(true);
-              setStatusNotice("コピー基準点をクリックしてください。");
-            }}
-            className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 font-medium disabled:opacity-40"
-          >
-            基準点コピー
-          </button>
-          {clipboard && (
-            <button
-              type="button"
-              onClick={() => setTool("pasteBase")}
-              className="rounded bg-amber-500 text-white px-2.5 py-1 font-bold"
-            >
-              基準点貼付 ({clipboard.entities.length})
-            </button>
-          )}
-
-          {/* Dynamic tool parameter inputs */}
-          {tool === "offset" && (
-            <label className="flex items-center gap-1">
-              オフセット距離(mm):
-              <input
-                type="number"
-                value={offsetDistMm}
-                onChange={(e) => setOffsetDistMm(Number(e.target.value))}
-                className="w-20 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5"
-              />
-            </label>
-          )}
-          {tool === "fillet" && (
-            <label className="flex items-center gap-1">
-              フィレット半径R(mm):
-              <input
-                type="number"
-                min={0}
-                value={filletRadiusMm}
-                onChange={(e) => setFilletRadiusMm(Number(e.target.value))}
-                className="w-20 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5"
-              />
-            </label>
-          )}
-          {tool === "polygon" && (
-            <label className="flex items-center gap-1">
-              角数:
-              <input
-                type="number"
-                min={3}
-                max={24}
-                value={polygonSides}
-                onChange={(e) => setPolygonSides(Number(e.target.value))}
-                className="w-14 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5"
-              />
-            </label>
-          )}
-          {tool === "gridAxis" && (
-            <label className="flex items-center gap-1">
-              通り芯記号:
-              <input
-                type="text"
-                value={axisLabelInput}
-                onChange={(e) => setAxisLabelInput(e.target.value)}
-                className="w-16 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5"
-              />
-            </label>
-          )}
-          {tool === "dimension" && (
-            <select
-              value={dimMode}
-              onChange={(e) =>
-                setDimMode(
-                  e.target.value as "aligned" | "horizontal" | "vertical"
-                )
-              }
-              className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5"
-            >
-              <option value="horizontal">水平寸法</option>
-              <option value="vertical">垂直寸法</option>
-              <option value="aligned">平行寸法</option>
-            </select>
-          )}
-          {(tool === "text" || tool === "leader") && (
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={textContentInput}
-                onChange={(e) => setTextContentInput(e.target.value)}
-                placeholder="多言語テキスト・建築記号(⌀/±/㎡)"
-                className="w-48 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5"
-              />
-              {tool === "text" && (
-                <input
-                  type="number"
-                  value={textSizeInput}
-                  onChange={(e) => setTextSizeInput(Number(e.target.value))}
-                  className="w-16 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5"
-                />
-              )}
-            </div>
-          )}
-          {tool === "hatch" && (
-            <select
-              value={hatchPattern}
-              onChange={(e) =>
-                setHatchPattern(
-                  e.target.value as "diagonal" | "cross" | "concrete"
-                )
-              }
-              className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5"
-            >
-              <option value="diagonal">斜線ハッチング</option>
-              <option value="cross">クロスハッチング</option>
-              <option value="concrete">RC躯体ハッチング</option>
-            </select>
-          )}
-          {tool === "polyline" && draftPoints.length >= 2 && (
-            <button
-              type="button"
-              onClick={() => {
-                const pts = [...draftPoints];
-                commitDocUpdate((prev) => ({
-                  ...prev,
-                  entities: [
-                    ...prev.entities,
-                    {
-                      id: `pl-${Date.now()}`,
-                      type: "polyline",
-                      layerId: prev.activeLayerId,
-                      color: "BYLAYER",
-                      lineStyle: "BYLAYER",
-                      lineWidth: 0,
-                      points: pts,
-                    },
-                  ],
-                }));
-                completeOperationAndReturnToSelect("polyline");
-                setStatusNotice(`ポリライン（${pts.length}頂点）を確定しました。`);
-              }}
-              className="rounded bg-emerald-600 text-white px-2.5 py-0.5 font-bold"
-            >
-              ポリライン確定 ({draftPoints.length}点)
-            </button>
-          )}
-        </div>
-
-        {/* Direct Numeric Input Box */}
-        <div className="flex items-center gap-1.5">
-          <span className="text-slate-500">数値ダイレクト入力:</span>
-          <input
-            type="text"
-            value={numericBuffer}
-            onChange={(e) => setNumericBuffer(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                executeNumericInput(numericBuffer);
-              }
-            }}
-            placeholder="距離 例:3600 / 相対 @1200,0"
-            className="w-44 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 font-mono"
-          />
-          <button
-            type="button"
-            onClick={() => executeNumericInput(numericBuffer)}
-            className="rounded bg-slate-800 text-white px-2 py-0.5 font-bold"
-          >
-            確定
-          </button>
-        </div>
-      </div>
-      )}
-
-      {/* Main Full-Width CAD Workspace (Zero Left/Right Occupied Sidebars) */}
+      {/* Main Full-Width CAD Workspace (Top header is strictly max 2 rows; 3rd bar moved to bottom status bar) */}
       <div className="flex-1 flex overflow-hidden">
         {/* Center 2D CAD Canvas (Maximized full width; Right panel opens as overlay drawer) */}
         <div className="flex-1 relative overflow-hidden bg-white dark:bg-slate-950">
@@ -5781,45 +5380,290 @@ export function CadEditorClient({
         </div>
       </div>
 
-      {/* Slim 1-Line Bottom Command Alias, Operation Status Guide & Coordinate Bar */}
-      <footer className="shrink-0 h-7 border-t border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100 px-2.5 flex items-center justify-between gap-2.5 text-[11px]">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          {/* Compact Command Alias Input (Shown in Edit mode only) */}
+      {/* Slim 1-Line Bottom Canvas Status Bar (Snap / Ortho / Frame / Base Copy / Direct Numeric / Command / Guide / Coords) */}
+      <footer
+        data-testid="editor-bottom-status-bar"
+        className="shrink-0 min-h-8 py-1 border-t border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100 px-2.5 flex items-center justify-between gap-2 text-[11px] overflow-x-auto whitespace-nowrap"
+      >
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
           {!isViewMode && (
-            <div className="shrink-0 flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono">
-              <span className="text-sky-400 font-bold">&gt;</span>
-              <input
-                ref={commandInputRef}
-                data-cad-control-input="true"
-                aria-label="コマンドエイリアス入力"
-                type="text"
-                value={commandInput}
-                onChange={(e) =>
-                  setCommandInput(e.target.value.toUpperCase().slice(0, 12))
+            <>
+              <button
+                type="button"
+                data-testid="editor-snap-toggle"
+                aria-pressed={snapEnabled}
+                onClick={() => setSnapEnabled((v) => !v)}
+                className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-bold transition ${
+                  snapEnabled
+                    ? "bg-emerald-600 text-white"
+                    : "bg-slate-700 text-slate-300 hover:bg-slate-600"
+                }`}
+                title="オブジェクトスナップ [F3]（端□・中△・交×・心○・垂∟・近◇） / クリックまたはF3キーでON/OFF切替"
+              >
+                スナップ
+              </button>
+              <button
+                type="button"
+                data-testid="editor-ortho-toggle"
+                aria-pressed={orthoToggle}
+                onClick={() => setOrthoToggle((v) => !v)}
+                className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-bold transition ${
+                  orthoToggle
+                    ? "bg-blue-600 text-white"
+                    : "bg-slate-700 text-slate-300 hover:bg-slate-600"
+                }`}
+                title="直交モード [F8 / Shift]（0°・90°・180°・270°固定） / クリックまたはF8キーでON/OFF切替（Shift押下中は一時直交）"
+              >
+                直交
+              </button>
+              <button
+                type="button"
+                data-testid="editor-frame-toggle"
+                aria-pressed={doc.titleBlock.enabled}
+                onClick={() =>
+                  commitDocUpdate((prev) => ({
+                    ...prev,
+                    titleBlock: {
+                      ...prev.titleBlock,
+                      orientation: "landscape",
+                      enabled: !prev.titleBlock.enabled,
+                    },
+                  }))
                 }
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.code === "Space") {
-                    e.preventDefault();
-                    if (commandInput.trim() !== "") {
-                      executeCommandAliasInput(commandInput);
-                    } else if (
-                      tool === "select" &&
-                      draftPoints.length === 0 &&
-                      lastTool
-                    ) {
-                      activateToolOrCommand(lastTool, true);
-                    }
-                    e.currentTarget.blur();
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    setCommandInput("");
-                    e.currentTarget.blur();
-                  }
+                className={`shrink-0 inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-bold transition ${
+                  doc.titleBlock.enabled
+                    ? "bg-indigo-600 text-white"
+                    : "bg-slate-700 text-slate-300 hover:bg-slate-600"
+                }`}
+                title="A系横長（下端帯状表題欄）の図面枠表示を切り替え"
+              >
+                <Frame className="h-3 w-3" />
+                <span>図面枠</span>
+              </button>
+              <button
+                type="button"
+                data-testid="editor-base-copy-btn"
+                disabled={selectedIds.size === 0}
+                onClick={() => {
+                  setAwaitingCopyBasePoint(true);
+                  setStatusNotice("コピー基準点をクリックしてください。");
                 }}
-                placeholder="コマンド (L/PL/REC/FL/M/CO/F)"
-                className="w-36 bg-transparent text-[11px] font-bold text-white placeholder:text-slate-500 focus:outline-none"
-              />
-            </div>
+                className="shrink-0 rounded border border-slate-600 bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[11px] font-semibold text-slate-100 disabled:opacity-40"
+                title="選択図形を基準点指定でコピー"
+              >
+                基準点コピー
+              </button>
+              {clipboard && (
+                <button
+                  type="button"
+                  onClick={() => setTool("pasteBase")}
+                  className="shrink-0 rounded bg-amber-500 text-white px-2 py-0.5 text-[11px] font-bold"
+                >
+                  基準点貼付 ({clipboard.entities.length})
+                </button>
+              )}
+
+              {/* Dynamic active-tool parameter inputs */}
+              {tool === "offset" && (
+                <label className="shrink-0 flex items-center gap-1 text-slate-300">
+                  距離(mm):
+                  <input
+                    type="number"
+                    data-cad-control-input="true"
+                    value={offsetDistMm}
+                    onChange={(e) => setOffsetDistMm(Number(e.target.value))}
+                    className="w-16 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                  />
+                </label>
+              )}
+              {tool === "fillet" && (
+                <label className="shrink-0 flex items-center gap-1 text-slate-300">
+                  R(mm):
+                  <input
+                    type="number"
+                    data-cad-control-input="true"
+                    min={0}
+                    value={filletRadiusMm}
+                    onChange={(e) => setFilletRadiusMm(Number(e.target.value))}
+                    className="w-16 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                  />
+                </label>
+              )}
+              {tool === "polygon" && (
+                <label className="shrink-0 flex items-center gap-1 text-slate-300">
+                  角数:
+                  <input
+                    type="number"
+                    data-cad-control-input="true"
+                    min={3}
+                    max={24}
+                    value={polygonSides}
+                    onChange={(e) => setPolygonSides(Number(e.target.value))}
+                    className="w-12 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                  />
+                </label>
+              )}
+              {tool === "gridAxis" && (
+                <label className="shrink-0 flex items-center gap-1 text-slate-300">
+                  芯:
+                  <input
+                    type="text"
+                    data-cad-control-input="true"
+                    value={axisLabelInput}
+                    onChange={(e) => setAxisLabelInput(e.target.value)}
+                    className="w-12 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                  />
+                </label>
+              )}
+              {tool === "dimension" && (
+                <select
+                  value={dimMode}
+                  onChange={(e) =>
+                    setDimMode(
+                      e.target.value as "aligned" | "horizontal" | "vertical"
+                    )
+                  }
+                  className="shrink-0 rounded border border-slate-600 bg-slate-950 px-1.5 py-0.5 text-white"
+                >
+                  <option value="horizontal">水平寸法</option>
+                  <option value="vertical">垂直寸法</option>
+                  <option value="aligned">平行寸法</option>
+                </select>
+              )}
+              {(tool === "text" || tool === "leader") && (
+                <div className="shrink-0 flex items-center gap-1">
+                  <input
+                    type="text"
+                    data-cad-control-input="true"
+                    value={textContentInput}
+                    onChange={(e) => setTextContentInput(e.target.value)}
+                    placeholder="文字・記号(⌀/±/㎡)"
+                    className="w-32 rounded border border-slate-600 bg-slate-950 px-1.5 py-0.5 text-white"
+                  />
+                  {tool === "text" && (
+                    <input
+                      type="number"
+                      data-cad-control-input="true"
+                      value={textSizeInput}
+                      onChange={(e) => setTextSizeInput(Number(e.target.value))}
+                      className="w-14 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                    />
+                  )}
+                </div>
+              )}
+              {tool === "hatch" && (
+                <select
+                  value={hatchPattern}
+                  onChange={(e) =>
+                    setHatchPattern(
+                      e.target.value as "diagonal" | "cross" | "concrete"
+                    )
+                  }
+                  className="shrink-0 rounded border border-slate-600 bg-slate-950 px-1.5 py-0.5 text-white"
+                >
+                  <option value="diagonal">斜線</option>
+                  <option value="cross">クロス</option>
+                  <option value="concrete">RC躯体</option>
+                </select>
+              )}
+              {tool === "polyline" && draftPoints.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pts = [...draftPoints];
+                    commitDocUpdate((prev) => ({
+                      ...prev,
+                      entities: [
+                        ...prev.entities,
+                        {
+                          id: `pl-${Date.now()}`,
+                          type: "polyline",
+                          layerId: prev.activeLayerId,
+                          color: "BYLAYER",
+                          lineStyle: "BYLAYER",
+                          lineWidth: 0,
+                          points: pts,
+                        },
+                      ],
+                    }));
+                    completeOperationAndReturnToSelect("polyline");
+                    setStatusNotice(
+                      `ポリライン（${pts.length}頂点）を確定しました。`
+                    );
+                  }}
+                  className="shrink-0 rounded bg-emerald-600 text-white px-2 py-0.5 font-bold"
+                >
+                  確定 ({draftPoints.length}点)
+                </button>
+              )}
+
+              <span aria-hidden="true" className="h-3.5 w-px bg-slate-700 shrink-0 mx-0.5" />
+
+              {/* Compact Direct Numeric Input */}
+              <div className="shrink-0 flex items-center gap-1">
+                <input
+                  type="text"
+                  data-testid="editor-numeric-input"
+                  data-cad-control-input="true"
+                  aria-label="数値ダイレクト入力"
+                  value={numericBuffer}
+                  onChange={(e) => setNumericBuffer(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      executeNumericInput(numericBuffer);
+                    }
+                  }}
+                  placeholder="数値 例:3600 / @1200,0"
+                  className="w-36 rounded border border-slate-600 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => executeNumericInput(numericBuffer)}
+                  className="rounded bg-slate-700 hover:bg-slate-600 text-white px-1.5 py-0.5 text-[10px] font-bold"
+                >
+                  確定
+                </button>
+              </div>
+
+              {/* Compact Command Alias Input */}
+              <div className="shrink-0 flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono">
+                <span className="text-sky-400 font-bold">&gt;</span>
+                <input
+                  ref={commandInputRef}
+                  data-cad-control-input="true"
+                  aria-label="コマンドエイリアス入力"
+                  type="text"
+                  value={commandInput}
+                  onChange={(e) =>
+                    setCommandInput(e.target.value.toUpperCase().slice(0, 12))
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.code === "Space") {
+                      e.preventDefault();
+                      if (commandInput.trim() !== "") {
+                        executeCommandAliasInput(commandInput);
+                      } else if (
+                        tool === "select" &&
+                        draftPoints.length === 0 &&
+                        lastTool
+                      ) {
+                        activateToolOrCommand(lastTool, true);
+                      }
+                      e.currentTarget.blur();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      setCommandInput("");
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  placeholder="コマンド"
+                  className="w-16 bg-transparent text-[11px] font-bold text-white placeholder:text-slate-500 focus:outline-none"
+                />
+              </div>
+
+              <span aria-hidden="true" className="h-3.5 w-px bg-slate-700 shrink-0 mx-0.5" />
+            </>
           )}
 
           <span
@@ -5829,7 +5673,10 @@ export function CadEditorClient({
           >
             {isViewMode ? "閲覧ガイド" : "操作ガイド"}
           </span>
-          <span className="truncate font-medium text-slate-100">
+          <span
+            className="truncate font-medium text-slate-200 max-w-[260px]"
+            title={statusGuideText}
+          >
             {statusGuideText}
           </span>
           {statusNotice && (
@@ -5838,27 +5685,8 @@ export function CadEditorClient({
             </span>
           )}
         </div>
+
         <div className="shrink-0 hidden md:flex items-center gap-2 font-mono text-[11px] text-slate-300">
-          {!isViewMode && (
-            <>
-              <span
-                className={
-                  snapEnabled ? "text-emerald-400 font-bold" : "text-slate-500"
-                }
-              >
-                F3:スナップ{snapEnabled ? "ON" : "OFF"}
-              </span>
-              <span>|</span>
-              <span
-                className={
-                  orthoToggle ? "text-sky-400 font-bold" : "text-slate-500"
-                }
-              >
-                F8:直交{orthoToggle ? "ON" : "OFF"}
-              </span>
-              <span>|</span>
-            </>
-          )}
           <span ref={coordDisplayRef} data-testid="cad-cursor-coords">
             X:0.0 Y:0.0 mm
           </span>

@@ -7,6 +7,7 @@ import {
   planAllowsDesktopExe,
   planShowsAds,
 } from "@/lib/quota";
+import { normalizeUserDeviceSettings } from "@/lib/device-settings";
 
 export async function GET() {
   const ctx = await getAuthenticatedContext();
@@ -27,6 +28,11 @@ export async function GET() {
       systemRole: ctx.user.systemRole,
       preferredLanguage: ctx.user.preferredLanguage,
       preferredTheme: ctx.user.preferredTheme,
+      showCanvasGrid: ctx.user.showCanvasGrid,
+      deviceSettings: normalizeUserDeviceSettings(ctx.user.deviceSettings, {
+        preferredTheme: ctx.user.preferredTheme,
+        showCanvasGrid: ctx.user.showCanvasGrid,
+      }),
       hasCadAccess: hasCadLicenseRole(ctx.user.tenantRole),
       hasTenantAdminAccess: hasTenantAdminRole(ctx.user.tenantRole),
     },

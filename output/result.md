@@ -1362,3 +1362,58 @@
 - `src/generated/manual-data.json`
 - `scripts/generate-manual.ts`
 - `output/result.md`
+
+## 27. エディタ上部ヘッダー2行化（下端ステータスバー移動）・「契約設定 / 端末設定」の2画面分離（PC/タブレット/スマホ連動マトリクス）
+
+### 実施内容
+1. **「契約設定」と「端末設定」の2画面分離（DB永続化＋全端末連動マトリクス）**
+   - 非破壊DBマイグレーション `prisma/migrations/20261222083500_add_user_device_settings/migration.sql` を作成・適用（`User.deviceSettings JSONB`、計11マイグレーション）。
+   - 共通モジュール `src/lib/device-settings.ts`（`pc` / `tablet` / `mobile` の3枠＋項目別 `linked` フラグ・正規化・既定値：`Undo / Redo ボタン表示` は PC=OFF / タブレット・スマホ=ON、線の太さは PC=細線 / タブレット・スマホ=標準）を新設。
+   - `src/app/api/settings/device/route.ts`（新規）・`src/app/api/auth/me/route.ts`・`src/proxy.ts`（`/device-settings` および `/api/settings/device` を会員エリアへ登録・未認可時ステルス0バイト404）を整備。
+   - `src/components/AppPreferencesProvider.tsx`：DB `deviceSettings` を正本（`localStorage` キャッシュ併用）とし、画面幅に応じた現在端末種別の設定値を全画面へ即時反映（`showUndoRedoButtons` も公開）。
+   - `src/components/MemberHeader.tsx`：`端末設定`（`/device-settings`）ナビを追加。
+   - `src/app/settings/SettingsClient.tsx`：契約・アカウント・出力既定のみに整理（出力用紙サイズ表記を `A4 (297×210 mm)` / `A3 (420×297 mm)` 等へ簡素化し、`√2` や向き表記を削除、端末設定への誘導リンクを追加）。
+   - `src/app/device-settings/page.tsx`・`src/app/device-settings/DeviceSettingsClient.tsx`（新規）：横軸 `PC` / `タブレット` / `スマホ`（現在端末に `使用中` ハイライト）× 縦軸6項目（カラーテーマ・線の表示太さ・背景グリッド表示・キーボードショートカット・Undo / Redo ボタン表示・CAD入力モード既定値）× 項目別 `全端末連動` チェックボックスのマトリクスUIを実装し、即時DB保存。
+2. **エディタ上部ヘッダー2行化と下端ステータスバー統合**
+   - `src/app/editor/[drawingId]/CadEditorClient.tsx`・`src/app/editor/[drawingId]/page.tsx`・`src/components/EditorCommentsAndModals.tsx`：
+     - `保護` ボタンと図面名変更鉛筆アイコンをエディタ上部ヘッダーから撤去し、`/projects`（図面一覧）へ一本化（保護中は `InEditorDrawingSwitcher` 内に `🔒 保護` バッジを表示）。
+     - `Undo` / `Redo` ボタンを端末設定の `Undo / Redo ボタン表示` が ON のときのみ表示（OFF 時も `Ctrl+Z` / `Ctrl+Y` は動作）。
+     - 上部ヘッダーを **編集時2行（`43px` + `35.5px`）・閲覧時1行** に厳密固定。
+     - 旧3行目の要素（`スナップ`・`直交`・`図面枠`・`基準点コピー`・ツール別パラメータ・`数値ダイレクト入力`）を **キャンバス下端の1行ステータスバー（`32px`）** へ移動。
+3. **マニュアル自動同期**
+   - `scripts/generate-manual.ts`・`src/app/manual/ManualClient.tsx`・`src/generated/manual-data.json` を最新仕様へ更新（`sig=283b918e74ff`）。
+
+### 検証結果
+- `npx prisma migrate deploy` / `npx prisma generate`：PASS（11マイグレーション適用済み）
+- `npm run generate:manual`：PASS（`sig=283b918e74ff`, tools=20, langs=9）
+- `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build`：すべて PASS（0エラー・0警告・全40ルート正常ビルド・公式サンプル `.jww` 全15件 22,564図形同期OK・拒否0件・巨大円0件）
+- Headless Chrome CDP E2E（`verify-task24-all-cdp.mjs`）：全7項目 PASS
+  - `[1/7]` ステルス0バイト HTTP 404（`/nonexistent-stealth-t24`, `/device-settings`, `/api/settings/device`, `/settings`, `/manual`）：PASS
+  - `[2/7]` 知財クリーンルーム商標スキャン（0件）：PASS
+  - `[3/7]` `/settings` 契約設定整理・シンプル用紙表記・`/device-settings` 導線：PASS
+  - `[4/7]` `/device-settings` マトリクス（既定 `Undo/Redo`: PC=OFF / タブ・スマホ=ON）、`全端末連動` 3端末同時反映、DB永続化：PASS
+  - `[5/7]` エディタ上部2行化（`headerH=43px`, `navH=35.5px`）・`保護`/`鉛筆` 非表示・PC既定 `Undo/Redo` 非表示・下端ステータスバー（`footerH=32px`、`スナップ`/`直交`/`図面枠`/`基準点コピー`/`数値ダイレクト入力`）：PASS
+  - `[6/7]` `/device-settings` で PC の `Undo / Redo ボタン表示` を ON → `/editor` に即反映：PASS
+  - `[7/7]` `/manual` 反映確認および検証後ユーザー設定の原状復元：PASS
+- 確認スクリーンショット：`verify-task24-settings-clean.png`、`verify-task24-device-settings-matrix.png`、`verify-task24-editor-2row-bottom-bar.png`、`verify-task24-editor-undo-enabled.png`
+- 開発サーバー状態：`http://localhost:3020` 常駐稼働中
+
+### 変更ファイル一覧
+- `prisma/schema.prisma`
+- `prisma/migrations/20261222083500_add_user_device_settings/migration.sql`（新規）
+- `src/lib/device-settings.ts`（新規）
+- `src/app/api/settings/device/route.ts`（新規）
+- `src/app/device-settings/page.tsx`（新規）
+- `src/app/device-settings/DeviceSettingsClient.tsx`（新規）
+- `src/proxy.ts`
+- `src/app/api/auth/me/route.ts`
+- `src/components/AppPreferencesProvider.tsx`
+- `src/components/MemberHeader.tsx`
+- `src/components/EditorCommentsAndModals.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/editor/[drawingId]/page.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/manual/ManualClient.tsx`
+- `src/generated/manual-data.json`
+- `scripts/generate-manual.ts`
+- `output/result.md`

@@ -85,9 +85,15 @@ export function ManualClient({
               </Link>
               <Link
                 href="/settings"
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                契約設定を開く
+              </Link>
+              <Link
+                href="/device-settings"
                 className="rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1.5 font-bold text-white"
               >
-                個人設定を開く
+                端末設定を開く
               </Link>
             </div>
           </div>
@@ -154,20 +160,27 @@ export function ManualClient({
           <div className="grid md:grid-cols-2 gap-4">
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-2">
               <div className="font-bold text-sm">
-                個人設定の集約と既定出力設定（上部バーの簡素化）
+                「契約設定」と「端末設定」の2画面分離（PC / タブレット / スマホ連動マトリクス）
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                作業領域を広く保つため、表示言語（9言語）・カラーテーマ・<b>背景グリッド表示（既定OFF）</b>・<b>線の表示太さ（この端末）</b>・<b>キーボードショートカット（この端末）</b>・CAD入力モード既定値・作成者表示名に加え、<b>出力時の既定用紙サイズ（例: A3）</b>と<b>既定縮尺（例: 1:100）</b>はすべて{" "}
+                アカウント単位の契約・出力既定値（表示言語9言語・表示名・出力時の既定用紙サイズと既定縮尺）は{" "}
                 <Link
                   href="/settings"
                   className="text-blue-600 dark:text-blue-400 font-bold underline"
                 >
-                  契約設定（/settings）内の「個人設定」
+                  契約設定（/settings）
+                </Link>
+                、端末別の表示・操作設定（カラーテーマ・<b>線の表示太さ</b>・<b>背景グリッド表示</b>・<b>キーボードショートカット</b>・<b>Undo / Redo ボタン表示</b>・CAD入力モード）は{" "}
+                <Link
+                  href="/device-settings"
+                  className="text-blue-600 dark:text-blue-400 font-bold underline"
+                >
+                  端末設定（/device-settings）
                 </Link>{" "}
-                に集約されています。新規作図は<b>ByLayer（レイヤー色参照）</b>を基本とし、選択要素は個別色で上書き可能です。JWW形式取込時は画面表示パレットの線色と文字のイタリック（斜体）属性を保持します。
+                に分離されています。<code>PC / タブレット / スマホ</code> の3列マトリクスでどの端末からでも全端末分を編集してDB保存でき、項目別の<b>「全端末連動」</b>チェックをONにすると1か所の変更が3端末すべてに即時反映されます。新規作図は<b>ByLayer（レイヤー色参照）</b>を基本とし、選択要素は個別色で上書き可能です。
               </p>
               <p className="text-slate-500">
-                <b>線の表示太さ（この端末）</b>はブラウザの <code>localStorage</code> に端末別保存され、未設定時は PC幅（1024px以上）で<b>細線</b>、タブレット・スマホ幅（1024px未満）で<b>標準</b>を自動適用します。<code>/settings</code> から <b>細線 / 標準 / 太め</b> への上書きや「端末既定に戻す」が可能で、印刷・PDF・DXF/JWW出力の実寸線幅には影響しません。ダークモード選択時はCADキャンバスの背景および黒系線色が自動反転して視認性を確保しつつ、印刷・PDF・DXF形式/JWW形式出力の実データ色はそのまま保持されます。
+                <b>Undo / Redo ボタン表示</b>は既定で PC=OFF、タブレット・スマホ=ON です（OFF時も <code>Ctrl+Z</code> / <code>Ctrl+Y</code> ショートカットは動作）。エディタ上部ヘッダーは<b>編集時2行・閲覧時1行</b>に整理され、<code>スナップ</code>・<code>直交</code>・<code>図面枠</code>・<code>基準点コピー</code>・<code>数値ダイレクト入力</code>はキャンバス下端のステータスバーに配置されています。<b>線の表示太さ</b>は画面表示のみ適用され、印刷・PDF・DXF/JWW出力の実寸線幅には影響しません。
               </p>
             </div>
 
