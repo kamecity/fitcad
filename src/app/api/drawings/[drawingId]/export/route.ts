@@ -9,6 +9,22 @@ import {
   type PaperSize,
 } from "@/lib/cad/types";
 import { exportCadToDxfBuffer, exportCadToJwwBuffer } from "@/lib/cad/jww-dxf";
+import { resolveTargetProjectWithAccess } from "@/lib/projects-access";
+
+const VALID_A_PAPERS: PaperSize[] = ["A1", "A2", "A3", "A4"];
+
+function resolveExportPaperSize(
+  requested: string | null,
+  userDefault: string | null,
+  drawingDefault: string | null
+): PaperSize {
+  for (const candidate of [requested, userDefault, drawingDefault]) {
+    if (candidate && VALID_A_PAPERS.includes(candidate as PaperSize)) {
+      return candidate as PaperSize;
+    }
+  }
+  return "A3";
+}
 
 export async function GET(
   request: NextRequest,
@@ -24,23 +40,64 @@ export async function GET(
   });
   if (!drawing) return createStealth404Response();
 
+  const projInfo = await resolveTargetProjectWithAccess(
+    ctx.tenant.id,
+    drawing.projectId,
+    ctx.user
+  );
+  if (!projInfo || !projInfo.access.canView) {
+    return createStealth404Response();
+  }
+
   const format = (
     request.nextUrl.searchParams.get("format") || "dxf"
   ).toLowerCase();
+
+  // JWWダウンロード時ダイアログの一時指定（または個人設定の既定出力用紙・縮尺）を適用
+  const requestedPaper = request.nextUrl.searchParams.get("paperSize");
+  const requestedScale = request.nextUrl.searchParams.get("scale")?.trim() || null;
+
+  const effectivePaperSize = resolveExportPaperSize(
+    requestedPaper,
+    ctx.user.defaultOutputPaperSize,
+    drawing.paperSize
+  );
+  const effectiveScale =
+    requestedScale ||
+    ctx.user.defaultOutputScale ||
+    drawing.scale ||
+    "1:100";
+
   const brand = (ctx.tenant.brandSettings as Record<string, unknown>) || {};
+  const defaultProjectName = !projInfo.project.isDefaultWork
+    ? projInfo.project.name
+    : String(brand.defaultProjectName || "").trim();
+
   const doc = applyDynamicFrameMetadata(
     drawing.cadData as unknown as CadDocument,
     {
       drawingTitle: drawing.title,
       drawingNumber: drawing.drawingNumber,
-      scale: drawing.scale,
-      paperSize: (drawing.paperSize as PaperSize) || "A3",
+      scale: effectiveScale,
+      paperSize: effectivePaperSize,
       companyName: ctx.tenant.name,
-      defaultProjectName: String(brand.defaultProjectName || "").trim(),
+      defaultProjectName,
       authorName: drawing.createdBy?.displayName || ctx.user.displayName,
       updatedAt: drawing.updatedAt,
     }
   );
+
+  // A系（横長 √2:1）フレームで出力設定を同期（コメントピンはDB別テーブルのためCAD要素には一切混入しない）
+  doc.titleBlock.orientation = "landscape";
+  if (doc.printConfig) {
+    doc.printConfig = {
+      ...doc.printConfig,
+      paperSize: effectivePaperSize,
+      orientation: "landscape",
+      scale: effectiveScale,
+      scaleMode: "fixed",
+    };
+  }
 
   const safeBase = `${drawing.drawingNumber}_${drawing.title}`
     .replace(/[\\/:*?"<>|]/g, "_")

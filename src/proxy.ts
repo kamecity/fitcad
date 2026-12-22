@@ -13,7 +13,7 @@ import {
   extractProxyDeviceId,
   resolveClientIpFromHeaders,
 } from "@/lib/auth-guard";
-import { hasCadLicenseRole } from "@/lib/quota";
+import { resolveProjectAccess } from "@/lib/projects-access";
 
 // 公開固定ルート（未ログインでもアクセス可能）
 const PUBLIC_EXACT_PATHS = new Set(["/", "/login"]);
@@ -24,14 +24,16 @@ const PUBLIC_API_PATTERNS = [
 // 会員エリア（有効なセッションクッキー＋DB有効ユーザー必須。未認可時は必ず 0バイト 404 を返す）
 const MEMBER_EXACT_PATHS = new Set(["/projects", "/settings", "/manual"]);
 const MEMBER_API_PATTERNS = [
-  /^\/api\/projects$/,
+  /^\/api\/projects(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/folders(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/drawings$/,
   /^\/api\/drawings\/bulk-delete$/,
+  /^\/api\/drawings\/batch-transfer$/,
   /^\/api\/drawings\/export-zip$/,
   /^\/api\/drawings\/import$/,
   /^\/api\/drawings\/[A-Za-z0-9_-]+$/,
   /^\/api\/drawings\/[A-Za-z0-9_-]+\/(copy|revisions|export|share)$/,
+  /^\/api\/drawings\/[A-Za-z0-9_-]+\/comments(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/share\/[A-Za-z0-9_-]+$/,
   /^\/api\/settings\/(profile|tenant|users)$/,
   /^\/api\/settings\/users\/[A-Za-z0-9_-]+$/,
@@ -44,6 +46,7 @@ const SYSADMIN_EXACT_PATHS = new Set(["/sysadmin"]);
 const SYSADMIN_API_PATTERNS = [
   /^\/api\/sysadmin\/(overview|tenants|quotas|billing|ads|devices|impersonate|stop-impersonate)$/,
   /^\/api\/sysadmin\/tenants\/[A-Za-z0-9_-]+$/,
+  /^\/api\/sysadmin\/projects\/external-sync$/,
 ];
 
 function normalizePathname(pathname: string): string {
@@ -94,7 +97,7 @@ export async function proxy(request: NextRequest) {
     if (qrApiMatch && request.method !== "POST") {
       return createStealth404Response();
     }
-    const token = (qrPageMatch ? qrPageMatch[1] : qrApiMatch![1]);
+    const token = qrPageMatch ? qrPageMatch[1] : qrApiMatch![1];
     const share = await prisma.shareLink.findUnique({
       where: { token },
       select: {
@@ -154,7 +157,11 @@ export async function proxy(request: NextRequest) {
 
     const dbUser = await prisma.user.findUnique({
       where: { id: actorId },
-      select: { isActive: true, systemRole: true, tenant: { select: { isActive: true } } },
+      select: {
+        isActive: true,
+        systemRole: true,
+        tenant: { select: { isActive: true } },
+      },
     });
 
     if (
@@ -169,7 +176,8 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 4. 2D CADエディタルート (`/editor/[drawingId]`): セッション＋CAD利用権＋対象テナント図面実在を検証し、不整合時は 0バイト 404
+  // 4. 2D CADエディタ / 閲覧ルート (`/editor/[drawingId]`):
+  // セッション＋対象テナント図面実在＋プロジェクト閲覧権限を検証し、不整合時は 0バイト 404
   const editorMatch = path.match(/^\/editor\/([A-Za-z0-9_-]+)$/);
   if (editorMatch) {
     const drawingId = editorMatch[1];
@@ -183,6 +191,7 @@ export async function proxy(request: NextRequest) {
       prisma.user.findUnique({
         where: { id: session.userId },
         select: {
+          id: true,
           isActive: true,
           tenantId: true,
           tenantRole: true,
@@ -191,7 +200,21 @@ export async function proxy(request: NextRequest) {
       }),
       prisma.drawing.findUnique({
         where: { id: drawingId },
-        select: { tenantId: true, deletedAt: true },
+        select: {
+          tenantId: true,
+          deletedAt: true,
+          project: {
+            select: {
+              isDefaultWork: true,
+              externalProjectId: true,
+              externalSiteCode: true,
+              deletedAt: true,
+              members: {
+                select: { userId: true, role: true },
+              },
+            },
+          },
+        },
       }),
     ]);
 
@@ -199,17 +222,24 @@ export async function proxy(request: NextRequest) {
       !user ||
       !user.isActive ||
       !user.tenant.isActive ||
-      !hasCadLicenseRole(user.tenantRole) ||
       !drawing ||
       drawing.deletedAt !== null ||
       drawing.tenantId !== user.tenantId
     ) {
       return createStealth404Response();
     }
+
+    if (drawing.project && !drawing.project.deletedAt) {
+      const access = resolveProjectAccess(drawing.project, user);
+      if (!access.canView) {
+        return createStealth404Response();
+      }
+    }
+
     return NextResponse.next();
   }
 
-  // 5. 会員エリアルート（`/projects`, `/settings`, 会員API）
+  // 5. 会員エリアルート（`/projects`, `/settings`, `/manual`, 会員API）
   if (isMemberPath(path)) {
     const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
     const session = verifySessionToken(token);

@@ -564,3 +564,106 @@
 - `src/app/manual/ManualClient.tsx`
 - `src/generated/manual-data.json`（自動更新）
 - `output/result.md`
+
+
+---
+
+## 14. 大型改修：プロジェクト3階層化（`work`・外部連携正本ルール・D&D）、編集/閲覧モード自動判定と切替、ピン留めコメント双方向連動、エディタ内図面即時切替、出力時用紙・縮尺一本化と双方向逆算、動的ズーム下限（2026-12-22 追記）
+
+### 14.1 DBマイグレーション適用内容
+
+- **マイグレーション名**: `20261222003547_add_projects_3tier_comments_and_output_defaults`
+- **追加・拡張モデル**:
+  - `Project`: 3階層の最上位プロジェクト（`isDefaultWork`, `externalProjectId`, `externalSiteCode`, `externalSyncedAt`, `sortOrder`, `deletedAt`）
+  - `ProjectMember` / `enum ProjectMemberRole`（`EDITOR` = 編集可 / `VIEWER_COMMENTER` = 閲覧＋コメント可、`externalMemberId`）
+  - `Folder` / `Drawing`: `projectId` 外部キー（および `Folder.externalFolderId` / `externalSiteCode`）を追加
+  - `DrawingComment` / `DrawingCommentReply` / `enum DrawingCommentStatus`（`OPEN` / `RESOLVED`）：CADエンティティ本体とは完全分離された番号付きピン座標（`pinNo`, `worldX`, `worldY`）・本文・ステータス・返信スレッド
+  - `User`: `defaultOutputPaperSize`（既定 `"A3"`）、`defaultOutputScale`（既定 `"1:100"`）、`externalMemberId`
+
+### 14.2 実施した改修内容（全7タスク）
+
+1. **プロジェクト ＞ フォルダ ＞ 図面の3階層化、`work` プロジェクト、外部連携の正本ルール、D&D移動・複製**
+   - `src/lib/projects-access.ts` にて、テナントごとに削除・名称変更不可の既定作業用プロジェクト `work`（`isDefaultWork: true`）を自動保証し、未指定図面・既存フォルダを安全に `work` へ紐付ける処理を実装。
+   - 外部識別子（`externalProjectId` / `externalSiteCode` / `externalMemberId`）は一般UIおよび一般会員APIレスポンスに一切露出させず、システム管理・内部同期API `POST /api/sysadmin/projects/external-sync` 経由で社内ポータル正本から **プロジェクト名・参加メンバー・権限（`EDITOR` / `VIEWER_COMMENTER`）** を上書き同期する正本優先ルールを実装。連携済みプロジェクトは FitCAD 側での手動変更・削除をロックし、「外部連携により同期管理されています」バッジ・案内を表示。
+   - `/projects`（`src/app/projects/ProjectsClient.tsx`）の左ペインを `プロジェクト → フォルダ` の3階層ツリーへ刷新し、プロジェクトの作成・名称変更・削除・メンバー共有設定（非連携プロジェクトのみ）と、図面行（複数チェック一括対応）のドラッグ＆ドロップ移動（通常D&D）および複製（`Ctrl` / `Alt` + D&D または `コピー` モーダル：`POST /api/drawings/batch-transfer`）を実装。
+
+2. **編集 / 閲覧モード切替（PC初期値：編集、タブレット・スマホ初期値：閲覧）**
+   - `/editor/[drawingId]` 上部バーに **`編集` / `閲覧`** セグメントトグルを配置。
+   - PCアクセス時は **`編集モード`**、タブレット・スマホ幅またはタッチ主体端末では **`閲覧モード`** で自動起動（`VIEWER_COMMENTER` や `ADMIN_ONLY` 等CAD編集権限がない場合は閲覧モード固定）。
+   - 閲覧モードでは作図ツールバー・補助バー・選択・移動・削除・コマンド入力・Undo/Redoを非表示・無効化して描画領域を最大化し、パン・ズーム（1本指/左ドラッグ・ホイール・2本指ピンチ）、全体表示（`F`）、全画面表示、レイヤー表示/非表示切替、およびピン留めコメント追加・確認のみを有効化。
+
+3. **閲覧モードのピン留めコメント機能と一覧リスト双方向連動**
+   - `GET/POST /api/drawings/[drawingId]/comments` および `POST/PATCH/DELETE /api/drawings/[drawingId]/comments/[commentId]` を新設（`tenantId` およびプロジェクト権限を厳密検証）。JWW形式・DXF形式出力およびデフォルト印刷・PDFには一切混入しない構造を徹底。
+   - 閲覧モードの **`コメント追加`** トグルON時のみタップ/クリック位置に番号付きピン（`#1`, `#2`...）を配置し、通常時のパン・ズーム誤タップを防止。
+   - PC・タブレット・スマホ共通の **コメント一覧パネル**（`未解決のみ` / `すべて` フィルタ・返信スレッド・未解決バッジ付き）を実装し、**一覧クリック→該当ピン座標へ自動パン＆ハイライト**、**図面上のピンクリック→一覧パネルを開いて該当スレッドへスクロール** の双方向ジャンプと、編集モードでの **`解決済みにする`** 切替を実装。
+
+4. **エディタ内での図面即時切替**
+   - エディタ上部バーの図面番号・名称表示をクリック可能なドロップダウン（`InEditorDrawingSwitcher`）にし、現在開いている同じプロジェクト内のフォルダ・図面を最優先表示しつつ、番号・名称・フォルダ名でのインクリメンタル検索で別プロジェクトの図面にも即切替可能に実装。
+   - 未保存変更がある場合は確認ダイアログ（`保存して切替` / `破棄して切替` / `キャンセル`）を表示し、切替後も現在の **編集 / 閲覧モード** と **コメント一覧パネルの開閉状態** を引き継ぐ仕組み（React StrictMode 二重マウント耐性付き）を実装。
+
+5. **用紙サイズ・縮尺の出力時設定への一本化とA系フレーム統一・双方向逆算**
+   - 新規図面作成モーダルから「用紙サイズ」「向き」「縮尺」の選択欄を廃止し、実寸座標（1:1 mm）キャンバスで即座に作図開始できるように変更。図面フレームはB系を排除し **A系（横長 $\sqrt{2}:1$）** に統一（エディタ上でワンクリック表示/非表示切替可能）。
+   - `/settings` の個人設定に **「出力時の既定用紙サイズ（例：A3）」「出力時の既定縮尺（例：1:100）」** を追加し、JWW形式ダウンロード時のダイアログにも既定値を初期表示してその場限りで用紙・縮尺を変更出力できるよう実装。
+   - `src/lib/cad/paper-scale-calc.ts` を新設し、印刷/PDFモーダルにて **用紙サイズ選択時は全体が収まる推奨縮尺を自動表示**、**実寸縮尺選択時は必要用紙サイズとはみ出し有無（例：`A3だと収まらないため A2推奨`）を即時表示** する双方向連動を実装。
+
+6. **動的ズーム下限と全体把握（A2/1:100等の大型図面対策）**
+   - `src/lib/cad/renderer.ts` に `computeDynamicZoomLimits()` を実装し、従来の固定 `0.003` 下限を撤廃。図面読込直後に外接矩形全体が余白付きで収まる倍率へ自動ズームフィットするとともに、「図面全体の外接矩形が画面の2〜3割（約25%）に収まる倍率」を最小ズーム下限として動的に算出。また `F` キー（および `全体表示 [F]` ボタン）でいつでも全体復帰できるよう整備（フィレットのエイリアスは `FL` / `FIL` へ整理）。
+
+7. **操作マニュアル（`/manual`）の自動同期**
+   - `npm run generate:manual` により `scripts/generate-manual.ts` / `src/generated/manual-data.json` / `src/app/manual/ManualClient.tsx` を最新仕様へ自動同期。
+
+### 14.3 検証結果サマリー
+
+- `npm run generate:manual` : **PASS**（`sig=19c00b979259, tools=20, langs=9`）
+- `npm run verify:i18n` : **PASS**（9言語 54キー完全一致）
+- `npx tsc --noEmit` : **PASS**（型エラー 0件）
+- `npm run lint` : **PASS**（ESLint エラー・警告 0件）
+- `npm run verify:jww` : **PASS**（JWW Ver.600 バイナリ生成・公式サンプル `.jww` 15件全22,622要素パース成功）
+- `npm run build` : **PASS**（Next.js 16.5.0 本番ビルド成功）
+- 他社登録商標監査（`src/`・`scripts/`）: **0件**
+- **ブラウザ実機 E2E 検証（`http://localhost:3020` / Headless Chrome CDP 全7ステップ PASS）**:
+  - `[1/7]` 新規API（`/api/projects`, `/api/drawings/batch-transfer`, `/api/drawings/*/comments`, `/api/sysadmin/projects/external-sync`）および未定義パスの未認可アクセスがすべて `HTTP 404`・`0 bytes`（ステルス応答）であることを確認済
+  - `[2/7]` 3階層ツリー（プロジェクト ＞ フォルダ ＞ 図面）、`work` 既定プロジェクト（削除保護）、用紙・縮尺欄を廃止した1:1新規作成モーダル、および HTML5 D&D 移動・`Ctrl+D&D` 複製を実測確認済
+  - `[3/7]` `/settings` の既定出力用紙・縮尺保存および一時指定付き JWW バイナリ出力（`JwwData.`）を実測確認済
+  - `[4/7]` PC幅（`1440×900`）アクセス時の「編集モード」初期起動と、モバイル幅（`390×844`）アクセス時の「閲覧モード」初期起動（作図ツールバー・コマンド欄非表示）を実測確認済
+  - `[5/7]` 閲覧モードでのピン留めコメント `#1` 追加、一覧クリック→ピン中央パンおよびピンクリック→一覧再表示の双方向ジャンプ、DXF出力への非混入、編集モードでの「解決済み」切替を実測確認済
+  - `[6/7]` A2/1:100相当（`52,000 × 36,000 mm`）大型図面の自動ズームフィット、動的最小ズーム下限による画面2〜3割までの引き確認、`F` キー全体復帰、印刷モーダルの双方向逆算（`A3` 選択時に `1:200` 推奨、`1:100` 選択時に `A3だと収まらないため A2推奨` 表示）、およびエディタ上部ドロップダウンからの図面切替（モード・コメントパネル開閉状態引き継ぎ）を実測確認済
+  - `[7/7]` `/manual` への最新仕様自動反映を確認済
+
+### 14.4 今回変更・追加したファイル一覧
+
+- `prisma/schema.prisma`
+- `prisma/migrations/20261222003547_add_projects_3tier_comments_and_output_defaults/migration.sql`（新規）
+- `prisma/seed.ts`
+- `src/lib/projects-access.ts`（新規）
+- `src/lib/cad/paper-scale-calc.ts`（新規）
+- `src/components/EditorCommentsAndModals.tsx`（新規）
+- `src/proxy.ts`
+- `src/app/api/projects/route.ts`
+- `src/app/api/projects/[projectId]/route.ts`（新規）
+- `src/app/api/sysadmin/projects/external-sync/route.ts`（新規）
+- `src/app/api/folders/route.ts`
+- `src/app/api/folders/[folderId]/route.ts`
+- `src/app/api/drawings/route.ts`
+- `src/app/api/drawings/[drawingId]/route.ts`
+- `src/app/api/drawings/[drawingId]/copy/route.ts`
+- `src/app/api/drawings/[drawingId]/export/route.ts`
+- `src/app/api/drawings/import/route.ts`
+- `src/app/api/drawings/batch-transfer/route.ts`（新規）
+- `src/app/api/drawings/bulk-delete/route.ts`
+- `src/app/api/drawings/export-zip/route.ts`
+- `src/app/api/drawings/[drawingId]/comments/route.ts`（新規）
+- `src/app/api/drawings/[drawingId]/comments/[commentId]/route.ts`（新規）
+- `src/app/api/settings/profile/route.ts`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/settings/page.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/editor/[drawingId]/page.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `src/lib/cad/renderer.ts`
+- `src/lib/cad/tools-catalog.ts`
+- `scripts/generate-manual.ts`
+- `src/app/manual/ManualClient.tsx`
+- `src/generated/manual-data.json`（自動更新）
+- `output/result.md`

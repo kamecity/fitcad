@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { hasCadLicenseRole } from "@/lib/quota";
+import { resolveTargetProjectWithAccess } from "@/lib/projects-access";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function PATCH(
@@ -20,8 +21,18 @@ export async function PATCH(
   });
   if (!folder) return createStealth404Response();
 
-  const body = (await request.json()) as {
+  const srcProj = await resolveTargetProjectWithAccess(
+    ctx.tenant.id,
+    folder.projectId,
+    ctx.user
+  );
+  if (!srcProj || !srcProj.access.canEditCad) {
+    return createStealth404Response();
+  }
+
+  const body = (await request.json().catch(() => ({}))) as {
     name?: string;
+    projectId?: string | null;
     parentId?: string | null;
   };
 
@@ -32,13 +43,85 @@ export async function PATCH(
     );
   }
 
-  const updated = await prisma.folder.update({
-    where: { id: folder.id },
-    data: {
-      ...(body.name ? { name: body.name.trim() } : {}),
-      ...(body.parentId !== undefined ? { parentId: body.parentId } : {}),
-      syncVersion: { increment: 1 },
-    },
+  let nextProjectId =
+    body.projectId !== undefined ? body.projectId : folder.projectId;
+  if (body.parentId) {
+    const parent = await prisma.folder.findFirst({
+      where: {
+        id: body.parentId,
+        tenantId: ctx.tenant.id,
+        deletedAt: null,
+      },
+    });
+    if (!parent) {
+      return NextResponse.json(
+        { error: "移動先の親フォルダが見つかりません" },
+        { status: 404 }
+      );
+    }
+    nextProjectId = parent.projectId;
+  }
+
+  const dstProj = await resolveTargetProjectWithAccess(
+    ctx.tenant.id,
+    nextProjectId,
+    ctx.user
+  );
+  if (!dstProj || !dstProj.access.canEditCad) {
+    return NextResponse.json(
+      { error: "移動先プロジェクトの編集権限がありません。" },
+      { status: 403 }
+    );
+  }
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const f = await tx.folder.update({
+      where: { id: folder.id },
+      data: {
+        ...(body.name ? { name: body.name.trim() } : {}),
+        ...(body.parentId !== undefined ? { parentId: body.parentId } : {}),
+        projectId: dstProj.project.id,
+        syncVersion: { increment: 1 },
+      },
+    });
+
+    if (folder.projectId !== dstProj.project.id) {
+      // 子孫フォルダおよび配下図面の projectId も追従させる
+      const allFolders = await tx.folder.findMany({
+        where: { tenantId: ctx.tenant.id, deletedAt: null },
+        select: { id: true, parentId: true },
+      });
+      const subtreeIds = new Set<string>([folder.id]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const item of allFolders) {
+          if (
+            item.parentId &&
+            subtreeIds.has(item.parentId) &&
+            !subtreeIds.has(item.id)
+          ) {
+            subtreeIds.add(item.id);
+            grew = true;
+          }
+        }
+      }
+      const idList = Array.from(subtreeIds);
+      await tx.folder.updateMany({
+        where: { tenantId: ctx.tenant.id, id: { in: idList } },
+        data: { projectId: dstProj.project.id },
+      });
+      await tx.drawing.updateMany({
+        where: {
+          tenantId: ctx.tenant.id,
+          folderId: { in: idList },
+          deletedAt: null,
+        },
+        data: { projectId: dstProj.project.id },
+      });
+    }
+
+    return f;
   });
 
   return NextResponse.json({ ok: true, folder: updated });
@@ -59,10 +142,22 @@ export async function DELETE(
   });
   if (!folder) return createStealth404Response();
 
+  const srcProj = await resolveTargetProjectWithAccess(
+    ctx.tenant.id,
+    folder.projectId,
+    ctx.user
+  );
+  if (!srcProj || !srcProj.access.canEditCad) {
+    return createStealth404Response();
+  }
+
   await prisma.$transaction([
     prisma.drawing.updateMany({
       where: { tenantId: ctx.tenant.id, folderId: folder.id },
-      data: { folderId: folder.parentId },
+      data: {
+        folderId: folder.parentId,
+        projectId: srcProj.project.id,
+      },
     }),
     prisma.folder.updateMany({
       where: { tenantId: ctx.tenant.id, parentId: folder.id },

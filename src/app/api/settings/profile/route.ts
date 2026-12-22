@@ -4,15 +4,41 @@ import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 
+const VALID_OUTPUT_PAPERS = new Set(["A1", "A2", "A3", "A4"]);
+const VALID_OUTPUT_SCALES = new Set([
+  "1:10",
+  "1:20",
+  "1:30",
+  "1:50",
+  "1:100",
+  "1:200",
+  "1:500",
+]);
+
 export async function PATCH(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
   if (!ctx) return createStealth404Response();
 
-  const body = (await request.json()) as {
+  const body = (await request.json().catch(() => ({}))) as {
     displayName?: string;
     preferredLanguage?: string;
     preferredTheme?: string;
+    defaultOutputPaperSize?: string;
+    defaultOutputScale?: string;
   };
+
+  const nextPaper =
+    body.defaultOutputPaperSize &&
+    VALID_OUTPUT_PAPERS.has(body.defaultOutputPaperSize.trim())
+      ? body.defaultOutputPaperSize.trim()
+      : undefined;
+
+  const nextScale =
+    body.defaultOutputScale &&
+    (VALID_OUTPUT_SCALES.has(body.defaultOutputScale.trim()) ||
+      /^1:\d{1,4}$/.test(body.defaultOutputScale.trim()))
+      ? body.defaultOutputScale.trim()
+      : undefined;
 
   const updated = await prisma.user.update({
     where: { id: ctx.user.id },
@@ -22,6 +48,8 @@ export async function PATCH(request: NextRequest) {
         ? { preferredLanguage: body.preferredLanguage }
         : {}),
       ...(body.preferredTheme ? { preferredTheme: body.preferredTheme } : {}),
+      ...(nextPaper ? { defaultOutputPaperSize: nextPaper } : {}),
+      ...(nextScale ? { defaultOutputScale: nextScale } : {}),
     },
   });
 
@@ -32,6 +60,8 @@ export async function PATCH(request: NextRequest) {
       displayName: updated.displayName,
       preferredLanguage: updated.preferredLanguage,
       preferredTheme: updated.preferredTheme,
+      defaultOutputPaperSize: updated.defaultOutputPaperSize,
+      defaultOutputScale: updated.defaultOutputScale,
     },
   });
 }

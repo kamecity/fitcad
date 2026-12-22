@@ -10,14 +10,41 @@ import type { EffectiveQuotaSummary } from "@/lib/quota";
 import type {
   CadDocument,
   NewDrawingInitialState,
-  PaperOrientation,
   PaperSize,
   PrintConfig,
 } from "@/lib/cad/types";
 import { exportCadDocumentToPdf } from "@/lib/cad/pdf-print";
 
+export interface ProjectMemberItem {
+  userId: string;
+  role: "EDITOR" | "VIEWER_COMMENTER";
+  displayName: string;
+  email: string;
+}
+
+export interface ProjectRow {
+  id: string;
+  name: string;
+  isDefaultWork: boolean;
+  isExternallyManaged: boolean;
+  externalSyncedAt: string | null;
+  canEditCad: boolean;
+  canComment: boolean;
+  canManageProject: boolean;
+  effectiveRole: "EDITOR" | "VIEWER_COMMENTER" | "NONE";
+  members: ProjectMemberItem[];
+}
+
+export interface TenantUserOption {
+  id: string;
+  displayName: string;
+  email: string;
+  tenantRole: string;
+}
+
 interface FolderRow {
   id: string;
+  projectId: string;
   parentId: string | null;
   name: string;
   sortOrder: number;
@@ -25,6 +52,7 @@ interface FolderRow {
 
 interface DrawingRow {
   id: string;
+  projectId: string;
   folderId: string | null;
   title: string;
   drawingNumber: string;
@@ -35,6 +63,8 @@ interface DrawingRow {
   authorName: string;
   revisionCount: number;
   shareCount: number;
+  openCommentCount: number;
+  canEditCad: boolean;
   updatedAt: string;
 }
 
@@ -60,31 +90,80 @@ interface RevisionItem {
   createdAt: string;
 }
 
+const JWW_PAPER_OPTIONS: PaperSize[] = ["A4", "A3", "A2", "A1"];
+const JWW_SCALE_OPTIONS = [
+  "1:10",
+  "1:20",
+  "1:30",
+  "1:50",
+  "1:100",
+  "1:200",
+  "1:500",
+];
+
 export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
   const { t } = useAppPreferences();
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [projects, setProjects] = useState<ProjectRow[]>([]);
+  const [workProjectId, setWorkProjectId] = useState<string>("");
   const [folders, setFolders] = useState<FolderRow[]>([]);
   const [drawings, setDrawings] = useState<DrawingRow[]>([]);
+  const [tenantUsers, setTenantUsers] = useState<TenantUserOption[]>([]);
   const [quota, setQuota] = useState<EffectiveQuotaSummary | null>(null);
   const [hasCadAccess, setHasCadAccess] = useState(true);
+  const [userOutputDefaults, setUserOutputDefaults] = useState<{
+    paperSize: PaperSize;
+    scale: string;
+  }>({ paperSize: "A3", scale: "1:100" });
 
+  // Tree selection: null projectId + null folderId = "すべての図面"
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
+    null
+  );
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(
+    new Set()
+  );
+
   const [checkedDrawingIds, setCheckedDrawingIds] = useState<Set<string>>(
     new Set()
   );
 
-  // New Drawing Modal (with initialState: "blank" | "framed" & sequential auto-numbering)
+  // HTML5 Drag & Drop state
+  const [draggedIds, setDraggedIds] = useState<string[]>([]);
+  const [dropHoverTarget, setDropHoverTarget] = useState<{
+    key: string;
+    mode: "move" | "copy";
+  } | null>(null);
+
+  // Project create / share / manage modals
+  const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [shareProjectModal, setShareProjectModal] = useState<ProjectRow | null>(
+    null
+  );
+  const [shareRestrictEnabled, setShareRestrictEnabled] = useState(false);
+  const [shareDraftMembers, setShareDraftMembers] = useState<
+    Record<string, "EDITOR" | "VIEWER_COMMENTER" | "OFF">
+  >({});
+
+  // New Drawing Modal (Paper & Scale selectors abolished -> immediate 1:1 real-world mm canvas!)
   const [showNewDrawingModal, setShowNewDrawingModal] = useState(false);
   const [newTitle, setNewTitle] = useState("新規図面");
   const [newNumber, setNewNumber] = useState("D-001");
   const [newInitialState, setNewInitialState] =
     useState<NewDrawingInitialState>("framed");
-  const [newPaper, setNewPaper] = useState<PaperSize>("A3");
-  const [newOrientation, setNewOrientation] =
-    useState<PaperOrientation>("landscape");
-  const [newScale, setNewScale] = useState("1:50");
+  const [newTargetProjectId, setNewTargetProjectId] = useState<string>("");
+  const [newTargetFolderId, setNewTargetFolderId] = useState<string>("");
+
+  // JWW One-Time Output Dialog (pre-filled with user's /settings defaultOutputPaperSize & defaultOutputScale)
+  const [jwwDialogTarget, setJwwDialogTarget] = useState<DrawingRow | null>(
+    null
+  );
+  const [jwwPaperSize, setJwwPaperSize] = useState<PaperSize>("A3");
+  const [jwwScale, setJwwScale] = useState<string>("1:100");
 
   // Rename Drawing Title & Drawing Number modal
   const [renameTarget, setRenameTarget] = useState<DrawingRow | null>(null);
@@ -99,12 +178,13 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
   } | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
-  // Copy modal
+  // Copy modal (Project + Folder 3-tier support)
   const [copySource, setCopySource] = useState<DrawingRow | null>(null);
+  const [copyTargetProjectId, setCopyTargetProjectId] = useState<string>("");
   const [copyTargetFolderId, setCopyTargetFolderId] = useState<string>("");
   const [copyTitle, setCopyTitle] = useState("");
 
-  // QR share modal (with "latest" vs "pinned" revision mode + one-click pinned PDF)
+  // QR share modal
   const [qrDrawing, setQrDrawing] = useState<DrawingRow | null>(null);
   const [qrLinks, setQrLinks] = useState<ShareLinkItem[]>([]);
   const [qrLabel, setQrLabel] = useState("");
@@ -122,75 +202,259 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
 
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
+  const applyProjectsApiPayload = useCallback(
+    (json: {
+      hasCadAccess: boolean;
+      workProjectId: string;
+      userOutputDefaults?: { paperSize?: string; scale?: string };
+      projects: ProjectRow[];
+      folders: FolderRow[];
+      drawings: DrawingRow[];
+      tenantUsers: TenantUserOption[];
+      quota: EffectiveQuotaSummary;
+    }) => {
+      setHasCadAccess(json.hasCadAccess);
+      setWorkProjectId(json.workProjectId);
+      setProjects(json.projects || []);
+      setFolders(json.folders || []);
+      setDrawings(json.drawings || []);
+      setTenantUsers(json.tenantUsers || []);
+      setQuota(json.quota);
+      if (json.userOutputDefaults) {
+        const p = JWW_PAPER_OPTIONS.includes(
+          json.userOutputDefaults.paperSize as PaperSize
+        )
+          ? (json.userOutputDefaults.paperSize as PaperSize)
+          : "A3";
+        setUserOutputDefaults({
+          paperSize: p,
+          scale: json.userOutputDefaults.scale || "1:100",
+        });
+      }
+    },
+    []
+  );
+
   const loadProjects = useCallback(async () => {
     const projRes = await fetch("/api/projects");
     if (projRes.ok) {
-      const json = (await projRes.json()) as {
-        hasCadAccess: boolean;
-        folders: FolderRow[];
-        drawings: DrawingRow[];
-        quota: EffectiveQuotaSummary;
-      };
-      setHasCadAccess(json.hasCadAccess);
-      setFolders(json.folders);
-      setDrawings(json.drawings);
-      setQuota(json.quota);
+      const json = await projRes.json();
+      applyProjectsApiPayload(json);
     }
-  }, []);
+  }, [applyProjectsApiPayload]);
 
   useEffect(() => {
     let active = true;
     void fetch("/api/projects").then(async (projRes) => {
       if (!active) return;
       if (projRes.ok) {
-        const json = (await projRes.json()) as {
-          hasCadAccess: boolean;
-          folders: FolderRow[];
-          drawings: DrawingRow[];
-          quota: EffectiveQuotaSummary;
-        };
-        setHasCadAccess(json.hasCadAccess);
-        setFolders(json.folders);
-        setDrawings(json.drawings);
-        setQuota(json.quota);
+        const json = await projRes.json();
+        applyProjectsApiPayload(json);
       }
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [applyProjectsApiPayload]);
 
-  const folderTree = useMemo(() => {
-    const result: Array<FolderRow & { depth: number }> = [];
-    const visit = (parentId: string | null, depth: number) => {
-      for (const f of folders.filter((x) => x.parentId === parentId)) {
-        result.push({ ...f, depth });
-        visit(f.id, depth + 1);
-      }
-    };
-    visit(null, 0);
-    return result;
-  }, [folders]);
+  const projectMap = useMemo(
+    () => new Map(projects.map((p) => [p.id, p])),
+    [projects]
+  );
+
+  const folderMap = useMemo(
+    () => new Map(folders.map((f) => [f.id, f])),
+    [folders]
+  );
+
+  const foldersByProject = useMemo(() => {
+    const map = new Map<string, Array<FolderRow & { depth: number }>>();
+    for (const proj of projects) {
+      const pFolders = folders.filter((f) => f.projectId === proj.id);
+      const list: Array<FolderRow & { depth: number }> = [];
+      const visit = (parentId: string | null, depth: number) => {
+        for (const f of pFolders.filter((x) => x.parentId === parentId)) {
+          list.push({ ...f, depth });
+          visit(f.id, depth + 1);
+        }
+      };
+      visit(null, 0);
+      map.set(proj.id, list);
+    }
+    return map;
+  }, [projects, folders]);
+
+  const activeSelectedProject = useMemo(() => {
+    if (selectedProjectId) return projectMap.get(selectedProjectId) || null;
+    if (selectedFolderId) {
+      const f = folderMap.get(selectedFolderId);
+      if (f) return projectMap.get(f.projectId) || null;
+    }
+    return null;
+  }, [selectedProjectId, selectedFolderId, projectMap, folderMap]);
 
   const visibleDrawings = useMemo(() => {
-    if (!selectedFolderId) return drawings;
-    return drawings.filter((d) => d.folderId === selectedFolderId);
-  }, [drawings, selectedFolderId]);
+    if (selectedFolderId) {
+      return drawings.filter((d) => d.folderId === selectedFolderId);
+    }
+    if (selectedProjectId) {
+      return drawings.filter((d) => d.projectId === selectedProjectId);
+    }
+    return drawings;
+  }, [drawings, selectedProjectId, selectedFolderId]);
 
-  const handleCreateFolder = async () => {
+  const editableProjects = useMemo(
+    () => projects.filter((p) => p.canEditCad),
+    [projects]
+  );
+
+  // ---- Project CRUD & Sharing ----
+  const handleCreateProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newProjectName.trim();
+    if (!trimmed) return;
+    const res = await fetch("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: trimmed }),
+    });
+    const out = (await res.json()) as {
+      ok?: boolean;
+      project?: { id: string; name: string };
+      error?: string;
+    };
+    if (!res.ok || !out.project) {
+      setStatusMsg(out.error || "プロジェクトの作成に失敗しました");
+      return;
+    }
+    setNewProjectName("");
+    setShowCreateProjectModal(false);
+    setSelectedProjectId(out.project.id);
+    setSelectedFolderId(null);
+    setStatusMsg(`プロジェクト「${out.project.name}」を作成しました。`);
+    await loadProjects();
+  };
+
+  const handleRenameProject = async (proj: ProjectRow) => {
+    if (proj.isDefaultWork || proj.isExternallyManaged) return;
+    const nextName = window.prompt("プロジェクト名を変更", proj.name);
+    if (!nextName?.trim() || nextName.trim() === proj.name) return;
+    const res = await fetch(`/api/projects/${proj.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: nextName.trim() }),
+    });
+    const out = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      setStatusMsg(out.error || "プロジェクト名の変更に失敗しました");
+      return;
+    }
+    setStatusMsg(`プロジェクト名を「${nextName.trim()}」へ変更しました。`);
+    await loadProjects();
+  };
+
+  const handleDeleteProject = async (proj: ProjectRow) => {
+    if (proj.isDefaultWork || proj.isExternallyManaged) return;
+    if (
+      !window.confirm(
+        `プロジェクト「${proj.name}」を削除しますか？（配下に残っている図面は既定の「work」プロジェクトへ退避されます）`
+      )
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/projects/${proj.id}`, { method: "DELETE" });
+    const out = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      setStatusMsg(out.error || "プロジェクトの削除に失敗しました");
+      return;
+    }
+    if (selectedProjectId === proj.id) {
+      setSelectedProjectId(workProjectId || null);
+      setSelectedFolderId(null);
+    }
+    setStatusMsg(
+      `プロジェクト「${proj.name}」を削除しました（残存図面は work へ移動）。`
+    );
+    await loadProjects();
+  };
+
+  const openShareModal = (proj: ProjectRow) => {
+    setShareProjectModal(proj);
+    const hasExplicitList = proj.members.length > 0;
+    setShareRestrictEnabled(hasExplicitList);
+    const map: Record<string, "EDITOR" | "VIEWER_COMMENTER" | "OFF"> = {};
+    for (const u of tenantUsers) {
+      const existing = proj.members.find((m) => m.userId === u.id);
+      if (existing) {
+        map[u.id] = existing.role;
+      } else {
+        map[u.id] = hasExplicitList ? "OFF" : "EDITOR";
+      }
+    }
+    setShareDraftMembers(map);
+  };
+
+  const handleSaveProjectMembers = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!shareProjectModal || shareProjectModal.isExternallyManaged) return;
+    const membersPayload = shareRestrictEnabled
+      ? Object.entries(shareDraftMembers)
+          .filter(([, role]) => role !== "OFF")
+          .map(([userId, role]) => ({
+            userId,
+            role: role as "EDITOR" | "VIEWER_COMMENTER",
+          }))
+      : [];
+    const res = await fetch(`/api/projects/${shareProjectModal.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ members: membersPayload }),
+    });
+    const out = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      setStatusMsg(out.error || "共有設定の更新に失敗しました");
+      return;
+    }
+    setShareProjectModal(null);
+    setStatusMsg("プロジェクトの共有メンバーと権限を更新しました。");
+    await loadProjects();
+  };
+
+  // ---- Folder CRUD ----
+  const handleCreateFolder = async (explicitProjectId?: string) => {
+    const targetPid =
+      explicitProjectId ||
+      activeSelectedProject?.id ||
+      workProjectId ||
+      projects[0]?.id;
+    if (!targetPid) return;
+    const parentId =
+      !explicitProjectId &&
+      selectedFolderId &&
+      folderMap.get(selectedFolderId)?.projectId === targetPid
+        ? selectedFolderId
+        : null;
+
     const name = window.prompt(
       "新規フォルダ名を入力してください",
-      "新規現場フォルダ"
+      "新規フォルダ"
     );
     if (!name?.trim()) return;
     const res = await fetch("/api/folders", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: name.trim(), parentId: selectedFolderId }),
+      body: JSON.stringify({
+        name: name.trim(),
+        projectId: targetPid,
+        parentId,
+      }),
     });
+    const out = (await res.json()) as { error?: string };
     if (res.ok) {
       setStatusMsg("フォルダを作成しました。");
       await loadProjects();
+    } else {
+      setStatusMsg(out.error || "フォルダ作成に失敗しました");
     }
   };
 
@@ -208,17 +472,14 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     }
   };
 
-  const handleMoveFolder = async (
-    folder: FolderRow,
-    nextParentId: string | null
-  ) => {
+  const handleMoveFolderUp = async (folder: FolderRow) => {
     const res = await fetch(`/api/folders/${folder.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ parentId: nextParentId }),
+      body: JSON.stringify({ parentId: null }),
     });
     if (res.ok) {
-      setStatusMsg("フォルダ階層を移動しました。");
+      setStatusMsg("フォルダをプロジェクト直下へ移動しました。");
       await loadProjects();
     }
   };
@@ -239,6 +500,103 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     }
   };
 
+  // ---- Drag & Drop (Move & Ctrl/Alt Copy across Folders and Projects) ----
+  const handleDrawingDragStart = (
+    e: React.DragEvent<HTMLTableRowElement>,
+    drawing: DrawingRow
+  ) => {
+    const ids =
+      checkedDrawingIds.has(drawing.id) && checkedDrawingIds.size > 1
+        ? Array.from(checkedDrawingIds)
+        : [drawing.id];
+    setDraggedIds(ids);
+    e.dataTransfer.effectAllowed = "copyMove";
+    e.dataTransfer.setData(
+      "application/x-fitcad-drawings",
+      JSON.stringify({ drawingIds: ids })
+    );
+    e.dataTransfer.setData("text/plain", ids.join(","));
+  };
+
+  const handleDrawingDragEnd = () => {
+    setDraggedIds([]);
+    setDropHoverTarget(null);
+  };
+
+  const handleContainerDragOver = (
+    e: React.DragEvent<HTMLElement>,
+    targetKey: string,
+    canDrop: boolean
+  ) => {
+    if (!canDrop) return;
+    e.preventDefault();
+    const isCopy = e.ctrlKey || e.altKey;
+    e.dataTransfer.dropEffect = isCopy ? "copy" : "move";
+    setDropHoverTarget((prev) =>
+      prev?.key === targetKey && prev.mode === (isCopy ? "copy" : "move")
+        ? prev
+        : { key: targetKey, mode: isCopy ? "copy" : "move" }
+    );
+  };
+
+  const handleContainerDrop = async (
+    e: React.DragEvent<HTMLElement>,
+    targetProjectId: string,
+    targetFolderId: string | null,
+    targetLabel: string
+  ) => {
+    e.preventDefault();
+    setDropHoverTarget(null);
+    const isCopy = e.ctrlKey || e.altKey;
+    const mode: "move" | "copy" = isCopy ? "copy" : "move";
+
+    let ids: string[] = draggedIds;
+    const payloadRaw = e.dataTransfer.getData("application/x-fitcad-drawings");
+    if (payloadRaw) {
+      try {
+        const parsed = JSON.parse(payloadRaw) as { drawingIds?: string[] };
+        if (Array.isArray(parsed.drawingIds) && parsed.drawingIds.length > 0) {
+          ids = parsed.drawingIds;
+        }
+      } catch {
+        // Fallback to draggedIds state
+      }
+    }
+    setDraggedIds([]);
+    if (ids.length === 0) return;
+
+    const res = await fetch("/api/drawings/batch-transfer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode,
+        drawingIds: ids,
+        targetProjectId,
+        targetFolderId,
+      }),
+    });
+    const out = (await res.json()) as {
+      ok?: boolean;
+      count?: number;
+      error?: string;
+    };
+    if (!res.ok) {
+      setStatusMsg(
+        out.error ||
+          (mode === "copy" ? "D&D複製に失敗しました" : "D&D移動に失敗しました")
+      );
+      return;
+    }
+
+    setStatusMsg(
+      mode === "copy"
+        ? `${out.count ?? ids.length}件の図面を「${targetLabel}」へ複製しました。`
+        : `${out.count ?? ids.length}件の図面を「${targetLabel}」へ移動しました。`
+    );
+    await loadProjects();
+  };
+
+  // ---- New Drawing (1:1 Real-World mm, defaults to work project if unspecified) ----
   const openNewDrawingModalWithAutoMeta = () => {
     const usedTitles = new Set(drawings.map((d) => d.title.trim()));
     const usedNumbers = new Set(
@@ -265,8 +623,21 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
       }
     }
 
+    const defaultPid =
+      (activeSelectedProject?.canEditCad ? activeSelectedProject.id : null) ||
+      workProjectId ||
+      editableProjects[0]?.id ||
+      "";
+    const defaultFid =
+      selectedFolderId &&
+      folderMap.get(selectedFolderId)?.projectId === defaultPid
+        ? selectedFolderId
+        : "";
+
     setNewTitle(suggestedTitle);
     setNewNumber(suggestedNumber);
+    setNewTargetProjectId(defaultPid);
+    setNewTargetFolderId(defaultFid);
     setShowNewDrawingModal(true);
   };
 
@@ -279,10 +650,8 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
         title: newTitle.trim(),
         drawingNumber: newNumber.trim() || "-",
         initialState: newInitialState,
-        paperSize: newPaper,
-        orientation: newOrientation,
-        scale: newScale,
-        folderId: selectedFolderId,
+        projectId: newTargetProjectId || workProjectId || null,
+        folderId: newTargetFolderId || null,
       }),
     });
     const out = (await res.json()) as {
@@ -303,7 +672,16 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     if (!file) return;
     const fd = new FormData();
     fd.append("file", file);
-    if (selectedFolderId) fd.append("folderId", selectedFolderId);
+    const targetPid =
+      (activeSelectedProject?.canEditCad ? activeSelectedProject.id : null) ||
+      workProjectId;
+    if (targetPid) fd.append("projectId", targetPid);
+    if (
+      selectedFolderId &&
+      folderMap.get(selectedFolderId)?.projectId === targetPid
+    ) {
+      fd.append("folderId", selectedFolderId);
+    }
 
     const res = await fetch("/api/drawings/import", {
       method: "POST",
@@ -333,6 +711,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        targetProjectId: copyTargetProjectId || workProjectId || null,
         targetFolderId: copyTargetFolderId || null,
         newTitle: copyTitle,
       }),
@@ -418,18 +797,31 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
       setDeleteConfirm(null);
       await loadProjects();
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : "削除処理に失敗しました");
+      setStatusMsg(
+        err instanceof Error ? err.message : "削除処理に失敗しました"
+      );
     } finally {
       setDeleteBusy(false);
     }
   };
 
-  const handleExportZip = async (byFolderOnly = false) => {
+  const handleExportZip = async (byContainerOnly = false) => {
     const ids = Array.from(checkedDrawingIds);
     const payload =
-      !byFolderOnly && ids.length > 0
-        ? { drawingIds: ids, format: "both" }
-        : { folderId: selectedFolderId, format: "both" };
+      !byContainerOnly && ids.length > 0
+        ? {
+            drawingIds: ids,
+            format: "both",
+            paperSize: userOutputDefaults.paperSize,
+            scale: userOutputDefaults.scale,
+          }
+        : {
+            projectId: selectedProjectId,
+            folderId: selectedFolderId,
+            format: "both",
+            paperSize: userOutputDefaults.paperSize,
+            scale: userOutputDefaults.scale,
+          };
 
     const res = await fetch("/api/drawings/export-zip", {
       method: "POST",
@@ -447,6 +839,27 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     a.download = `fitcad_bundle_${Date.now()}.zip`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const openJwwOutputModal = (d: DrawingRow) => {
+    setJwwDialogTarget(d);
+    setJwwPaperSize(userOutputDefaults.paperSize);
+    setJwwScale(userOutputDefaults.scale);
+  };
+
+  const handleConfirmJwwDownload = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!jwwDialogTarget) return;
+    const url = `/api/drawings/${jwwDialogTarget.id}/export?format=jww&paperSize=${encodeURIComponent(
+      jwwPaperSize
+    )}&scale=${encodeURIComponent(jwwScale)}`;
+    const a = document.createElement("a");
+    a.href = url;
+    a.click();
+    setStatusMsg(
+      `「${jwwDialogTarget.title}」をJWW形式（${jwwPaperSize} / ${jwwScale}）で出力しました。`
+    );
+    setJwwDialogTarget(null);
   };
 
   const openQrModal = async (d: DrawingRow) => {
@@ -471,10 +884,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
       body: JSON.stringify({
         label: qrLabel,
         revisionMode: qrRevisionMode,
-        pinnedRevisionNo:
-          qrRevisionMode === "pinned"
-            ? qrPinnedRevNo
-            : null,
+        pinnedRevisionNo: qrRevisionMode === "pinned" ? qrPinnedRevNo : null,
         passcode: qrPasscode || undefined,
         expiresInDays: qrExpireDays ? Number(qrExpireDays) : null,
       }),
@@ -502,10 +912,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     }
   };
 
-  /**
-   * ワンクリック「版固定PDF（QR埋め込み済）」ダウンロード
-   * 対象図面（または指定Rev固定QRリンク）がない場合は現在の版で固定したQRトークンを自動取得して図面枠に合成しPDF保存する
-   */
   const handleDownloadPinnedQrPdf = async (
     d: DrawingRow,
     existingLink?: ShareLinkItem
@@ -531,7 +937,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
 
       let shareUrl = existingLink?.url || "";
       if (!shareUrl) {
-        // Issue or reuse an active pinned share link for this revision
         const shareListRes = await fetch(`/api/drawings/${d.id}/share`);
         if (shareListRes.ok) {
           const sl = (await shareListRes.json()) as { links: ShareLinkItem[] };
@@ -545,7 +950,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
             shareUrl = found.url;
           }
         }
-        if (!shareUrl && hasCadAccess) {
+        if (!shareUrl && d.canEditCad) {
           const createRes = await fetch(`/api/drawings/${d.id}/share`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -569,10 +974,10 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
       }
 
       const printCfg: PrintConfig = cadDoc.printConfig || {
-        paperSize: (detailJson.drawing.paperSize as PaperSize) || "A3",
-        orientation: cadDoc.titleBlock?.orientation || "landscape",
-        scaleMode: "fixed",
-        scale: detailJson.drawing.scale || "1:50",
+        paperSize: userOutputDefaults.paperSize || "A3",
+        orientation: "landscape",
+        scaleMode: "fit",
+        scale: userOutputDefaults.scale || "1:100",
         includeTitleFrame: true,
         includeQrCode: true,
       };
@@ -586,6 +991,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
         doc: cadDoc,
         printConfig: {
           ...printCfg,
+          orientation: "landscape",
           includeTitleFrame: true,
           includeQrCode: Boolean(shareUrl),
         },
@@ -629,6 +1035,10 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     }
   };
 
+  const canCreateInCurrentContext =
+    hasCadAccess &&
+    (activeSelectedProject ? activeSelectedProject.canEditCad : editableProjects.length > 0);
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <MemberHeader user={navUser} activeRoute="projects" />
@@ -647,7 +1057,10 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                 {Math.round(
                   quota.userEffectiveMaxDbBytes / (1024 * 1024)
                 ).toLocaleString()}
-                MB
+                MB | 出力既定:{" "}
+                <b>
+                  {userOutputDefaults.paperSize} / {userOutputDefaults.scale}
+                </b>
               </div>
             )}
           </div>
@@ -663,8 +1076,16 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
               <>
                 <button
                   type="button"
-                  onClick={handleCreateFolder}
+                  onClick={() => setShowCreateProjectModal(true)}
                   className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  + プロジェクト
+                </button>
+                <button
+                  type="button"
+                  disabled={!canCreateInCurrentContext}
+                  onClick={() => handleCreateFolder()}
+                  className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
                 >
                   + {t("projects.newFolder")}
                 </button>
@@ -677,8 +1098,9 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                 />
                 <button
                   type="button"
+                  disabled={!canCreateInCurrentContext}
                   onClick={() => fileInputRef.current?.click()}
-                  className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
                 >
                   {t("projects.importCad")}
                 </button>
@@ -697,7 +1119,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                       setDeleteConfirm({
                         mode: "bulk",
                         ids,
-                        summary: `選択中の図面 ${ids.length} 件（および関連するリビジョン履歴・共有QRリンク）を一括削除します。この操作は元に戻せません。`,
+                        summary: `選択中の図面 ${ids.length} 件（および関連するリビジョン履歴・コメント・共有QRリンク）を一括削除します。この操作は元に戻せません。`,
                       });
                     }}
                     className="rounded-md border border-red-400 dark:border-red-800 bg-red-50 dark:bg-red-950/60 px-3 py-1.5 text-xs font-bold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/60"
@@ -715,7 +1137,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
               </>
             ) : (
               <span className="rounded-md bg-slate-200 dark:bg-slate-800 px-3 py-1.5 text-xs font-medium">
-                管理者専用ロール（CAD利用権なし）のため閲覧と出力のみ可能です
+                閲覧とコメントモード（CAD編集対象外ロール）
               </span>
             )}
           </div>
@@ -727,30 +1149,33 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
           </div>
         )}
 
-        {/* Main 2-Column Explorer */}
+        {/* Main 2-Column 3-Tier Explorer (Project > Folder > Drawing) */}
         <div className="grid lg:grid-cols-12 gap-4">
-          {/* Compact Folder Hierarchy Sidebar */}
-          <aside className="lg:col-span-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-1">
-            <div className="flex items-center justify-between mb-1.5">
+          {/* Left Pane: 3-Tier Project -> Folder Tree with Drag & Drop Dropzones */}
+          <aside className="lg:col-span-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2">
+            <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                階層フォルダ
+                プロジェクト / フォルダ
               </span>
-              {selectedFolderId && (
+              {(selectedProjectId || selectedFolderId) && (
                 <button
                   type="button"
                   onClick={() => handleExportZip(true)}
                   className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline"
                 >
-                  フォルダZIP
+                  一括ZIP
                 </button>
               )}
             </div>
 
             <button
               type="button"
-              onClick={() => setSelectedFolderId(null)}
+              onClick={() => {
+                setSelectedProjectId(null);
+                setSelectedFolderId(null);
+              }}
               className={`w-full text-left rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
-                selectedFolderId === null
+                selectedProjectId === null && selectedFolderId === null
                   ? "bg-blue-600 text-white"
                   : "hover:bg-slate-100 dark:hover:bg-slate-800"
               }`}
@@ -758,245 +1183,666 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
               {t("projects.allDrawings")} ({drawings.length})
             </button>
 
-            <div className="space-y-0.5">
-              {folderTree.map((folder) => (
-                <div
-                  key={folder.id}
-                  style={{ paddingLeft: `${folder.depth * 10}px` }}
-                  className="group flex items-center justify-between gap-1"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setSelectedFolderId(folder.id)}
-                    className={`flex-1 truncate text-left rounded-md px-2 py-1 text-xs font-medium transition ${
-                      selectedFolderId === folder.id
-                        ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300 font-bold"
-                        : "hover:bg-slate-100 dark:hover:bg-slate-800"
-                    }`}
+            <div className="text-[10px] text-slate-400 px-1">
+              図面行をD&amp;Dで移動（Ctrl/Alt+D&amp;Dで複製）
+            </div>
+
+            <div className="space-y-1.5">
+              {projects.map((proj) => {
+                const projKey = `proj:${proj.id}`;
+                const projFolders = foldersByProject.get(proj.id) || [];
+                const projDrawingCount = drawings.filter(
+                  (d) => d.projectId === proj.id
+                ).length;
+                const isProjSelected =
+                  selectedProjectId === proj.id && selectedFolderId === null;
+                const isCollapsed = collapsedProjects.has(proj.id);
+                const hoverState =
+                  dropHoverTarget?.key === projKey ? dropHoverTarget : null;
+
+                return (
+                  <div
+                    key={proj.id}
+                    className="rounded-lg border border-slate-200/80 dark:border-slate-800 p-1.5 space-y-0.5 bg-slate-50/50 dark:bg-slate-950/30"
                   >
-                    📁 {folder.name}
-                  </button>
-                  {hasCadAccess && (
-                    <div className="hidden group-hover:flex items-center gap-0.5 text-[10px]">
-                      <button
-                        type="button"
-                        onClick={() => handleRenameFolder(folder)}
-                        className="rounded px-1 py-0.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200"
-                      >
-                        名変
-                      </button>
-                      {folder.parentId && (
+                    {/* Project Node (also D&D target for placing directly under Project root) */}
+                    <div
+                      data-drop-project-id={proj.id}
+                      onDragOver={(e) =>
+                        handleContainerDragOver(e, projKey, proj.canEditCad)
+                      }
+                      onDragLeave={() =>
+                        setDropHoverTarget((prev) =>
+                          prev?.key === projKey ? null : prev
+                        )
+                      }
+                      onDrop={(e) =>
+                        void handleContainerDrop(
+                          e,
+                          proj.id,
+                          null,
+                          `プロジェクト: ${proj.name}`
+                        )
+                      }
+                      className={`group flex items-center justify-between gap-1 rounded-md px-1.5 py-1 transition ${
+                        hoverState
+                          ? hoverState.mode === "copy"
+                            ? "ring-2 ring-emerald-500 bg-emerald-50 dark:bg-emerald-950/60"
+                            : "ring-2 ring-blue-500 bg-blue-50 dark:bg-blue-950/60"
+                          : isProjSelected
+                            ? "bg-blue-600 text-white"
+                            : "hover:bg-slate-100 dark:hover:bg-slate-800"
+                      }`}
+                    >
+                      <div className="flex items-center gap-1 min-w-0 flex-1">
                         <button
                           type="button"
-                          onClick={() => handleMoveFolder(folder, null)}
-                          className="rounded px-1 py-0.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200"
-                        >
-                          上へ
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteFolder(folder)}
-                        className="rounded px-1 py-0.5 bg-red-50 text-red-600 dark:bg-red-950 dark:text-red-300"
-                      >
-                        削除
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </aside>
-
-          {/* High-Density 1-Line Compact Drawing Table */}
-          <section className="lg:col-span-9 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-            {visibleDrawings.length === 0 ? (
-              <div className="p-10 text-center text-xs text-slate-500">
-                このフォルダには図面がありません。「新規図面作成」または「JWW/DXF読込」から追加してください。
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-[11px] font-semibold text-slate-500">
-                      <th className="w-8 py-2 pl-3 pr-1">
-                        <input
-                          type="checkbox"
-                          aria-label="すべて選択"
-                          checked={
-                            visibleDrawings.length > 0 &&
-                            visibleDrawings.every((d) =>
-                              checkedDrawingIds.has(d.id)
-                            )
-                          }
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setCheckedDrawingIds(
-                                new Set(visibleDrawings.map((d) => d.id))
-                              );
-                            } else {
-                              setCheckedDrawingIds(new Set());
-                            }
+                          onClick={() => {
+                            setCollapsedProjects((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(proj.id)) next.delete(proj.id);
+                              else next.add(proj.id);
+                              return next;
+                            });
                           }}
-                          className="h-3.5 w-3.5 rounded border-slate-300"
-                        />
-                      </th>
-                      <th className="py-2 px-2 whitespace-nowrap">図面番号</th>
-                      <th className="py-2 px-2">図面名称</th>
-                      <th className="py-2 px-2 whitespace-nowrap">最新Rev</th>
-                      <th className="py-2 px-2 whitespace-nowrap">更新日</th>
-                      <th className="py-2 pr-3 pl-2 text-right whitespace-nowrap">
-                        操作
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {visibleDrawings.map((d) => (
-                      <tr
-                        key={d.id}
-                        className="hover:bg-slate-50/90 dark:hover:bg-slate-800/40 transition"
-                      >
-                        <td className="py-1.5 pl-3 pr-1 align-middle">
-                          <input
-                            type="checkbox"
-                            checked={checkedDrawingIds.has(d.id)}
-                            onChange={(e) => {
-                              const next = new Set(checkedDrawingIds);
-                              if (e.target.checked) next.add(d.id);
-                              else next.delete(d.id);
-                              setCheckedDrawingIds(next);
-                            }}
-                            className="h-3.5 w-3.5 rounded border-slate-300"
-                          />
-                        </td>
-                        <td className="py-1.5 px-2 align-middle whitespace-nowrap">
-                          <span className="rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 px-1.5 py-0.5 font-mono text-[11px] font-bold">
-                            {d.drawingNumber}
+                          className="text-[10px] px-0.5 opacity-75 hover:opacity-100"
+                          title={isCollapsed ? "展開" : "折りたたむ"}
+                        >
+                          {isCollapsed ? "▸" : "▾"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedProjectId(proj.id);
+                            setSelectedFolderId(null);
+                          }}
+                          className="flex-1 min-w-0 text-left flex items-center gap-1 text-xs font-bold truncate"
+                        >
+                          <span className="truncate">
+                            {proj.isDefaultWork ? "🗂️ work" : `🏗️ ${proj.name}`}
                           </span>
-                        </td>
-                        <td className="py-1.5 px-2 align-middle max-w-[240px]">
-                          <div className="flex items-center gap-1.5 truncate">
-                            <span className="font-bold truncate">{d.title}</span>
-                            <span className="text-[10px] text-slate-400 shrink-0">
-                              ({d.paperSize}/{d.scale})
+                          {proj.isDefaultWork && (
+                            <span
+                              className={`shrink-0 rounded px-1 py-0.2 text-[9px] font-semibold ${
+                                isProjSelected
+                                  ? "bg-white/20 text-white"
+                                  : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                              }`}
+                            >
+                              既定
                             </span>
-                          </div>
-                        </td>
-                        <td className="py-1.5 px-2 align-middle whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => openRevisionModal(d)}
-                            className="rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-1.5 py-0.5 text-[11px] font-semibold"
-                            title="版履歴を表示"
-                          >
-                            Rev.{d.currentRevisionNo}
-                          </button>
-                        </td>
-                        <td className="py-1.5 px-2 align-middle whitespace-nowrap text-[11px] text-slate-500 font-mono">
-                          {new Date(d.updatedAt).toLocaleDateString("ja-JP")}
-                        </td>
-                        <td className="py-1.5 pr-3 pl-2 align-middle">
-                          <div className="flex items-center justify-end gap-1 whitespace-nowrap">
-                            {hasCadAccess && (
-                              <Link
-                                href={`/editor/${d.id}`}
-                                className="rounded bg-blue-600 hover:bg-blue-700 px-2.5 py-1 text-[11px] font-bold text-white"
-                              >
-                                開く
-                              </Link>
+                          )}
+                          {proj.isExternallyManaged && (
+                            <span
+                              title="外部連携により同期管理されています"
+                              className={`shrink-0 rounded px-1 py-0.2 text-[9px] font-semibold ${
+                                isProjSelected
+                                  ? "bg-amber-300 text-slate-900"
+                                  : "bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300"
+                              }`}
+                            >
+                              外部同期
+                            </span>
+                          )}
+                          <span className="text-[10px] font-normal opacity-75 shrink-0">
+                            ({projDrawingCount})
+                          </span>
+                        </button>
+                      </div>
+
+                      {hoverState ? (
+                        <span className="text-[10px] font-bold px-1 rounded bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300">
+                          {hoverState.mode === "copy" ? "+複製" : "移動"}
+                        </span>
+                      ) : (
+                        <div className="hidden group-hover:flex items-center gap-0.5 text-[10px] shrink-0">
+                          {proj.canEditCad && (
+                            <button
+                              type="button"
+                              onClick={() => void handleCreateFolder(proj.id)}
+                              className="rounded px-1 py-0.5 bg-slate-200/90 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-300"
+                              title="このプロジェクト内にフォルダ追加"
+                            >
+                              +フォルダ
+                            </button>
+                          )}
+                          {!proj.isDefaultWork && (
+                            <button
+                              type="button"
+                              onClick={() => openShareModal(proj)}
+                              className="rounded px-1 py-0.5 bg-slate-200/90 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-300"
+                              title={
+                                proj.isExternallyManaged
+                                  ? "外部同期メンバーを確認"
+                                  : "共有メンバーと権限設定"
+                              }
+                            >
+                              共有
+                            </button>
+                          )}
+                          {!proj.isDefaultWork &&
+                            !proj.isExternallyManaged &&
+                            proj.canManageProject && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRenameProject(proj)}
+                                  className="rounded px-1 py-0.5 bg-slate-200/90 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-300"
+                                >
+                                  名変
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteProject(proj)}
+                                  className="rounded px-1 py-0.5 bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300"
+                                >
+                                  削除
+                                </button>
+                              </>
                             )}
-                            {hasCadAccess && (
-                              <button
-                                type="button"
-                                onClick={() => openRenameModal(d)}
-                                className="rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
-                                title="図面名称および図面番号を変更"
-                              >
-                                名称変更
-                              </button>
-                            )}
-                            {hasCadAccess && (
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Nested Folders inside Project */}
+                    {!isCollapsed && projFolders.length > 0 && (
+                      <div className="space-y-0.5 pt-0.5 pl-3">
+                        {projFolders.map((folder) => {
+                          const folderKey = `folder:${folder.id}`;
+                          const fHover =
+                            dropHoverTarget?.key === folderKey
+                              ? dropHoverTarget
+                              : null;
+                          const isFolderSelected =
+                            selectedFolderId === folder.id;
+
+                          return (
+                            <div
+                              key={folder.id}
+                              data-drop-folder-id={folder.id}
+                              style={{ paddingLeft: `${folder.depth * 10}px` }}
+                              onDragOver={(e) =>
+                                handleContainerDragOver(
+                                  e,
+                                  folderKey,
+                                  proj.canEditCad
+                                )
+                              }
+                              onDragLeave={() =>
+                                setDropHoverTarget((prev) =>
+                                  prev?.key === folderKey ? null : prev
+                                )
+                              }
+                              onDrop={(e) =>
+                                void handleContainerDrop(
+                                  e,
+                                  proj.id,
+                                  folder.id,
+                                  `${proj.name} / ${folder.name}`
+                                )
+                              }
+                              className={`group flex items-center justify-between gap-1 rounded-md px-1.5 py-0.5 transition ${
+                                fHover
+                                  ? fHover.mode === "copy"
+                                    ? "ring-2 ring-emerald-500 bg-emerald-50 dark:bg-emerald-950/60"
+                                    : "ring-2 ring-blue-500 bg-blue-50 dark:bg-blue-950/60"
+                                  : isFolderSelected
+                                    ? "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-200 font-bold"
+                                    : "hover:bg-slate-100 dark:hover:bg-slate-800"
+                              }`}
+                            >
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setCopySource(d);
-                                  setCopyTargetFolderId(d.folderId || "");
-                                  setCopyTitle(`${d.title} (コピー)`);
+                                  setSelectedProjectId(proj.id);
+                                  setSelectedFolderId(folder.id);
                                 }}
-                                className="rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                                className="flex-1 truncate text-left py-0.5 text-xs font-medium"
                               >
-                                コピー
+                                📁 {folder.name}
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => openQrModal(d)}
-                              className="rounded border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 px-2 py-1 text-[11px] font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950"
-                            >
-                              QR
-                            </button>
-                            <button
-                              type="button"
-                              disabled={pdfBusyId === d.id}
-                              onClick={() => handleDownloadPinnedQrPdf(d)}
-                              className="rounded border border-amber-400 dark:border-amber-700 text-amber-800 dark:text-amber-300 px-2 py-1 text-[11px] font-semibold hover:bg-amber-50 dark:hover:bg-amber-950 disabled:opacity-40"
-                              title="QRコード埋め込み済みの版固定PDFを出力"
-                            >
-                              {pdfBusyId === d.id ? "生成中..." : "版固定PDF"}
-                            </button>
-                            <a
-                              href={`/api/drawings/${d.id}/export?format=jww`}
-                              className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-[11px] font-mono hover:bg-slate-100 dark:hover:bg-slate-800"
-                              title="JWW形式(.jww)ダウンロード"
-                            >
-                              JWW
-                            </a>
-                            <a
-                              href={`/api/drawings/${d.id}/export?format=dxf`}
-                              className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-[11px] font-mono hover:bg-slate-100 dark:hover:bg-slate-800"
-                              title="DXF形式(CP932/AC1009)ダウンロード"
-                            >
-                              DXF
-                            </a>
-                            {hasCadAccess && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDeleteConfirm({
-                                    mode: "single",
-                                    ids: [d.id],
-                                    summary: `図面「${d.title}」（図面番号: ${d.drawingNumber || "-"}）および関連するリビジョン履歴・共有QRリンクを削除します。この操作は元に戻せません。`,
-                                  })
-                                }
-                                className="rounded border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 px-2 py-1 text-[11px] font-semibold hover:bg-red-50 dark:hover:bg-red-950/60"
-                                title="この図面を削除"
-                              >
-                                削除
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                              {fHover ? (
+                                <span className="text-[10px] font-bold px-1 rounded bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300">
+                                  {fHover.mode === "copy" ? "+複製" : "移動"}
+                                </span>
+                              ) : (
+                                proj.canEditCad && (
+                                  <div className="hidden group-hover:flex items-center gap-0.5 text-[10px]">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleRenameFolder(folder)
+                                      }
+                                      className="rounded px-1 py-0.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200"
+                                    >
+                                      名変
+                                    </button>
+                                    {folder.parentId && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void handleMoveFolderUp(folder)
+                                        }
+                                        className="rounded px-1 py-0.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200"
+                                      >
+                                        上へ
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleDeleteFolder(folder)
+                                      }
+                                      className="rounded px-1 py-0.5 bg-red-50 text-red-600 dark:bg-red-950 dark:text-red-300"
+                                    >
+                                      削除
+                                    </button>
+                                  </div>
+                                )
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
+
+          {/* Right Pane: Selected Project Status Banner + High-Density Drawing Table */}
+          <section className="lg:col-span-9 space-y-2.5">
+            {activeSelectedProject?.isExternallyManaged && (
+              <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/40 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <b>外部連携により同期管理されています</b> —
+                  プロジェクト名・参加メンバー・権限（編集可 / 閲覧＋コメント可）は社内ポータル側の正本から自動反映され、FitCAD側での手動変更はロックされています。
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openShareModal(activeSelectedProject)}
+                  className="rounded border border-amber-400 dark:border-amber-700 px-2.5 py-1 text-[11px] font-bold hover:bg-amber-100 dark:hover:bg-amber-900/50"
+                >
+                  同期メンバーを確認
+                </button>
               </div>
             )}
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+              {visibleDrawings.length === 0 ? (
+                <div className="p-10 text-center text-xs text-slate-500">
+                  この階層には図面がありません。「新規図面作成」または「JWW/DXF読込」、あるいは左ツリーへのドラッグ＆ドロップで図面を配置できます。
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-[11px] font-semibold text-slate-500">
+                        <th className="w-8 py-2 pl-3 pr-1">
+                          <input
+                            type="checkbox"
+                            aria-label="すべて選択"
+                            checked={
+                              visibleDrawings.length > 0 &&
+                              visibleDrawings.every((d) =>
+                                checkedDrawingIds.has(d.id)
+                              )
+                            }
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setCheckedDrawingIds(
+                                  new Set(visibleDrawings.map((d) => d.id))
+                                );
+                              } else {
+                                setCheckedDrawingIds(new Set());
+                              }
+                            }}
+                            className="h-3.5 w-3.5 rounded border-slate-300"
+                          />
+                        </th>
+                        <th className="py-2 px-2 whitespace-nowrap">図面番号</th>
+                        <th className="py-2 px-2">図面名称 / 格納先</th>
+                        <th className="py-2 px-2 whitespace-nowrap">最新Rev</th>
+                        <th className="py-2 px-2 whitespace-nowrap">更新日</th>
+                        <th className="py-2 pr-3 pl-2 text-right whitespace-nowrap">
+                          操作
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {visibleDrawings.map((d) => {
+                        const proj = projectMap.get(d.projectId);
+                        const folder = d.folderId
+                          ? folderMap.get(d.folderId)
+                          : null;
+                        const isDragging = draggedIds.includes(d.id);
+
+                        return (
+                          <tr
+                            key={d.id}
+                            data-drawing-id={d.id}
+                            draggable={hasCadAccess}
+                            onDragStart={(e) => handleDrawingDragStart(e, d)}
+                            onDragEnd={handleDrawingDragEnd}
+                            className={`hover:bg-slate-50/90 dark:hover:bg-slate-800/40 transition ${
+                              isDragging ? "opacity-45" : ""
+                            } ${hasCadAccess ? "cursor-grab active:cursor-grabbing" : ""}`}
+                          >
+                            <td className="py-1.5 pl-3 pr-1 align-middle">
+                              <input
+                                type="checkbox"
+                                checked={checkedDrawingIds.has(d.id)}
+                                onChange={(e) => {
+                                  const next = new Set(checkedDrawingIds);
+                                  if (e.target.checked) next.add(d.id);
+                                  else next.delete(d.id);
+                                  setCheckedDrawingIds(next);
+                                }}
+                                className="h-3.5 w-3.5 rounded border-slate-300"
+                              />
+                            </td>
+                            <td className="py-1.5 px-2 align-middle whitespace-nowrap">
+                              <span className="rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 px-1.5 py-0.5 font-mono text-[11px] font-bold">
+                                {d.drawingNumber}
+                              </span>
+                            </td>
+                            <td className="py-1.5 px-2 align-middle max-w-[280px]">
+                              <div className="flex items-center gap-1.5 truncate">
+                                <span className="font-bold truncate">
+                                  {d.title}
+                                </span>
+                                {d.openCommentCount > 0 && (
+                                  <span
+                                    title={`未解決ピンコメント ${d.openCommentCount}件`}
+                                    className="rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-[10px] font-bold shrink-0"
+                                  >
+                                    💬{d.openCommentCount}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-slate-400 truncate">
+                                {proj?.name || "work"}
+                                {folder ? ` / ${folder.name}` : ""}
+                              </div>
+                            </td>
+                            <td className="py-1.5 px-2 align-middle whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => void openRevisionModal(d)}
+                                className="rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-1.5 py-0.5 text-[11px] font-semibold"
+                                title="版履歴を表示"
+                              >
+                                Rev.{d.currentRevisionNo}
+                              </button>
+                            </td>
+                            <td className="py-1.5 px-2 align-middle whitespace-nowrap text-[11px] text-slate-500 font-mono">
+                              {new Date(d.updatedAt).toLocaleDateString("ja-JP")}
+                            </td>
+                            <td className="py-1.5 pr-3 pl-2 align-middle">
+                              <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+                                <Link
+                                  href={`/editor/${d.id}`}
+                                  className="rounded bg-blue-600 hover:bg-blue-700 px-2.5 py-1 text-[11px] font-bold text-white"
+                                >
+                                  {d.canEditCad ? "開く" : "閲覧"}
+                                </Link>
+                                {d.canEditCad && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openRenameModal(d)}
+                                    className="rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                                    title="図面名称および図面番号を変更"
+                                  >
+                                    名称変更
+                                  </button>
+                                )}
+                                {hasCadAccess && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setCopySource(d);
+                                      setCopyTargetProjectId(
+                                        d.projectId || workProjectId
+                                      );
+                                      setCopyTargetFolderId(d.folderId || "");
+                                      setCopyTitle(`${d.title} (コピー)`);
+                                    }}
+                                    className="rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  >
+                                    コピー
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => void openQrModal(d)}
+                                  className="rounded border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 px-2 py-1 text-[11px] font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                                >
+                                  QR
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={pdfBusyId === d.id}
+                                  onClick={() =>
+                                    void handleDownloadPinnedQrPdf(d)
+                                  }
+                                  className="rounded border border-amber-400 dark:border-amber-700 text-amber-800 dark:text-amber-300 px-2 py-1 text-[11px] font-semibold hover:bg-amber-50 dark:hover:bg-amber-950 disabled:opacity-40"
+                                  title="QRコード埋め込み済みの版固定PDFを出力"
+                                >
+                                  {pdfBusyId === d.id
+                                    ? "生成中..."
+                                    : "版固定PDF"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openJwwOutputModal(d)}
+                                  className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-[11px] font-mono hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  title="出力時の用紙サイズと縮尺を指定してJWW形式ダウンロード"
+                                >
+                                  JWW
+                                </button>
+                                <a
+                                  href={`/api/drawings/${d.id}/export?format=dxf`}
+                                  className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-[11px] font-mono hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  title="DXF形式ダウンロード"
+                                >
+                                  DXF
+                                </a>
+                                {d.canEditCad && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDeleteConfirm({
+                                        mode: "single",
+                                        ids: [d.id],
+                                        summary: `図面「${d.title}」（図面番号: ${d.drawingNumber || "-"}）および関連するリビジョン履歴・コメント・共有QRリンクを削除します。この操作は元に戻せません。`,
+                                      })
+                                    }
+                                    className="rounded border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 px-2 py-1 text-[11px] font-semibold hover:bg-red-50 dark:hover:bg-red-950/60"
+                                    title="この図面を削除"
+                                  >
+                                    削除
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </section>
         </div>
 
-        {/* Non-intrusive Bottom External Ad Slot (Null/0px by default when NEXT_PUBLIC_ENABLE_ADS !== "true" or on Paid plans) */}
         <AdSlot placement="projects-bottom" planType={navUser.planType} />
       </main>
 
-      {/* Modal: New Drawing (Initial State Choice: Blank vs Framed) */}
+      {/* Modal: Create New Project */}
+      {showCreateProjectModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            onSubmit={handleCreateProject}
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl"
+          >
+            <div>
+              <h2 className="font-bold text-base">新規プロジェクトの作成</h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                工事案件ごとに「プロジェクト ＞ フォルダ ＞ 図面」の3階層で整理できます（未指定の作業図面は work に格納されます）。
+              </p>
+            </div>
+            <div>
+              <label className="block mb-1 font-medium">プロジェクト名</label>
+              <input
+                type="text"
+                required
+                placeholder="例: 大井町駅前RCマンション新築工事"
+                value={newProjectName}
+                onChange={(e) => setNewProjectName(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCreateProjectModal(false)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2"
+              >
+                キャンセル
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 font-bold text-white"
+              >
+                プロジェクトを作成
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Project Member Sharing / External Sync Read-Only View */}
+      {shareProjectModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            onSubmit={handleSaveProjectMembers}
+            className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl"
+          >
+            <div>
+              <h2 className="font-bold text-base">
+                プロジェクト共有設定 — {shareProjectModal.name}
+              </h2>
+              {shareProjectModal.isExternallyManaged ? (
+                <div className="mt-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 p-2.5 text-[11px] text-amber-900 dark:text-amber-200">
+                  <b>外部連携により同期管理されています</b> —
+                  社内ポータル側が正本のため、メンバーと権限は読み取り専用です。
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  参加メンバーごとに「編集可」または「閲覧＋コメント可」を設定できます。
+                </p>
+              )}
+            </div>
+
+            {!shareProjectModal.isExternallyManaged && (
+              <label className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 p-2.5 bg-slate-50 dark:bg-slate-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={shareRestrictEnabled}
+                  onChange={(e) => setShareRestrictEnabled(e.target.checked)}
+                />
+                <span className="font-semibold">
+                  参加メンバーと権限を個別に指定する（OFFの場合はワークスペース全員に開放）
+                </span>
+              </label>
+            )}
+
+            <div className="space-y-2">
+              {tenantUsers.map((u) => {
+                const currentRole = shareDraftMembers[u.id] || "OFF";
+                return (
+                  <div
+                    key={u.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">
+                        {u.displayName}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {u.email}
+                      </div>
+                    </div>
+                    {shareProjectModal.isExternallyManaged ? (
+                      <span className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-1 font-semibold">
+                        {currentRole === "EDITOR"
+                          ? "編集可"
+                          : currentRole === "VIEWER_COMMENTER"
+                            ? "閲覧＋コメント可"
+                            : "未参加"}
+                      </span>
+                    ) : (
+                      <select
+                        disabled={!shareRestrictEnabled}
+                        value={shareRestrictEnabled ? currentRole : "EDITOR"}
+                        onChange={(e) =>
+                          setShareDraftMembers((prev) => ({
+                            ...prev,
+                            [u.id]: e.target.value as
+                              | "EDITOR"
+                              | "VIEWER_COMMENTER"
+                              | "OFF",
+                          }))
+                        }
+                        className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 disabled:opacity-50"
+                      >
+                        <option value="EDITOR">編集可</option>
+                        <option value="VIEWER_COMMENTER">閲覧＋コメント可</option>
+                        <option value="OFF">アクセスなし</option>
+                      </select>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShareProjectModal(null)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2"
+              >
+                閉じる
+              </button>
+              {!shareProjectModal.isExternallyManaged &&
+                shareProjectModal.canManageProject && (
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 font-bold text-white"
+                  >
+                    共有設定を保存
+                  </button>
+                )}
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: New Drawing (Paper & Scale removed -> 1:1 real-world mm canvas immediate start) */}
       {showNewDrawingModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
             onSubmit={handleCreateDrawing}
-            className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4"
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-2xl"
           >
-            <h2 className="font-bold text-lg">新規2D図面の作成</h2>
+            <div>
+              <h2 className="font-bold text-lg">新規2D図面の作成（1:1実寸）</h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                実寸座標（1:1 mm）キャンバスで即座に描き始められます。用紙サイズと縮尺は出力時（印刷PDF・JWW形式ダウンロード）にいつでも指定できます。
+              </p>
+            </div>
             <div className="space-y-3 text-xs">
               <div>
                 <label className="block mb-1 font-semibold">初期状態の選択</label>
@@ -1012,7 +1858,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                   >
                     <div className="font-bold text-sm">白紙</div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      サンプル図形も外枠もなし、初期1レイヤー（0）のみで起動
+                      外枠なし・初期1レイヤー（0）のみで即作図
                     </div>
                   </button>
                   <button
@@ -1024,11 +1870,52 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                         : "border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
                     }`}
                   >
-                    <div className="font-bold text-sm">図面枠あり</div>
+                    <div className="font-bold text-sm">図面枠あり（A系）</div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      外枠四角と下端帯状表題欄のみ配置（初期1レイヤー）
+                      A系横長（√2:1）外枠と下端帯状表題欄のみ配置
                     </div>
                   </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block mb-1 font-medium">
+                    格納先プロジェクト
+                  </label>
+                  <select
+                    value={newTargetProjectId}
+                    onChange={(e) => {
+                      setNewTargetProjectId(e.target.value);
+                      setNewTargetFolderId("");
+                    }}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-sm"
+                  >
+                    {editableProjects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.isDefaultWork ? "work（作業用既定）" : p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block mb-1 font-medium">
+                    フォルダ（任意）
+                  </label>
+                  <select
+                    value={newTargetFolderId}
+                    onChange={(e) => setNewTargetFolderId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-sm"
+                  >
+                    <option value="">（プロジェクト直下）</option>
+                    {(foldersByProject.get(newTargetProjectId) || []).map(
+                      (f) => (
+                        <option key={f.id} value={f.id}>
+                          {"　".repeat(f.depth)}📁 {f.name}
+                        </option>
+                      )
+                    )}
+                  </select>
                 </div>
               </div>
 
@@ -1054,48 +1941,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                   />
                 </div>
               </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block mb-1 font-medium">基準用紙</label>
-                  <select
-                    value={newPaper}
-                    onChange={(e) => setNewPaper(e.target.value as PaperSize)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-sm"
-                  >
-                    <option value="A4">A4</option>
-                    <option value="A3">A3</option>
-                    <option value="A2">A2</option>
-                    <option value="A1">A1</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block mb-1 font-medium">用紙の向き</label>
-                  <select
-                    value={newOrientation}
-                    onChange={(e) =>
-                      setNewOrientation(e.target.value as PaperOrientation)
-                    }
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-sm"
-                  >
-                    <option value="landscape">横 (Landscape)</option>
-                    <option value="portrait">縦 (Portrait)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block mb-1 font-medium">基準縮尺</label>
-                  <select
-                    value={newScale}
-                    onChange={(e) => setNewScale(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-sm"
-                  >
-                    <option value="1:20">1:20</option>
-                    <option value="1:50">1:50</option>
-                    <option value="1:100">1:100</option>
-                    <option value="1:200">1:200</option>
-                  </select>
-                </div>
-              </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -1116,6 +1961,76 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
         </div>
       )}
 
+      {/* Modal: JWW One-Time Output Paper & Scale Dialog */}
+      {jwwDialogTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form
+            onSubmit={handleConfirmJwwDownload}
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl"
+          >
+            <div>
+              <h2 className="font-bold text-base">
+                JWW形式ダウンロード設定 — [{jwwDialogTarget.drawingNumber}]{" "}
+                {jwwDialogTarget.title}
+              </h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                個人設定の既定値（{userOutputDefaults.paperSize} /{" "}
+                {userOutputDefaults.scale}）を初期表示しています。このダウンロード限りで用紙サイズと縮尺を変更して出力できます。
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block mb-1 font-semibold">
+                  出力用紙サイズ（A系）
+                </label>
+                <select
+                  value={jwwPaperSize}
+                  onChange={(e) =>
+                    setJwwPaperSize(e.target.value as PaperSize)
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                >
+                  {JWW_PAPER_OPTIONS.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block mb-1 font-semibold">出力縮尺</label>
+                <select
+                  value={jwwScale}
+                  onChange={(e) => setJwwScale(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                >
+                  {JWW_SCALE_OPTIONS.map((sc) => (
+                    <option key={sc} value={sc}>
+                      {sc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setJwwDialogTarget(null)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2"
+              >
+                キャンセル
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 font-bold text-white"
+              >
+                JWW形式をダウンロード
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Modal: Rename Drawing Title & Drawing Number */}
       {renameTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
@@ -1126,7 +2041,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
             <div>
               <h2 className="font-bold text-base">図面名称と図面番号の変更</h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                変更内容はキャンバス・印刷・PDF・JWW/DXF出力の下端表題欄へ即座に連動反映されます。
+                変更内容はキャンバス・印刷・PDF・JWW形式/DXF形式出力の下端表題欄へ即座に連動反映されます。
               </p>
             </div>
             <div className="space-y-3">
@@ -1206,15 +2121,15 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
         </div>
       )}
 
-      {/* Modal: Copy Drawing */}
+      {/* Modal: Copy Drawing (Across Projects & Folders) */}
       {copySource && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
             onSubmit={handleExecuteCopy}
-            className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs"
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl"
           >
             <h2 className="font-bold text-base">
-              図面の複製（同フォルダ複製 / 別フォルダコピー）
+              図面の複製（別プロジェクト / 別フォルダ対応）
             </h2>
             <div>
               <label className="block mb-1 font-medium">複製後の図面名</label>
@@ -1227,14 +2142,33 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
               />
             </div>
             <div>
+              <label className="block mb-1 font-medium">
+                コピー先プロジェクト
+              </label>
+              <select
+                value={copyTargetProjectId}
+                onChange={(e) => {
+                  setCopyTargetProjectId(e.target.value);
+                  setCopyTargetFolderId("");
+                }}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+              >
+                {editableProjects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.isDefaultWork ? "work（作業用既定）" : p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
               <label className="block mb-1 font-medium">コピー先フォルダ</label>
               <select
                 value={copyTargetFolderId}
                 onChange={(e) => setCopyTargetFolderId(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
               >
-                <option value="">（ルート直下）</option>
-                {folderTree.map((f) => (
+                <option value="">（プロジェクト直下）</option>
+                {(foldersByProject.get(copyTargetProjectId) || []).map((f) => (
                   <option key={f.id} value={f.id}>
                     {"　".repeat(f.depth)}📁 {f.name}
                   </option>
@@ -1260,7 +2194,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
         </div>
       )}
 
-      {/* Modal: QR Share (Latest Auto-Follow vs Pinned Revision + Pinned PDF Download) */}
+      {/* Modal: QR Share */}
       {qrDrawing && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs">
@@ -1271,14 +2205,15 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                   {qrDrawing.title}
                 </h2>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  「最新版に自動追従」または「この版（Rev.{qrDrawing.currentRevisionNo}）で固定」を選んでQRを発行できます。
+                  「最新版に自動追従」または「この版（Rev.
+                  {qrDrawing.currentRevisionNo}）で固定」を選んでQRを発行できます。
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={pdfBusyId === qrDrawing.id}
-                  onClick={() => handleDownloadPinnedQrPdf(qrDrawing)}
+                  onClick={() => void handleDownloadPinnedQrPdf(qrDrawing)}
                   className="rounded-lg bg-amber-600 hover:bg-amber-700 px-3 py-1.5 font-bold text-white disabled:opacity-50"
                 >
                   {pdfBusyId === qrDrawing.id
@@ -1295,7 +2230,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
               </div>
             </div>
 
-            {hasCadAccess && (
+            {qrDrawing.canEditCad && (
               <form
                 onSubmit={handleIssueQrLink}
                 className="space-y-3 rounded-xl bg-slate-50 dark:bg-slate-950 p-4 border border-slate-200 dark:border-slate-800"
@@ -1427,15 +2362,17 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                     <button
                       type="button"
                       disabled={pdfBusyId === qrDrawing.id}
-                      onClick={() => handleDownloadPinnedQrPdf(qrDrawing, link)}
+                      onClick={() =>
+                        void handleDownloadPinnedQrPdf(qrDrawing, link)
+                      }
                       className="rounded-lg border border-amber-400 text-amber-800 dark:text-amber-300 px-2.5 py-1.5 font-bold hover:bg-amber-50 dark:hover:bg-amber-950"
                     >
                       このQRでPDF出力
                     </button>
-                    {hasCadAccess && (
+                    {qrDrawing.canEditCad && (
                       <button
                         type="button"
-                        onClick={() => toggleShareActive(link)}
+                        onClick={() => void toggleShareActive(link)}
                         className={`rounded-lg px-2.5 py-1.5 font-bold ${
                           link.isActive
                             ? "bg-red-100 text-red-700 hover:bg-red-200"
@@ -1483,10 +2420,10 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                       {new Date(r.createdAt).toLocaleString()} / {r.authorName}
                     </div>
                   </div>
-                  {hasCadAccess && (
+                  {revDrawing.canEditCad && (
                     <button
                       type="button"
-                      onClick={() => handleRestoreRevision(r.revisionNo)}
+                      onClick={() => void handleRestoreRevision(r.revisionNo)}
                       className="rounded bg-blue-600 hover:bg-blue-700 px-2.5 py-1 font-bold text-white"
                     >
                       この版に切替

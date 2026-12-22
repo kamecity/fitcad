@@ -8,24 +8,42 @@ import React, {
   useState,
 } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import {
   BookOpen,
+  Download,
+  Edit3,
   Eye,
   EyeOff,
+  Frame,
   Lock,
+  MapPin,
   Maximize,
   Maximize2,
+  MessageSquare,
   Minimize,
   MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
+  Pencil,
   Printer,
   Unlock,
   X,
 } from "lucide-react";
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
 import { CadToolIcon } from "@/components/CadToolIcon";
+import {
+  CanvasCommentPinsOverlay,
+  CommentsListDrawer,
+  EditorJwwExportDialog,
+  InEditorDrawingSwitcher,
+  NewPinCommentDialog,
+  UnsavedSwitchConfirmDialog,
+  type DrawingCommentItem,
+  type SwitcherDataPayload,
+} from "@/components/EditorCommentsAndModals";
+import { analyzePaperAndScale } from "@/lib/cad/paper-scale-calc";
 import {
   CAD_TOOL_DEFINITIONS,
   formatToolTooltip,
@@ -73,6 +91,7 @@ import {
   trimLineEntityAtClick,
 } from "@/lib/cad/operations";
 import {
+  computeDynamicZoomLimits,
   computeFitViewport,
   drawSnapMarker,
   renderCadScene,
@@ -80,19 +99,48 @@ import {
   type ViewportTransform,
 } from "@/lib/cad/renderer";
 
+const EDITOR_CARRYOVER_STORAGE_KEY = "fitcad_editor_carryover_v1";
+
 export function CadEditorClient({
   drawingId,
+  currentProject = {
+    id: "work",
+    name: "work",
+    isDefaultWork: true,
+    isExternallyManaged: false,
+  },
+  canEditCad = true,
+  canComment = true,
+  currentUserId = "",
+  userOutputDefaults = { paperSize: "A3", scale: "1:100" },
   initialTitle,
   initialDrawingNumber,
   initialRevisionNo,
   initialDocument,
+  initialComments = [],
+  switcherData = { projects: [], folders: [], drawings: [] },
   liveDynamicMeta,
 }: {
   drawingId: string;
+  currentProject?: {
+    id: string;
+    name: string;
+    isDefaultWork: boolean;
+    isExternallyManaged: boolean;
+  };
+  canEditCad?: boolean;
+  canComment?: boolean;
+  currentUserId?: string;
+  userOutputDefaults?: {
+    paperSize: PaperSize;
+    scale: string;
+  };
   initialTitle: string;
   initialDrawingNumber: string;
   initialRevisionNo: number;
   initialDocument: CadDocument;
+  initialComments?: DrawingCommentItem[];
+  switcherData?: SwitcherDataPayload;
   liveDynamicMeta: {
     companyName: string;
     authorName: string;
@@ -101,6 +149,7 @@ export function CadEditorClient({
   };
 }) {
   const { t, resolvedDark, inputMode } = useAppPreferences();
+  const router = useRouter();
 
   const editorRootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -114,9 +163,51 @@ export function CadEditorClient({
   const [redoStack, setRedoStack] = useState<CadDocument[]>([]);
   const [title, setTitle] = useState(initialTitle);
   const [drawingNumber, setDrawingNumber] = useState(initialDrawingNumber);
+  const [savedTitle, setSavedTitle] = useState(initialTitle);
+  const [savedDrawingNumber, setSavedDrawingNumber] =
+    useState(initialDrawingNumber);
+  const [editingMetaInline, setEditingMetaInline] = useState(false);
   const [revisionNo, setRevisionNo] = useState(initialRevisionNo);
   const [currentUpdatedDate, setCurrentUpdatedDate] = useState(
     liveDynamicMeta.updatedDate
+  );
+
+  // Edit / View Mode (PC default: "edit", Tablet/Smartphone default: "view"; locked to "view" if !canEditCad)
+  const [editorMode, setEditorMode] = useState<"edit" | "view">(
+    canEditCad ? "edit" : "view"
+  );
+  const isViewMode = editorMode === "view" || !canEditCad;
+
+  // Pinned Comments & List Drawer state (separated from CAD entities, JWW/DXF, and default Print/PDF)
+  const [comments, setComments] =
+    useState<DrawingCommentItem[]>(initialComments);
+  const [commentsPanelOpen, setCommentsPanelOpen] = useState(false);
+  const [commentFilterMode, setCommentFilterMode] = useState<"open" | "all">(
+    "open"
+  );
+  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
+  const [pinAddMode, setPinAddMode] = useState(false);
+  const [pendingPinPoint, setPendingPinPoint] = useState<Point2D | null>(null);
+  const [pinCreateBusy, setPinCreateBusy] = useState(false);
+
+  // In-Editor Drawing Switcher & Unsaved Changes 3-Way Confirmation Dialog
+  const [pendingSwitchDrawingId, setPendingSwitchDrawingId] = useState<
+    string | null
+  >(null);
+  const [showJwwExportModal, setShowJwwExportModal] = useState(false);
+
+  const openCommentsCount = useMemo(
+    () => comments.filter((c) => c.status === "OPEN").length,
+    [comments]
+  );
+
+  const isDirty = useMemo(
+    () =>
+      canEditCad &&
+      (undoStack.length > 0 ||
+        title.trim() !== savedTitle.trim() ||
+        drawingNumber.trim() !== savedDrawingNumber.trim()),
+    [canEditCad, undoStack.length, title, savedTitle, drawingNumber, savedDrawingNumber]
   );
 
   // Right Panel is COLLAPSED by default to maximize drawing area; opens on demand as slide-in drawer
@@ -240,17 +331,16 @@ export function CadEditorClient({
   const [printCfg, setPrintCfg] = useState<PrintConfig>(() => ({
     paperSize:
       initialDocument.printConfig?.paperSize ||
+      userOutputDefaults.paperSize ||
       initialDocument.titleBlock?.paperSize ||
       "A3",
-    orientation:
-      initialDocument.printConfig?.orientation ||
-      initialDocument.titleBlock?.orientation ||
-      "landscape",
+    orientation: "landscape",
     scaleMode: initialDocument.printConfig?.scaleMode || "fixed",
     scale:
       initialDocument.printConfig?.scale ||
+      userOutputDefaults.scale ||
       initialDocument.titleBlock?.scale ||
-      "1:50",
+      "1:100",
     includeTitleFrame:
       initialDocument.printConfig?.includeTitleFrame ??
       Boolean(initialDocument.titleBlock?.enabled),
@@ -295,22 +385,92 @@ export function CadEditorClient({
     activeCount: number;
     startTime: number;
     moved: boolean;
+    startSx?: number;
+    startSy?: number;
+    lastSx?: number;
+    lastSy?: number;
     pinchDist?: number;
     midSx?: number;
     midSy?: number;
     liftPoint?: Point2D;
   }>({ activeCount: 0, startTime: 0, moved: false });
+  const viewMouseDragRef = useRef<{
+    down: boolean;
+    moved: boolean;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+  }>({ down: false, moved: false, startX: 0, startY: 0, lastX: 0, lastY: 0 });
 
-  // Detect primary coarse touch device (without false-positive on Windows 11 touch-capable desktop PCs using mouse)
+  // Detect primary coarse touch device AND determine initial Edit vs View mode (or restore carryover from in-editor drawing switch, StrictMode-safe)
   useEffect(() => {
     const mq = window.matchMedia("(pointer: coarse) and (hover: none)");
-    queueMicrotask(() => {
-      setDetectedTouch(mq.matches);
-    });
+    const isNarrowMobileOrTablet = mq.matches || window.innerWidth < 1024;
+
+    let restoredFromSwitch = false;
+    let cleanupCarryTimer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const rawCarry = window.sessionStorage.getItem(
+        EDITOR_CARRYOVER_STORAGE_KEY
+      );
+      if (rawCarry) {
+        const parsed = JSON.parse(rawCarry) as {
+          targetDrawingId?: string;
+          editorMode?: "edit" | "view";
+          commentsPanelOpen?: boolean;
+          ts?: number;
+        };
+        const isFresh =
+          (!parsed.targetDrawingId || parsed.targetDrawingId === drawingId) &&
+          (!parsed.ts || Date.now() - parsed.ts < 30000);
+        if (isFresh) {
+          restoredFromSwitch = true;
+          queueMicrotask(() => {
+            setDetectedTouch(mq.matches);
+            setEditorMode(
+              !canEditCad
+                ? "view"
+                : parsed.editorMode === "view"
+                  ? "view"
+                  : "edit"
+            );
+            if (typeof parsed.commentsPanelOpen === "boolean") {
+              setCommentsPanelOpen(parsed.commentsPanelOpen);
+            }
+          });
+          // Delay removal so React StrictMode double-mount reads the exact same carryover payload
+          cleanupCarryTimer = setTimeout(() => {
+            try {
+              window.sessionStorage.removeItem(EDITOR_CARRYOVER_STORAGE_KEY);
+            } catch {
+              // Ignore
+            }
+          }, 1200);
+        } else {
+          window.sessionStorage.removeItem(EDITOR_CARRYOVER_STORAGE_KEY);
+        }
+      }
+    } catch {
+      // Ignore storage read failure
+    }
+
+    if (!restoredFromSwitch) {
+      queueMicrotask(() => {
+        setDetectedTouch(mq.matches);
+        setEditorMode(
+          !canEditCad || isNarrowMobileOrTablet ? "view" : "edit"
+        );
+      });
+    }
+
     const handler = (e: MediaQueryListEvent) => setDetectedTouch(e.matches);
     mq.addEventListener("change", handler);
-    return () => mq.removeEventListener("change", handler);
-  }, []);
+    return () => {
+      mq.removeEventListener("change", handler);
+      if (cleanupCarryTimer) clearTimeout(cleanupCarryTimer);
+    };
+  }, [canEditCad, drawingId]);
 
   // Load drawing share links for QR frame embedding & PDF export
   const refreshShareLinks = useCallback(async () => {
@@ -510,6 +670,17 @@ export function CadEditorClient({
     };
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  // ResizeObserver on canvas container so window resize, tablet rotation, or Edit/View toolbar toggle immediately updates canvas dimensions
+  useEffect(() => {
+    const parent = canvasRef.current?.parentElement;
+    if (!parent || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      setVp((prev) => ({ ...prev }));
+    });
+    ro.observe(parent);
+    return () => ro.disconnect();
   }, []);
 
   const handleToggleFullscreen = useCallback(async () => {
@@ -1704,35 +1875,63 @@ export function CadEditorClient({
     selectedIds.size,
   ]);
 
-  const statusGuideText = useMemo(
-    () =>
-      resolveToolStatusGuide(tool, {
-        draftPointCount: draftPoints.length,
-        hasOffsetSource: offsetSourceId !== null,
-        hasFilletFirst: filletFirstLineId !== null,
-        awaitingCopyBasePoint,
-        placingCustomQrPos,
-        measurePointCount: measurePts.length,
-        selectedCount: selectedIds.size,
-        lastTool,
-      }),
-    [
-      tool,
-      draftPoints.length,
-      offsetSourceId,
-      filletFirstLineId,
+  const statusGuideText = useMemo(() => {
+    if (isViewMode) {
+      if (pinAddMode) {
+        return "閲覧モード [コメント追加ON]: 図面上の指摘位置をクリックまたはタップして番号付きピンを配置 / Escで解除";
+      }
+      return "閲覧モード: ドラッグ・ホイール・2本指ピンチでパン/ズーム / [F]キー:全体表示 / 「コメント追加」で図面上にピンを配置";
+    }
+    return resolveToolStatusGuide(tool, {
+      draftPointCount: draftPoints.length,
+      hasOffsetSource: offsetSourceId !== null,
+      hasFilletFirst: filletFirstLineId !== null,
       awaitingCopyBasePoint,
       placingCustomQrPos,
-      measurePts.length,
-      selectedIds.size,
+      measurePointCount: measurePts.length,
+      selectedCount: selectedIds.size,
       lastTool,
-    ]
-  );
+    });
+  }, [
+    isViewMode,
+    pinAddMode,
+    tool,
+    draftPoints.length,
+    offsetSourceId,
+    filletFirstLineId,
+    awaitingCopyBasePoint,
+    placingCustomQrPos,
+    measurePts.length,
+    selectedIds.size,
+    lastTool,
+  ]);
 
-  // PC Keyboard Shortcuts, F3/F8 Function Keys, Dynamic Input Tab/Digits, Command Aliases, & Idle Enter/Space Repeat
+  // PC Keyboard Shortcuts, F3/F8 Function Keys, F Zoom-Fit, Dynamic Input Tab/Digits, Command Aliases, & Idle Enter/Space Repeat
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      // F3 (Object Snap Toggle) & F8 (Ortho Toggle) work universally
+      // View Mode: allow only F (Zoom Fit) and Escape (cancel pin add) when not typing in an input
+      if (isViewMode) {
+        if (isInputFocused) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setPinAddMode(false);
+          setPendingPinPoint(null);
+          return;
+        }
+        if (
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          (e.key === "f" || e.key === "F")
+        ) {
+          e.preventDefault();
+          handleZoomFit();
+          setStatusNotice("全体表示 [F] を実行しました。");
+        }
+        return;
+      }
+
+      // F3 (Object Snap Toggle) & F8 (Ortho Toggle) work universally in Edit mode
       if (e.key === "F3") {
         e.preventDefault();
         setSnapEnabled((prev) => {
@@ -1784,6 +1983,19 @@ export function CadEditorClient({
             handleRedo();
           }
         }
+        return;
+      }
+
+      // Instant 1-key "F" shortcut for Zoom-Fit when command buffer & numeric buffer are idle
+      if (
+        (e.key === "f" || e.key === "F") &&
+        commandInput === "" &&
+        numericBuffer === "" &&
+        dynamicAnchorPt === null
+      ) {
+        e.preventDefault();
+        handleZoomFit();
+        setStatusNotice("全体表示 [F] を実行しました。");
         return;
       }
 
@@ -1961,6 +2173,7 @@ export function CadEditorClient({
           activeEl === dynAngleInputRef.current;
 
         if (
+          !isViewMode &&
           !wasUsedForPan &&
           shortcutsEnabled &&
           !isInputFocused &&
@@ -1982,6 +2195,8 @@ export function CadEditorClient({
       window.removeEventListener("keyup", onKeyUp);
     };
   }, [
+    isViewMode,
+    handleZoomFit,
     shortcutsEnabled,
     isInputFocused,
     handleUndo,
@@ -2008,7 +2223,7 @@ export function CadEditorClient({
     selectedIds,
   ]);
 
-  // Non-passive Canvas-only Wheel Zoom & 2-Finger Midpoint Pinch-Zoom / Pan
+  // Non-passive Canvas-only Wheel Zoom & 2-Finger Midpoint Pinch-Zoom / Pan (Dynamic minZoom/maxZoom)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -2025,9 +2240,17 @@ export function CadEditorClient({
           ? 1.15
           : 0.87;
       setVp((prev) => {
+        const limits = computeDynamicZoomLimits(
+          effectiveDoc,
+          rect.width || 800,
+          rect.height || 600
+        );
         const worldX = (sx - prev.panX) / prev.zoom;
         const worldY = (prev.panY - sy) / prev.zoom;
-        const nextZoom = Math.max(0.003, Math.min(5, prev.zoom * stepFactor));
+        const nextZoom = Math.max(
+          limits.minZoom,
+          Math.min(limits.maxZoom, prev.zoom * stepFactor)
+        );
         return {
           zoom: nextZoom,
           panX: sx - worldX * nextZoom,
@@ -2065,11 +2288,19 @@ export function CadEditorClient({
         touchStateRef.current.midSx = curMidSx;
         touchStateRef.current.midSy = curMidSy;
 
-        // 2本指の中心点（Midpoint）を基準に FitCAD キャンバス内のズーム倍率・パン座標のみを更新
+        // 2本指の中心点（Midpoint）を基準に FitCAD キャンバス内のズーム倍率・パン座標のみを更新（動的最小ズーム対応）
         setVp((prev) => {
+          const limits = computeDynamicZoomLimits(
+            effectiveDoc,
+            rect.width || 800,
+            rect.height || 600
+          );
           const worldX = (prevMidSx - prev.panX) / prev.zoom;
           const worldY = (prev.panY - prevMidSy) / prev.zoom;
-          const nextZoom = Math.max(0.003, Math.min(5, prev.zoom * ratio));
+          const nextZoom = Math.max(
+            limits.minZoom,
+            Math.min(limits.maxZoom, prev.zoom * ratio)
+          );
           return {
             zoom: nextZoom,
             panX: curMidSx - worldX * nextZoom,
@@ -2085,7 +2316,7 @@ export function CadEditorClient({
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("touchmove", onTouchMove);
     };
-  }, []);
+  }, [effectiveDoc]);
 
   // Main Canvas + Tablet Offset Loupe Rendering
   useEffect(() => {
@@ -2173,7 +2404,8 @@ export function CadEditorClient({
   ]);
 
   // Save Drawing / Create Revision
-  const handleSaveDrawing = async (asNewRevision: boolean) => {
+  const handleSaveDrawing = async (asNewRevision: boolean): Promise<boolean> => {
+    if (!canEditCad) return false;
     setSaving(true);
     setStatusNotice(null);
     const comment = asNewRevision
@@ -2186,6 +2418,7 @@ export function CadEditorClient({
       printConfig: printCfg,
       titleBlock: {
         ...doc.titleBlock,
+        orientation: "landscape",
         drawingTitle: title,
         drawingNumber,
       },
@@ -2211,18 +2444,244 @@ export function CadEditorClient({
     setSaving(false);
     if (!res.ok) {
       setStatusNotice(out.error || "保存に失敗しました");
-      return;
+      return false;
     }
     if (out.currentRevisionNo) {
       setRevisionNo(out.currentRevisionNo);
     }
+    setSavedTitle(title);
+    setSavedDrawingNumber(drawingNumber);
+    setUndoStack([]);
+    setRedoStack([]);
     setCurrentUpdatedDate(formatCadDateYmd(out.updatedAt || new Date()));
     setStatusNotice(
       asNewRevision
         ? `Rev.${out.currentRevisionNo} として版履歴を保存しました。`
         : "上書き保存しました。"
     );
+    return true;
   };
+
+  // Switch between Edit Mode and View Mode cleanly
+  const handleSwitchEditorMode = useCallback(
+    (nextMode: "edit" | "view") => {
+      if (nextMode === "edit" && !canEditCad) return;
+      setEditorMode(nextMode);
+      setPinAddMode(false);
+      setPendingPinPoint(null);
+      if (nextMode === "view") {
+        setDraftPoints([]);
+        resetDynamicInput();
+        setSelectedIds(new Set());
+        setOffsetSourceId(null);
+        setFilletFirstLineId(null);
+        setAwaitingCopyBasePoint(false);
+        setPlacingCustomQrPos(false);
+        setTool("select");
+        if (rightTab !== "layers") {
+          setRightTab("layers");
+        }
+      }
+    },
+    [canEditCad, resetDynamicInput, rightTab]
+  );
+
+  // Navigate to another drawing while carrying over editorMode & commentsPanelOpen
+  const performNavigateToDrawing = useCallback(
+    (targetDrawingId: string) => {
+      try {
+        window.sessionStorage.setItem(
+          EDITOR_CARRYOVER_STORAGE_KEY,
+          JSON.stringify({
+            targetDrawingId,
+            editorMode: isViewMode ? "view" : "edit",
+            commentsPanelOpen,
+            ts: Date.now(),
+          })
+        );
+      } catch {
+        // Ignore storage write failure
+      }
+      router.push(`/editor/${targetDrawingId}`);
+    },
+    [isViewMode, commentsPanelOpen, router]
+  );
+
+  const handleRequestDrawingSwitch = useCallback(
+    (targetDrawingId: string) => {
+      if (targetDrawingId === drawingId) return;
+      if (isDirty) {
+        setPendingSwitchDrawingId(targetDrawingId);
+        return;
+      }
+      performNavigateToDrawing(targetDrawingId);
+    },
+    [drawingId, isDirty, performNavigateToDrawing]
+  );
+
+  // Pinned Comment CRUD & Bidirectional Jump Handlers
+  const handleJumpToComment = useCallback((comment: DrawingCommentItem) => {
+    setActiveCommentId(comment.id);
+    const canvas = canvasRef.current;
+    const parent = canvas?.parentElement;
+    if (!parent) return;
+    const cw = parent.clientWidth || 800;
+    const ch = parent.clientHeight || 600;
+    setVp((prev) => ({
+      ...prev,
+      panX: cw / 2 - comment.worldX * prev.zoom,
+      panY: ch / 2 + comment.worldY * prev.zoom,
+    }));
+  }, []);
+
+  const handleSelectCanvasPin = useCallback(
+    (comment: DrawingCommentItem) => {
+      setActiveCommentId(comment.id);
+      if (comment.status === "RESOLVED" && commentFilterMode === "open") {
+        setCommentFilterMode("all");
+      }
+      setCommentsPanelOpen(true);
+      setRightPanelOpen(false);
+    },
+    [commentFilterMode]
+  );
+
+  const handleCreatePinComment = useCallback(
+    async (bodyText: string) => {
+      if (!pendingPinPoint) return;
+      setPinCreateBusy(true);
+      try {
+        const res = await fetch(`/api/drawings/${drawingId}/comments`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            worldX: pendingPinPoint.x,
+            worldY: pendingPinPoint.y,
+            body: bodyText,
+          }),
+        });
+        const out = (await res.json()) as {
+          ok?: boolean;
+          comment?: DrawingCommentItem;
+          error?: string;
+        };
+        if (!res.ok || !out.comment) {
+          setStatusNotice(out.error || "コメント登録に失敗しました");
+          return;
+        }
+        const created = out.comment;
+        setComments((prev) => [...prev, created]);
+        setActiveCommentId(created.id);
+        setPendingPinPoint(null);
+        setPinAddMode(false);
+        setCommentsPanelOpen(true);
+        setRightPanelOpen(false);
+        setStatusNotice(`ピン留めコメント #${created.pinNo} を追加しました。`);
+      } finally {
+        setPinCreateBusy(false);
+      }
+    },
+    [drawingId, pendingPinPoint]
+  );
+
+  const handleReplyComment = useCallback(
+    async (commentId: string, bodyText: string) => {
+      const res = await fetch(
+        `/api/drawings/${drawingId}/comments/${commentId}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: bodyText }),
+        }
+      );
+      const out = (await res.json()) as {
+        ok?: boolean;
+        reply?: DrawingCommentItem["replies"][number];
+        error?: string;
+      };
+      if (!res.ok || !out.reply) {
+        setStatusNotice(out.error || "返信の送信に失敗しました");
+        return;
+      }
+      const added = out.reply;
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === commentId ? { ...c, replies: [...c.replies, added] } : c
+        )
+      );
+    },
+    [drawingId]
+  );
+
+  const handleToggleResolveComment = useCallback(
+    async (commentId: string, nextStatus: "OPEN" | "RESOLVED") => {
+      const res = await fetch(
+        `/api/drawings/${drawingId}/comments/${commentId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: nextStatus }),
+        }
+      );
+      const out = (await res.json()) as {
+        ok?: boolean;
+        status?: "OPEN" | "RESOLVED";
+        resolvedAt?: string | null;
+        resolvedByName?: string | null;
+        error?: string;
+      };
+      if (!res.ok || !out.status) {
+        setStatusNotice(out.error || "ステータスの変更に失敗しました");
+        return;
+      }
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === commentId
+            ? {
+                ...c,
+                status: out.status!,
+                resolvedAt: out.resolvedAt ?? null,
+                resolvedByName: out.resolvedByName ?? null,
+              }
+            : c
+        )
+      );
+      setStatusNotice(
+        out.status === "RESOLVED"
+          ? "コメントを解決済みに更新しました。"
+          : "コメントを未解決に戻しました。"
+      );
+    },
+    [drawingId]
+  );
+
+  const handleDeleteComment = useCallback(
+    async (commentId: string) => {
+      const res = await fetch(
+        `/api/drawings/${drawingId}/comments/${commentId}`,
+        { method: "DELETE" }
+      );
+      if (!res.ok) {
+        setStatusNotice("コメントの削除に失敗しました");
+        return;
+      }
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+      setActiveCommentId((prev) => (prev === commentId ? null : prev));
+    },
+    [drawingId]
+  );
+
+  // Bidirectional Paper ⇔ Scale Recommendation Analysis for Print / PDF Modal
+  const paperScaleAnalysis = useMemo(
+    () =>
+      analyzePaperAndScale(
+        effectiveDoc,
+        printCfg.paperSize,
+        printCfg.scale,
+        printCfg.includeTitleFrame
+      ),
+    [effectiveDoc, printCfg.paperSize, printCfg.scale, printCfg.includeTitleFrame]
+  );
 
   // Numeric Move / Rotate / Benchmark Coordinate Placement / Copy to Layer
   const handleNumericMove = () => {
@@ -2317,33 +2776,150 @@ export function CadEditorClient({
     >
       {/* Top CAD Header Bar */}
       <header className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Link
             href="/projects"
             className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             ← {t("nav.projects")}
           </Link>
-          <input
-            type="text"
-            value={drawingNumber}
-            onChange={(e) => setDrawingNumber(e.target.value)}
-            className="w-20 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 font-mono font-bold"
+
+          {/* In-Editor Instant Drawing Switcher (Same Project Prioritized + Incremental Search) */}
+          <InEditorDrawingSwitcher
+            currentDrawingId={drawingId}
+            currentProject={currentProject}
+            drawingNumber={drawingNumber}
+            title={title}
+            revisionNo={revisionNo}
+            switcherData={switcherData}
+            onRequestSwitch={handleRequestDrawingSwitch}
           />
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            className="w-52 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 font-bold"
-          />
-          <span className="rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 px-2 py-0.5 font-semibold">
-            Rev.{revisionNo}
-          </span>
+
+          {/* Inline Drawing Number & Title Editor in Edit Mode */}
+          {!isViewMode && (
+            <>
+              <button
+                type="button"
+                onClick={() => setEditingMetaInline((v) => !v)}
+                className={`rounded-lg border px-2 py-1.5 font-semibold transition ${
+                  editingMetaInline
+                    ? "border-blue-600 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300"
+                    : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+                title="図面番号と図面名称を編集"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+              {editingMetaInline && (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={drawingNumber}
+                    onChange={(e) => setDrawingNumber(e.target.value)}
+                    placeholder="図面番号"
+                    className="w-20 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 font-mono font-bold"
+                  />
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="図面名称"
+                    className="w-44 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 font-bold"
+                  />
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Edit / View Mode Toggle (PC default: Edit, Mobile/Tablet default: View) */}
+          <div
+            data-testid="editor-mode-toggle"
+            className="inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5"
+          >
+            <button
+              type="button"
+              data-testid="mode-btn-edit"
+              disabled={!canEditCad}
+              onClick={() => handleSwitchEditorMode("edit")}
+              title={
+                canEditCad
+                  ? "編集モードへ切替（作図・移動・削除・保存が可能）"
+                  : "このプロジェクトでは閲覧とコメント権限のみです"
+              }
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-bold transition ${
+                !isViewMode
+                  ? "bg-blue-600 text-white shadow-xs"
+                  : "text-slate-600 dark:text-slate-300 hover:text-slate-900 disabled:opacity-40"
+              }`}
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              <span>編集</span>
+            </button>
+            <button
+              type="button"
+              data-testid="mode-btn-view"
+              onClick={() => handleSwitchEditorMode("view")}
+              title="閲覧モードへ切替（パン・ズーム・レイヤー表示切替・ピン留めコメント専用）"
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-bold transition ${
+                isViewMode
+                  ? "bg-emerald-600 text-white shadow-xs"
+                  : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
+              }`}
+            >
+              <Eye className="h-3.5 w-3.5" />
+              <span>閲覧</span>
+            </button>
+          </div>
         </div>
 
         {/* Simplified Action Controls (Language, Theme & Input Mode live in /settings) */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {effectiveMode === "pc" && (
+          {/* View Mode Only: Pinned Comment Placement Toggle (Prevents accidental taps while panning/zooming) */}
+          {isViewMode && canComment && (
+            <button
+              type="button"
+              data-testid="pin-add-toggle"
+              onClick={() => setPinAddMode((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition ${
+                pinAddMode
+                  ? "border-rose-600 bg-rose-600 text-white shadow-sm"
+                  : "border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100"
+              }`}
+              title="ONのときのみ図面クリックまたはタップ位置に番号付きコメントピンを配置します"
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              <span>{pinAddMode ? "コメント追加: ON" : "コメント追加"}</span>
+            </button>
+          )}
+
+          {/* Comments List Drawer Toggle (Available in both View & Edit modes with unresolved count badge) */}
+          <button
+            type="button"
+            data-testid="comments-panel-toggle"
+            onClick={() => {
+              setCommentsPanelOpen((v) => {
+                const next = !v;
+                if (next) setRightPanelOpen(false);
+                return next;
+              });
+            }}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition ${
+              commentsPanelOpen
+                ? "border-rose-600 bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300"
+                : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700"
+            }`}
+            title="ピン留めコメント一覧パネルを開閉"
+          >
+            <MessageSquare className="h-3.5 w-3.5" />
+            <span>コメント</span>
+            {openCommentsCount > 0 && (
+              <span className="rounded-full bg-rose-600 text-white px-1.5 py-0.2 text-[10px] font-extrabold">
+                {openCommentsCount}
+              </span>
+            )}
+          </button>
+
+          {!isViewMode && effectiveMode === "pc" && (
             <button
               type="button"
               onClick={() => setShortcutsEnabled((v) => !v)}
@@ -2362,7 +2938,7 @@ export function CadEditorClient({
             </button>
           )}
 
-          {effectiveMode === "tablet" && (
+          {!isViewMode && effectiveMode === "tablet" && (
             <button
               type="button"
               onClick={() => setShowTabletNumpad((v) => !v)}
@@ -2380,10 +2956,10 @@ export function CadEditorClient({
             type="button"
             onClick={handleZoomFit}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-bold hover:bg-slate-100 dark:hover:bg-slate-700"
-            title="図面枠または全図形が収まる倍率と位置へ戻す"
+            title="図面全体の外接矩形がキャンバスに収まる倍率と中心へ戻す (ショートカット: F)"
           >
             <Maximize2 className="h-3.5 w-3.5" />
-            <span>全体表示</span>
+            <span>全体表示 [F]</span>
           </button>
 
           <button
@@ -2404,66 +2980,94 @@ export function CadEditorClient({
             <span>{isFullscreen ? "全画面解除" : "全画面"}</span>
           </button>
 
+          {!isViewMode && (
+            <>
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={undoStack.length === 0}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1.5 disabled:opacity-40"
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={redoStack.length === 0}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1.5 disabled:opacity-40"
+              >
+                Redo
+              </button>
+            </>
+          )}
+
           <button
             type="button"
-            onClick={handleUndo}
-            disabled={undoStack.length === 0}
-            className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1.5 disabled:opacity-40"
+            onClick={() => setShowJwwExportModal(true)}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-bold hover:bg-slate-100 dark:hover:bg-slate-700"
+            title="出力用紙サイズと縮尺を指定してJWW形式をダウンロード"
           >
-            Undo
-          </button>
-          <button
-            type="button"
-            onClick={handleRedo}
-            disabled={redoStack.length === 0}
-            className="rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1.5 disabled:opacity-40"
-          >
-            Redo
+            <Download className="h-3.5 w-3.5" />
+            <span>JWW出力</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowPrintModal(true)}
             className="inline-flex items-center gap-1 rounded-lg border border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 px-2.5 py-1.5 font-bold hover:bg-amber-100 dark:hover:bg-amber-900/50"
-            title="用紙サイズ・向き・縮尺の独立出力設定およびPDF出力"
+            title="用紙サイズと縮尺の双方向連動出力設定およびPDF出力"
           >
             <Printer className="h-3.5 w-3.5" />
             <span>印刷 / PDF</span>
           </button>
 
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => handleSaveDrawing(false)}
-            className="rounded-lg border border-blue-600 text-blue-700 dark:text-blue-300 px-2.5 py-1.5 font-bold hover:bg-blue-50 dark:hover:bg-blue-950"
-          >
-            上書き保存
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => handleSaveDrawing(true)}
-            className="rounded-lg bg-blue-600 hover:bg-blue-700 px-2.5 py-1.5 font-bold text-white"
-          >
-            {t("editor.saveRevision")}
-          </button>
+          {!isViewMode && (
+            <>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSaveDrawing(false)}
+                className="rounded-lg border border-blue-600 text-blue-700 dark:text-blue-300 px-2.5 py-1.5 font-bold hover:bg-blue-50 dark:hover:bg-blue-950"
+              >
+                上書き保存
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSaveDrawing(true)}
+                className="rounded-lg bg-blue-600 hover:bg-blue-700 px-2.5 py-1.5 font-bold text-white"
+              >
+                {t("editor.saveRevision")}
+              </button>
+            </>
+          )}
 
           <button
             type="button"
-            onClick={() => setRightPanelOpen((v) => !v)}
+            onClick={() => {
+              setRightPanelOpen((v) => {
+                const next = !v;
+                if (next) setCommentsPanelOpen(false);
+                return next;
+              });
+            }}
             className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition ${
               rightPanelOpen
                 ? "border-blue-600 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300"
                 : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700"
             }`}
-            title="右パネル（レイヤー・座標配置・図面枠・干渉確認）の開閉"
+            title={
+              isViewMode
+                ? "レイヤー表示切替パネルの開閉"
+                : "右パネル（レイヤー・座標配置・図面枠・干渉確認）の開閉"
+            }
           >
             {rightPanelOpen ? (
               <PanelRightClose className="h-3.5 w-3.5" />
             ) : (
               <PanelRightOpen className="h-3.5 w-3.5" />
             )}
-            <span>パネル</span>
+            <span>{isViewMode ? "レイヤー" : "パネル"}</span>
           </button>
 
           <Link
@@ -2477,51 +3081,54 @@ export function CadEditorClient({
         </div>
       </header>
 
-      {/* Top Horizontal 1-Row Drafting Tool Menu Bar (Icons + Short Labels, Horizontally Scrollable) */}
-      <nav
-        aria-label="作図ツールバー"
-        className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1 flex items-center gap-1 overflow-x-auto whitespace-nowrap"
-      >
-        {CAD_TOOL_DEFINITIONS.map((item, idx) => {
-          const prevCategory =
-            idx > 0 ? CAD_TOOL_DEFINITIONS[idx - 1].category : item.category;
-          const showDivider = idx > 0 && prevCategory !== item.category;
-          const isActive = tool === item.id;
+      {/* Top Horizontal 1-Row Drafting Tool Menu Bar (Shown ONLY in Edit Mode so View Mode maximizes canvas area) */}
+      {!isViewMode && (
+        <nav
+          aria-label="作図ツールバー"
+          className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1 flex items-center gap-1 overflow-x-auto whitespace-nowrap"
+        >
+          {CAD_TOOL_DEFINITIONS.map((item, idx) => {
+            const prevCategory =
+              idx > 0 ? CAD_TOOL_DEFINITIONS[idx - 1].category : item.category;
+            const showDivider = idx > 0 && prevCategory !== item.category;
+            const isActive = tool === item.id;
 
-          return (
-            <React.Fragment key={item.id}>
-              {showDivider && (
-                <span
-                  aria-hidden="true"
-                  className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700 shrink-0"
-                />
-              )}
-              <button
-                type="button"
-                data-tool-id={item.id}
-                aria-pressed={isActive}
-                aria-label={`${item.label} (${item.shortcut})`}
-                title={formatToolTooltip(item)}
-                onClick={() => activateToolOrCommand(item.id, false)}
-                className={`shrink-0 inline-flex items-center gap-1 rounded-md border ${
-                  effectiveMode === "tablet"
-                    ? "px-2.5 py-1.5 text-xs"
-                    : "px-2 py-1 text-[11px]"
-                } font-semibold transition ${
-                  isActive
-                    ? "border-blue-600 bg-blue-600 text-white shadow-sm"
-                    : "border-transparent text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                }`}
-              >
-                <CadToolIcon tool={item.id} className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden sm:inline">{item.shortLabel}</span>
-              </button>
-            </React.Fragment>
-          );
-        })}
-      </nav>
+            return (
+              <React.Fragment key={item.id}>
+                {showDivider && (
+                  <span
+                    aria-hidden="true"
+                    className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700 shrink-0"
+                  />
+                )}
+                <button
+                  type="button"
+                  data-tool-id={item.id}
+                  aria-pressed={isActive}
+                  aria-label={`${item.label} (${item.shortcut})`}
+                  title={formatToolTooltip(item)}
+                  onClick={() => activateToolOrCommand(item.id, false)}
+                  className={`shrink-0 inline-flex items-center gap-1 rounded-md border ${
+                    effectiveMode === "tablet"
+                      ? "px-2.5 py-1.5 text-xs"
+                      : "px-2 py-1 text-[11px]"
+                  } font-semibold transition ${
+                    isActive
+                      ? "border-blue-600 bg-blue-600 text-white shadow-sm"
+                      : "border-transparent text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  <CadToolIcon tool={item.id} className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">{item.shortLabel}</span>
+                </button>
+              </React.Fragment>
+            );
+          })}
+        </nav>
+      )}
 
-      {/* Secondary Parameter & Snap Bar */}
+      {/* Secondary Parameter, Snap & A-Series Frame Toggle Bar (Shown ONLY in Edit Mode) */}
+      {!isViewMode && (
       <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -2547,6 +3154,29 @@ export function CadEditorClient({
             title="F8キーで直交モード(0°/90°/180°/270°)のON/OFFを切り替え（Shift押下中は一時直交）"
           >
             直交モード [F8 / Shift]: {orthoToggle ? "ON" : "OFF"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              commitDocUpdate((prev) => ({
+                ...prev,
+                titleBlock: {
+                  ...prev.titleBlock,
+                  orientation: "landscape",
+                  enabled: !prev.titleBlock.enabled,
+                },
+              }))
+            }
+            className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-semibold border ${
+              doc.titleBlock.enabled
+                ? "border-slate-700 bg-slate-800 text-white dark:border-slate-500"
+                : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+            }`}
+            title="A系横長（√2:1）下端帯状図面フレームの表示と非表示を切り替え"
+          >
+            <Frame className="h-3 w-3" />
+            <span>A系図面枠: {doc.titleBlock.enabled ? "表示" : "非表示"}</span>
           </button>
 
           <button
@@ -2722,6 +3352,7 @@ export function CadEditorClient({
           </button>
         </div>
       </div>
+      )}
 
       {/* Main Full-Width CAD Workspace (Zero Left/Right Occupied Sidebars) */}
       <div className="flex-1 flex overflow-hidden">
@@ -2730,13 +3361,40 @@ export function CadEditorClient({
           <canvas
             ref={canvasRef}
             style={{ touchAction: "none" }}
-            className="touch-none block cursor-crosshair"
+            className={`touch-none block ${
+              isViewMode
+                ? pinAddMode
+                  ? "cursor-cell"
+                  : "cursor-grab active:cursor-grabbing"
+                : "cursor-crosshair"
+            }`}
             onContextMenu={(e) => {
               e.preventDefault();
             }}
             onMouseDown={(e) => {
               // Ignore synthetic mouse events emitted by mobile browsers right after touch gestures
               if (Date.now() - lastTouchTimestampRef.current < 450) return;
+
+              // View Mode Mouse Handling: Right-click cancels pinAddMode; Left-drag pans (or drops comment pin when pinAddMode is ON)
+              if (isViewMode) {
+                if (e.button === 2) {
+                  e.preventDefault();
+                  setPinAddMode(false);
+                  return;
+                }
+                if (e.button === 1 || e.button === 0) {
+                  e.preventDefault();
+                  viewMouseDragRef.current = {
+                    down: true,
+                    moved: false,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    lastX: e.clientX,
+                    lastY: e.clientY,
+                  };
+                }
+                return;
+              }
 
               // Right mouse button -> finish/cancel current drafting step or clear selection (same as Esc)
               if (e.button === 2) {
@@ -2860,6 +3518,36 @@ export function CadEditorClient({
               const sy = e.clientY - rect.top;
               setCursorScreen({ x: sx, y: sy });
 
+              if (isViewMode) {
+                const rawW = screenToWorld({ x: sx, y: sy }, vp);
+                setCursorWorld({
+                  x: Math.round(rawW.x * 10) / 10,
+                  y: Math.round(rawW.y * 10) / 10,
+                });
+                if (viewMouseDragRef.current.down) {
+                  const dx = e.clientX - viewMouseDragRef.current.lastX;
+                  const dy = e.clientY - viewMouseDragRef.current.lastY;
+                  if (
+                    Math.hypot(
+                      e.clientX - viewMouseDragRef.current.startX,
+                      e.clientY - viewMouseDragRef.current.startY
+                    ) > 4
+                  ) {
+                    viewMouseDragRef.current.moved = true;
+                  }
+                  viewMouseDragRef.current.lastX = e.clientX;
+                  viewMouseDragRef.current.lastY = e.clientY;
+                  if (!pinAddMode || viewMouseDragRef.current.moved) {
+                    setVp((prev) => ({
+                      ...prev,
+                      panX: prev.panX + dx,
+                      panY: prev.panY + dy,
+                    }));
+                  }
+                }
+                return;
+              }
+
               if (panDragRef.current.active) {
                 const dx = e.clientX - panDragRef.current.lastX;
                 const dy = e.clientY - panDragRef.current.lastY;
@@ -2894,6 +3582,29 @@ export function CadEditorClient({
               setCursorWorld(pt);
             }}
             onMouseUp={(e) => {
+              if (isViewMode) {
+                if (viewMouseDragRef.current.down) {
+                  const wasMoved = viewMouseDragRef.current.moved;
+                  viewMouseDragRef.current.down = false;
+                  if (
+                    e.button === 0 &&
+                    pinAddMode &&
+                    canComment &&
+                    !wasMoved
+                  ) {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const sx = e.clientX - rect.left;
+                    const sy = e.clientY - rect.top;
+                    const worldPt = screenToWorld({ x: sx, y: sy }, vp);
+                    setPendingPinPoint({
+                      x: Math.round(worldPt.x * 10) / 10,
+                      y: Math.round(worldPt.y * 10) / 10,
+                    });
+                  }
+                }
+                return;
+              }
+
               panDragRef.current.active = false;
               if (marqueeRef.current.active) {
                 const rect = e.currentTarget.getBoundingClientRect();
@@ -2969,6 +3680,23 @@ export function CadEditorClient({
                 const sx = t0.clientX - rect.left;
                 const sy = t0.clientY - rect.top;
                 setCursorScreen({ x: sx, y: sy });
+                if (isViewMode) {
+                  const rawPt = screenToWorld({ x: sx, y: sy }, vp);
+                  touchStateRef.current = {
+                    activeCount: 1,
+                    startTime: Date.now(),
+                    moved: false,
+                    startSx: sx,
+                    startSy: sy,
+                    lastSx: sx,
+                    lastSy: sy,
+                    liftPoint: {
+                      x: Math.round(rawPt.x * 10) / 10,
+                      y: Math.round(rawPt.y * 10) / 10,
+                    },
+                  };
+                  return;
+                }
                 const pt = computeSnappedWorldPoint(sx, sy, false);
                 setCursorWorld(pt);
                 setLoupeActive(true);
@@ -2990,6 +3718,27 @@ export function CadEditorClient({
                 const sx = t0.clientX - rect.left;
                 const sy = t0.clientY - rect.top;
                 setCursorScreen({ x: sx, y: sy });
+                if (isViewMode) {
+                  const prevSx = touchStateRef.current.lastSx ?? sx;
+                  const prevSy = touchStateRef.current.lastSy ?? sy;
+                  const startSx = touchStateRef.current.startSx ?? sx;
+                  const startSy = touchStateRef.current.startSy ?? sy;
+                  const dx = sx - prevSx;
+                  const dy = sy - prevSy;
+                  if (Math.hypot(sx - startSx, sy - startSy) > 6) {
+                    touchStateRef.current.moved = true;
+                  }
+                  touchStateRef.current.lastSx = sx;
+                  touchStateRef.current.lastSy = sy;
+                  if (!pinAddMode || touchStateRef.current.moved) {
+                    setVp((prev) => ({
+                      ...prev,
+                      panX: prev.panX + dx,
+                      panY: prev.panY + dy,
+                    }));
+                  }
+                  return;
+                }
                 const pt = computeSnappedWorldPoint(sx, sy, false);
                 setCursorWorld(pt);
                 touchStateRef.current.liftPoint = pt;
@@ -2997,13 +3746,13 @@ export function CadEditorClient({
             }}
             onTouchEnd={(e) => {
               lastTouchTimestampRef.current = Date.now();
-              // 2-Finger Quick Tap -> Undo
+              // 2-Finger Quick Tap -> Undo (Edit mode only)
               if (
                 touchStateRef.current.activeCount === 2 &&
                 e.touches.length === 0
               ) {
                 const elapsed = Date.now() - touchStateRef.current.startTime;
-                if (!touchStateRef.current.moved && elapsed < 320) {
+                if (!isViewMode && !touchStateRef.current.moved && elapsed < 320) {
                   handleUndo();
                   setStatusNotice("2本指タップ: Undo を実行しました。");
                 }
@@ -3014,12 +3763,24 @@ export function CadEditorClient({
                 return;
               }
 
-              // Lift-to-Commit (指離し確定) on single finger release
+              // Single finger release
               if (
                 touchStateRef.current.activeCount === 1 &&
                 e.touches.length === 0
               ) {
                 setLoupeActive(false);
+                if (isViewMode) {
+                  if (
+                    pinAddMode &&
+                    canComment &&
+                    !touchStateRef.current.moved &&
+                    touchStateRef.current.liftPoint
+                  ) {
+                    setPendingPinPoint(touchStateRef.current.liftPoint);
+                  }
+                  touchStateRef.current.activeCount = 0;
+                  return;
+                }
                 if (touchStateRef.current.liftPoint) {
                   commitCanvasPoint(touchStateRef.current.liftPoint);
                 }
@@ -3028,8 +3789,17 @@ export function CadEditorClient({
             }}
           />
 
-          {/* Floating Dynamic Input HUD (Real-time Distance mm & Angle deg + Tab Toggle, hidden when idle) */}
-          {dynamicAnchorPt !== null && (
+          {/* Pinned Comment Markers Overlay (Separated from CAD entities, JWW/DXF, and default Print/PDF) */}
+          <CanvasCommentPinsOverlay
+            comments={comments}
+            vp={vp}
+            filterMode={commentFilterMode}
+            activeCommentId={activeCommentId}
+            onSelectPin={handleSelectCanvasPin}
+          />
+
+          {/* Floating Dynamic Input HUD (Edit mode only) */}
+          {!isViewMode && dynamicAnchorPt !== null && (
             <div
               data-testid="dynamic-input-hud"
               style={{
@@ -3211,15 +3981,16 @@ export function CadEditorClient({
             </div>
           )}
 
-          {/* Right-Edge Slim Vertical Tab Strip (Always accessible, opens overlay drawer on demand) */}
+          {/* Right-Edge Slim Vertical Tab Strip (In View mode, only Layers visibility tab is shown) */}
           <div className="absolute top-3 right-0 z-20 flex flex-col gap-1">
-            {(
-              [
-                ["layers", `レイヤー(${doc.layers.length})`],
-                ["transform", "座標配置"],
-                ["titleBlock", "図面枠"],
-                ["interference", "干渉確認"],
-              ] as const
+            {(isViewMode
+              ? ([["layers", `レイヤー(${doc.layers.length})`]] as const)
+              : ([
+                  ["layers", `レイヤー(${doc.layers.length})`],
+                  ["transform", "座標配置"],
+                  ["titleBlock", "図面枠"],
+                  ["interference", "干渉確認"],
+                ] as const)
             ).map(([k, label]) => {
               const active = rightPanelOpen && rightTab === k;
               return (
@@ -3232,6 +4003,7 @@ export function CadEditorClient({
                     } else {
                       setRightTab(k);
                       setRightPanelOpen(true);
+                      setCommentsPanelOpen(false);
                     }
                   }}
                   className={`rounded-l-lg border border-r-0 px-2 py-2 text-[11px] font-bold shadow-md transition [writing-mode:vertical-rl] ${
@@ -3246,18 +4018,41 @@ export function CadEditorClient({
             })}
           </div>
 
+          {/* Slide-In Pinned Comments List Panel (PC / Tablet / Smartphone common, bidirectional jump) */}
+          {commentsPanelOpen && (
+            <CommentsListDrawer
+              comments={comments}
+              filterMode={commentFilterMode}
+              onChangeFilterMode={setCommentFilterMode}
+              activeCommentId={activeCommentId}
+              canEditCad={canEditCad}
+              canComment={canComment}
+              currentUserId={currentUserId}
+              onJumpToComment={handleJumpToComment}
+              onReply={handleReplyComment}
+              onToggleResolve={handleToggleResolveComment}
+              onDeleteComment={handleDeleteComment}
+              onClose={() => setCommentsPanelOpen(false)}
+            />
+          )}
+
           {/* Collapsible Slide-In Right Inspector Overlay Drawer (Initially Collapsed) */}
           {rightPanelOpen && (
             <aside className="absolute top-0 right-8 bottom-0 z-20 w-80 border-l border-slate-200 dark:border-slate-800 bg-white/98 dark:bg-slate-900/98 backdrop-blur shadow-2xl flex flex-col text-xs">
               <div className="flex items-center border-b border-slate-200 dark:border-slate-800">
-                <div className="flex-1 grid grid-cols-4 font-bold text-[11px]">
-                  {(
-                    [
-                      ["layers", "レイヤー"],
-                      ["transform", "座標配置"],
-                      ["titleBlock", "図面枠"],
-                      ["interference", "干渉確認"],
-                    ] as const
+                <div
+                  className={`flex-1 grid ${
+                    isViewMode ? "grid-cols-1 px-3 text-left" : "grid-cols-4"
+                  } font-bold text-[11px]`}
+                >
+                  {(isViewMode
+                    ? ([["layers", "レイヤー表示切替（閲覧モード）"]] as const)
+                    : ([
+                        ["layers", "レイヤー"],
+                        ["transform", "座標配置"],
+                        ["titleBlock", "図面枠"],
+                        ["interference", "干渉確認"],
+                      ] as const)
                   ).map(([k, label]) => (
                     <button
                       key={k}
@@ -3291,6 +4086,7 @@ export function CadEditorClient({
                   <span className="font-bold text-[11px] text-slate-600 dark:text-slate-300">
                     レイヤー一覧 ({doc.layers.length})
                   </span>
+                  {!isViewMode && (
                   <button
                     type="button"
                     onClick={() => {
@@ -3321,6 +4117,7 @@ export function CadEditorClient({
                   >
                     + 追加
                   </button>
+                  )}
                 </div>
 
                 <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
@@ -3394,16 +4191,22 @@ export function CadEditorClient({
                           <button
                             type="button"
                             title={layer.visible ? "非表示にする" : "表示する"}
-                            onClick={() =>
-                              commitDocUpdate((prev) => ({
+                            onClick={() => {
+                              const updater = (prev: CadDocument): CadDocument => ({
                                 ...prev,
                                 layers: prev.layers.map((l) =>
                                   l.id === layer.id
                                     ? { ...l, visible: !l.visible }
                                     : l
                                 ),
-                              }))
-                            }
+                              });
+                              // 閲覧モードでの表示/非表示切替は未保存変更（Undo履歴）を汚さない
+                              if (isViewMode) {
+                                setDoc(updater);
+                              } else {
+                                commitDocUpdate(updater);
+                              }
+                            }}
                             className={`rounded p-1 transition ${
                               layer.visible
                                 ? "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -3417,50 +4220,54 @@ export function CadEditorClient({
                             )}
                           </button>
 
-                          <button
-                            type="button"
-                            title={layer.locked ? "ロック解除" : "ロックする"}
-                            onClick={() =>
-                              commitDocUpdate((prev) => ({
-                                ...prev,
-                                layers: prev.layers.map((l) =>
-                                  l.id === layer.id
-                                    ? { ...l, locked: !l.locked }
-                                    : l
-                                ),
-                              }))
-                            }
-                            className={`rounded p-1 transition ${
-                              layer.locked
-                                ? "text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/50"
-                                : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                            }`}
-                          >
-                            {layer.locked ? (
-                              <Lock className="h-3.5 w-3.5" />
-                            ) : (
-                              <Unlock className="h-3.5 w-3.5" />
-                            )}
-                          </button>
+                          {!isViewMode && (
+                            <>
+                              <button
+                                type="button"
+                                title={layer.locked ? "ロック解除" : "ロックする"}
+                                onClick={() =>
+                                  commitDocUpdate((prev) => ({
+                                    ...prev,
+                                    layers: prev.layers.map((l) =>
+                                      l.id === layer.id
+                                        ? { ...l, locked: !l.locked }
+                                        : l
+                                    ),
+                                  }))
+                                }
+                                className={`rounded p-1 transition ${
+                                  layer.locked
+                                    ? "text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/50"
+                                    : "text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                }`}
+                              >
+                                {layer.locked ? (
+                                  <Lock className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Unlock className="h-3.5 w-3.5" />
+                                )}
+                              </button>
 
-                          <button
-                            type="button"
-                            title="線種変更・名称変更・削除メニュー"
-                            onClick={() =>
-                              setExpandedLayerMenuId(menuOpen ? null : layer.id)
-                            }
-                            className={`rounded p-1 transition ${
-                              menuOpen
-                                ? "bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white"
-                                : "text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                            }`}
-                          >
-                            <MoreHorizontal className="h-3.5 w-3.5" />
-                          </button>
+                              <button
+                                type="button"
+                                title="線種変更・名称変更・削除メニュー"
+                                onClick={() =>
+                                  setExpandedLayerMenuId(menuOpen ? null : layer.id)
+                                }
+                                className={`rounded p-1 transition ${
+                                  menuOpen
+                                    ? "bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white"
+                                    : "text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                }`}
+                              >
+                                <MoreHorizontal className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
                         </div>
 
                         {/* クリック展開メニュー内に線種変更・名称変更・削除を収納 */}
-                        {menuOpen && (
+                        {!isViewMode && menuOpen && (
                           <div className="flex items-center justify-between gap-1.5 border-t border-slate-200/70 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-2 py-1.5 text-[11px]">
                             <select
                               value={layer.lineStyle}
@@ -3538,7 +4345,8 @@ export function CadEditorClient({
                   })}
                 </div>
 
-                {/* Copy selected elements to same or another layer */}
+                {/* Copy selected elements to same or another layer (Edit mode only) */}
+                {!isViewMode && (
                 <div className="border-t border-slate-200 dark:border-slate-800 pt-2.5 space-y-1.5">
                   <div className="font-bold text-[11px]">
                     選択要素の同一/別レイヤーコピー ({selectedIds.size}件)
@@ -3565,6 +4373,7 @@ export function CadEditorClient({
                     </button>
                   </div>
                 </div>
+                )}
               </div>
             )}
 
@@ -3681,8 +4490,8 @@ export function CadEditorClient({
               </div>
             )}
 
-            {/* Tab 3: Title Block Frame, QR Frame Embed & Linked Parameter Input Table */}
-            {rightTab === "titleBlock" && (
+            {/* Tab 3: Title Block Frame (Unified A-Series Landscape √2:1), QR Frame Embed & Linked Parameter Input Table */}
+            {!isViewMode && rightTab === "titleBlock" && (
               <div className="space-y-3">
                 <label className="flex items-center gap-2 font-bold">
                   <input
@@ -3693,17 +4502,20 @@ export function CadEditorClient({
                         ...prev,
                         titleBlock: {
                           ...prev.titleBlock,
+                          orientation: "landscape",
                           enabled: e.target.checked,
                         },
                       }))
                     }
                   />
-                  図面枠フレームと表題欄を表示
+                  A系図面枠（横長 √2:1）と下端表題欄を表示
                 </label>
 
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5">
                   <div>
-                    <label className="block mb-0.5 text-slate-500">基準用紙</label>
+                    <label className="block mb-0.5 text-slate-500">
+                      枠ガイド用紙（A系）
+                    </label>
                     <select
                       value={doc.titleBlock.paperSize}
                       onChange={(e) =>
@@ -3711,39 +4523,23 @@ export function CadEditorClient({
                           ...prev,
                           titleBlock: {
                             ...prev.titleBlock,
+                            orientation: "landscape",
                             paperSize: e.target.value as PaperSize,
                           },
                         }))
                       }
                       className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1"
                     >
-                      <option value="A4">A4</option>
-                      <option value="A3">A3</option>
-                      <option value="A2">A2</option>
-                      <option value="A1">A1</option>
+                      <option value="A4">A4（√2:1 横）</option>
+                      <option value="A3">A3（√2:1 横）</option>
+                      <option value="A2">A2（√2:1 横）</option>
+                      <option value="A1">A1（√2:1 横）</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block mb-0.5 text-slate-500">向き</label>
-                    <select
-                      value={doc.titleBlock.orientation || "landscape"}
-                      onChange={(e) =>
-                        commitDocUpdate((prev) => ({
-                          ...prev,
-                          titleBlock: {
-                            ...prev.titleBlock,
-                            orientation: e.target.value as PaperOrientation,
-                          },
-                        }))
-                      }
-                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1"
-                    >
-                      <option value="landscape">横</option>
-                      <option value="portrait">縦</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block mb-0.5 text-slate-500">基準縮尺</label>
+                    <label className="block mb-0.5 text-slate-500">
+                      枠ガイド倍率
+                    </label>
                     <select
                       value={doc.titleBlock.scale}
                       onChange={(e) =>
@@ -3751,16 +4547,20 @@ export function CadEditorClient({
                           ...prev,
                           titleBlock: {
                             ...prev.titleBlock,
+                            orientation: "landscape",
                             scale: e.target.value,
                           },
                         }))
                       }
                       className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1"
                     >
+                      <option value="1:10">1:10</option>
                       <option value="1:20">1:20</option>
+                      <option value="1:30">1:30</option>
                       <option value="1:50">1:50</option>
                       <option value="1:100">1:100</option>
                       <option value="1:200">1:200</option>
+                      <option value="1:500">1:500</option>
                     </select>
                   </div>
                 </div>
@@ -4185,40 +4985,50 @@ export function CadEditorClient({
       {/* Slim 1-Line Bottom Command Alias, Operation Status Guide & Coordinate Bar */}
       <footer className="shrink-0 h-7 border-t border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100 px-2.5 flex items-center justify-between gap-2.5 text-[11px]">
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          {/* Compact Command Alias Input (Accepts direct keystrokes or "/" focus) */}
-          <div className="shrink-0 flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono">
-            <span className="text-sky-400 font-bold">&gt;</span>
-            <input
-              ref={commandInputRef}
-              data-cad-control-input="true"
-              aria-label="コマンドエイリアス入力"
-              type="text"
-              value={commandInput}
-              onChange={(e) =>
-                setCommandInput(e.target.value.toUpperCase().slice(0, 12))
-              }
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.code === "Space") {
-                  e.preventDefault();
-                  if (commandInput.trim() !== "") {
-                    executeCommandAliasInput(commandInput);
-                  } else if (tool === "select" && draftPoints.length === 0 && lastTool) {
-                    activateToolOrCommand(lastTool, true);
-                  }
-                  e.currentTarget.blur();
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
-                  setCommandInput("");
-                  e.currentTarget.blur();
+          {/* Compact Command Alias Input (Shown in Edit mode only) */}
+          {!isViewMode && (
+            <div className="shrink-0 flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono">
+              <span className="text-sky-400 font-bold">&gt;</span>
+              <input
+                ref={commandInputRef}
+                data-cad-control-input="true"
+                aria-label="コマンドエイリアス入力"
+                type="text"
+                value={commandInput}
+                onChange={(e) =>
+                  setCommandInput(e.target.value.toUpperCase().slice(0, 12))
                 }
-              }}
-              placeholder="コマンド (L/PL/REC/M/CO/Z)"
-              className="w-36 bg-transparent text-[11px] font-bold text-white placeholder:text-slate-500 focus:outline-none"
-            />
-          </div>
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.code === "Space") {
+                    e.preventDefault();
+                    if (commandInput.trim() !== "") {
+                      executeCommandAliasInput(commandInput);
+                    } else if (
+                      tool === "select" &&
+                      draftPoints.length === 0 &&
+                      lastTool
+                    ) {
+                      activateToolOrCommand(lastTool, true);
+                    }
+                    e.currentTarget.blur();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setCommandInput("");
+                    e.currentTarget.blur();
+                  }
+                }}
+                placeholder="コマンド (L/PL/REC/FL/M/CO/F)"
+                className="w-36 bg-transparent text-[11px] font-bold text-white placeholder:text-slate-500 focus:outline-none"
+              />
+            </div>
+          )}
 
-          <span className="shrink-0 rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-            操作ガイド
+          <span
+            className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${
+              isViewMode ? "bg-emerald-600" : "bg-blue-600"
+            }`}
+          >
+            {isViewMode ? "閲覧ガイド" : "操作ガイド"}
           </span>
           <span className="truncate font-medium text-slate-100">
             {statusGuideText}
@@ -4230,46 +5040,51 @@ export function CadEditorClient({
           )}
         </div>
         <div className="shrink-0 hidden md:flex items-center gap-2 font-mono text-[11px] text-slate-300">
-          <span
-            className={
-              snapEnabled ? "text-emerald-400 font-bold" : "text-slate-500"
-            }
-          >
-            F3:スナップ{snapEnabled ? "ON" : "OFF"}
-          </span>
-          <span>|</span>
-          <span
-            className={
-              orthoToggle ? "text-sky-400 font-bold" : "text-slate-500"
-            }
-          >
-            F8:直交{orthoToggle ? "ON" : "OFF"}
-          </span>
-          <span>|</span>
+          {!isViewMode && (
+            <>
+              <span
+                className={
+                  snapEnabled ? "text-emerald-400 font-bold" : "text-slate-500"
+                }
+              >
+                F3:スナップ{snapEnabled ? "ON" : "OFF"}
+              </span>
+              <span>|</span>
+              <span
+                className={
+                  orthoToggle ? "text-sky-400 font-bold" : "text-slate-500"
+                }
+              >
+                F8:直交{orthoToggle ? "ON" : "OFF"}
+              </span>
+              <span>|</span>
+            </>
+          )}
           <span>
-            X:{effectiveTargetWorld.x.toFixed(1)} Y:
-            {effectiveTargetWorld.y.toFixed(1)} mm
+            X:{(isViewMode ? cursorWorld.x : effectiveTargetWorld.x).toFixed(1)}{" "}
+            Y:{(isViewMode ? cursorWorld.y : effectiveTargetWorld.y).toFixed(1)}{" "}
+            mm
           </span>
           <span>|</span>
-          <span>Zoom:{(vp.zoom * 100).toFixed(1)}%</span>
+          <span>Zoom:{(vp.zoom * 100).toFixed(2)}%</span>
           <span>|</span>
-          <span>レイヤー:{activeLayer?.name || "0"}</span>
-          <span>|</span>
-          <span>選択:{selectedIds.size}件</span>
+          <span>コメント:{comments.length}件</span>
         </div>
       </footer>
 
-      {/* Modal: Independent Print & PDF Output Settings (Paper A4/A3/A2/A1, Orientation, Fixed Scale vs Fit, Pinned QR PDF) */}
+      {/* Modal: Independent Print & PDF Output Settings with Bidirectional Paper ⇔ Scale Recommendation */}
       {showPrintModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 select-auto">
-          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+          <div className="w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="font-bold text-base">
-                  印刷とPDF出力設定（実寸データと独立指定）
+                  印刷とPDF出力設定（用紙 ⇔ 縮尺 双方向連動）
                 </h2>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  図面の実寸座標を保持したまま、普段のA4確認用や現場掲示用A3/A2/A1出力へ自在に切り替えられます。
+                  1:1実寸図面範囲（{paperScaleAnalysis.worldWidthMm.toLocaleString()}×
+                  {paperScaleAnalysis.worldHeightMm.toLocaleString()}{" "}
+                  mm）をもとに、推奨縮尺と必要用紙サイズをリアルタイム逆算します。
                 </p>
               </div>
               <button
@@ -4281,28 +5096,34 @@ export function CadEditorClient({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid sm:grid-cols-2 gap-3">
               <div>
-                <label className="block mb-1 font-semibold">出力用紙サイズ</label>
+                <label className="block mb-1 font-semibold">
+                  出力用紙サイズ（A系横 √2:1）
+                </label>
                 <select
+                  data-testid="print-paper-select"
                   value={printCfg.paperSize}
                   onChange={(e) =>
                     setPrintCfg((p) => ({
                       ...p,
+                      orientation: "landscape",
                       paperSize: e.target.value as PaperSize,
                     }))
                   }
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-bold"
                 >
-                  <option value="A4">A4 (297×210 mm)</option>
-                  <option value="A3">A3 (420×297 mm)</option>
-                  <option value="A2">A2 (594×420 mm)</option>
-                  <option value="A1">A1 (841×594 mm)</option>
+                  <option value="A4">A4 横 (297×210 mm)</option>
+                  <option value="A3">A3 横 (420×297 mm)</option>
+                  <option value="A2">A2 横 (594×420 mm)</option>
+                  <option value="A1">A1 横 (841×594 mm)</option>
                 </select>
               </div>
 
               <div>
-                <label className="block mb-1 font-semibold">用紙の向き</label>
+                <label className="block mb-1 font-semibold">
+                  用紙の向き（A系フレーム基準）
+                </label>
                 <select
                   value={printCfg.orientation}
                   onChange={(e) =>
@@ -4313,10 +5134,52 @@ export function CadEditorClient({
                   }
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-bold"
                 >
-                  <option value="landscape">横 (Landscape)</option>
+                  <option value="landscape">横 (A系標準 √2:1)</option>
                   <option value="portrait">縦 (Portrait)</option>
                 </select>
               </div>
+            </div>
+
+            {/* Direction 1: Selected Paper -> Recommended Scale */}
+            <div
+              data-testid="paper-to-scale-recommendation"
+              className="rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 p-3 flex flex-wrap items-center justify-between gap-2"
+            >
+              <div>
+                <div className="font-bold text-blue-900 dark:text-blue-200">
+                  {printCfg.paperSize} 用紙に全体が収まる推奨縮尺:{" "}
+                  <span>{paperScaleAnalysis.recommendedRatioLabelForPaper}</span>
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                  有効描画領域: {paperScaleAnalysis.usablePaperWidthMm}×
+                  {paperScaleAnalysis.usablePaperHeightMm} mm
+                </div>
+              </div>
+              {paperScaleAnalysis.recommendedScaleForPaper ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPrintCfg((p) => ({
+                      ...p,
+                      scaleMode: "fixed",
+                      scale: paperScaleAnalysis.recommendedScaleForPaper!,
+                    }))
+                  }
+                  className="rounded-lg bg-blue-600 hover:bg-blue-700 px-2.5 py-1.5 text-[11px] font-bold text-white shrink-0"
+                >
+                  推奨縮尺 ({paperScaleAnalysis.recommendedScaleForPaper}) を適用
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPrintCfg((p) => ({ ...p, scaleMode: "fit" }))
+                  }
+                  className="rounded-lg bg-blue-600 hover:bg-blue-700 px-2.5 py-1.5 text-[11px] font-bold text-white shrink-0"
+                >
+                  用紙にフィットへ切替
+                </button>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -4357,23 +5220,57 @@ export function CadEditorClient({
               </div>
 
               {printCfg.scaleMode === "fixed" && (
-                <div className="pt-1">
-                  <label className="block mb-1 text-slate-500">出力縮尺</label>
-                  <select
-                    value={printCfg.scale}
-                    onChange={(e) =>
-                      setPrintCfg((p) => ({ ...p, scale: e.target.value }))
-                    }
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm"
+                <div className="pt-1 space-y-2">
+                  <div>
+                    <label className="block mb-1 text-slate-500">出力縮尺</label>
+                    <select
+                      data-testid="print-scale-select"
+                      value={printCfg.scale}
+                      onChange={(e) =>
+                        setPrintCfg((p) => ({ ...p, scale: e.target.value }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm"
+                    >
+                      <option value="1:10">1:10</option>
+                      <option value="1:20">1:20</option>
+                      <option value="1:30">1:30</option>
+                      <option value="1:50">1:50</option>
+                      <option value="1:100">1:100</option>
+                      <option value="1:200">1:200</option>
+                      <option value="1:500">1:500</option>
+                    </select>
+                  </div>
+
+                  {/* Direction 2: Selected Scale -> Required Paper Size & Overflow Warning */}
+                  <div
+                    data-testid="scale-to-paper-recommendation"
+                    className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2 ${
+                      paperScaleAnalysis.fitsSelectedPaper
+                        ? "border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200"
+                        : "border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200"
+                    }`}
                   >
-                    <option value="1:10">1:10</option>
-                    <option value="1:20">1:20</option>
-                    <option value="1:30">1:30</option>
-                    <option value="1:50">1:50</option>
-                    <option value="1:100">1:100</option>
-                    <option value="1:200">1:200</option>
-                    <option value="1:500">1:500</option>
-                  </select>
+                    <div className="font-semibold">
+                      {paperScaleAnalysis.fitsSelectedPaper ? "✓ " : "⚠ "}
+                      {paperScaleAnalysis.scaleStatusMessage}
+                    </div>
+                    {!paperScaleAnalysis.fitsSelectedPaper &&
+                      paperScaleAnalysis.recommendedPaperForScale && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPrintCfg((p) => ({
+                              ...p,
+                              paperSize:
+                                paperScaleAnalysis.recommendedPaperForScale!,
+                            }))
+                          }
+                          className="rounded-lg bg-amber-600 hover:bg-amber-700 px-2.5 py-1.5 text-[11px] font-bold text-white shrink-0"
+                        >
+                          {paperScaleAnalysis.recommendedPaperForScale} に変更
+                        </button>
+                      )}
+                  </div>
                 </div>
               )}
             </div>
@@ -4526,6 +5423,63 @@ export function CadEditorClient({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Modal: New Pinned Comment Input (View mode pin placement) */}
+      {pendingPinPoint && (
+        <NewPinCommentDialog
+          point={pendingPinPoint}
+          busy={pinCreateBusy}
+          onSubmit={handleCreatePinComment}
+          onCancel={() => setPendingPinPoint(null)}
+        />
+      )}
+
+      {/* Modal: Unsaved Changes 3-Way Confirmation before Switching Drawing */}
+      {pendingSwitchDrawingId && (
+        <UnsavedSwitchConfirmDialog
+          busy={saving}
+          onSaveAndSwitch={async () => {
+            const target = pendingSwitchDrawingId;
+            const ok = await handleSaveDrawing(false);
+            if (ok && target) {
+              setPendingSwitchDrawingId(null);
+              performNavigateToDrawing(target);
+            }
+          }}
+          onDiscardAndSwitch={() => {
+            const target = pendingSwitchDrawingId;
+            setPendingSwitchDrawingId(null);
+            if (target) {
+              performNavigateToDrawing(target);
+            }
+          }}
+          onCancel={() => setPendingSwitchDrawingId(null)}
+        />
+      )}
+
+      {/* Modal: One-Time JWW Output Paper & Scale Dialog */}
+      {showJwwExportModal && (
+        <EditorJwwExportDialog
+          drawingId={drawingId}
+          drawingNumber={drawingNumber}
+          title={title}
+          defaultPaperSize={userOutputDefaults.paperSize}
+          defaultScale={userOutputDefaults.scale}
+          onClose={() => setShowJwwExportModal(false)}
+          onExported={(paperSize, scale) => {
+            const url = `/api/drawings/${drawingId}/export?format=jww&paperSize=${encodeURIComponent(
+              paperSize
+            )}&scale=${encodeURIComponent(scale)}`;
+            const a = document.createElement("a");
+            a.href = url;
+            a.click();
+            setShowJwwExportModal(false);
+            setStatusNotice(
+              `JWW形式（${paperSize} / ${scale}）をダウンロードしました。`
+            );
+          }}
+        />
       )}
     </div>
   );

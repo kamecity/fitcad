@@ -7,6 +7,10 @@ import {
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
+import {
+  ensureTenantWorkProject,
+  resolveProjectAccess,
+} from "@/lib/projects-access";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function POST(request: NextRequest) {
@@ -41,8 +45,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const workProject = await ensureTenantWorkProject(ctx.tenant.id);
+
   // Strictly scope lookup to the authenticated user's tenantId so cross-tenant IDs can never be touched
-  const targets = await prisma.drawing.findMany({
+  const targetsRaw = await prisma.drawing.findMany({
     where: {
       id: { in: requestedIds },
       tenantId: ctx.tenant.id,
@@ -51,12 +57,22 @@ export async function POST(request: NextRequest) {
     select: {
       id: true,
       createdByUserId: true,
+      project: {
+        include: {
+          members: { select: { userId: true, role: true } },
+        },
+      },
     },
+  });
+
+  const targets = targetsRaw.filter((t) => {
+    const access = resolveProjectAccess(t.project || workProject, ctx.user);
+    return access.canEditCad;
   });
 
   if (targets.length === 0) {
     return NextResponse.json(
-      { error: "削除対象の図面が見つかりません。" },
+      { error: "削除可能（編集権限あり）な図面が見つかりません。" },
       { status: 400 }
     );
   }
@@ -72,6 +88,9 @@ export async function POST(request: NextRequest) {
       where: { drawingId: { in: validIds } },
     });
     await tx.shareLink.deleteMany({
+      where: { drawingId: { in: validIds } },
+    });
+    await tx.drawingComment.deleteMany({
       where: { drawingId: { in: validIds } },
     });
 

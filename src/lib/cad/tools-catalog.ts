@@ -233,10 +233,10 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     label: "フィレット",
     shortLabel: "フィレット",
     category: "編集加工",
-    shortcut: "F",
-    aliases: ["F", "FIL"],
+    shortcut: "FL",
+    aliases: ["FL", "FIL"],
     guideIdle:
-      "フィレット [F]: 上部バーで半径R(mm)を指定（R=0で角結び）し、1本目の線分を左クリック",
+      "フィレット [FL]: 上部バーで半径R(mm)を指定（R=0で角結び）し、1本目の線分を左クリック",
     guideStep1:
       "フィレット [1本目選択済]: 接続する2本目の線分を左クリック / Esc・右クリックでキャンセル",
     manualSummary:
@@ -350,9 +350,10 @@ export const CAD_COMMAND_ALIASES: readonly CadCommandAliasEntry[] = [
   { alias: "A", label: "円弧", target: "arc", description: "中心・始点・終点方向の3点円弧作図" },
   { alias: "O", label: "オフセット", target: "offset", description: "指定距離（mm）の平行複写作成" },
   { alias: "TR", label: "トリム", target: "trim", description: "交差線分を境界とした不要区間切断" },
-  { alias: "F", label: "フィレット", target: "fillet", description: "2線分のコーナー丸め（R=0で角結び）" },
+  { alias: "FL", label: "フィレット", target: "fillet", description: "2線分のコーナー丸め（R=0で角結び）" },
   { alias: "M", label: "移動", target: "move", description: "選択図形の基準点→目的点移動（距離・角度指定可）" },
   { alias: "CO", label: "複写", target: "copy", description: "選択図形の基準点→目的点連続複写" },
+  { alias: "F", label: "全体表示", target: "ZOOM_FIT", description: "Fキー（または Z → Enter）で図面全体の外接矩形を画面に余白付きでズームフィット" },
   { alias: "Z", label: "全体表示", target: "ZOOM_FIT", description: "Z → Enter で図面枠または全図形を画面全体にフィット表示" },
 ] as const;
 
@@ -361,7 +362,7 @@ export function resolveCommandAlias(
 ): Exclude<CadTool, "pasteBase"> | "ZOOM_FIT" | null {
   const cleaned = rawInput.trim().toUpperCase();
   if (!cleaned) return null;
-  if (cleaned === "Z" || cleaned === "ZE" || cleaned === "ZOOM") {
+  if (cleaned === "F" || cleaned === "Z" || cleaned === "ZE" || cleaned === "ZOOM") {
     return "ZOOM_FIT";
   }
   const primary = CAD_COMMAND_ALIASES.find((a) => a.alias === cleaned);
@@ -422,9 +423,9 @@ export const CAD_GLOBAL_SHORTCUTS = [
     action: "キャンバスのパン（画面平行移動 / Space + 左ドラッグも可）",
   },
   {
-    keys: "ホイールダブルクリック",
-    scope: "PCマウス",
-    action: "全体表示（ズームフィット：Z → Enter と同等）",
+    keys: "F（またはホイールダブルクリック / Z → Enter）",
+    scope: "全体表示",
+    action: "全体表示（ズームフィット：図面全体の外接矩形が画面に余白付きで収まる倍率へ即時復帰）",
   },
   {
     keys: "Enter / Space（選択モード待機時）",

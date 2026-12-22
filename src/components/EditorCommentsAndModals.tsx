@@ -1,0 +1,947 @@
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  CheckCircle2,
+  ChevronDown,
+  FolderOpen,
+  MapPin,
+  MessageSquare,
+  RotateCcw,
+  Search,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
+import { worldToScreen, type ViewportTransform } from "@/lib/cad/renderer";
+import type { PaperSize, Point2D } from "@/lib/cad/types";
+
+export interface DrawingCommentReplyItem {
+  id: string;
+  body: string;
+  authorId: string;
+  authorName: string;
+  createdAt: string;
+}
+
+export interface DrawingCommentItem {
+  id: string;
+  pinNo: number;
+  worldX: number;
+  worldY: number;
+  body: string;
+  status: "OPEN" | "RESOLVED";
+  authorId: string;
+  authorName: string;
+  resolvedAt: string | null;
+  resolvedByName: string | null;
+  createdAt: string;
+  replies: DrawingCommentReplyItem[];
+}
+
+export interface SwitcherDataPayload {
+  projects: {
+    id: string;
+    name: string;
+    isDefaultWork: boolean;
+  }[];
+  folders: {
+    id: string;
+    projectId: string;
+    parentId: string | null;
+    name: string;
+  }[];
+  drawings: {
+    id: string;
+    projectId: string;
+    folderId: string | null;
+    title: string;
+    drawingNumber: string;
+    currentRevisionNo: number;
+  }[];
+}
+
+/**
+ * キャンバス上にオーバーレイ描画する番号付きピン群
+ * （CADエンティティ・JWW形式/DXF形式出力・デフォルト印刷とは完全に分離）
+ */
+export function CanvasCommentPinsOverlay({
+  comments,
+  vp,
+  filterMode,
+  activeCommentId,
+  onSelectPin,
+}: {
+  comments: DrawingCommentItem[];
+  vp: ViewportTransform;
+  filterMode: "open" | "all";
+  activeCommentId: string | null;
+  onSelectPin: (comment: DrawingCommentItem) => void;
+}) {
+  const visiblePins = useMemo(
+    () =>
+      comments.filter(
+        (c) =>
+          filterMode === "all" ||
+          c.status === "OPEN" ||
+          c.id === activeCommentId
+      ),
+    [comments, filterMode, activeCommentId]
+  );
+
+  if (visiblePins.length === 0) return null;
+
+  return (
+    <div
+      aria-label="ピン留めコメントレイヤー"
+      className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+    >
+      {visiblePins.map((c) => {
+        const scr = worldToScreen({ x: c.worldX, y: c.worldY }, vp);
+        const isHighlighted = activeCommentId === c.id;
+        const isResolved = c.status === "RESOLVED";
+
+        return (
+          <button
+            key={c.id}
+            type="button"
+            data-testid={`canvas-comment-pin-${c.pinNo}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectPin(c);
+            }}
+            onTouchEnd={(e) => {
+              e.stopPropagation();
+              onSelectPin(c);
+            }}
+            style={{
+              left: `${scr.x}px`,
+              top: `${scr.y}px`,
+              transform: "translate(-50%, -100%)",
+            }}
+            title={`#${c.pinNo} (${c.status === "OPEN" ? "未解決" : "解決済"}) ${c.authorName}: ${c.body}`}
+            className={`pointer-events-auto absolute flex flex-col items-center group transition-transform ${
+              isHighlighted ? "z-30 scale-125" : "z-10 hover:scale-110"
+            }`}
+          >
+            <span
+              className={`inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full text-[11px] font-extrabold shadow-lg border-2 ${
+                isResolved
+                  ? "bg-emerald-600 text-white border-white"
+                  : "bg-rose-600 text-white border-white"
+              } ${
+                isHighlighted
+                  ? "ring-4 ring-amber-300 dark:ring-amber-400"
+                  : ""
+              }`}
+            >
+              {isResolved ? `✓${c.pinNo}` : c.pinNo}
+            </span>
+            <span
+              className={`w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[6px] -mt-0.5 ${
+                isResolved ? "border-t-emerald-600" : "border-t-rose-600"
+              }`}
+            />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * 新規ピン配置時のコメント入力ポップオーバー
+ */
+export function NewPinCommentDialog({
+  point,
+  busy,
+  onSubmit,
+  onCancel,
+}: {
+  point: Point2D;
+  busy: boolean;
+  onSubmit: (body: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [text, setText] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    textareaRef.current?.focus();
+  }, []);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 select-auto">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!text.trim() || busy) return;
+          void onSubmit(text.trim());
+        }}
+        className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3 text-xs shadow-2xl"
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5 font-bold text-sm">
+            <MapPin className="h-4 w-4 text-rose-600" />
+            <span>ピン留めコメントを追加</span>
+          </div>
+          <span className="font-mono text-[11px] text-slate-500">
+            X:{Math.round(point.x)} / Y:{Math.round(point.y)} mm
+          </span>
+        </div>
+        <textarea
+          ref={textareaRef}
+          required
+          rows={3}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="現場確認事項や納まり修正指示を入力してください（JWW形式/DXF形式や印刷データには混入しません）"
+          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+        />
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-1.5 font-medium"
+          >
+            キャンセル
+          </button>
+          <button
+            type="submit"
+            disabled={busy || !text.trim()}
+            className="rounded-lg bg-rose-600 hover:bg-rose-700 px-4 py-1.5 font-bold text-white disabled:opacity-50"
+          >
+            {busy ? "登録中..." : "ピンを配置して投稿"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/**
+ * PC / タブレット / スマホ共通のコメント一覧パネル（未解決のみ / すべてフィルタ＋双方向ジャンプ＋返信＋解決済切替）
+ */
+export function CommentsListDrawer({
+  comments,
+  filterMode,
+  onChangeFilterMode,
+  activeCommentId,
+  canEditCad,
+  canComment,
+  currentUserId,
+  onJumpToComment,
+  onReply,
+  onToggleResolve,
+  onDeleteComment,
+  onClose,
+}: {
+  comments: DrawingCommentItem[];
+  filterMode: "open" | "all";
+  onChangeFilterMode: (mode: "open" | "all") => void;
+  activeCommentId: string | null;
+  canEditCad: boolean;
+  canComment: boolean;
+  currentUserId: string;
+  onJumpToComment: (comment: DrawingCommentItem) => void;
+  onReply: (commentId: string, body: string) => Promise<void>;
+  onToggleResolve: (
+    commentId: string,
+    nextStatus: "OPEN" | "RESOLVED"
+  ) => Promise<void>;
+  onDeleteComment: (commentId: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const openCount = useMemo(
+    () => comments.filter((c) => c.status === "OPEN").length,
+    [comments]
+  );
+
+  const filtered = useMemo(
+    () =>
+      filterMode === "open"
+        ? comments.filter((c) => c.status === "OPEN")
+        : comments,
+    [comments, filterMode]
+  );
+
+  useEffect(() => {
+    if (!activeCommentId) return;
+    const el = document.getElementById(`comment-thread-${activeCommentId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [activeCommentId]);
+
+  return (
+    <aside
+      data-testid="comments-list-panel"
+      className="absolute top-0 right-0 bottom-0 z-30 w-full sm:w-88 border-l border-slate-200 dark:border-slate-800 bg-white/98 dark:bg-slate-900/98 backdrop-blur shadow-2xl flex flex-col text-xs select-auto"
+    >
+      <div className="shrink-0 px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 font-bold text-sm">
+          <MessageSquare className="h-4 w-4 text-rose-600" />
+          <span>ピン留めコメント一覧</span>
+          <span className="rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 px-2 py-0.5 text-[10px]">
+            未解決 {openCount}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+          title="コメント一覧を閉じる"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Filter Tabs: 未解決のみ / すべて */}
+      <div className="shrink-0 px-3 py-2 border-b border-slate-200 dark:border-slate-800 grid grid-cols-2 gap-1.5 bg-slate-50 dark:bg-slate-950/60">
+        <button
+          type="button"
+          onClick={() => onChangeFilterMode("open")}
+          className={`rounded-lg py-1.5 font-bold transition ${
+            filterMode === "open"
+              ? "bg-rose-600 text-white shadow-xs"
+              : "bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+          }`}
+        >
+          未解決のみ ({openCount})
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeFilterMode("all")}
+          className={`rounded-lg py-1.5 font-bold transition ${
+            filterMode === "all"
+              ? "bg-slate-800 dark:bg-blue-600 text-white shadow-xs"
+              : "bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+          }`}
+        >
+          すべて ({comments.length})
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+        {filtered.length === 0 ? (
+          <div className="py-10 text-center text-slate-500">
+            {filterMode === "open"
+              ? "未解決のピン留めコメントはありません。"
+              : "まだピン留めコメントはありません。閲覧モードの「コメント追加」から図面上に配置できます。"}
+          </div>
+        ) : (
+          filtered.map((c) => {
+            const isSelected = activeCommentId === c.id;
+            const canResolveOrDelete =
+              canEditCad || c.authorId === currentUserId;
+            const draft = replyDrafts[c.id] || "";
+
+            return (
+              <div
+                key={c.id}
+                id={`comment-thread-${c.id}`}
+                data-testid={`comment-list-item-${c.pinNo}`}
+                onClick={() => onJumpToComment(c)}
+                className={`rounded-xl border p-3 space-y-2 transition cursor-pointer ${
+                  isSelected
+                    ? "border-rose-500 bg-rose-50/50 dark:bg-rose-950/30 ring-1 ring-rose-500"
+                    : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className={`shrink-0 inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full text-[11px] font-extrabold text-white ${
+                        c.status === "RESOLVED"
+                          ? "bg-emerald-600"
+                          : "bg-rose-600"
+                      }`}
+                    >
+                      #{c.pinNo}
+                    </span>
+                    <span className="font-bold truncate">{c.authorName}</span>
+                    <span className="text-[10px] text-slate-400 shrink-0">
+                      {new Date(c.createdAt).toLocaleString("ja-JP", {
+                        month: "numeric",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  </div>
+
+                  {canResolveOrDelete && (
+                    <div
+                      className="flex items-center gap-1 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        disabled={busyId === c.id}
+                        onClick={async () => {
+                          setBusyId(c.id);
+                          try {
+                            await onToggleResolve(
+                              c.id,
+                              c.status === "OPEN" ? "RESOLVED" : "OPEN"
+                            );
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className={`inline-flex items-center gap-0.5 rounded px-2 py-0.5 text-[10px] font-bold border ${
+                          c.status === "OPEN"
+                            ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100"
+                            : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100"
+                        }`}
+                      >
+                        {c.status === "OPEN" ? (
+                          <>
+                            <CheckCircle2 className="h-3 w-3" />
+                            <span>解決済みにする</span>
+                          </>
+                        ) : (
+                          <>
+                            <RotateCcw className="h-3 w-3" />
+                            <span>未解決に戻す</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === c.id}
+                        title="コメントを削除"
+                        onClick={async () => {
+                          if (
+                            !window.confirm(
+                              `コメント #${c.pinNo} を削除しますか？`
+                            )
+                          ) {
+                            return;
+                          }
+                          setBusyId(c.id);
+                          try {
+                            await onDeleteComment(c.id);
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className="rounded p-1 text-slate-400 hover:text-red-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <p className="text-slate-800 dark:text-slate-100 whitespace-pre-wrap leading-relaxed">
+                  {c.body}
+                </p>
+
+                <div className="text-[10px] font-mono text-slate-400 flex items-center justify-between">
+                  <span>
+                    座標 X:{Math.round(c.worldX)} / Y:{Math.round(c.worldY)} mm
+                  </span>
+                  {c.status === "RESOLVED" && (
+                    <span className="text-emerald-600 dark:text-emerald-400 font-sans font-semibold">
+                      解決済み
+                      {c.resolvedByName ? ` (${c.resolvedByName})` : ""}
+                    </span>
+                  )}
+                </div>
+
+                {/* Replies Thread */}
+                {c.replies.length > 0 && (
+                  <div className="space-y-1.5 border-t border-slate-200/80 dark:border-slate-800 pt-2 pl-2">
+                    {c.replies.map((r) => (
+                      <div
+                        key={r.id}
+                        className="rounded-lg bg-slate-50 dark:bg-slate-950/70 px-2.5 py-1.5"
+                      >
+                        <div className="flex items-center justify-between text-[10px] text-slate-500">
+                          <b className="text-slate-700 dark:text-slate-200">
+                            {r.authorName}
+                          </b>
+                          <span>
+                            {new Date(r.createdAt).toLocaleString("ja-JP", {
+                              month: "numeric",
+                              day: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-slate-700 dark:text-slate-200 whitespace-pre-wrap">
+                          {r.body}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Reply Input */}
+                {canComment && (
+                  <form
+                    onClick={(e) => e.stopPropagation()}
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!draft.trim() || busyId === c.id) return;
+                      setBusyId(c.id);
+                      try {
+                        await onReply(c.id, draft.trim());
+                        setReplyDrafts((prev) => ({ ...prev, [c.id]: "" }));
+                      } finally {
+                        setBusyId(null);
+                      }
+                    }}
+                    className="flex items-center gap-1 pt-1"
+                  >
+                    <input
+                      type="text"
+                      value={draft}
+                      onChange={(e) =>
+                        setReplyDrafts((prev) => ({
+                          ...prev,
+                          [c.id]: e.target.value,
+                        }))
+                      }
+                      placeholder="返信を入力..."
+                      className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-[11px]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!draft.trim() || busyId === c.id}
+                      className="rounded-lg bg-slate-800 dark:bg-blue-600 text-white px-2.5 py-1 font-bold disabled:opacity-40"
+                      title="返信を送信"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                    </button>
+                  </form>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </aside>
+  );
+}
+
+/**
+ * エディタ上部バーの図面即時切替ドロップダウン
+ * - 現在開いている同じプロジェクト内のフォルダ・図面を最優先表示
+ * - 図面番号・名称・フォルダ名でのインクリメンタル検索で他プロジェクトの図面にも即切替
+ */
+export function InEditorDrawingSwitcher({
+  currentDrawingId,
+  currentProject,
+  drawingNumber,
+  title,
+  revisionNo,
+  switcherData,
+  onRequestSwitch,
+}: {
+  currentDrawingId: string;
+  currentProject: {
+    id: string;
+    name: string;
+    isDefaultWork: boolean;
+  };
+  drawingNumber: string;
+  title: string;
+  revisionNo: number;
+  switcherData: SwitcherDataPayload;
+  onRequestSwitch: (targetDrawingId: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const tId = setTimeout(() => searchInputRef.current?.focus(), 20);
+    const onDocClick = (e: MouseEvent) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(e.target as Node)
+      ) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => {
+      clearTimeout(tId);
+      document.removeEventListener("mousedown", onDocClick);
+    };
+  }, [open]);
+
+  const folderMap = useMemo(
+    () => new Map(switcherData.folders.map((f) => [f.id, f])),
+    [switcherData.folders]
+  );
+
+  const q = query.trim().toLowerCase();
+
+  const { sameProjectDrawings, otherProjectGroups } = useMemo(() => {
+    const matchesQuery = (d: SwitcherDataPayload["drawings"][number]) => {
+      if (!q) return true;
+      const folderName = d.folderId ? folderMap.get(d.folderId)?.name || "" : "";
+      const projName =
+        switcherData.projects.find((p) => p.id === d.projectId)?.name || "";
+      return (
+        d.title.toLowerCase().includes(q) ||
+        d.drawingNumber.toLowerCase().includes(q) ||
+        folderName.toLowerCase().includes(q) ||
+        projName.toLowerCase().includes(q)
+      );
+    };
+
+    const same = switcherData.drawings.filter(
+      (d) => d.projectId === currentProject.id && matchesQuery(d)
+    );
+
+    const othersMap = new Map<
+      string,
+      {
+        projectName: string;
+        items: SwitcherDataPayload["drawings"];
+      }
+    >();
+    for (const p of switcherData.projects) {
+      if (p.id === currentProject.id) continue;
+      const list = switcherData.drawings.filter(
+        (d) => d.projectId === p.id && matchesQuery(d)
+      );
+      if (list.length > 0) {
+        othersMap.set(p.id, { projectName: p.name, items: list });
+      }
+    }
+
+    return {
+      sameProjectDrawings: same,
+      otherProjectGroups: Array.from(othersMap.entries()).map(([id, g]) => ({
+        projectId: id,
+        ...g,
+      })),
+    };
+  }, [switcherData, currentProject.id, folderMap, q]);
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        data-testid="drawing-switcher-trigger"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-2.5 py-1 text-left transition max-w-[340px]"
+        title="クリックして同じプロジェクトまたは別プロジェクトの図面へ即座に切り替え"
+      >
+        <span className="rounded bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-slate-200 shrink-0 max-w-[96px] truncate">
+          {currentProject.name}
+        </span>
+        <span className="font-mono font-bold text-blue-700 dark:text-blue-300 shrink-0">
+          [{drawingNumber}]
+        </span>
+        <span className="font-bold truncate">{title}</span>
+        <span className="rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 px-1.5 py-0.2 text-[10px] font-semibold shrink-0">
+          Rev.{revisionNo}
+        </span>
+        <ChevronDown className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+      </button>
+
+      {open && (
+        <div
+          data-testid="drawing-switcher-menu"
+          className="absolute left-0 top-full mt-1.5 z-50 w-96 max-w-[92vw] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden text-xs select-auto"
+        >
+          <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60">
+            <div className="relative flex items-center">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="図面番号・名称・フォルダ・プロジェクトで検索..."
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 pl-8 pr-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          <div className="max-h-80 overflow-y-auto p-2 space-y-3">
+            {/* Same Project Prioritized */}
+            <div>
+              <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300 flex items-center gap-1">
+                <FolderOpen className="h-3 w-3" />
+                <span>現在のプロジェクト: {currentProject.name}</span>
+              </div>
+              {sameProjectDrawings.length === 0 ? (
+                <div className="px-2 py-2 text-[11px] text-slate-400">
+                  該当する図面がありません
+                </div>
+              ) : (
+                <div className="space-y-0.5">
+                  {sameProjectDrawings.map((d) => {
+                    const isCurrent = d.id === currentDrawingId;
+                    const folderName = d.folderId
+                      ? folderMap.get(d.folderId)?.name
+                      : null;
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        data-switcher-drawing-id={d.id}
+                        onClick={() => {
+                          setOpen(false);
+                          if (!isCurrent) {
+                            onRequestSwitch(d.id);
+                          }
+                        }}
+                        className={`w-full text-left rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 transition ${
+                          isCurrent
+                            ? "bg-blue-600 text-white font-bold"
+                            : "hover:bg-slate-100 dark:hover:bg-slate-800"
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 truncate">
+                            <span className="font-mono text-[11px] shrink-0">
+                              [{d.drawingNumber}]
+                            </span>
+                            <span className="truncate">{d.title}</span>
+                          </div>
+                          {folderName && (
+                            <div
+                              className={`text-[10px] truncate ${
+                                isCurrent ? "text-blue-100" : "text-slate-400"
+                              }`}
+                            >
+                              📁 {folderName}
+                            </div>
+                          )}
+                        </div>
+                        <span
+                          className={`text-[10px] shrink-0 ${
+                            isCurrent ? "text-blue-100" : "text-slate-400"
+                          }`}
+                        >
+                          {isCurrent ? "表示中" : `Rev.${d.currentRevisionNo}`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Other Projects */}
+            {otherProjectGroups.map((group) => (
+              <div
+                key={group.projectId}
+                className="border-t border-slate-200 dark:border-slate-800 pt-2"
+              >
+                <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  他プロジェクト: {group.projectName}
+                </div>
+                <div className="space-y-0.5">
+                  {group.items.map((d) => {
+                    const folderName = d.folderId
+                      ? folderMap.get(d.folderId)?.name
+                      : null;
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        data-switcher-drawing-id={d.id}
+                        onClick={() => {
+                          setOpen(false);
+                          onRequestSwitch(d.id);
+                        }}
+                        className="w-full text-left rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 truncate">
+                            <span className="font-mono text-[11px] text-blue-600 dark:text-blue-400 shrink-0">
+                              [{d.drawingNumber}]
+                            </span>
+                            <span className="font-medium truncate">
+                              {d.title}
+                            </span>
+                          </div>
+                          {folderName && (
+                            <div className="text-[10px] text-slate-400 truncate">
+                              📁 {folderName}
+                            </div>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-slate-400 shrink-0">
+                          Rev.{d.currentRevisionNo}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 未保存変更がある状態での図面切替確認ダイアログ（保存して切替 / 破棄して切替 / キャンセル）
+ */
+export function UnsavedSwitchConfirmDialog({
+  busy,
+  onSaveAndSwitch,
+  onDiscardAndSwitch,
+  onCancel,
+}: {
+  busy: boolean;
+  onSaveAndSwitch: () => Promise<void>;
+  onDiscardAndSwitch: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 select-auto">
+      <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+        <h2 className="font-bold text-base">未保存の変更があります</h2>
+        <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+          現在の図面に保存されていない編集内容があります。変更を保存してから別の図面へ切り替えますか？（現在の編集/閲覧モードとコメント一覧パネルの表示状態はそのまま引き継がれます）
+        </p>
+        <div className="flex flex-wrap justify-end gap-2 pt-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2"
+          >
+            キャンセル
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onDiscardAndSwitch}
+            className="rounded-lg border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 px-3.5 py-2 font-bold hover:bg-red-50 dark:hover:bg-red-950/50"
+          >
+            破棄して切替
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void onSaveAndSwitch()}
+            className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 font-bold text-white"
+          >
+            {busy ? "保存中..." : "保存して切替"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * エディタからのJWW形式ダウンロード時・出力用紙サイズ＆縮尺指定ダイアログ
+ */
+export function EditorJwwExportDialog({
+  drawingNumber,
+  title,
+  defaultPaperSize,
+  defaultScale,
+  onClose,
+  onExported,
+}: {
+  drawingId: string;
+  drawingNumber: string;
+  title: string;
+  defaultPaperSize: PaperSize;
+  defaultScale: string;
+  onClose: () => void;
+  onExported: (paperSize: PaperSize, scale: string) => void;
+}) {
+  const [paper, setPaper] = useState<PaperSize>(defaultPaperSize);
+  const [scale, setScale] = useState<string>(defaultScale);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 select-auto">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onExported(paper, scale);
+        }}
+        className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl"
+      >
+        <div>
+          <h2 className="font-bold text-base">
+            JWW形式ダウンロード設定 — [{drawingNumber}] {title}
+          </h2>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            マイページ（個人設定）の既定値（{defaultPaperSize} / {defaultScale}
+            ）を初期表示しています。その場限りで用紙サイズと縮尺を変更して出力できます。
+          </p>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block mb-1 font-semibold">
+              出力用紙サイズ（A系）
+            </label>
+            <select
+              value={paper}
+              onChange={(e) => setPaper(e.target.value as PaperSize)}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+            >
+              {(["A4", "A3", "A2", "A1"] as const).map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block mb-1 font-semibold">出力縮尺</label>
+            <select
+              value={scale}
+              onChange={(e) => setScale(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+            >
+              {[
+                "1:10",
+                "1:20",
+                "1:30",
+                "1:50",
+                "1:100",
+                "1:200",
+                "1:500",
+              ].map((sc) => (
+                <option key={sc} value={sc}>
+                  {sc}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="flex justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2"
+          >
+            キャンセル
+          </button>
+          <button
+            type="submit"
+            className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 font-bold text-white"
+          >
+            JWW形式をダウンロード
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

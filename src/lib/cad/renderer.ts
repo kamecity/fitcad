@@ -87,10 +87,11 @@ export function getTitleFrameWorldRect(
   }
 ): { fx: number; fy: number; frameW: number; frameH: number; scaleDenom: number } {
   const tb = doc.titleBlock;
-  const paperSize = override?.paperSize || tb.paperSize || "A3";
-  const orientation = override?.orientation || tb.orientation || "landscape";
-  const scaleStr = override?.scale || tb.scale || "1:50";
-  const scaleDenom = Math.max(1, Number(scaleStr.split(":")[1]) || 50);
+  const paperSize: PaperSize = override?.paperSize || tb.paperSize || "A3";
+  // 図面フレームはA系（横長 √2:1）の縦横比で統一
+  const orientation: PaperOrientation = override?.orientation || "landscape";
+  const scaleStr = override?.scale || tb.scale || "1:100";
+  const scaleDenom = Math.max(1, Number(scaleStr.split(":")[1]) || 100);
   const sheet = getPaperSheetMm(paperSize, orientation);
   const frameW = sheet.widthMm * scaleDenom;
   const frameH = sheet.heightMm * scaleDenom;
@@ -267,14 +268,26 @@ export function computeBottomTitleStripWorldLayout(
   };
 }
 
+export interface DynamicZoomLimits {
+  minZoom: number;
+  maxZoom: number;
+  fitViewport: ViewportTransform;
+  worldWidthMm: number;
+  worldHeightMm: number;
+}
+
 /**
- * 図面枠または全図形がキャンバス領域内にぴったり収まる「全体表示（ズームフィット）」ビュー変換を算出
+ * 図面全体の外接矩形（バウンディングボックス）から、
+ * 1) キャンバスに余白付きで収まる「全体表示（ズームフィット）」ビューポート
+ * 2) 図面全体の外接矩形が画面の2〜3割（約25%）まで引いて確認できる動的最小ズーム下限（minZoom）
+ * 3) 細かい納まり確認に十分な拡大上限（maxZoom）
+ * を一括算出する（A2/1:100や大型敷地図でも固定下限に阻まれず全体把握可能）。
  */
-export function computeFitViewport(
+export function computeDynamicZoomLimits(
   doc: CadDocument,
   canvasWidth: number,
   canvasHeight: number
-): ViewportTransform {
+): DynamicZoomLimits {
   const safeW = Math.max(120, canvasWidth);
   const safeH = Math.max(120, canvasHeight);
 
@@ -311,20 +324,43 @@ export function computeFitViewport(
     maxY = 7500;
   }
 
-  const worldW = Math.max(500, maxX - minX);
-  const worldH = Math.max(500, maxY - minY);
-  const zoom = Math.max(
-    0.003,
-    Math.min(4, Math.min((safeW * 0.9) / worldW, (safeH * 0.9) / worldH))
-  );
+  const worldW = Math.max(400, maxX - minX);
+  const worldH = Math.max(400, maxY - minY);
+
+  // 余白付き（画面の88%領域）に全体が収まる倍率（固定0.003下限を撤廃し大型図面にも完全対応）
+  const rawFitZoom = Math.min((safeW * 0.88) / worldW, (safeH * 0.88) / worldH);
+  const fitZoom = Math.max(0.00001, Math.min(8, rawFitZoom));
+
+  // 引き上限（最小ズーム下限）: 図面全体の外接矩形が画面の約25%（2〜3割）に収まる倍率
+  const minZoom = Math.max(0.000004, fitZoom * 0.28);
+  // 拡大上限: 細かい納まり確認に十分な高倍率まで許容
+  const maxZoom = Math.max(30, fitZoom * 500);
+
   const cx = (minX + maxX) / 2;
   const cy = (minY + maxY) / 2;
 
   return {
-    zoom,
-    panX: safeW / 2 - cx * zoom,
-    panY: safeH / 2 + cy * zoom,
+    minZoom,
+    maxZoom,
+    worldWidthMm: worldW,
+    worldHeightMm: worldH,
+    fitViewport: {
+      zoom: fitZoom,
+      panX: safeW / 2 - cx * fitZoom,
+      panY: safeH / 2 + cy * fitZoom,
+    },
   };
+}
+
+/**
+ * 図面枠または全図形がキャンバス領域内にぴったり収まる「全体表示（ズームフィット）」ビュー変換を算出
+ */
+export function computeFitViewport(
+  doc: CadDocument,
+  canvasWidth: number,
+  canvasHeight: number
+): ViewportTransform {
+  return computeDynamicZoomLimits(doc, canvasWidth, canvasHeight).fitViewport;
 }
 
 export function renderCadScene(

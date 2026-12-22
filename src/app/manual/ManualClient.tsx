@@ -154,29 +154,29 @@ export function ManualClient({
           <div className="grid md:grid-cols-2 gap-4">
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-2">
               <div className="font-bold text-sm">
-                個人設定の集約（上部バーの簡素化）
+                個人設定の集約と既定出力設定（上部バーの簡素化）
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                作業領域を広く保つため、表示言語（9言語）・カラーテーマ（システム連動 / ライト / ダーク）・CAD入力モード既定値（自動判別 / PC / タブレット）・作成者表示名はすべて{" "}
+                作業領域を広く保つため、表示言語（9言語）・カラーテーマ・CAD入力モード既定値・作成者表示名に加え、<b>出力時の既定用紙サイズ（例: A3）</b>と<b>既定縮尺（例: 1:100）</b>はすべて{" "}
                 <Link
                   href="/settings"
                   className="text-blue-600 dark:text-blue-400 font-bold underline"
                 >
                   契約設定（/settings）内の「個人設定」
                 </Link>{" "}
-                に集約されています。変更すると図面管理・CADエディタ・マニュアルへ即座に反映されます。
+                に集約されています。作図は常に1:1実寸座標（mm）で行い、JWW形式ダウンロードや印刷PDF出力時にこの既定値が初期選択されます。
               </p>
               <p className="text-slate-500">
-                ダークモード選択時はCADキャンバスの背景および黒系線色が自動反転して視認性を確保しつつ、印刷・PDF・JWW/DXF出力の実データ色はそのまま保持されます。
+                ダークモード選択時はCADキャンバスの背景および黒系線色が自動反転して視認性を確保しつつ、印刷・PDF・JWW形式/DXF形式出力の実データ色はそのまま保持されます。
               </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-2">
               <div className="font-bold text-sm">
-                下端帯状フレームと動的データ連動
+                A系（横長 √2:1）下端帯状フレームと動的データ連動
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                図面枠は作図面積を圧迫しない「全体を囲う外枠四角 ＋ 下端いっぱいに伸びる1行帯状の表題欄」で構成されます。表題欄の文字は図形として固定焼き込みされず、後から設定画面で会社名・規定工事名・表示名を変更すると、既存図面の表示・印刷・PDF・JWW/DXF出力すべてに最新値が自動反映されます。
+                図面枠はB系を排除して<b>A系（横長 √2:1）</b>の縦横比に統一され、エディタ上でワンクリックで表示/非表示を切り替えられます。下端1行帯状の表題欄は図形として固定焼き込みされず、後から設定画面や一覧で会社名・工事名・表示名・図面名称を変更すると、表示・印刷・PDF・JWW形式/DXF形式出力すべてに最新値が自動反映されます。
               </p>
               <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px] text-slate-600 dark:text-slate-300 pt-1">
                 {manual.dynamicFrameFields.map((item) => (
@@ -204,24 +204,23 @@ export function ManualClient({
           <div className="grid md:grid-cols-3 gap-4">
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5">
               <div className="font-bold text-sm">
-                新規作成（自動採番・白紙 / 図面枠あり）と初期1レイヤー
+                プロジェクト ＞ フォルダ ＞ 図面の3階層と work
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                新規作成時の初期名称は<code>新規図面</code>（重複時は<code>新規図面 1</code>, <code>新規図面 2</code>...）、初期図面番号は連番（<code>D-001</code>, <code>D-002</code>... / 空欄時は<code>-</code>）が自動提案されます。「白紙」「図面枠あり」とも初期{" "}
-                <b>
-                  {manual.initialLayers.length}レイヤー（
-                  <code>{manual.initialLayers[0]?.name || "0"}</code>）
-                </b>{" "}
-                のみで起動します。
+                左ツリーは「プロジェクト → フォルダ → 図面」の3階層で構成され、既定の作業用プロジェクト<code>work</code>（削除不可）が常備されます。図面（複数チェック選択も可）をドラッグ＆ドロップで別フォルダ・別プロジェクトへ移動でき、<code>Ctrl</code>（または<code>Alt</code>）併用D&amp;Dで複製できます。外部連携済みプロジェクトは社内ポータル側を正本として同期管理されます。
               </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5">
               <div className="font-bold text-sm">
-                名称変更・複製・個別削除・一括削除・版履歴
+                1:1実寸新規作成・名称変更・個別削除・一括削除
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                図面一覧の「名称変更」で図面名称と図面番号を変更すると下端表題欄へ即時反映されます。各行の「削除」およびチェックボックス選択時の「選択図面を削除（N件）」で確認ダイアログ後に削除でき、登録図面数・DB使用容量クォータが即座に更新されます。
+                新規作成時は用紙サイズや縮尺の事前指定が不要で、1:1実寸座標キャンバス（初期{" "}
+                <b>
+                  {manual.initialLayers.length}レイヤー <code>{manual.initialLayers[0]?.name || "0"}</code>
+                </b>
+                ）で即座に描き始められます。図面一覧からの名称変更・個別削除・複数選択一括削除に対応し、削除後はクォータ表示が即時再計算されます。
               </p>
             </div>
 
@@ -288,21 +287,21 @@ export function ManualClient({
 
           <div className="grid md:grid-cols-3 gap-3">
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">
+              <div className="font-bold">編集 / 閲覧モード切替とピン留めコメント連動</div>
+              <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                PCアクセス時は<b>「編集モード」</b>、タブレット・スマホアクセス時は<b>「閲覧モード」</b>で自動起動し、上部バーでワンタップ切替できます。閲覧モードでは<b>「コメント追加」</b>ON時のみ番号付きピンを配置でき、一覧クリックで該当ピンへ自動パン、ピンクリックで該当スレッドを開く双方向ジャンプに対応します（JWW形式/DXF形式や印刷には混入しません）。
+              </p>
+            </div>
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">
               <div className="font-bold">自動「選択」復帰・Enter再実行・ダイナミック入力</div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                各作図・編集コマンドは1回完了（ポリラインは右クリック・Enter・Esc確定）ごとに自動で<b>「選択」</b>モードへ戻り、そのまま待機中に<b>Enter</b>（または<b>Space</b>）を押すと直前コマンドを即座に再実行できます。作図中はカーソル横の<b>距離（mm）</b>と<b>角度（°）</b>を<b>Tab</b>で切替・数値ロック可能です。
+                各作図・編集コマンドは1回完了ごとに自動で<b>「選択」</b>モードへ戻り、待機中に<b>Enter</b>（または<b>Space</b>）で直前コマンドを即再実行できます。作図中はカーソル横の<b>距離（mm）</b>と<b>角度（°）</b>を<b>Tab</b>で切替・ロック可能です。また上部ドロップダウンから同プロジェクト優先で図面を即時切替できます。
               </p>
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">
-              <div className="font-bold">窓選択 / 交差選択と F3 / F8 補助</div>
+              <div className="font-bold">自動ズームフィット・動的ズーム下限と [F] 全体表示</div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                空領域から<b>左→右ドラッグで窓選択</b>（青色実線・完全包含のみ）、<b>右→左ドラッグで交差選択</b>（緑色破線・接触図形を含む）が動作します。<b>F3</b>でスナップ（端□・中△・交×・心○・垂∟・近◇）、<b>F8</b>で直交固定、<b>ホイールダブルクリック</b>で全体表示を実行します。
-              </p>
-            </div>
-            <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">
-              <div className="font-bold">描画領域最大化とタブレット限定ズーム</div>
-              <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                全{manual.tools.length}種の作図・編集ツールをヘッダー直下の横1列アイコンバーへ集約し、横幅100%を描画領域として利用できます。タブレットの2本指ピンチズームは<b>図面キャンバス内のみ</b>に作用し、UIは常に等倍で固定されます。
+                図面を開いた直後やファイル読込直後に外接矩形全体が余白付きで自動ズームフィットします。最小ズーム倍率は「図面外接矩形が画面の2〜3割に収まる倍率」として動的に計算されるためA2/1:100等の大型図面も余裕をもって全体把握でき、<b>Fキー</b>（または全体表示ボタン）でいつでも全体復帰できます。
               </p>
             </div>
           </div>
@@ -367,10 +366,10 @@ export function ManualClient({
           <div className="grid md:grid-cols-2 gap-4">
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2">
               <div className="font-bold text-sm">
-                実寸座標と分離された用紙サイズ・向き・縮尺出力
+                用紙サイズ ⇔ 縮尺の双方向連動逆算とJWW出力設定
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                図面データの実寸座標（mm）を変更することなく、エディタ上部の「印刷 / PDF」モーダルから出力時ごとに用紙・向き（横 / 縦）・縮尺を独立指定できます。普段の確認はA4、現場掲示用はA3やA1に拡大出力する運用が同一図面から行えます。
+                「印刷 / PDF」モーダルでは、<b>用紙サイズを選ぶと図面全体が収まる推奨縮尺</b>を自動計算し、<b>実寸縮尺を選ぶと必要なA系用紙サイズとはみ出し有無</b>（例: <code>A3だと収まらないため A2推奨</code>）を即時表示します。またJWW形式ダウンロード時にも個人設定の既定値を初期表示し、その場限りで用紙・縮尺を変更して出力できます。
               </p>
               <div className="text-[11px] text-slate-600 dark:text-slate-300 space-y-1 pt-1">
                 <div>

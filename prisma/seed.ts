@@ -16,6 +16,31 @@ function sha256Hex(data: unknown): string {
     .digest("hex");
 }
 
+async function ensureWorkProjectForSeed(tenantId: string) {
+  let work = await prisma.project.findFirst({
+    where: { tenantId, isDefaultWork: true, deletedAt: null },
+  });
+  if (!work) {
+    work = await prisma.project.create({
+      data: {
+        tenantId,
+        name: "work",
+        isDefaultWork: true,
+        sortOrder: -100,
+      },
+    });
+  }
+  await prisma.folder.updateMany({
+    where: { tenantId, projectId: null, deletedAt: null },
+    data: { projectId: work.id },
+  });
+  await prisma.drawing.updateMany({
+    where: { tenantId, projectId: null, deletedAt: null },
+    data: { projectId: work.id },
+  });
+  return work;
+}
+
 async function main() {
   console.log("[seed] Initializing FitCAD database seed...");
 
@@ -152,9 +177,13 @@ async function main() {
       systemRole: "NONE",
       preferredLanguage: "ja",
       preferredTheme: "system",
+      defaultOutputPaperSize: "A3",
+      defaultOutputScale: "1:100",
       isActive: true,
     },
   });
+
+  const personalWorkProject = await ensureWorkProjectForSeed(personalTenant.id);
 
   // Seed initial folder & drawing for personal dev user if empty
   let rootFolder = await prisma.folder.findFirst({
@@ -164,6 +193,7 @@ async function main() {
     rootFolder = await prisma.folder.create({
       data: {
         tenantId: personalTenant.id,
+        projectId: personalWorkProject.id,
         name: "大井町RC5階建 新築工事",
         sortOrder: 1,
       },
@@ -171,6 +201,7 @@ async function main() {
     const subFolder = await prisma.folder.create({
       data: {
         tenantId: personalTenant.id,
+        projectId: personalWorkProject.id,
         parentId: rootFolder.id,
         name: "01_躯体施工図",
         sortOrder: 1,
@@ -180,11 +211,12 @@ async function main() {
     const drawing = await prisma.drawing.create({
       data: {
         tenantId: personalTenant.id,
+        projectId: personalWorkProject.id,
         folderId: subFolder.id,
         createdByUserId: devPersonalUser.id,
         title: "1階 躯体納まり施工図",
         drawingNumber: "S-101",
-        scale: "1:50",
+        scale: "1:100",
         paperSize: "A3",
         currentRevisionNo: 1,
         cadData: sampleCad1 as unknown as object,
@@ -286,6 +318,7 @@ async function main() {
       displayName: "システム最高管理者（兼 法人管理・CAD利用）",
       tenantRole: "ADMIN_AND_USER",
       systemRole: "SYSADMIN",
+      externalMemberId: "ext-member-001",
       isActive: true,
     },
     create: {
@@ -295,6 +328,9 @@ async function main() {
       tenantRole: "ADMIN_AND_USER",
       systemRole: "SYSADMIN",
       preferredLanguage: "ja",
+      defaultOutputPaperSize: "A3",
+      defaultOutputScale: "1:100",
+      externalMemberId: "ext-member-001",
       allocatedMaxDrawings: 5000,
       allocatedMaxDbBytes: BigInt(2048 * MB_BYTES),
       isActive: true,
@@ -302,7 +338,7 @@ async function main() {
   });
 
   // Role 2: 利用ユーザ (CAD_USER -> 課金ID対象)
-  await prisma.user.upsert({
+  const corpCadUser = await prisma.user.upsert({
     where: {
       tenantId_email: {
         tenantId: corpTenant.id,
@@ -312,6 +348,7 @@ async function main() {
     update: {
       displayName: "現場主任 佐藤（CAD利用専任）",
       tenantRole: "CAD_USER",
+      externalMemberId: "ext-member-002",
       isActive: true,
     },
     create: {
@@ -321,6 +358,9 @@ async function main() {
       tenantRole: "CAD_USER",
       systemRole: "NONE",
       preferredLanguage: "ja",
+      defaultOutputPaperSize: "A3",
+      defaultOutputScale: "1:100",
+      externalMemberId: "ext-member-002",
       allocatedMaxDrawings: 2000,
       allocatedMaxDbBytes: BigInt(1024 * MB_BYTES),
       isActive: true,
@@ -328,7 +368,7 @@ async function main() {
   });
 
   // Role 3: 管理者ユーザ (ADMIN_ONLY -> 管理設定のみ・CAD利用権なし・課金ID対象外)
-  await prisma.user.upsert({
+  const corpViewerAdmin = await prisma.user.upsert({
     where: {
       tenantId_email: {
         tenantId: corpTenant.id,
@@ -338,6 +378,7 @@ async function main() {
     update: {
       displayName: "総務経理 鈴木（管理のみ・課金対象外）",
       tenantRole: "ADMIN_ONLY",
+      externalMemberId: "ext-member-003",
       isActive: true,
     },
     create: {
@@ -347,8 +388,63 @@ async function main() {
       tenantRole: "ADMIN_ONLY",
       systemRole: "NONE",
       preferredLanguage: "ja",
+      defaultOutputPaperSize: "A3",
+      defaultOutputScale: "1:100",
+      externalMemberId: "ext-member-003",
       isActive: true,
     },
+  });
+
+  // Ensure default work project + sample externally synced project for Corporate Tenant
+  await ensureWorkProjectForSeed(corpTenant.id);
+
+  const syncedCorpProject = await prisma.project.upsert({
+    where: {
+      tenantId_externalProjectId: {
+        tenantId: corpTenant.id,
+        externalProjectId: "portal-proj-shinagawa-2026",
+      },
+    },
+    update: {
+      name: "品川駅前オフィスビル改修工事",
+      externalSiteCode: "SITE-2026-014",
+      externalSyncedAt: new Date(),
+      deletedAt: null,
+    },
+    create: {
+      tenantId: corpTenant.id,
+      name: "品川駅前オフィスビル改修工事",
+      isDefaultWork: false,
+      externalProjectId: "portal-proj-shinagawa-2026",
+      externalSiteCode: "SITE-2026-014",
+      externalSyncedAt: new Date(),
+    },
+  });
+
+  await prisma.projectMember.deleteMany({
+    where: { projectId: syncedCorpProject.id },
+  });
+  await prisma.projectMember.createMany({
+    data: [
+      {
+        projectId: syncedCorpProject.id,
+        userId: corpAdminUser.id,
+        role: "EDITOR",
+        externalMemberId: "ext-member-001",
+      },
+      {
+        projectId: syncedCorpProject.id,
+        userId: corpCadUser.id,
+        role: "EDITOR",
+        externalMemberId: "ext-member-002",
+      },
+      {
+        projectId: syncedCorpProject.id,
+        userId: corpViewerAdmin.id,
+        role: "VIEWER_COMMENTER",
+        externalMemberId: "ext-member-003",
+      },
+    ],
   });
 
   // Seed Corporate Billing Record (2 billable seats out of 3 users!)
@@ -384,7 +480,8 @@ async function main() {
     const corpFolder = await prisma.folder.create({
       data: {
         tenantId: corpTenant.id,
-        name: "品川駅前オフィスビル改修工事",
+        projectId: syncedCorpProject.id,
+        name: "01_設備総合図",
         sortOrder: 1,
       },
     });
@@ -393,11 +490,12 @@ async function main() {
     const corpDrawing = await prisma.drawing.create({
       data: {
         tenantId: corpTenant.id,
+        projectId: syncedCorpProject.id,
         folderId: corpFolder.id,
         createdByUserId: corpAdminUser.id,
         title: "基準階 天井設備納まり総合図",
         drawingNumber: "M-201",
-        scale: "1:50",
+        scale: "1:100",
         paperSize: "A2",
         currentRevisionNo: 1,
         cadData: corpCad as unknown as object,

@@ -47,6 +47,8 @@ export default async function SettingsPage() {
         tenantRole: ctx.user.tenantRole,
         preferredLanguage: ctx.user.preferredLanguage,
         preferredTheme: ctx.user.preferredTheme,
+        defaultOutputPaperSize: ctx.user.defaultOutputPaperSize || "A3",
+        defaultOutputScale: ctx.user.defaultOutputScale || "1:100",
       }}
       tenant={{
         id: ctx.tenant.id,

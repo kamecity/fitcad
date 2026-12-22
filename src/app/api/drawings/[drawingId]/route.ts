@@ -13,6 +13,7 @@ import {
   type CadDocument,
   type PaperSize,
 } from "@/lib/cad/types";
+import { resolveTargetProjectWithAccess } from "@/lib/projects-access";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function GET(
@@ -38,7 +39,20 @@ export async function GET(
   });
   if (!drawing) return createStealth404Response();
 
+  const projInfo = await resolveTargetProjectWithAccess(
+    ctx.tenant.id,
+    drawing.projectId,
+    ctx.user
+  );
+  if (!projInfo || !projInfo.access.canView) {
+    return createStealth404Response();
+  }
+
   const brand = (ctx.tenant.brandSettings as Record<string, unknown>) || {};
+  const fallbackProjectName = !projInfo.project.isDefaultWork
+    ? projInfo.project.name
+    : String(brand.defaultProjectName || "").trim();
+
   const hydratedCadData = applyDynamicFrameMetadata(
     drawing.cadData as unknown as CadDocument,
     {
@@ -47,7 +61,7 @@ export async function GET(
       scale: drawing.scale,
       paperSize: (drawing.paperSize as PaperSize) || "A3",
       companyName: ctx.tenant.name,
-      defaultProjectName: String(brand.defaultProjectName || "").trim(),
+      defaultProjectName: fallbackProjectName,
       authorName: drawing.createdBy?.displayName || ctx.user.displayName,
       updatedAt: drawing.updatedAt,
     }
@@ -56,6 +70,8 @@ export async function GET(
   return NextResponse.json({
     drawing: {
       id: drawing.id,
+      projectId: projInfo.project.id,
+      projectName: projInfo.project.name,
       folderId: drawing.folderId,
       title: drawing.title,
       drawingNumber: drawing.drawingNumber,
@@ -64,6 +80,8 @@ export async function GET(
       currentRevisionNo: drawing.currentRevisionNo,
       cadData: hydratedCadData,
       syncVersion: drawing.syncVersion,
+      canEditCad: projInfo.access.canEditCad,
+      canComment: projInfo.access.canComment,
       updatedAt: drawing.updatedAt,
       revisions: drawing.revisions.map((r) => ({
         id: r.id,
@@ -102,9 +120,19 @@ export async function PATCH(
   });
   if (!drawing) return createStealth404Response();
 
-  const body = (await request.json()) as {
+  const srcProj = await resolveTargetProjectWithAccess(
+    ctx.tenant.id,
+    drawing.projectId,
+    ctx.user
+  );
+  if (!srcProj || !srcProj.access.canEditCad) {
+    return createStealth404Response();
+  }
+
+  const body = (await request.json().catch(() => ({}))) as {
     title?: string;
     drawingNumber?: string;
+    projectId?: string | null;
     folderId?: string | null;
     cadData?: CadDocument;
     saveAsNewRevision?: boolean;
@@ -116,6 +144,58 @@ export async function PATCH(
       { error: "図面名称を入力してください。" },
       { status: 400 }
     );
+  }
+
+  let nextProjectId = srcProj.project.id;
+  let nextFolderId =
+    body.folderId !== undefined ? body.folderId : drawing.folderId;
+
+  if (body.folderId) {
+    const folder = await prisma.folder.findFirst({
+      where: {
+        id: body.folderId,
+        tenantId: ctx.tenant.id,
+        deletedAt: null,
+      },
+      select: { id: true, projectId: true },
+    });
+    if (!folder) {
+      return NextResponse.json(
+        { error: "指定フォルダが見つかりません。" },
+        { status: 404 }
+      );
+    }
+    nextProjectId = folder.projectId || srcProj.project.id;
+  } else if (body.projectId !== undefined) {
+    const dstProj = await resolveTargetProjectWithAccess(
+      ctx.tenant.id,
+      body.projectId,
+      ctx.user
+    );
+    if (!dstProj || !dstProj.access.canEditCad) {
+      return NextResponse.json(
+        { error: "移動先プロジェクトの編集権限がありません。" },
+        { status: 403 }
+      );
+    }
+    nextProjectId = dstProj.project.id;
+    if (body.folderId === undefined && drawing.projectId !== nextProjectId) {
+      nextFolderId = null;
+    }
+  }
+
+  if (nextProjectId !== srcProj.project.id) {
+    const dstProj = await resolveTargetProjectWithAccess(
+      ctx.tenant.id,
+      nextProjectId,
+      ctx.user
+    );
+    if (!dstProj || !dstProj.access.canEditCad) {
+      return NextResponse.json(
+        { error: "移動先プロジェクトの編集権限がありません。" },
+        { status: 403 }
+      );
+    }
   }
 
   const nextTitle =
@@ -143,7 +223,10 @@ export async function PATCH(
     ? nextBytes * 2 - drawing.dataSizeBytes
     : nextBytes - drawing.dataSizeBytes;
 
-  if (deltaBytes > 0 && quota.tenantUsedDbBytes + deltaBytes > quota.tenantMaxDbBytes) {
+  if (
+    deltaBytes > 0 &&
+    quota.tenantUsedDbBytes + deltaBytes > quota.tenantMaxDbBytes
+  ) {
     return NextResponse.json(
       { error: "DB保存容量のクォータ上限を超過します。" },
       { status: 400 }
@@ -165,7 +248,8 @@ export async function PATCH(
       data: {
         title: nextTitle,
         drawingNumber: nextDrawingNumber,
-        ...(body.folderId !== undefined ? { folderId: body.folderId } : {}),
+        projectId: nextProjectId,
+        folderId: nextFolderId,
         cadData: nextCad as unknown as object,
         scale: nextCad.titleBlock?.scale || drawing.scale,
         paperSize: nextCad.titleBlock?.paperSize || drawing.paperSize,
@@ -228,11 +312,23 @@ export async function DELETE(
   });
   if (!drawing) return createStealth404Response();
 
+  const srcProj = await resolveTargetProjectWithAccess(
+    ctx.tenant.id,
+    drawing.projectId,
+    ctx.user
+  );
+  if (!srcProj || !srcProj.access.canEditCad) {
+    return createStealth404Response();
+  }
+
   await prisma.$transaction(async (tx) => {
     await tx.drawingRevision.deleteMany({
       where: { drawingId: drawing.id },
     });
     await tx.shareLink.deleteMany({
+      where: { drawingId: drawing.id },
+    });
+    await tx.drawingComment.deleteMany({
       where: { drawingId: drawing.id },
     });
     const d = await tx.drawing.update({

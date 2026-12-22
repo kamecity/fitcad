@@ -8,6 +8,7 @@ import {
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
+import { resolveTargetProjectWithAccess } from "@/lib/projects-access";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function POST(
@@ -25,6 +26,15 @@ export async function POST(
   });
   if (!source) return createStealth404Response();
 
+  const srcProj = await resolveTargetProjectWithAccess(
+    ctx.tenant.id,
+    source.projectId,
+    ctx.user
+  );
+  if (!srcProj || !srcProj.access.canView) {
+    return createStealth404Response();
+  }
+
   const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
   if (
     quota.tenantUsedDrawings >= quota.tenantMaxDrawings ||
@@ -37,12 +47,46 @@ export async function POST(
   }
 
   const body = (await request.json().catch(() => ({}))) as {
+    targetProjectId?: string | null;
     targetFolderId?: string | null;
     newTitle?: string;
   };
 
-  const targetFolderId =
+  let targetFolderId =
     body.targetFolderId !== undefined ? body.targetFolderId : source.folderId;
+  let targetProjectId =
+    body.targetProjectId !== undefined
+      ? body.targetProjectId
+      : source.projectId;
+
+  if (targetFolderId) {
+    const folder = await prisma.folder.findFirst({
+      where: {
+        id: targetFolderId,
+        tenantId: ctx.tenant.id,
+        deletedAt: null,
+      },
+      select: { id: true, projectId: true },
+    });
+    if (!folder) {
+      targetFolderId = null;
+    } else {
+      targetProjectId = folder.projectId;
+    }
+  }
+
+  const dstProj = await resolveTargetProjectWithAccess(
+    ctx.tenant.id,
+    targetProjectId,
+    ctx.user
+  );
+  if (!dstProj || !dstProj.access.canEditCad) {
+    return NextResponse.json(
+      { error: "複製先プロジェクトの編集権限がありません。" },
+      { status: 403 }
+    );
+  }
+
   const newTitle = (body.newTitle || `${source.title} (コピー)`).trim();
 
   const dataSizeBytes = source.dataSizeBytes;
@@ -57,6 +101,7 @@ export async function POST(
     const d = await tx.drawing.create({
       data: {
         tenantId: ctx.tenant.id,
+        projectId: dstProj.project.id,
         folderId: targetFolderId,
         createdByUserId: ctx.user.id,
         title: newTitle,
@@ -89,6 +134,7 @@ export async function POST(
     drawing: {
       id: copied.id,
       title: copied.title,
+      projectId: copied.projectId,
       folderId: copied.folderId,
     },
   });

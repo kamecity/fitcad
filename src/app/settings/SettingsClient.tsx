@@ -34,6 +34,17 @@ const ROLE_LABELS: Record<CorpUserRow["tenantRole"], string> = {
   ADMIN_ONLY: "管理者ユーザ（管理設定のみ / 課金対象外）",
 };
 
+const OUTPUT_PAPER_OPTIONS = ["A4", "A3", "A2", "A1"] as const;
+const OUTPUT_SCALE_OPTIONS = [
+  "1:10",
+  "1:20",
+  "1:30",
+  "1:50",
+  "1:100",
+  "1:200",
+  "1:500",
+] as const;
+
 export function SettingsClient({
   navUser,
   profile,
@@ -49,6 +60,8 @@ export function SettingsClient({
     tenantRole: "ADMIN_AND_USER" | "CAD_USER" | "ADMIN_ONLY";
     preferredLanguage: string;
     preferredTheme: string;
+    defaultOutputPaperSize: string;
+    defaultOutputScale: string;
   };
   tenant: {
     id: string;
@@ -80,6 +93,12 @@ export function SettingsClient({
   const [prefTheme, setPrefTheme] = useState<ThemePreference>(
     (profile.preferredTheme as ThemePreference) || theme || "system"
   );
+  const [defaultOutputPaperSize, setDefaultOutputPaperSize] = useState(
+    profile.defaultOutputPaperSize || "A3"
+  );
+  const [defaultOutputScale, setDefaultOutputScale] = useState(
+    profile.defaultOutputScale || "1:100"
+  );
 
   const [tenantName, setTenantName] = useState(tenant.name);
   const [tenantLang, setTenantLang] = useState(tenant.defaultLanguage);
@@ -106,13 +125,15 @@ export function SettingsClient({
         displayName,
         preferredLanguage: prefLang,
         preferredTheme: prefTheme,
+        defaultOutputPaperSize,
+        defaultOutputScale,
       }),
     });
     if (res.ok) {
       setLanguage(prefLang);
       setTheme(prefTheme);
       setStatusMsg(
-        "個人設定（表示名・言語・カラーテーマ・CAD入力モード）を保存し、全画面へ反映しました。"
+        `個人設定および出力既定値（${defaultOutputPaperSize} / ${defaultOutputScale}）を保存し、全画面へ反映しました。`
       );
       router.refresh();
     }
@@ -207,7 +228,7 @@ export function SettingsClient({
       setStatusMsg(data.error || "更新に失敗しました");
       return;
     }
-    setStatusMsg("ユーザー権限・上限配分を更新しました。");
+    setStatusMsg("ユーザー権限および上限配分を更新しました。");
     router.refresh();
   };
 
@@ -220,7 +241,9 @@ export function SettingsClient({
           <div>
             <h1 className="text-2xl font-bold">{t("settings.title")}</h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              8桁テナントコード: <span className="font-mono font-bold">{tenant.tenantCode}</span>（アプリ番号 {tenant.appCode} + テナント番号 {tenant.tenantNumber}）
+              8桁テナントコード:{" "}
+              <span className="font-mono font-bold">{tenant.tenantCode}</span>
+              （アプリ番号 {tenant.appCode} + テナント番号 {tenant.tenantNumber}）
             </p>
           </div>
           {statusMsg && (
@@ -241,7 +264,9 @@ export function SettingsClient({
               <div className="font-bold text-sm mt-1">{tenant.planType}</div>
               <div className="mt-1 text-slate-500">
                 デスクトップ(.exe):{" "}
-                {tenant.allowsDesktopExe ? "利用可（差分同期対応）" : "対象外（有料プラン限定）"}
+                {tenant.allowsDesktopExe
+                  ? "利用可（差分同期対応）"
+                  : "対象外（有料プラン限定）"}
               </div>
             </div>
             <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
@@ -256,17 +281,22 @@ export function SettingsClient({
             <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
               <div className="text-slate-500">テナント登録図面数</div>
               <div className="font-bold text-sm mt-1">
-                {quota.tenantUsedDrawings} / {quota.tenantMaxDrawings.toLocaleString()} 枚
+                {quota.tenantUsedDrawings} /{" "}
+                {quota.tenantMaxDrawings.toLocaleString()} 枚
               </div>
               <div className="mt-1 text-slate-500">
-                あなたの有効上限: {quota.userEffectiveMaxDrawings.toLocaleString()} 枚
+                あなたの有効上限:{" "}
+                {quota.userEffectiveMaxDrawings.toLocaleString()} 枚
               </div>
             </div>
             <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
               <div className="text-slate-500">DB使用容量</div>
               <div className="font-bold text-sm mt-1">
                 {(quota.tenantUsedDbBytes / (1024 * 1024)).toFixed(2)} MB /{" "}
-                {Math.round(quota.tenantMaxDbBytes / (1024 * 1024)).toLocaleString()} MB
+                {Math.round(
+                  quota.tenantMaxDbBytes / (1024 * 1024)
+                ).toLocaleString()}{" "}
+                MB
               </div>
               <div className="mt-1 text-slate-500">
                 あなたの有効上限:{" "}
@@ -279,15 +309,15 @@ export function SettingsClient({
           </div>
         </section>
 
-        {/* Personal Profile (Language, Theme, CAD Input Mode, Display Name) */}
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+        {/* Personal Profile & Default Output Paper / Scale Settings */}
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
           <div>
             <h2 className="font-bold text-base">{t("settings.profileTab")}</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              表示言語（9言語）・カラーテーマ・CAD入力モード既定値・作成者表示名はここで一括設定でき、図面管理・CADエディタ・マニュアルへ即座に反映されます。
+              表示言語（9言語）・カラーテーマ・CAD入力モード既定値・出力時の既定用紙サイズと既定縮尺を一括管理します。作図は常に1:1実寸座標で行い、JWW形式ダウンロードや印刷PDF出力時にこの既定値が初期選択されます。
             </p>
           </div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium mb-1">
                 表示名（図面枠の作成者欄に動的連動）
@@ -351,7 +381,41 @@ export function SettingsClient({
               >
                 <option value="auto">{t("editor.autoMode")}</option>
                 <option value="pc">{t("editor.pcMode")}（マウスとキーボード）</option>
-                <option value="tablet">{t("editor.tabletMode")}（タッチとルーペ）</option>
+                <option value="tablet">
+                  {t("editor.tabletMode")}（タッチとルーペ）
+                </option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                出力時の既定用紙サイズ（A系横）
+              </label>
+              <select
+                value={defaultOutputPaperSize}
+                onChange={(e) => setDefaultOutputPaperSize(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+              >
+                {OUTPUT_PAPER_OPTIONS.map((p) => (
+                  <option key={p} value={p}>
+                    {p}（A系 √2:1）
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                出力時の既定縮尺
+              </label>
+              <select
+                value={defaultOutputScale}
+                onChange={(e) => setDefaultOutputScale(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+              >
+                {OUTPUT_SCALE_OPTIONS.map((sc) => (
+                  <option key={sc} value={sc}>
+                    {sc}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -374,7 +438,7 @@ export function SettingsClient({
                 ワークスペース基本設定・図面枠連動
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                会社名および規定工事名を変更すると、既存図面の下端表題欄（キャンバス・印刷・PDF・JWW/DXF出力）へ自動的に最新反映されます。
+                会社名および規定工事名を変更すると、既存図面の下端表題欄（キャンバス・印刷・PDF・JWW形式/DXF形式出力）へ自動的に最新反映されます。
               </p>
             </div>
             <div className="grid sm:grid-cols-3 gap-4">

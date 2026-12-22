@@ -10,6 +10,7 @@ import {
 import type { CadDocument, Point2D } from "@/lib/cad/types";
 import { findBestSnapPoint } from "@/lib/cad/geometry";
 import {
+  computeDynamicZoomLimits,
   computeFitViewport,
   renderCadScene,
   screenToWorld,
@@ -173,9 +174,17 @@ export function PublicQrViewerClient({
           ? 1.15
           : 0.87;
       setVp((prev) => {
+        const limits = computeDynamicZoomLimits(
+          doc,
+          rect.width || 800,
+          rect.height || 600
+        );
         const worldX = (sx - prev.panX) / prev.zoom;
         const worldY = (prev.panY - sy) / prev.zoom;
-        const nextZoom = Math.max(0.004, Math.min(5, prev.zoom * stepFactor));
+        const nextZoom = Math.max(
+          limits.minZoom,
+          Math.min(limits.maxZoom, prev.zoom * stepFactor)
+        );
         return {
           zoom: nextZoom,
           panX: sx - worldX * nextZoom,
@@ -208,9 +217,17 @@ export function PublicQrViewerClient({
         dragRef.current.midSy = curMidSy;
 
         setVp((prev) => {
+          const limits = computeDynamicZoomLimits(
+            doc,
+            rect.width || 800,
+            rect.height || 600
+          );
           const worldX = (prevMidSx - prev.panX) / prev.zoom;
           const worldY = (prev.panY - prevMidSy) / prev.zoom;
-          const nextZoom = Math.max(0.004, Math.min(5, prev.zoom * ratio));
+          const nextZoom = Math.max(
+            limits.minZoom,
+            Math.min(limits.maxZoom, prev.zoom * ratio)
+          );
           return {
             zoom: nextZoom,
             panX: curMidSx - worldX * nextZoom,

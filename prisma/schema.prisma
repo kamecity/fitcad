@@ -37,6 +37,16 @@ enum BillingStatus {
   OVERDUE
 }
 
+enum ProjectMemberRole {
+  EDITOR           // 編集可（図面作成・編集・削除・コメント解決）
+  VIEWER_COMMENTER // 閲覧＋コメント可（閲覧・レイヤー表示切替・ピン留めコメント投稿および返信）
+}
+
+enum DrawingCommentStatus {
+  OPEN
+  RESOLVED
+}
+
 model SystemConfig {
   id                       String   @id @default("default")
   appCode                  String   @default("24") // 2-digit app prefix for 8-digit tenant code
@@ -113,8 +123,10 @@ model Tenant {
   updatedAt             DateTime      @updatedAt
 
   users                 User[]
+  projects              Project[]
   folders               Folder[]
   drawings              Drawing[]
+  drawingComments       DrawingComment[]
   billingRecords        CorporateBillingRecord[]
   syncChanges           SyncChangeLog[]
 
@@ -149,6 +161,9 @@ model User {
   systemRole            SystemRole @default(NONE)
   preferredLanguage     String     @default("ja")
   preferredTheme        String     @default("system") // light | dark | system
+  defaultOutputPaperSize String    @default("A3")     // A1 | A2 | A3 | A4 (A系出力既定用紙)
+  defaultOutputScale    String     @default("1:100")  // 出力時の既定縮尺
+  externalMemberId      String?                       // 外部ポータル連携用メンバー識別子（一般UI非表示）
   isActive              Boolean    @default(true)
 
   // Layer 3 Quota Allocation (Tenant admin per-user limit inside corporate tenant)
@@ -163,44 +178,92 @@ model User {
   updatedAt             DateTime   @updatedAt
 
   tenant                Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  projectMemberships    ProjectMember[]
   createdDrawings       Drawing[]  @relation("DrawingCreator")
   revisions             DrawingRevision[]
+  drawingComments       DrawingComment[]
+  commentReplies        DrawingCommentReply[]
 
   @@unique([tenantId, email])
   @@index([email])
+  @@index([tenantId, externalMemberId])
+}
+
+model Project {
+  id                String          @id @default(cuid())
+  tenantId          String
+  name              String
+  isDefaultWork     Boolean         @default(false) // テナント既定の「work」作業用プロジェクト（削除・名称変更不可）
+  externalProjectId String?                         // 社内ポータル自動接続用の外部プロジェクトID（一般UI非表示）
+  externalSiteCode  String?                         // 外部現場コード（一般UI非表示）
+  externalSyncedAt  DateTime?                       // 外部正本からの最終同期日時
+  sortOrder         Int             @default(0)
+  deletedAt         DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  members           ProjectMember[]
+  folders           Folder[]
+  drawings          Drawing[]
+
+  @@unique([tenantId, externalProjectId])
+  @@index([tenantId, isDefaultWork])
+  @@index([tenantId, externalSiteCode])
+}
+
+model ProjectMember {
+  id               String            @id @default(cuid())
+  projectId        String
+  userId           String
+  role             ProjectMemberRole @default(EDITOR)
+  externalMemberId String?           // 外部ポータル側のメンバー識別子（一般UI非表示）
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  project          Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([userId])
 }
 
 model Folder {
-  id          String    @id @default(cuid())
-  tenantId    String
-  parentId    String?
-  name        String
-  sortOrder   Int       @default(0)
-  syncVersion Int       @default(1)
-  deletedAt   DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id               String    @id @default(cuid())
+  tenantId         String
+  projectId        String?
+  parentId         String?
+  name             String
+  externalFolderId String?   // 外部連携用フォルダ識別子（一般UI非表示）
+  externalSiteCode String?   // 外部連携用現場コード（一般UI非表示）
+  sortOrder        Int       @default(0)
+  syncVersion      Int       @default(1)
+  deletedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
-  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  parent      Folder?   @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
-  children    Folder[]  @relation("FolderHierarchy")
-  drawings    Drawing[]
+  tenant           Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project          Project?  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parent           Folder?   @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children         Folder[]  @relation("FolderHierarchy")
+  drawings         Drawing[]
 
-  @@index([tenantId, parentId])
+  @@index([tenantId, projectId, parentId])
 }
 
 model Drawing {
   id                String    @id @default(cuid())
   tenantId          String
+  projectId         String?
   folderId          String?
   createdByUserId   String
   title             String
-  drawingNumber     String    @default("A-01")
-  scale             String    @default("1:50")
+  drawingNumber     String    @default("-")
+  scale             String    @default("1:100")
   paperSize         String    @default("A3")
   unit              String    @default("mm")
   currentRevisionNo Int       @default(1)
-  cadData           Json      // Full 2D CAD document payload (layers, entities, gridAxes, titleBlock, interferenceConfig)
+  cadData           Json      // Full 2D CAD document payload (1:1 world mm coordinates)
   dataSizeBytes     Int       @default(0)
 
   // Offline Desktop (.exe Tauri + SQLite) delta sync metadata
@@ -213,13 +276,54 @@ model Drawing {
   updatedAt         DateTime  @updatedAt
 
   tenant            Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project           Project?  @relation(fields: [projectId], references: [id], onDelete: Cascade)
   folder            Folder?   @relation(fields: [folderId], references: [id], onDelete: SetNull)
   createdBy         User      @relation("DrawingCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
   revisions         DrawingRevision[]
   shareLinks        ShareLink[]
+  comments          DrawingComment[]
 
-  @@index([tenantId, folderId])
+  @@index([tenantId, projectId, folderId])
   @@index([tenantId, syncVersion])
+}
+
+model DrawingComment {
+  id             String                @id @default(cuid())
+  tenantId       String
+  drawingId      String
+  pinNo          Int
+  worldX         Float
+  worldY         Float
+  body           String
+  status         DrawingCommentStatus  @default(OPEN)
+  authorId       String
+  authorName     String
+  resolvedAt     DateTime?
+  resolvedByName String?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  tenant         Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  drawing        Drawing               @relation(fields: [drawingId], references: [id], onDelete: Cascade)
+  author         User                  @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  replies        DrawingCommentReply[]
+
+  @@index([drawingId, pinNo])
+  @@index([tenantId, drawingId, status])
+}
+
+model DrawingCommentReply {
+  id         String         @id @default(cuid())
+  commentId  String
+  body       String
+  authorId   String
+  authorName String
+  createdAt  DateTime       @default(now())
+
+  comment    DrawingComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  author     User           @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([commentId, createdAt])
 }
 
 model DrawingRevision {

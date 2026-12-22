@@ -14,7 +14,17 @@ import {
   type PaperOrientation,
   type PaperSize,
 } from "@/lib/cad/types";
+import { resolveTargetProjectWithAccess } from "@/lib/projects-access";
 import { createStealth404Response } from "@/lib/stealth-404";
+
+const VALID_A_PAPERS: PaperSize[] = ["A1", "A2", "A3", "A4"];
+
+function normalizeAPaperSize(val?: string | null): PaperSize {
+  if (val && VALID_A_PAPERS.includes(val as PaperSize)) {
+    return val as PaperSize;
+  }
+  return "A3";
+}
 
 export async function POST(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
@@ -35,16 +45,51 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const body = (await request.json()) as {
+  const body = (await request.json().catch(() => ({}))) as {
     title?: string;
     drawingNumber?: string;
     scale?: string;
     paperSize?: PaperSize;
     orientation?: PaperOrientation;
+    projectId?: string | null;
     folderId?: string | null;
     initialState?: NewDrawingInitialState;
     emptyTemplate?: boolean;
   };
+
+  let resolvedFolderId: string | null = body.folderId || null;
+  let requestedProjectId: string | null = body.projectId || null;
+
+  if (resolvedFolderId) {
+    const folder = await prisma.folder.findFirst({
+      where: {
+        id: resolvedFolderId,
+        tenantId: ctx.tenant.id,
+        deletedAt: null,
+      },
+      select: { id: true, projectId: true },
+    });
+    if (!folder) {
+      resolvedFolderId = null;
+    } else {
+      requestedProjectId = folder.projectId;
+    }
+  }
+
+  const targetProj = await resolveTargetProjectWithAccess(
+    ctx.tenant.id,
+    requestedProjectId,
+    ctx.user
+  );
+  if (!targetProj || !targetProj.access.canView) {
+    return createStealth404Response();
+  }
+  if (!targetProj.access.canEditCad) {
+    return NextResponse.json(
+      { error: "選択されたプロジェクトでは図面の作成権限がありません。" },
+      { status: 403 }
+    );
+  }
 
   const existingDrawings = await prisma.drawing.findMany({
     where: { tenantId: ctx.tenant.id, deletedAt: null },
@@ -83,11 +128,20 @@ export async function POST(request: NextRequest) {
     body.drawingNumber === undefined
       ? allocateNextDefaultNumber()
       : body.drawingNumber.trim() || "-";
-  const scale = body.scale || "1:50";
-  const paperSize: PaperSize = body.paperSize || "A3";
-  const orientation: PaperOrientation = body.orientation || "landscape";
+
+  // 新規作成時は1:1実寸mmキャンバスで即作図開始。出力既定値はユーザー設定（A系横 √2:1）を参照
+  const paperSize: PaperSize = normalizeAPaperSize(
+    body.paperSize || ctx.user.defaultOutputPaperSize || "A3"
+  );
+  const scale = (body.scale || ctx.user.defaultOutputScale || "1:100").trim();
+  const orientation: PaperOrientation = "landscape";
   const initialState: NewDrawingInitialState =
     body.initialState || (body.emptyTemplate ? "blank" : "framed");
+
+  const brand = (ctx.tenant.brandSettings as Record<string, unknown>) || {};
+  const defaultProjectName = !targetProj.project.isDefaultWork
+    ? targetProj.project.name
+    : String(brand.defaultProjectName || "").trim();
 
   const cadDoc = createInitialCadDocument({
     title,
@@ -98,6 +152,7 @@ export async function POST(request: NextRequest) {
     initialState,
     companyName: ctx.tenant.name,
     authorName: ctx.user.displayName,
+    projectName: defaultProjectName,
   });
 
   const dataSizeBytes = Buffer.byteLength(JSON.stringify(cadDoc), "utf8");
@@ -118,16 +173,17 @@ export async function POST(request: NextRequest) {
 
   const initialComment =
     initialState === "blank"
-      ? "初版作成（白紙）"
+      ? "初版作成（1:1実寸 白紙）"
       : initialState === "framed"
-        ? `初版作成（図面枠 ${paperSize} ${orientation === "landscape" ? "横" : "縦"} ${scale}）`
+        ? "初版作成（1:1実寸 A系図面枠あり）"
         : "初版作成";
 
   const created = await prisma.$transaction(async (tx) => {
     const d = await tx.drawing.create({
       data: {
         tenantId: ctx.tenant.id,
-        folderId: body.folderId || null,
+        projectId: targetProj.project.id,
+        folderId: resolvedFolderId,
         createdByUserId: ctx.user.id,
         title,
         drawingNumber,
@@ -170,6 +226,8 @@ export async function POST(request: NextRequest) {
     ok: true,
     drawing: {
       id: created.id,
+      projectId: created.projectId,
+      folderId: created.folderId,
       title: created.title,
       drawingNumber: created.drawingNumber,
     },

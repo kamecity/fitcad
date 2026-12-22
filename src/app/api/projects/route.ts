@@ -1,51 +1,266 @@
 import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import type { ProjectMemberRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { computeEffectiveQuota, hasCadLicenseRole } from "@/lib/quota";
+import {
+  ensureTenantWorkProject,
+  resolveProjectAccess,
+} from "@/lib/projects-access";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function GET() {
   const ctx = await getAuthenticatedContext();
   if (!ctx) return createStealth404Response();
 
-  const [folders, drawings, quota] = await Promise.all([
-    prisma.folder.findMany({
-      where: { tenantId: ctx.tenant.id, deletedAt: null },
-      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-    }),
-    prisma.drawing.findMany({
-      where: { tenantId: ctx.tenant.id, deletedAt: null },
-      include: {
-        createdBy: { select: { displayName: true } },
-        _count: { select: { revisions: true, shareLinks: true } },
-      },
-      orderBy: { updatedAt: "desc" },
-    }),
-    computeEffectiveQuota(ctx.tenant, ctx.user),
-  ]);
+  const workProject = await ensureTenantWorkProject(ctx.tenant.id);
 
-  return NextResponse.json({
-    hasCadAccess: hasCadLicenseRole(ctx.user.tenantRole),
-    folders: folders.map((f) => ({
+  const [projectsRaw, foldersRaw, drawingsRaw, tenantUsers, quota] =
+    await Promise.all([
+      prisma.project.findMany({
+        where: { tenantId: ctx.tenant.id, deletedAt: null },
+        include: {
+          members: {
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  displayName: true,
+                  email: true,
+                  tenantRole: true,
+                },
+              },
+            },
+            orderBy: { createdAt: "asc" },
+          },
+        },
+        orderBy: [
+          { isDefaultWork: "desc" },
+          { sortOrder: "asc" },
+          { createdAt: "asc" },
+        ],
+      }),
+      prisma.folder.findMany({
+        where: { tenantId: ctx.tenant.id, deletedAt: null },
+        orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      }),
+      prisma.drawing.findMany({
+        where: { tenantId: ctx.tenant.id, deletedAt: null },
+        include: {
+          createdBy: { select: { displayName: true } },
+          _count: {
+            select: {
+              revisions: true,
+              shareLinks: true,
+              comments: { where: { status: "OPEN" } },
+            },
+          },
+        },
+        orderBy: { updatedAt: "desc" },
+      }),
+      prisma.user.findMany({
+        where: { tenantId: ctx.tenant.id, isActive: true },
+        select: {
+          id: true,
+          displayName: true,
+          email: true,
+          tenantRole: true,
+        },
+        orderBy: { createdAt: "asc" },
+      }),
+      computeEffectiveQuota(ctx.tenant, ctx.user),
+    ]);
+
+  const accessibleProjectIds = new Set<string>();
+  const projectAccessMap = new Map<
+    string,
+    ReturnType<typeof resolveProjectAccess>
+  >();
+
+  const projects = projectsRaw
+    .map((p) => {
+      const access = resolveProjectAccess(p, ctx.user);
+      projectAccessMap.set(p.id, access);
+      if (!access.canView) return null;
+      accessibleProjectIds.add(p.id);
+      // 注意: externalProjectId / externalSiteCode / externalMemberId は一般UIへ露出させない
+      return {
+        id: p.id,
+        name: p.name,
+        isDefaultWork: p.isDefaultWork,
+        isExternallyManaged: access.isExternallyManaged,
+        externalSyncedAt: p.externalSyncedAt,
+        canEditCad: access.canEditCad,
+        canComment: access.canComment,
+        canManageProject: access.canManageProject,
+        effectiveRole: access.effectiveRole,
+        members: p.members.map((m) => ({
+          userId: m.userId,
+          role: m.role,
+          displayName: m.user.displayName,
+          email: m.user.email,
+        })),
+      };
+    })
+    .filter((v): v is NonNullable<typeof v> => v !== null);
+
+  const folders = foldersRaw
+    .filter((f) =>
+      accessibleProjectIds.has(f.projectId || workProject.id)
+    )
+    .map((f) => ({
       id: f.id,
+      projectId: f.projectId || workProject.id,
       parentId: f.parentId,
       name: f.name,
       sortOrder: f.sortOrder,
-    })),
-    drawings: drawings.map((d) => ({
-      id: d.id,
-      folderId: d.folderId,
-      title: d.title,
-      drawingNumber: d.drawingNumber,
-      scale: d.scale,
-      paperSize: d.paperSize,
-      currentRevisionNo: d.currentRevisionNo,
-      dataSizeBytes: d.dataSizeBytes,
-      authorName: d.createdBy.displayName,
-      revisionCount: d._count.revisions,
-      shareCount: d._count.shareLinks,
-      updatedAt: d.updatedAt,
-    })),
+    }));
+
+  const drawings = drawingsRaw
+    .filter((d) =>
+      accessibleProjectIds.has(d.projectId || workProject.id)
+    )
+    .map((d) => {
+      const pid = d.projectId || workProject.id;
+      const pAccess = projectAccessMap.get(pid);
+      return {
+        id: d.id,
+        projectId: pid,
+        folderId: d.folderId,
+        title: d.title,
+        drawingNumber: d.drawingNumber,
+        scale: d.scale,
+        paperSize: d.paperSize,
+        currentRevisionNo: d.currentRevisionNo,
+        dataSizeBytes: d.dataSizeBytes,
+        authorName: d.createdBy.displayName,
+        revisionCount: d._count.revisions,
+        shareCount: d._count.shareLinks,
+        openCommentCount: d._count.comments,
+        canEditCad: pAccess?.canEditCad ?? hasCadLicenseRole(ctx.user.tenantRole),
+        updatedAt: d.updatedAt,
+      };
+    });
+
+  return NextResponse.json({
+    hasCadAccess: hasCadLicenseRole(ctx.user.tenantRole),
+    workProjectId: workProject.id,
+    userOutputDefaults: {
+      paperSize: ctx.user.defaultOutputPaperSize || "A3",
+      scale: ctx.user.defaultOutputScale || "1:100",
+    },
+    projects,
+    folders,
+    drawings,
+    tenantUsers,
     quota,
+  });
+}
+
+export async function POST(request: NextRequest) {
+  const ctx = await getAuthenticatedContext();
+  if (!ctx || !hasCadLicenseRole(ctx.user.tenantRole)) {
+    return createStealth404Response();
+  }
+
+  await ensureTenantWorkProject(ctx.tenant.id);
+
+  const body = (await request.json().catch(() => ({}))) as {
+    name?: string;
+    members?: { userId?: string; role?: ProjectMemberRole }[];
+  };
+
+  const name = (body.name || "").trim();
+  if (!name) {
+    return NextResponse.json(
+      { error: "プロジェクト名を入力してください。" },
+      { status: 400 }
+    );
+  }
+  if (name.toLowerCase() === "work") {
+    return NextResponse.json(
+      { error: "「work」は既定の作業用プロジェクト名のため新規作成できません。" },
+      { status: 400 }
+    );
+  }
+
+  const validMemberInputs: { userId: string; role: ProjectMemberRole }[] = [];
+  if (Array.isArray(body.members) && body.members.length > 0) {
+    const requestedIds = Array.from(
+      new Set(
+        body.members
+          .map((m) => (typeof m?.userId === "string" ? m.userId.trim() : ""))
+          .filter(Boolean)
+      )
+    );
+    const tenantUsers = await prisma.user.findMany({
+      where: {
+        tenantId: ctx.tenant.id,
+        id: { in: requestedIds },
+        isActive: true,
+      },
+      select: { id: true },
+    });
+    const validIdSet = new Set(tenantUsers.map((u) => u.id));
+    for (const item of body.members) {
+      const uid = typeof item?.userId === "string" ? item.userId.trim() : "";
+      if (!uid || !validIdSet.has(uid)) continue;
+      const role: ProjectMemberRole =
+        item.role === "VIEWER_COMMENTER" ? "VIEWER_COMMENTER" : "EDITOR";
+      if (!validMemberInputs.some((x) => x.userId === uid)) {
+        validMemberInputs.push({ userId: uid, role });
+      }
+    }
+    // 作成者自身が含まれていなければ EDITOR として必ず含める
+    if (
+      validMemberInputs.length > 0 &&
+      !validMemberInputs.some((x) => x.userId === ctx.user.id)
+    ) {
+      validMemberInputs.unshift({ userId: ctx.user.id, role: "EDITOR" });
+    }
+  }
+
+  const created = await prisma.project.create({
+    data: {
+      tenantId: ctx.tenant.id,
+      name,
+      isDefaultWork: false,
+      ...(validMemberInputs.length > 0
+        ? {
+            members: {
+              create: validMemberInputs.map((m) => ({
+                userId: m.userId,
+                role: m.role,
+              })),
+            },
+          }
+        : {}),
+    },
+    include: {
+      members: {
+        include: {
+          user: {
+            select: { id: true, displayName: true, email: true },
+          },
+        },
+      },
+    },
+  });
+
+  return NextResponse.json({
+    ok: true,
+    project: {
+      id: created.id,
+      name: created.name,
+      isDefaultWork: created.isDefaultWork,
+      isExternallyManaged: false,
+      members: created.members.map((m) => ({
+        userId: m.userId,
+        role: m.role,
+        displayName: m.user.displayName,
+        email: m.user.email,
+      })),
+    },
   });
 }
