@@ -298,7 +298,7 @@ export function ManualClient({
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">
               <div className="font-bold">編集 / 閲覧モード切替とピン留めコメント連動</div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                PCアクセス時は<b>「編集モード」</b>、タブレット・スマホアクセス時は<b>「閲覧モード」</b>で自動起動し、上部バーでワンタップ切替できます。閲覧モードでは<b>「コメント追加」</b>ON時のみ番号付きピンを配置でき、一覧クリックで該当ピンへ自動パン、ピンクリックで該当スレッドを開く双方向ジャンプに対応します（DXF形式/JWW形式や印刷には混入しません）。
+                PCアクセス時は<b>「編集モード」</b>、タブレット・スマホアクセス時は<b>「閲覧モード」</b>で自動起動し、上部バーでワンタップ切替できます。<b>編集・閲覧どちらのモードでも</b>、コメント一覧サブ画面内の<b>「コメント追加」</b>から図面上に番号付きピンを配置でき、表示は<b>「表示なし / ピン表示 / 吹き出し表示」</b>の3段階で切替可能です。フィルタは<code>依頼中</code>/<code>回答あり</code>ではクローズ済みを除外し、一覧クリックで該当ピンへ自動パン、ピンクリックで該当スレッドを開く双方向ジャンプに対応します（DXF形式/JWW形式や印刷には混入しません）。
               </p>
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800 space-y-1">

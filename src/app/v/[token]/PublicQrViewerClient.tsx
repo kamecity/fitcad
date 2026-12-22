@@ -22,6 +22,7 @@ import {
   renderCadScene,
   screenToWorld,
   worldToScreen,
+  type CommentDisplayMode,
   type OverlayCommentItem,
   type ViewportTransform,
 } from "@/lib/cad/renderer";
@@ -95,9 +96,8 @@ export function PublicQrViewerClient({
     initialFocusCommentId || null
   );
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null);
-  const [showCommentBalloons, setShowCommentBalloons] = useState(
-    Boolean(initialFocusCommentId)
-  );
+  const [commentDisplayMode, setCommentDisplayMode] =
+    useState<CommentDisplayMode>(initialFocusCommentId ? "balloons" : "pins");
   const [pinAddMode, setPinAddMode] = useState(false);
   const [pendingPinPoint, setPendingPinPoint] = useState<Point2D | null>(null);
   const [pinBusy, setPinBusy] = useState(false);
@@ -124,9 +124,7 @@ export function PublicQrViewerClient({
     const filtered =
       commentFilterMode === "all"
         ? comments
-        : comments.filter(
-            (c) => c.status === commentFilterMode || c.id === activeCommentId
-          );
+        : comments.filter((c) => c.status === commentFilterMode);
     return filtered.map((c) => ({
       id: c.id,
       pinNo: c.pinNo,
@@ -137,7 +135,7 @@ export function PublicQrViewerClient({
       authorName: c.authorName,
       replyCount: c.replies.length,
     }));
-  }, [comments, commentFilterMode, activeCommentId]);
+  }, [comments, commentFilterMode]);
 
   // Register/refresh anonymous guest device cookie & load comments
   useEffect(() => {
@@ -216,7 +214,7 @@ export function PublicQrViewerClient({
     queueMicrotask(() => {
       setActiveCommentId(target.id);
       setCommentsPanelOpen(true);
-      setShowCommentBalloons(true);
+      setCommentDisplayMode("balloons");
       setVp((prev) => ({
         ...prev,
         panX: cw / 2 - target.worldX * prev.zoom,
@@ -413,6 +411,7 @@ export function PublicQrViewerClient({
 
   const hitTestPin = useCallback(
     (sx: number, sy: number): OverlayCommentItem | null => {
+      if (commentDisplayMode === "none") return null;
       for (let i = overlayComments.length - 1; i >= 0; i--) {
         const c = overlayComments[i];
         const sp = worldToScreen({ x: c.worldX, y: c.worldY }, vp);
@@ -422,7 +421,7 @@ export function PublicQrViewerClient({
       }
       return null;
     },
-    [overlayComments, vp]
+    [commentDisplayMode, overlayComments, vp]
   );
 
   const handleCreateGuestComment = useCallback(
@@ -605,7 +604,7 @@ export function PublicQrViewerClient({
         overlayComments,
         hoveredCommentId,
         activeCommentId,
-        showCommentBalloons,
+        commentDisplayMode,
       });
     });
     return () => cancelAnimationFrame(rafId);
@@ -620,7 +619,7 @@ export function PublicQrViewerClient({
     overlayComments,
     hoveredCommentId,
     activeCommentId,
-    showCommentBalloons,
+    commentDisplayMode,
   ]);
 
   if (!unlocked || !drawing || !doc) {
@@ -743,14 +742,25 @@ export function PublicQrViewerClient({
           )}
           <button
             type="button"
-            onClick={() => setShowCommentBalloons((v) => !v)}
+            onClick={() =>
+              setCommentDisplayMode((v) =>
+                v === "none" ? "pins" : v === "pins" ? "balloons" : "none"
+              )
+            }
             className={`rounded-lg border px-2 py-1.5 text-xs font-bold ${
-              showCommentBalloons
+              commentDisplayMode === "balloons"
                 ? "border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300"
-                : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                : commentDisplayMode === "pins"
+                  ? "border-blue-400 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300"
+                  : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500"
             }`}
+            title="コメント表示を切替（表示なし / ピン表示 / 吹き出し表示）"
           >
-            吹き出し
+            {commentDisplayMode === "none"
+              ? "表示なし"
+              : commentDisplayMode === "pins"
+                ? "ピン表示"
+                : "吹き出し表示"}
           </button>
           <button
             type="button"
@@ -995,13 +1005,30 @@ export function PublicQrViewerClient({
             <CommentsListDrawer
               comments={comments}
               filterMode={commentFilterMode}
-              onChangeFilterMode={setCommentFilterMode}
+              onChangeFilterMode={(next) => {
+                setCommentFilterMode(next);
+                if (next !== "all" && activeCommentId) {
+                  const cur = comments.find((c) => c.id === activeCommentId);
+                  if (cur && cur.status !== next) setActiveCommentId(null);
+                }
+              }}
               activeCommentId={activeCommentId}
               canEditCad={false}
               canComment={allowComments}
               currentUserId=""
               guestMode={!isAuthenticated}
               savedGuestName={guestDisplayName}
+              commentDisplayMode={commentDisplayMode}
+              onChangeCommentDisplayMode={setCommentDisplayMode}
+              pinAddMode={pinAddMode}
+              onTogglePinAddMode={
+                allowComments
+                  ? () => {
+                      setMeasureActive(false);
+                      setPinAddMode((v) => !v);
+                    }
+                  : undefined
+              }
               onJumpToComment={handleJumpToComment}
               onReply={handleReplyGuestComment}
               onToggleResolve={handleToggleGuestResolve}

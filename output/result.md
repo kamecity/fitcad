@@ -1417,3 +1417,39 @@
 - `src/generated/manual-data.json`
 - `scripts/generate-manual.ts`
 - `output/result.md`
+
+## 28. コメント機能の編集モード対応・表示3段階切替（表示なし/ピン表示/吹き出し表示）・クローズ済みフィルタ修正
+
+### 実施内容
+1. **編集モードでもコメント追加可能化（コメント一覧サブ画面内へ一本化）**
+   - `src/components/EditorCommentsAndModals.tsx`（`CommentsListDrawer`）：サブ画面ヘッダー直下の操作バーへ **`コメント追加`** ボタン（`comments-drawer-pin-add-btn`）を配置し、編集モード・閲覧モード双方で図面上クリック／タップから新規ピン留めコメントを登録可能にした。
+   - `src/app/editor/[drawingId]/CadEditorClient.tsx`：上部ヘッダーの閲覧専用 `コメント追加` ボタンを撤去し、編集モード中の `pinAddMode`（左クリックで座標確定、右クリック・`Esc` で解除、タッチタップ配置対応、カーソル `cursor-cell`・ガイド文言連動）を実装。
+2. **コメント表示切替の3段階拡張**
+   - `src/lib/cad/renderer.ts`：`CommentDisplayMode = "none" | "pins" | "balloons"` を追加。`none`（`表示なし`）はピン・吹き出しともに非描画、`pins`（`ピン表示`）は番号ピンのみ描画（ホバー／選択でも吹き出しを出さない）、`balloons`（`吹き出し表示`）はピン＋吹き出し本文を描画。
+   - `EditorCommentsAndModals.tsx`・`CadEditorClient.tsx`・`src/app/v/[token]/PublicQrViewerClient.tsx`：既存の2択 `吹き出し: ON/OFF` を `表示なし` / `ピン表示` / `吹き出し表示` の3段階セグメント切替へ統一（`表示なし` 時はピンヒットテストも無効化）。
+3. **ステータスフィルタにおけるクローズ済み漏洩の修正**
+   - `CadEditorClient.tsx`・`PublicQrViewerClient.tsx`・`EditorCommentsAndModals.tsx`（`CanvasCommentPinsOverlay`）：`overlayComments` およびピン描画フィルタから `|| c.id === activeCommentId` を削除し、フィルタ切替時に対象外の `activeCommentId` をクリアすることで、`依頼中` / `回答あり` タブにクローズ済みコメントが残らない厳密抽出（`すべて` は全件、`依頼中` は `OPEN` のみ、`回答あり` は `ANSWERED` のみ、`クローズ` は `RESOLVED` のみ）へ修正。
+4. **マニュアル自動同期**
+   - `scripts/generate-manual.ts`・`src/app/manual/ManualClient.tsx`・`src/generated/manual-data.json` を最新仕様へ更新（`sig=283b918e74ff`）。
+
+### 検証結果
+- `npm run generate:manual` / `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build`：すべて PASS（0エラー・0警告・全40ルート正常ビルド・公式サンプル `.jww` 全15件 22,564図形同期OK・拒否0件・巨大円0件）
+- Headless Chrome CDP E2E（`verify-task25-all-cdp.mjs`）：全6項目 PASS
+  - `[1/6]` ステルス0バイト HTTP 404（`/nonexistent-stealth-t25`, `/api/projects`, `/manual`, `/tasks`）：PASS
+  - `[2/6]` 知財クリーンルーム商標スキャン（0件）：PASS
+  - `[3/6]` 編集モードでのコメント一覧サブ画面 `コメント追加` → キャンバスクリック → DB保存（ヘッダーに追加ボタン非露出確認）：PASS
+  - `[4/6]` 3段階表示切替のオーバーレイ描画実測（`nonePx=0`, `pinsPx=3768`, `balloonsPx=58770`）：PASS
+  - `[5/6]` クローズ選択状態からの `依頼中` / `回答あり` / `クローズ` / `すべて` フィルタ厳密検証：PASS
+  - `[6/6]` `/manual` 反映確認および検証用一時コメント4件のDB削除：PASS
+- 確認スクリーンショット：`verify-task25-edit-mode-add-comment.png`、`verify-task25-display-pins.png`、`verify-task25-display-balloons.png`、`verify-task25-filter-open-excludes-closed.png`
+- 開発サーバー状態：`http://localhost:3020` 常駐稼働中
+
+### 変更ファイル一覧
+- `src/lib/cad/renderer.ts`
+- `src/components/EditorCommentsAndModals.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `src/app/manual/ManualClient.tsx`
+- `src/generated/manual-data.json`
+- `scripts/generate-manual.ts`
+- `output/result.md`

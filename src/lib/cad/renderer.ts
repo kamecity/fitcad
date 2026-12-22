@@ -61,6 +61,8 @@ function applyDashPattern(
   }
 }
 
+export type CommentDisplayMode = "none" | "pins" | "balloons";
+
 export interface OverlayCommentItem {
   id: string;
   pinNo: number;
@@ -98,6 +100,7 @@ export interface RenderOptions {
   overlayComments?: OverlayCommentItem[];
   hoveredCommentId?: string | null;
   activeCommentId?: string | null;
+  commentDisplayMode?: CommentDisplayMode;
   showCommentBalloons?: boolean;
   overrideFrameSpec?: {
     enabled: boolean;
@@ -890,7 +893,13 @@ function drawOverlayInternals(
   }
 
   // 7. Lightweight Comment Pins & Speech Balloons (Upper Overlay Canvas — ZERO base redraw / ZERO React rerender on hover)
-  if (opts.overlayComments && opts.overlayComments.length > 0) {
+  const commentMode: CommentDisplayMode =
+    opts.commentDisplayMode ?? (opts.showCommentBalloons ? "balloons" : "pins");
+  if (
+    commentMode !== "none" &&
+    opts.overlayComments &&
+    opts.overlayComments.length > 0
+  ) {
     drawOverlayCommentBalloons(
       ctx,
       opts.overlayComments,
@@ -898,7 +907,7 @@ function drawOverlayInternals(
       Boolean(opts.darkCanvas),
       opts.hoveredCommentId || null,
       opts.activeCommentId || null,
-      Boolean(opts.showCommentBalloons)
+      commentMode === "balloons"
     );
   }
 }
@@ -988,8 +997,8 @@ function drawOverlayCommentBalloons(
     ctx.textBaseline = "middle";
     ctx.fillText(c.status === "RESOLVED" ? `✓${c.pinNo}` : String(c.pinNo), sp.x, pinCy + 0.5);
 
-    // Speech balloon callout (shown on hover, active selection, or expanded comment mode)
-    if (isHot || expandAllBalloons) {
+    // Speech balloon callout (drawn strictly in "balloons" display mode; "pins" shows numbered pins only)
+    if (expandAllBalloons) {
       const bodyRaw = c.body.replace(/\s+/g, " ").trim();
       const bodyShort = bodyRaw.length > 22 ? bodyRaw.slice(0, 22) + "…" : bodyRaw;
       const meta = `#${c.pinNo} ${pal.label} | ${c.authorName}${c.replyCount > 0 ? ` (返信${c.replyCount})` : ""}`;
@@ -1239,7 +1248,9 @@ export function renderCadOverlayScene(
     (!opts.measurePoints || opts.measurePoints.length === 0) &&
     !opts.selectionMarquee &&
     !opts.activeSnap &&
-    (!opts.overlayComments || opts.overlayComments.length === 0)
+    (opts.commentDisplayMode === "none" ||
+      !opts.overlayComments ||
+      opts.overlayComments.length === 0)
   ) {
     return;
   }

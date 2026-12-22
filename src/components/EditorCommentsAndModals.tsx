@@ -14,7 +14,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { worldToScreen, type ViewportTransform } from "@/lib/cad/renderer";
+import {
+  worldToScreen,
+  type CommentDisplayMode,
+  type ViewportTransform,
+} from "@/lib/cad/renderer";
+export type { CommentDisplayMode };
 import type { PaperSize, Point2D } from "@/lib/cad/types";
 
 export type DrawingCommentStatus = "OPEN" | "ANSWERED" | "RESOLVED";
@@ -120,13 +125,10 @@ export function CanvasCommentPinsOverlay({
 }) {
   const visiblePins = useMemo(
     () =>
-      comments.filter(
-        (c) =>
-          filterMode === "all" ||
-          c.status === filterMode ||
-          c.id === activeCommentId
-      ),
-    [comments, filterMode, activeCommentId]
+      filterMode === "all"
+        ? comments
+        : comments.filter((c) => c.status === filterMode),
+    [comments, filterMode]
   );
 
   if (visiblePins.length === 0) return null;
@@ -310,8 +312,10 @@ export function CommentsListDrawer({
   currentUserId,
   guestMode = false,
   savedGuestName = "",
-  showBalloons,
-  onToggleBalloons,
+  commentDisplayMode,
+  onChangeCommentDisplayMode,
+  pinAddMode = false,
+  onTogglePinAddMode,
   onJumpToComment,
   onReply,
   onToggleResolve,
@@ -327,8 +331,10 @@ export function CommentsListDrawer({
   currentUserId: string;
   guestMode?: boolean;
   savedGuestName?: string;
-  showBalloons?: boolean;
-  onToggleBalloons?: () => void;
+  commentDisplayMode?: CommentDisplayMode;
+  onChangeCommentDisplayMode?: (mode: CommentDisplayMode) => void;
+  pinAddMode?: boolean;
+  onTogglePinAddMode?: () => void;
   onJumpToComment: (comment: DrawingCommentItem) => void;
   onReply: (
     commentId: string,
@@ -423,33 +429,70 @@ export function CommentsListDrawer({
             要対応 {unresolvedCount}
           </span>
         </div>
-        <div className="flex items-center gap-1 shrink-0">
-          {onToggleBalloons && (
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+          title="コメント一覧を閉じる"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Sub-header controls: Add Comment (Edit & View modes) + 3-Stage Display Mode */}
+      {((canComment && onTogglePinAddMode) || onChangeCommentDisplayMode) && (
+        <div className="shrink-0 px-2.5 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-1.5">
+          {canComment && onTogglePinAddMode && (
             <button
               type="button"
-              data-testid="comments-balloon-toggle"
-              onClick={onToggleBalloons}
-              aria-pressed={Boolean(showBalloons)}
-              title="図面上のコメント吹き出し表示（常時またはホバー）を切替"
-              className={`rounded-md border px-2 py-1 text-[10px] font-bold transition ${
-                showBalloons
-                  ? "border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300"
-                  : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
+              data-testid="comments-drawer-pin-add-btn"
+              aria-pressed={pinAddMode}
+              onClick={onTogglePinAddMode}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                pinAddMode
+                  ? "border-rose-600 bg-rose-600 text-white shadow-xs"
+                  : "border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50"
               }`}
+              title="ONにして図面上の座標をクリックまたはタップすると新規コメントピンを配置します"
             >
-              吹き出し: {showBalloons ? "ON" : "OFF"}
+              <MapPin className="h-3.5 w-3.5" />
+              <span>{pinAddMode ? "配置中（クリックで追加）" : "コメント追加"}</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-            title="コメント一覧を閉じる"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          {onChangeCommentDisplayMode && commentDisplayMode && (
+            <div
+              data-testid="comment-display-mode-group"
+              className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-[10px] font-bold"
+            >
+              {(
+                [
+                  { mode: "none", label: "表示なし" },
+                  { mode: "pins", label: "ピン表示" },
+                  { mode: "balloons", label: "吹き出し表示" },
+                ] as { mode: CommentDisplayMode; label: string }[]
+              ).map((opt) => {
+                const active = commentDisplayMode === opt.mode;
+                return (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    data-testid={`comment-display-mode-${opt.mode}`}
+                    aria-pressed={active}
+                    onClick={() => onChangeCommentDisplayMode(opt.mode)}
+                    className={`rounded-md px-2 py-1 whitespace-nowrap transition ${
+                      active
+                        ? "bg-amber-500 text-white shadow-xs"
+                        : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
-      </div>
+      )}
 
       {/* 4 Filter Tabs: すべて / 依頼中 / 回答あり / クローズ */}
       <div className="shrink-0 px-2.5 py-2 border-b border-slate-200 dark:border-slate-800 grid grid-cols-4 gap-1 bg-slate-50 dark:bg-slate-950/60">
@@ -490,7 +533,7 @@ export function CommentsListDrawer({
         {filtered.length === 0 ? (
           <div className="py-10 text-center text-slate-500">
             {filterMode === "all"
-              ? "まだピン留めコメントはありません。「コメント追加」から図面上に配置できます。"
+              ? "まだピン留めコメントはありません。上の「コメント追加」から図面上に配置できます。"
               : `「${COMMENT_STATUS_META[filterMode].shortLabel}」のコメントはありません。`}
           </div>
         ) : (

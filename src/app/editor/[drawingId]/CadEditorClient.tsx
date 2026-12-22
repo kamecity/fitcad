@@ -20,7 +20,6 @@ import {
   FileText,
   Frame,
   Lock,
-  MapPin,
   Maximize,
   Maximize2,
   MessageSquare,
@@ -113,6 +112,7 @@ import {
   renderCadScene,
   screenToWorld,
   worldToScreen,
+  type CommentDisplayMode,
   type OverlayCommentItem,
   type ViewportTransform,
 } from "@/lib/cad/renderer";
@@ -261,9 +261,8 @@ export function CadEditorClient({
   const [activeCommentId, setActiveCommentId] = useState<string | null>(
     initialFocusCommentId || null
   );
-  const [showCommentBalloons, setShowCommentBalloons] = useState(
-    Boolean(initialFocusCommentId)
-  );
+  const [commentDisplayMode, setCommentDisplayMode] =
+    useState<CommentDisplayMode>(initialFocusCommentId ? "balloons" : "pins");
   const hoveredCommentIdRef = useRef<string | null>(null);
   const focusCommentAppliedRef = useRef(false);
   const [pinAddMode, setPinAddMode] = useState(false);
@@ -285,9 +284,7 @@ export function CadEditorClient({
     const filtered =
       commentFilterMode === "all"
         ? comments
-        : comments.filter(
-            (c) => c.status === commentFilterMode || c.id === activeCommentId
-          );
+        : comments.filter((c) => c.status === commentFilterMode);
     return filtered.map((c) => ({
       id: c.id,
       pinNo: c.pinNo,
@@ -298,7 +295,7 @@ export function CadEditorClient({
       authorName: c.authorName,
       replyCount: c.replies.length,
     }));
-  }, [comments, commentFilterMode, activeCommentId]);
+  }, [comments, commentFilterMode]);
 
   const isDirty = useMemo(
     () =>
@@ -1951,6 +1948,12 @@ export function CadEditorClient({
 
   // Unified Right-Click & Escape handler: clears Dynamic Input locks & cancels start point, commits 2+ pt polyline, clears selection, or returns to Select tool
   const handleCancelOrFinishCurrentOp = useCallback(() => {
+    if (pinAddMode) {
+      setPinAddMode(false);
+      setPendingPinPoint(null);
+      setStatusNotice("コメント追加モードを終了しました。");
+      return;
+    }
     if (commandInput.trim() !== "") {
       setCommandInput("");
     }
@@ -2027,6 +2030,7 @@ export function CadEditorClient({
     resetDynamicInput,
     completeOperationAndReturnToSelect,
     tool,
+    pinAddMode,
     draftPoints,
     activeLayer?.id,
     doc.layers,
@@ -2041,11 +2045,11 @@ export function CadEditorClient({
   ]);
 
   const statusGuideText = useMemo(() => {
+    if (pinAddMode) {
+      return "コメント追加ON: 図面上の指摘位置をクリックまたはタップして番号付きピンを配置 / 右クリック・Escで解除";
+    }
     if (isViewMode) {
-      if (pinAddMode) {
-        return "閲覧モード [コメント追加ON]: 図面上の指摘位置をクリックまたはタップして番号付きピンを配置 / Escで解除";
-      }
-      return "閲覧モード: ドラッグ・ホイール・2本指ピンチでパン/ズーム / [F]キー:全体表示 / 「コメント追加」で図面上にピンを配置";
+      return "閲覧モード: ドラッグ・ホイール・2本指ピンチでパン/ズーム / [F]キー:全体表示 / コメント一覧の「コメント追加」でピンを配置";
     }
     return resolveToolStatusGuide(tool, {
       draftPointCount: draftPoints.length,
@@ -2373,6 +2377,7 @@ export function CadEditorClient({
     numericBuffer,
     executeNumericInput,
     tool,
+    pinAddMode,
     draftPoints,
     dynDistLocked,
     dynAngleLocked,
@@ -2541,7 +2546,7 @@ export function CadEditorClient({
       overlayComments,
       hoveredCommentId: hoveredCommentIdRef.current,
       activeCommentId,
-      showCommentBalloons,
+      commentDisplayMode,
     });
 
     // Imperative DOM update: Bottom status bar X/Y coordinate readout (0 React re-renders)
@@ -2642,7 +2647,7 @@ export function CadEditorClient({
     loupeActive,
     overlayComments,
     activeCommentId,
-    showCommentBalloons,
+    commentDisplayMode,
   ]);
 
   const scheduleOverlayRender = useCallback(() => {
@@ -2874,19 +2879,38 @@ export function CadEditorClient({
   );
 
   // Pinned Comment CRUD & Bidirectional Jump Handlers
-  const handleJumpToComment = useCallback((comment: DrawingCommentItem) => {
-    setActiveCommentId(comment.id);
-    const canvas = canvasRef.current;
-    const parent = canvas?.parentElement;
-    if (!parent) return;
-    const cw = parent.clientWidth || 800;
-    const ch = parent.clientHeight || 600;
-    setVp((prev) => ({
-      ...prev,
-      panX: cw / 2 - comment.worldX * prev.zoom,
-      panY: ch / 2 + comment.worldY * prev.zoom,
-    }));
-  }, []);
+  const handleChangeCommentFilterMode = useCallback(
+    (nextMode: "all" | DrawingCommentStatus) => {
+      setCommentFilterMode(nextMode);
+      if (nextMode !== "all" && activeCommentId) {
+        const current = comments.find((c) => c.id === activeCommentId);
+        if (current && current.status !== nextMode) {
+          setActiveCommentId(null);
+        }
+      }
+    },
+    [activeCommentId, comments]
+  );
+
+  const handleJumpToComment = useCallback(
+    (comment: DrawingCommentItem) => {
+      setActiveCommentId(comment.id);
+      if (commentDisplayMode === "none") {
+        setCommentDisplayMode("pins");
+      }
+      const canvas = canvasRef.current;
+      const parent = canvas?.parentElement;
+      if (!parent) return;
+      const cw = parent.clientWidth || 800;
+      const ch = parent.clientHeight || 600;
+      setVp((prev) => ({
+        ...prev,
+        panX: cw / 2 - comment.worldX * prev.zoom,
+        panY: ch / 2 + comment.worldY * prev.zoom,
+      }));
+    },
+    [commentDisplayMode]
+  );
 
   const handleSelectCanvasPin = useCallback(
     (comment: DrawingCommentItem) => {
@@ -2902,6 +2926,7 @@ export function CadEditorClient({
 
   const hitTestCommentPinAtScreen = useCallback(
     (sx: number, sy: number): OverlayCommentItem | null => {
+      if (commentDisplayMode === "none") return null;
       for (let i = overlayComments.length - 1; i >= 0; i--) {
         const c = overlayComments[i];
         const sp = worldToScreen({ x: c.worldX, y: c.worldY }, vp);
@@ -2912,7 +2937,7 @@ export function CadEditorClient({
       }
       return null;
     },
-    [overlayComments, vp]
+    [commentDisplayMode, overlayComments, vp]
   );
 
   const handleCreatePinComment = useCallback(
@@ -2941,6 +2966,7 @@ export function CadEditorClient({
         const created = out.comment;
         setComments((prev) => [...prev, created]);
         setActiveCommentId(created.id);
+        setCommentDisplayMode((prev) => (prev === "none" ? "pins" : prev));
         setPendingPinPoint(null);
         setPinAddMode(false);
         setCommentsPanelOpen(true);
@@ -3430,27 +3456,8 @@ export function CadEditorClient({
           </div>
         </div>
 
-        {/* Simplified Action Controls (Language, Theme & Input Mode live in /settings) */}
+        {/* Simplified Action Controls (Comment add button unified inside CommentsListDrawer for both Edit & View modes) */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* View Mode Only: Pinned Comment Placement Toggle (Prevents accidental taps while panning/zooming) */}
-          {isViewMode && canComment && (
-            <button
-              type="button"
-              data-testid="pin-add-toggle"
-              onClick={() => setPinAddMode((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition ${
-                pinAddMode
-                  ? "border-rose-600 bg-rose-600 text-white shadow-sm"
-                  : "border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100"
-              }`}
-              title="ONのときのみ図面クリックまたはタップ位置に番号付きコメントピンを配置します"
-            >
-              <MapPin className="h-3.5 w-3.5" />
-              <span>{pinAddMode ? "コメント追加: ON" : "コメント追加"}</span>
-            </button>
-          )}
-
-          {/* Comments Balloon Toggle, List Drawer & Always-Visible Share (QR) Button (Both Edit & View modes) */}
           {ownershipKind !== "OWNER" && (
             <span
               className={`rounded px-2 py-1 text-[10px] font-bold border ${
@@ -3680,11 +3687,11 @@ export function CadEditorClient({
             data-testid="cad-base-canvas"
             style={{ touchAction: "none" }}
             className={`touch-none block ${
-              isViewMode
-                ? pinAddMode
-                  ? "cursor-cell"
-                  : "cursor-grab active:cursor-grabbing"
-                : "cursor-crosshair"
+              pinAddMode
+                ? "cursor-cell"
+                : isViewMode
+                  ? "cursor-grab active:cursor-grabbing"
+                  : "cursor-crosshair"
             }`}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -3726,6 +3733,28 @@ export function CadEditorClient({
                   };
                 }
                 return;
+              }
+
+              // Edit Mode Comment Pin Placement Mode (triggered from CommentsListDrawer)
+              if (pinAddMode && canComment) {
+                if (e.button === 2) {
+                  e.preventDefault();
+                  setPinAddMode(false);
+                  setStatusNotice("コメント追加モードを終了しました。");
+                  return;
+                }
+                if (e.button === 0) {
+                  e.preventDefault();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const sx = e.clientX - rect.left;
+                  const sy = e.clientY - rect.top;
+                  const worldPt = screenToWorld({ x: sx, y: sy }, vp);
+                  setPendingPinPoint({
+                    x: Math.round(worldPt.x * 10) / 10,
+                    y: Math.round(worldPt.y * 10) / 10,
+                  });
+                  return;
+                }
               }
 
               // Right mouse button -> finish/cancel current drafting step or clear selection (same as Esc)
@@ -4127,6 +4156,16 @@ export function CadEditorClient({
                   touchStateRef.current.activeCount = 0;
                   return;
                 }
+                if (pinAddMode && canComment) {
+                  if (
+                    !touchStateRef.current.moved &&
+                    touchStateRef.current.liftPoint
+                  ) {
+                    setPendingPinPoint(touchStateRef.current.liftPoint);
+                  }
+                  touchStateRef.current.activeCount = 0;
+                  return;
+                }
                 if (touchStateRef.current.liftPoint) {
                   commitCanvasPoint(touchStateRef.current.liftPoint);
                 }
@@ -4362,13 +4401,15 @@ export function CadEditorClient({
             <CommentsListDrawer
               comments={comments}
               filterMode={commentFilterMode}
-              onChangeFilterMode={setCommentFilterMode}
+              onChangeFilterMode={handleChangeCommentFilterMode}
               activeCommentId={activeCommentId}
               canEditCad={canEditCad}
               canComment={canComment}
               currentUserId={currentUserId}
-              showBalloons={showCommentBalloons}
-              onToggleBalloons={() => setShowCommentBalloons((v) => !v)}
+              commentDisplayMode={commentDisplayMode}
+              onChangeCommentDisplayMode={setCommentDisplayMode}
+              pinAddMode={pinAddMode}
+              onTogglePinAddMode={() => setPinAddMode((v) => !v)}
               onJumpToComment={handleJumpToComment}
               onReply={handleReplyComment}
               onToggleResolve={handleToggleResolveComment}
