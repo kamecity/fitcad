@@ -183,26 +183,41 @@ async function main() {
     },
   });
 
-  const personalWorkProject = await ensureWorkProjectForSeed(personalTenant.id);
+  await ensureWorkProjectForSeed(personalTenant.id);
 
-  // Seed initial folder & drawing for personal dev user if empty
-  let rootFolder = await prisma.folder.findFirst({
-    where: { tenantId: personalTenant.id, deletedAt: null },
+  // Seed initial project, folder & drawing for personal dev user if empty
+  let sampleProject = await prisma.project.findFirst({
+    where: {
+      tenantId: personalTenant.id,
+      name: "大井町RC5階建 新築工事",
+      isDefaultWork: false,
+      deletedAt: null,
+    },
   });
-  if (!rootFolder) {
-    rootFolder = await prisma.folder.create({
+  if (!sampleProject) {
+    sampleProject = await prisma.project.create({
       data: {
         tenantId: personalTenant.id,
-        projectId: personalWorkProject.id,
         name: "大井町RC5階建 新築工事",
+        isDefaultWork: false,
         sortOrder: 1,
       },
     });
-    const subFolder = await prisma.folder.create({
+  }
+
+  let subFolder = await prisma.folder.findFirst({
+    where: {
+      tenantId: personalTenant.id,
+      projectId: sampleProject.id,
+      deletedAt: null,
+    },
+  });
+  if (!subFolder) {
+    subFolder = await prisma.folder.create({
       data: {
         tenantId: personalTenant.id,
-        projectId: personalWorkProject.id,
-        parentId: rootFolder.id,
+        projectId: sampleProject.id,
+        parentId: null,
         name: "01_躯体施工図",
         sortOrder: 1,
       },
@@ -211,7 +226,7 @@ async function main() {
     const drawing = await prisma.drawing.create({
       data: {
         tenantId: personalTenant.id,
-        projectId: personalWorkProject.id,
+        projectId: sampleProject.id,
         folderId: subFolder.id,
         createdByUserId: devPersonalUser.id,
         title: "1階 躯体納まり施工図",

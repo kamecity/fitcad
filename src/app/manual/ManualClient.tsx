@@ -204,19 +204,19 @@ export function ManualClient({
           <div className="grid md:grid-cols-3 gap-4">
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5">
               <div className="font-bold text-sm">
-                左ツリー操作集約・パンくず・プロジェクト直下配置
+                2階層固定・アイコン統一・件数バッジ整合
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                左ペイン見出しの<code>+ プロジェクト</code>から案件作成（外部コード任意入力可）を行い、各プロジェクト行でフォルダ追加・編集・削除、各フォルダ行で名称変更・削除（配下図面は削除せず親プロジェクト直下へ安全退避）を行えます。一覧上部のパンくずで現在地を確認・ワンクリック復帰でき、プロジェクト行やフォルダ行へのドラッグ＆ドロップで移動（<code>Ctrl</code>/<code>Alt</code>併用で複製）できます。
+                左ツリーは「1階層目＝プロジェクト（ブリーフケースアイコン）」「2階層目＝フォルダ（フォルダアイコン）」の2階層固定構成です（フォルダ配下へのサブフォルダ作成は不可）。<code>すべての図面</code>は全合計、プロジェクト行は直下図面数のみ、フォルダ行はフォルダ内図面数を表示します。見出し右の<code>+ プロジェクト</code>から案件作成し、各行のペンアイコンから編集・削除モーダル（フォルダ削除時は配下図面を親プロジェクト直下へ安全退避）を開けます。
               </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5">
               <div className="font-bold text-sm">
-                「共有」「編集」モーダル集約と日本時間更新日表示
+                「共有」「編集（ペンアイコン）」モーダル集約と更新日表示
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                一覧の操作列は<code>開く</code>・<code>共有</code>（QRコード発行、版固定PDF作成、共有URLコピー）・<code>編集</code>（ファイル名、表題欄用の図面名称、図面番号の編集、複製、削除）・<code>JWW</code>・<code>DXF</code>に集約されています（複数チェック選択時は上部バーから一括削除可能）。更新日は日本時間基準で当日<code>HH:mm</code>、当年<code>MM/DD HH:mm</code>、昨年以前<code>YYYY/MM/DD</code>で表示され、ホバー時にフル日時を確認できます。
+                一覧の操作列は<code>開く</code>・<code>共有</code>（QRコード発行、版固定PDF作成、共有URLコピー）・ペンアイコン（編集：ファイル名、表題欄用の図面名称、図面番号の編集、複製、削除）・<code>JWW</code>・<code>DXF</code>に統一されています（複数チェック選択時は上部バーから一括削除可能）。更新日は日本時間基準で当日<code>HH:mm</code>、当年<code>MM/DD HH:mm</code>、昨年以前<code>YYYY/MM/DD</code>で表示され、ホバー時にフル日時を確認できます。
               </p>
             </div>
 

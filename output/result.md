@@ -793,3 +793,56 @@
 - `src/app/manual/ManualClient.tsx`
 - `src/generated/manual-data.json`（自動生成更新）
 - `output/result.md`
+
+
+---
+
+## 17. プロジェクト / フォルダ2階層固定・アイコンと件数バッジの整合・ペンアイコン統一
+
+### 17.1 実施内容
+1. **階層ルールの厳格化（当面「1階層目＝プロジェクト、2階層目＝フォルダ」の2階層に固定）**
+   - 将来の多階層拡張に備えて `Folder.parentId` カラムはスキーマに残したまま、UI および API（`POST /api/folders`・`PATCH /api/folders/[folderId]`・`GET /api/projects`）でフォルダ配下へのサブフォルダ作成・移動を HTTP `400` で拒否し、常に `parentId = null` に正規化するよう制限。
+   - 非破壊マイグレーション `20261222044500_enforce_two_tier_hierarchy_and_promote_legacy_folders` を作成・適用し、旧構造で `work` 配下のフォルダとなっていた `大井町RC5階建 新築工事` を `work` と並列の最上位 **プロジェクト** へ昇格させ、配下の `01_躯体施工図` を同プロジェクト直下の2階層目フォルダ（`parentId = null`）へ正しく紐付け是正（法人テナントの重複旧フォルダも統合整理、`parentId !== null` の有効フォルダ 0 件を確認）。
+   - `prisma/seed.ts` も同2階層構造に更新し、右ペイン上部の「配下フォルダ」チップ表示もプロジェクト直下（ルート表示時）のみ表示するよう修正。
+
+2. **アイコンの統一**
+   - プロジェクト（1階層目）は `work` および `大井町RC5階建 新築工事` を含めすべて **ブリーフケースアイコン（`Briefcase`）** に統一（左ツリー・右パンくず・プロジェクト編集モーダル見出し・エディタ上部切替メニュー）。
+   - フォルダ（2階層目）はすべて **フォルダアイコン（`Folder` / `FolderOpen`）** に統一。
+
+3. **件数バッジの整合**
+   - `すべての図面`：全プロジェクト・全フォルダの合計図面数（例：`すべての図面 (9)`）。
+   - プロジェクト行：そのプロジェクト **直下（`folderId = null`）** に格納されている図面数のみを表示し、右一覧の表示件数と一致（例：`work (5)`、`大井町RC5階建 新築工事 (0)`）。
+   - フォルダ行：そのフォルダ内の図面数を表示（例：`01_躯体施工図 (4)`）。
+
+4. **操作ボタンの簡素化（ペンアイコン統一・削除ボタンの編集モーダル集約）**
+   - **左ペイン（プロジェクト行）**：右端を **`+`（新規フォルダ）** と **ペンアイコン（編集）** の2つのみに簡素化（`work` は `+` のみで編集・削除不可）。削除ボタンはプロジェクト編集モーダルの下部区切り線下に **`このプロジェクトを削除`** として集約。
+   - **左ペイン（フォルダ行）**：従来の `名称変更`・`削除` ボタンを撤去し、右端を **ペンアイコン（編集）** の1つのみに統一。クリックで開くフォルダ編集モーダル内に **`フォルダ名`** 保存フォームと下部区切り線下の **`このフォルダを削除`**（親プロジェクト直下への安全退避確認付き）を集約。
+   - **右ペイン（図面一覧行）**：`編集` ボタンをテキストなしの **ペンアイコンのみ**（`title="編集"`）に統一し、クリックで既存の編集モーダルを開く挙動を維持。
+
+5. **マニュアル自動同期**
+   - `scripts/generate-manual.ts` および `src/app/manual/ManualClient.tsx` を更新し、`npm run generate:manual` で `/manual`（`src/generated/manual-data.json`）に最新仕様を同期。
+
+### 17.2 DBスキーマ変更・環境変数追加の有無
+- **DBスキーマ変更**：テーブル・カラム変更なし（`Folder.parentId` 維持）。既存データの2階層正規化マイグレーション（`20261222044500_enforce_two_tier_hierarchy_and_promote_legacy_folders`）を適用済み。
+- **環境変数追加**：なし（既存ポート `3020` 維持）。
+
+### 17.3 検証結果
+- `npm run generate:manual` / `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build`：**すべてエラー 0 件で PASS**
+- 実機ブラウザ検証（`http://localhost:3020` Headless Chrome CDP + スクリーンショット確認）：
+  - `work` と `大井町RC5階建 新築工事` が並列1階層目のブリーフケースアイコン、`01_躯体施工図` が2階層目のフォルダアイコンで表示され、`POST /api/folders`・`PATCH /api/folders/[id]` でのサブフォルダ作成・移動が HTTP `400` で拒否されることを確認。
+  - 件数バッジが `すべての図面 (9)` / `work (5)`（右一覧 5 件一致）/ `大井町RC5階建 新築工事 (0)`（右一覧 0 件＋配下フォルダチップ `01_躯体施工図 (4)`）/ `01_躯体施工図 (4)`（右一覧 4 件一致・配下チップ非表示）であることを確認。
+  - プロジェクト行（`+` とペン、`work` は `+` のみ）・フォルダ行（ペンのみ）・図面一覧行（ペンのみ）と各編集モーダル内の削除導線、およびステルス 0 バイト HTTP 404・他社登録商標混入ゼロを確認。
+  - スクリーンショット：`verify-two-tier-briefcase-pencil.png`
+
+### 17.4 変更・新規作成ファイル一覧
+- `prisma/migrations/20261222044500_enforce_two_tier_hierarchy_and_promote_legacy_folders/migration.sql`（新規）
+- `prisma/seed.ts`
+- `src/app/api/folders/route.ts`
+- `src/app/api/folders/[folderId]/route.ts`
+- `src/app/api/projects/route.ts`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/components/EditorCommentsAndModals.tsx`
+- `scripts/generate-manual.ts`
+- `src/app/manual/ManualClient.tsx`
+- `src/generated/manual-data.json`（自動生成更新）
+- `output/result.md`

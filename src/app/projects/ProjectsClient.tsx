@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Briefcase,
-  Building2,
   ChevronRight,
   Copy,
   FileDown,
@@ -124,17 +123,12 @@ const JWW_SCALE_OPTIONS = [
 ];
 
 function ProjectIcon({
-  isDefaultWork,
   className = "h-3.5 w-3.5 shrink-0",
 }: {
-  isDefaultWork: boolean;
+  isDefaultWork?: boolean;
   className?: string;
 }) {
-  return isDefaultWork ? (
-    <Briefcase className={className} />
-  ) : (
-    <Building2 className={className} />
-  );
+  return <Briefcase className={className} />;
 }
 
 export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
@@ -194,16 +188,16 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
   const [projectDeleteTarget, setProjectDeleteTarget] =
     useState<ProjectRow | null>(null);
 
-  // Folder Create / Rename / Delete Modals
+  // Folder Create / Edit (Rename + Delete) Modals (2-tier strict: always direct child of a project)
   const [folderCreateModal, setFolderCreateModal] = useState<{
     projectId: string;
-    parentId: string | null;
   } | null>(null);
   const [folderCreateName, setFolderCreateName] = useState("新規フォルダ");
 
-  const [folderRenameTarget, setFolderRenameTarget] =
-    useState<FolderRow | null>(null);
-  const [folderRenameValue, setFolderRenameValue] = useState("");
+  const [folderEditTarget, setFolderEditTarget] = useState<FolderRow | null>(
+    null
+  );
+  const [folderEditName, setFolderEditName] = useState("");
 
   const [folderDeleteTarget, setFolderDeleteTarget] =
     useState<FolderRow | null>(null);
@@ -332,18 +326,12 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
   );
 
   const foldersByProject = useMemo(() => {
-    const map = new Map<string, Array<FolderRow & { depth: number }>>();
+    const map = new Map<string, FolderRow[]>();
     for (const proj of projects) {
-      const pFolders = folders.filter((f) => f.projectId === proj.id);
-      const list: Array<FolderRow & { depth: number }> = [];
-      const visit = (parentId: string | null, depth: number) => {
-        for (const f of pFolders.filter((x) => x.parentId === parentId)) {
-          list.push({ ...f, depth });
-          visit(f.id, depth + 1);
-        }
-      };
-      visit(null, 0);
-      map.set(proj.id, list);
+      map.set(
+        proj.id,
+        folders.filter((f) => f.projectId === proj.id)
+      );
     }
     return map;
   }, [projects, folders]);
@@ -357,29 +345,17 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     return null;
   }, [selectedProjectId, selectedFolderId, projectMap, folderMap]);
 
-  // Breadcrumb ancestor folder chain when a folder is selected
+  // 2-tier strict breadcrumb folder (at most 1 folder directly beneath the selected project)
   const breadcrumbFolders = useMemo(() => {
     if (!selectedFolderId) return [];
-    const chain: FolderRow[] = [];
-    let cur = folderMap.get(selectedFolderId);
-    let guard = 0;
-    while (cur && guard < 20) {
-      chain.unshift(cur);
-      cur = cur.parentId ? folderMap.get(cur.parentId) : undefined;
-      guard++;
-    }
-    return chain;
+    const cur = folderMap.get(selectedFolderId);
+    return cur ? [cur] : [];
   }, [selectedFolderId, folderMap]);
 
-  // Direct child folders under the current location (Project root or selected Folder)
+  // Direct folders under the selected project (only shown on project root view)
   const currentChildFolders = useMemo(() => {
-    if (selectedFolderId) {
-      return folders.filter((f) => f.parentId === selectedFolderId);
-    }
-    if (selectedProjectId) {
-      return folders.filter(
-        (f) => f.projectId === selectedProjectId && f.parentId === null
-      );
+    if (selectedProjectId && !selectedFolderId) {
+      return folders.filter((f) => f.projectId === selectedProjectId);
     }
     return [];
   }, [folders, selectedProjectId, selectedFolderId]);
@@ -524,6 +500,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
       return;
     }
     setProjectDeleteTarget(null);
+    setProjectFormModal(null);
     if (selectedProjectId === target.id) {
       setSelectedProjectId(workProjectId || null);
       setSelectedFolderId(null);
@@ -534,13 +511,10 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     await loadProjects();
   };
 
-  // ---- Folder CRUD ----
-  const openCreateFolderModal = (
-    explicitProjectId: string,
-    parentId: string | null = null
-  ) => {
+  // ---- Folder CRUD (strict 2-tier: parentId always null) ----
+  const openCreateFolderModal = (explicitProjectId: string) => {
     setFolderCreateName("新規フォルダ");
-    setFolderCreateModal({ projectId: explicitProjectId, parentId });
+    setFolderCreateModal({ projectId: explicitProjectId });
   };
 
   const handleSubmitCreateFolder = async (e: React.FormEvent) => {
@@ -552,7 +526,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
       body: JSON.stringify({
         name: folderCreateName.trim(),
         projectId: folderCreateModal.projectId,
-        parentId: folderCreateModal.parentId,
+        parentId: null,
       }),
     });
     const out = (await res.json()) as {
@@ -578,19 +552,22 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     await loadProjects();
   };
 
-  const handleSubmitRenameFolder = async (e: React.FormEvent) => {
+  const handleSubmitEditFolder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!folderRenameTarget || !folderRenameValue.trim()) return;
-    const res = await fetch(`/api/folders/${folderRenameTarget.id}`, {
+    if (!folderEditTarget || !folderEditName.trim()) return;
+    const res = await fetch(`/api/folders/${folderEditTarget.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: folderRenameValue.trim() }),
+      body: JSON.stringify({ name: folderEditName.trim() }),
     });
-    if (res.ok) {
-      setFolderRenameTarget(null);
-      setStatusMsg("フォルダ名を変更しました。");
-      await loadProjects();
+    const out = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      setStatusMsg(out.error || "フォルダ名の更新に失敗しました");
+      return;
     }
+    setFolderEditTarget(null);
+    setStatusMsg("フォルダ名を変更しました。");
+    await loadProjects();
   };
 
   const handleConfirmDeleteFolder = async () => {
@@ -599,6 +576,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
     const res = await fetch(`/api/folders/${target.id}`, { method: "DELETE" });
     if (res.ok) {
       setFolderDeleteTarget(null);
+      setFolderEditTarget(null);
       if (selectedFolderId === target.id) {
         setSelectedProjectId(target.projectId);
         setSelectedFolderId(null);
@@ -1340,8 +1318,8 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
               {projects.map((proj) => {
                 const projKey = `proj:${proj.id}`;
                 const projFolders = foldersByProject.get(proj.id) || [];
-                const projTotalCount = drawings.filter(
-                  (d) => d.projectId === proj.id
+                const projDirectCount = drawings.filter(
+                  (d) => d.projectId === proj.id && d.folderId === null
                 ).length;
                 const isProjSelected =
                   selectedProjectId === proj.id && selectedFolderId === null;
@@ -1442,7 +1420,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                             </span>
                           )}
                           <span className="text-[10px] font-normal opacity-75 shrink-0">
-                            ({projTotalCount})
+                            ({projDirectCount})
                           </span>
                         </button>
                       </div>
@@ -1452,16 +1430,21 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                           {hoverState.mode === "copy" ? "+直下へ複製" : "直下へ移動"}
                         </span>
                       ) : (
-                        <div className="hidden group-hover:flex items-center gap-0.5 text-[10px] shrink-0">
+                        <div className="flex items-center gap-0.5 shrink-0">
                           {proj.canEditCad && (
                             <button
                               type="button"
                               data-testid={`proj-add-folder-${proj.id}`}
-                              onClick={() => openCreateFolderModal(proj.id, null)}
-                              className="rounded px-1.5 py-0.5 bg-slate-200/90 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-300 font-bold"
+                              onClick={() => openCreateFolderModal(proj.id)}
+                              className={`inline-flex items-center justify-center rounded p-1 transition ${
+                                isProjSelected
+                                  ? "text-white/90 hover:bg-white/20"
+                                  : "text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
+                              }`}
                               title="新規フォルダを追加"
+                              aria-label="新規フォルダを追加"
                             >
-                              +
+                              <Plus className="h-3.5 w-3.5" />
                             </button>
                           )}
                           {!proj.isDefaultWork && (
@@ -1469,36 +1452,28 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                               type="button"
                               data-testid={`proj-edit-${proj.id}`}
                               onClick={() => openEditProjectModal(proj)}
-                              className="rounded px-1 py-0.5 bg-slate-200/90 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-300"
+                              className={`inline-flex items-center justify-center rounded p-1 transition ${
+                                isProjSelected
+                                  ? "text-white/90 hover:bg-white/20"
+                                  : "text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
+                              }`}
                               title={
                                 proj.isExternallyManaged
                                   ? "外部連携情報を確認"
-                                  : "プロジェクト名・外部コード・共有設定を編集"
+                                  : "編集"
                               }
+                              aria-label="プロジェクトを編集"
                             >
-                              編集
+                              <Pencil className="h-3 w-3" />
                             </button>
                           )}
-                          {!proj.isDefaultWork &&
-                            !proj.isExternallyManaged &&
-                            proj.canManageProject && (
-                              <button
-                                type="button"
-                                data-testid={`proj-delete-${proj.id}`}
-                                onClick={() => setProjectDeleteTarget(proj)}
-                                className="rounded px-1 py-0.5 bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300 hover:bg-red-200"
-                                title="プロジェクトを削除"
-                              >
-                                削除
-                              </button>
-                            )}
                         </div>
                       )}
                     </div>
 
-                    {/* Nested Folders inside Project (Folder icon clearly distinct from Project icon) */}
+                    {/* Tier-2 Folders inside Project (strict 2-tier; Folder icon clearly distinct from Project Briefcase icon) */}
                     {!isCollapsed && projFolders.length > 0 && (
-                      <div className="space-y-0.5 pt-0.5 pl-3">
+                      <div className="space-y-0.5 pt-0.5 pl-4">
                         {projFolders.map((folder) => {
                           const folderKey = `folder:${folder.id}`;
                           const fHover =
@@ -1515,7 +1490,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                             <div
                               key={folder.id}
                               data-drop-folder-id={folder.id}
-                              style={{ paddingLeft: `${folder.depth * 10}px` }}
                               onDragOver={(e) =>
                                 handleContainerDragOver(
                                   e,
@@ -1570,27 +1544,19 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                                 </span>
                               ) : (
                                 proj.canEditCad && (
-                                  <div className="hidden group-hover:flex items-center gap-0.5 text-[10px] shrink-0">
+                                  <div className="flex items-center shrink-0">
                                     <button
                                       type="button"
-                                      data-testid={`folder-rename-${folder.id}`}
+                                      data-testid={`folder-edit-${folder.id}`}
                                       onClick={() => {
-                                        setFolderRenameTarget(folder);
-                                        setFolderRenameValue(folder.name);
+                                        setFolderEditTarget(folder);
+                                        setFolderEditName(folder.name);
                                       }}
-                                      className="rounded px-1 py-0.5 bg-slate-200/80 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-300"
+                                      className="inline-flex items-center justify-center rounded p-1 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-slate-900 dark:hover:text-slate-100 transition"
+                                      title="編集"
+                                      aria-label="フォルダを編集"
                                     >
-                                      名称変更
-                                    </button>
-                                    <button
-                                      type="button"
-                                      data-testid={`folder-delete-${folder.id}`}
-                                      onClick={() =>
-                                        setFolderDeleteTarget(folder)
-                                      }
-                                      className="rounded px-1 py-0.5 bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300 hover:bg-red-200"
-                                    >
-                                      削除
+                                      <Pencil className="h-3 w-3" />
                                     </button>
                                   </div>
                                 )
@@ -1901,10 +1867,11 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                                     type="button"
                                     data-testid={`row-edit-btn-${d.id}`}
                                     onClick={() => openEditModal(d)}
-                                    className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                                    title="編集"
+                                    aria-label="編集"
+                                    className="inline-flex items-center justify-center rounded border border-slate-300 dark:border-slate-700 p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                                   >
-                                    <Pencil className="h-3 w-3" />
-                                    <span>編集</span>
+                                    <Pencil className="h-3.5 w-3.5" />
                                   </button>
                                 )}
                                 <button
@@ -1958,7 +1925,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                 <>
                   <div>
                     <h2 className="font-bold text-base flex items-center gap-1.5">
-                      <Building2 className="h-4 w-4 text-blue-600" />
+                      <Briefcase className="h-4 w-4 text-blue-600" />
                       <span>
                         {projectFormModal.mode === "create"
                           ? "新規プロジェクトの作成"
@@ -2108,6 +2075,26 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                       </button>
                     )}
                   </div>
+
+                  {projectFormModal.mode === "edit" &&
+                    projectFormModal.target &&
+                    !projectFormModal.target.isDefaultWork &&
+                    !locked &&
+                    projectFormModal.target.canManageProject && (
+                      <div className="border-t border-slate-200 dark:border-slate-800 pt-3">
+                        <button
+                          type="button"
+                          data-testid="btn-delete-project-in-modal"
+                          onClick={() =>
+                            setProjectDeleteTarget(projectFormModal.target!)
+                          }
+                          className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/50 hover:bg-red-100 dark:hover:bg-red-900/60 px-4 py-2 font-bold text-red-700 dark:text-red-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>このプロジェクトを削除</span>
+                        </button>
+                      </div>
+                    )}
                 </>
               );
             })()}
@@ -2208,41 +2195,57 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
         </div>
       )}
 
-      {/* Modal: Rename Folder */}
-      {folderRenameTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <form
-            onSubmit={handleSubmitRenameFolder}
-            className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl"
-          >
-            <h2 className="font-bold text-base">フォルダ名称の変更</h2>
-            <div>
-              <label className="block mb-1 font-semibold">フォルダ名</label>
-              <input
-                type="text"
-                required
-                autoFocus
-                value={folderRenameValue}
-                onChange={(e) => setFolderRenameValue(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="flex justify-end gap-2">
+      {/* Modal: Edit Folder (Rename + Delete consolidated inside modal) */}
+      {folderEditTarget && (
+        <div
+          data-testid="folder-edit-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+            <h2 className="font-bold text-base flex items-center gap-1.5">
+              <Folder className="h-4 w-4 text-amber-500" />
+              <span>フォルダの編集</span>
+            </h2>
+            <form onSubmit={handleSubmitEditFolder} className="space-y-4">
+              <div>
+                <label className="block mb-1 font-semibold">フォルダ名</label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={folderEditName}
+                  onChange={(e) => setFolderEditName(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFolderEditTarget(null)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 font-bold text-white"
+                >
+                  保存
+                </button>
+              </div>
+            </form>
+            <div className="border-t border-slate-200 dark:border-slate-800 pt-3">
               <button
                 type="button"
-                onClick={() => setFolderRenameTarget(null)}
-                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2"
+                data-testid="btn-delete-folder-in-modal"
+                onClick={() => setFolderDeleteTarget(folderEditTarget)}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/50 hover:bg-red-100 dark:hover:bg-red-900/60 px-4 py-2 font-bold text-red-700 dark:text-red-300"
               >
-                キャンセル
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 font-bold text-white"
-              >
-                保存
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>このフォルダを削除</span>
               </button>
             </div>
-          </form>
+          </div>
         </div>
       )}
 
@@ -2374,7 +2377,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                     {(foldersByProject.get(newTargetProjectId) || []).map(
                       (f) => (
                         <option key={f.id} value={f.id}>
-                          {"　".repeat(f.depth)}
                           {f.name}
                         </option>
                       )
@@ -2577,7 +2579,6 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                         {(foldersByProject.get(copyTargetProjectId) || []).map(
                           (f) => (
                             <option key={f.id} value={f.id}>
-                              {"　".repeat(f.depth)}
                               {f.name}
                             </option>
                           )

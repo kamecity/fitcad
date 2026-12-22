@@ -36,31 +36,18 @@ export async function PATCH(
     parentId?: string | null;
   };
 
-  if (body.parentId === folder.id) {
+  if (typeof body.parentId === "string" && body.parentId.trim() !== "") {
     return NextResponse.json(
-      { error: "自身のフォルダ配下には移動できません" },
+      {
+        error:
+          "フォルダ配下への移動はできません（プロジェクト直下の2階層目のみ配置可能です）。",
+      },
       { status: 400 }
     );
   }
 
-  let nextProjectId =
+  const nextProjectId =
     body.projectId !== undefined ? body.projectId : folder.projectId;
-  if (body.parentId) {
-    const parent = await prisma.folder.findFirst({
-      where: {
-        id: body.parentId,
-        tenantId: ctx.tenant.id,
-        deletedAt: null,
-      },
-    });
-    if (!parent) {
-      return NextResponse.json(
-        { error: "移動先の親フォルダが見つかりません" },
-        { status: 404 }
-      );
-    }
-    nextProjectId = parent.projectId;
-  }
 
   const dstProj = await resolveTargetProjectWithAccess(
     ctx.tenant.id,
@@ -79,42 +66,17 @@ export async function PATCH(
       where: { id: folder.id },
       data: {
         ...(body.name ? { name: body.name.trim() } : {}),
-        ...(body.parentId !== undefined ? { parentId: body.parentId } : {}),
+        parentId: null,
         projectId: dstProj.project.id,
         syncVersion: { increment: 1 },
       },
     });
 
     if (folder.projectId !== dstProj.project.id) {
-      // 子孫フォルダおよび配下図面の projectId も追従させる
-      const allFolders = await tx.folder.findMany({
-        where: { tenantId: ctx.tenant.id, deletedAt: null },
-        select: { id: true, parentId: true },
-      });
-      const subtreeIds = new Set<string>([folder.id]);
-      let grew = true;
-      while (grew) {
-        grew = false;
-        for (const item of allFolders) {
-          if (
-            item.parentId &&
-            subtreeIds.has(item.parentId) &&
-            !subtreeIds.has(item.id)
-          ) {
-            subtreeIds.add(item.id);
-            grew = true;
-          }
-        }
-      }
-      const idList = Array.from(subtreeIds);
-      await tx.folder.updateMany({
-        where: { tenantId: ctx.tenant.id, id: { in: idList } },
-        data: { projectId: dstProj.project.id },
-      });
       await tx.drawing.updateMany({
         where: {
           tenantId: ctx.tenant.id,
-          folderId: { in: idList },
+          folderId: folder.id,
           deletedAt: null,
         },
         data: { projectId: dstProj.project.id },

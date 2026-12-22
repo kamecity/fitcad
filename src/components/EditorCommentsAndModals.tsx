@@ -2,9 +2,9 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Briefcase,
   CheckCircle2,
   ChevronDown,
-  FolderOpen,
   MapPin,
   MessageSquare,
   RotateCcw,
@@ -676,7 +676,7 @@ export function InEditorDrawingSwitcher({
             {/* Same Project Prioritized */}
             <div>
               <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300 flex items-center gap-1">
-                <FolderOpen className="h-3 w-3" />
+                <Briefcase className="h-3 w-3" />
                 <span>現在のプロジェクト: {currentProject.name}</span>
               </div>
               {sameProjectDrawings.length === 0 ? (

@@ -25,28 +25,19 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let resolvedProjectId = body.projectId || null;
-
-  if (body.parentId) {
-    const parent = await prisma.folder.findFirst({
-      where: {
-        id: body.parentId,
-        tenantId: ctx.tenant.id,
-        deletedAt: null,
+  if (typeof body.parentId === "string" && body.parentId.trim() !== "") {
+    return NextResponse.json(
+      {
+        error:
+          "フォルダ配下へのサブフォルダ作成はできません（プロジェクト直下の2階層目のみ作成可能です）。",
       },
-    });
-    if (!parent) {
-      return NextResponse.json(
-        { error: "親フォルダが見つかりません" },
-        { status: 404 }
-      );
-    }
-    resolvedProjectId = parent.projectId;
+      { status: 400 }
+    );
   }
 
   const targetProj = await resolveTargetProjectWithAccess(
     ctx.tenant.id,
-    resolvedProjectId,
+    body.projectId || null,
     ctx.user
   );
   if (!targetProj || !targetProj.access.canView) {
@@ -64,7 +55,7 @@ export async function POST(request: NextRequest) {
       data: {
         tenantId: ctx.tenant.id,
         projectId: targetProj.project.id,
-        parentId: body.parentId || null,
+        parentId: null,
         name,
       },
     });

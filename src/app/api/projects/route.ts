@@ -112,7 +112,7 @@ export async function GET() {
     .map((f) => ({
       id: f.id,
       projectId: f.projectId || workProject.id,
-      parentId: f.parentId,
+      parentId: null,
       name: f.name,
       sortOrder: f.sortOrder,
     }));
