@@ -2,6 +2,7 @@ import {
   getPaperSheetMm,
   type CadDocument,
   type CadEntity,
+  type CadLayer,
   type LineStyle,
   type PaperOrientation,
   type PaperSize,
@@ -13,8 +14,10 @@ import {
   getEntityBoundingBox,
   normalizePositiveArcSweep,
   resolveEntityDisplayColor,
+  type BoundingBox2D,
   type SnapCandidate,
 } from "./geometry";
+import type { CadSpatialIndex } from "./spatial-index";
 
 export interface ViewportTransform {
   panX: number; // screen pixels
@@ -70,6 +73,9 @@ export interface RenderOptions {
   qrBadgeLabel?: string;
   hideBackgroundGrid?: boolean;
   hideClashMarkers?: boolean;
+  spatialIndex?: CadSpatialIndex | null;
+  skipSelectedHighlightOnBase?: boolean;
+  activeSnap?: SnapCandidate | null;
   overrideFrameSpec?: {
     enabled: boolean;
     paperSize: PaperSize;
@@ -287,15 +293,11 @@ export interface DynamicZoomLimits {
 export function computeDynamicZoomLimits(
   doc: CadDocument,
   canvasWidth: number,
-  canvasHeight: number
+  canvasHeight: number,
+  precomputedBounds?: BoundingBox2D | null
 ): DynamicZoomLimits {
   const safeW = Math.max(120, canvasWidth);
   const safeH = Math.max(120, canvasHeight);
-
-  const visibleLayers = new Set(
-    doc.layers.filter((l) => l.visible).map((l) => l.id)
-  );
-  const ents = doc.entities.filter((e) => visibleLayers.has(e.layerId));
 
   let minX = Infinity;
   let minY = Infinity;
@@ -310,12 +312,26 @@ export function computeDynamicZoomLimits(
     maxY = Math.max(maxY, f.fy + f.frameH);
   }
 
-  for (const e of ents) {
-    const bb = getEntityBoundingBox(e);
-    if (bb.minX < minX) minX = bb.minX;
-    if (bb.minY < minY) minY = bb.minY;
-    if (bb.maxX > maxX) maxX = bb.maxX;
-    if (bb.maxY > maxY) maxY = bb.maxY;
+  if (precomputedBounds !== undefined) {
+    if (precomputedBounds) {
+      if (precomputedBounds.minX < minX) minX = precomputedBounds.minX;
+      if (precomputedBounds.minY < minY) minY = precomputedBounds.minY;
+      if (precomputedBounds.maxX > maxX) maxX = precomputedBounds.maxX;
+      if (precomputedBounds.maxY > maxY) maxY = precomputedBounds.maxY;
+    }
+  } else {
+    const visibleLayers = new Set(
+      doc.layers.filter((l) => l.visible).map((l) => l.id)
+    );
+    for (let i = 0; i < doc.entities.length; i++) {
+      const e = doc.entities[i];
+      if (!visibleLayers.has(e.layerId)) continue;
+      const bb = getEntityBoundingBox(e);
+      if (bb.minX < minX) minX = bb.minX;
+      if (bb.minY < minY) minY = bb.minY;
+      if (bb.maxX > maxX) maxX = bb.maxX;
+      if (bb.maxY > maxY) maxY = bb.maxY;
+    }
   }
 
   if (!Number.isFinite(minX) || !Number.isFinite(maxX)) {
@@ -364,7 +380,393 @@ export function computeFitViewport(
   return computeDynamicZoomLimits(doc, canvasWidth, canvasHeight).fitViewport;
 }
 
-export function renderCadScene(
+function drawSingleCadEntity(
+  ctx: CanvasRenderingContext2D,
+  ent: CadEntity,
+  layerMap: Map<string, CadLayer>,
+  doc: CadDocument,
+  vp: ViewportTransform,
+  darkCanvas: boolean,
+  isSelected: boolean,
+  isPreview: boolean
+) {
+  const layer = layerMap.get(ent.layerId);
+  if (!isPreview && layer && !layer.visible) return;
+
+  const strokeColor = isSelected
+    ? "#f59e0b"
+    : resolveEntityDisplayColor(ent, layer, darkCanvas);
+
+  const style: LineStyle =
+    ent.lineStyle === "BYLAYER"
+      ? layer?.lineStyle || "solid"
+      : ent.lineStyle;
+  const baseWidth =
+    ent.lineWidth > 0 ? ent.lineWidth : layer?.lineWidth || 1.5;
+
+  // Text culling: skip fillText entirely when rendered height is under 3px
+  if (ent.type === "text") {
+    const rawPx = ent.fontSize * vp.zoom;
+    if (rawPx < 3) {
+      return;
+    }
+    ctx.save();
+    if (layer?.isInterferenceOverlay && doc.interference?.enabled) {
+      ctx.globalAlpha = layer.overlayOpacity ?? 0.85;
+    }
+    if (isPreview) {
+      ctx.globalAlpha = 0.75;
+    }
+    ctx.fillStyle = strokeColor;
+    const sp = worldToScreen(ent.position, vp);
+    const px = Math.min(96, rawPx);
+    ctx.translate(sp.x, sp.y);
+    if (ent.rotation) {
+      ctx.rotate((-ent.rotation * Math.PI) / 180);
+    }
+    const fontStyle = ent.italic ? "italic " : "";
+    const fontWeight = ent.bold ? "bold " : "";
+    ctx.font = `${fontStyle}${fontWeight}${px}px sans-serif`;
+    ctx.fillText(ent.text, 0, 0);
+    ctx.restore();
+    return;
+  }
+
+  ctx.save();
+  if (layer?.isInterferenceOverlay && doc.interference?.enabled) {
+    ctx.globalAlpha = layer.overlayOpacity ?? 0.85;
+  }
+  if (isPreview) {
+    ctx.globalAlpha = 0.75;
+  }
+
+  ctx.strokeStyle = strokeColor;
+  ctx.fillStyle = strokeColor;
+  ctx.lineWidth = isSelected ? baseWidth + 1.4 : baseWidth;
+  applyDashPattern(ctx, style);
+
+  if (ent.type === "line") {
+    const s1 = worldToScreen(ent.p1, vp);
+    const s2 = worldToScreen(ent.p2, vp);
+    ctx.beginPath();
+    ctx.moveTo(s1.x, s1.y);
+    ctx.lineTo(s2.x, s2.y);
+    ctx.stroke();
+  } else if (ent.type === "gridAxis") {
+    const s1 = worldToScreen(ent.p1, vp);
+    const s2 = worldToScreen(ent.p2, vp);
+    applyDashPattern(ctx, "center");
+    ctx.beginPath();
+    ctx.moveTo(s1.x, s1.y);
+    ctx.lineTo(s2.x, s2.y);
+    ctx.stroke();
+
+    ctx.setLineDash([]);
+    const angle = Math.atan2(s1.y - s2.y, s1.x - s2.x);
+    const bx = s1.x + Math.cos(angle) * 16;
+    const by = s1.y + Math.sin(angle) * 16;
+    ctx.beginPath();
+    ctx.arc(bx, by, 13, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.font = "bold 11px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(ent.label, bx, by);
+  } else if (ent.type === "rect") {
+    const s1 = worldToScreen({ x: ent.x, y: ent.y + ent.height }, vp);
+    ctx.strokeRect(s1.x, s1.y, ent.width * vp.zoom, ent.height * vp.zoom);
+  } else if (ent.type === "polyline") {
+    if (ent.points.length >= 2) {
+      ctx.beginPath();
+      const first = worldToScreen(ent.points[0], vp);
+      ctx.moveTo(first.x, first.y);
+      for (let i = 1; i < ent.points.length; i++) {
+        const sp = worldToScreen(ent.points[i], vp);
+        ctx.lineTo(sp.x, sp.y);
+      }
+      if (ent.closed) ctx.closePath();
+      ctx.stroke();
+    }
+  } else if (ent.type === "circle") {
+    const sc = worldToScreen(ent.center, vp);
+    ctx.beginPath();
+    ctx.arc(sc.x, sc.y, Math.max(1, ent.radius * vp.zoom), 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (ent.type === "arc") {
+    const sc = worldToScreen(ent.center, vp);
+    const sweep = normalizePositiveArcSweep(ent.startAngle, ent.endAngle);
+    ctx.beginPath();
+    ctx.arc(
+      sc.x,
+      sc.y,
+      Math.max(1, ent.radius * vp.zoom),
+      -(ent.startAngle + sweep),
+      -ent.startAngle
+    );
+    ctx.stroke();
+  } else if (ent.type === "polygon") {
+    ctx.beginPath();
+    for (let i = 0; i < ent.sides; i++) {
+      const ang = (Math.PI * 2 * i) / ent.sides;
+      const wp = {
+        x: ent.center.x + Math.cos(ang) * ent.radius,
+        y: ent.center.y + Math.sin(ang) * ent.radius,
+      };
+      const sp = worldToScreen(wp, vp);
+      if (i === 0) ctx.moveTo(sp.x, sp.y);
+      else ctx.lineTo(sp.x, sp.y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  } else if (ent.type === "hatch") {
+    const topLeftScr = worldToScreen({ x: ent.x, y: ent.y + ent.height }, vp);
+    const wPx = ent.width * vp.zoom;
+    const hPx = ent.height * vp.zoom;
+    ctx.strokeRect(topLeftScr.x, topLeftScr.y, wPx, hPx);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(topLeftScr.x, topLeftScr.y, wPx, hPx);
+    ctx.clip();
+    ctx.setLineDash([]);
+    ctx.lineWidth = 0.9;
+    const pitchPx = Math.max(6, (ent.pitch || 200) * vp.zoom);
+    for (let offset = -hPx; offset < wPx + hPx; offset += pitchPx) {
+      ctx.beginPath();
+      ctx.moveTo(topLeftScr.x + offset, topLeftScr.y + hPx);
+      ctx.lineTo(topLeftScr.x + offset + hPx, topLeftScr.y);
+      ctx.stroke();
+      if (ent.pattern === "cross") {
+        ctx.beginPath();
+        ctx.moveTo(topLeftScr.x + offset, topLeftScr.y);
+        ctx.lineTo(topLeftScr.x + offset + hPx, topLeftScr.y + hPx);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  } else if (ent.type === "cloud") {
+    const sTopLeft = worldToScreen({ x: ent.x, y: ent.y + ent.height }, vp);
+    const w = ent.width * vp.zoom;
+    const h = ent.height * vp.zoom;
+    ctx.setLineDash([]);
+    drawRevisionCloudRect(ctx, sTopLeft.x, sTopLeft.y, w, h);
+    if (ent.note) {
+      ctx.font = "bold 11px sans-serif";
+      ctx.fillText(ent.note, sTopLeft.x + 6, sTopLeft.y - 6);
+    }
+  } else if (ent.type === "dimension") {
+    ctx.setLineDash([]);
+    drawDimensionEntity(ctx, ent, vp);
+  } else if (ent.type === "leader") {
+    ctx.setLineDash([]);
+    const sTip = worldToScreen(ent.arrowTip, vp);
+    const sElbow = worldToScreen(ent.elbow, vp);
+    const sLand = worldToScreen(ent.landing, vp);
+    ctx.beginPath();
+    ctx.moveTo(sTip.x, sTip.y);
+    ctx.lineTo(sElbow.x, sElbow.y);
+    ctx.lineTo(sLand.x, sLand.y);
+    ctx.stroke();
+
+    const ang = Math.atan2(sElbow.y - sTip.y, sElbow.x - sTip.x);
+    ctx.beginPath();
+    ctx.moveTo(sTip.x, sTip.y);
+    ctx.lineTo(
+      sTip.x + Math.cos(ang + 0.35) * 10,
+      sTip.y + Math.sin(ang + 0.35) * 10
+    );
+    ctx.lineTo(
+      sTip.x + Math.cos(ang - 0.35) * 10,
+      sTip.y + Math.sin(ang - 0.35) * 10
+    );
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.font = "12px sans-serif";
+    ctx.fillText(ent.text, Math.min(sElbow.x, sLand.x) + 4, sElbow.y - 5);
+  }
+
+  ctx.restore();
+}
+
+function drawOverlayInternals(
+  ctx: CanvasRenderingContext2D,
+  doc: CadDocument,
+  vp: ViewportTransform,
+  opts: RenderOptions,
+  layerMap: Map<string, CadLayer>,
+  drawSelectedHighlights: boolean
+) {
+  // 1. Selected entity highlights (O(selectedCount) when spatialIndex is provided)
+  if (drawSelectedHighlights && opts.selectedIds.size > 0) {
+    if (opts.spatialIndex) {
+      opts.selectedIds.forEach((id) => {
+        const ent = opts.spatialIndex?.findEntityById(id);
+        if (!ent) return;
+        drawSingleCadEntity(
+          ctx,
+          ent,
+          layerMap,
+          doc,
+          vp,
+          opts.darkCanvas,
+          true,
+          false
+        );
+      });
+    } else {
+      for (let i = 0; i < doc.entities.length; i++) {
+        const ent = doc.entities[i];
+        if (!opts.selectedIds.has(ent.id)) continue;
+        drawSingleCadEntity(
+          ctx,
+          ent,
+          layerMap,
+          doc,
+          vp,
+          opts.darkCanvas,
+          true,
+          false
+        );
+      }
+    }
+  }
+
+  // 2. Preview entities
+  if (opts.previewEntity) {
+    drawSingleCadEntity(
+      ctx,
+      opts.previewEntity,
+      layerMap,
+      doc,
+      vp,
+      opts.darkCanvas,
+      false,
+      true
+    );
+  }
+  if (opts.previewEntities && opts.previewEntities.length > 0) {
+    for (let i = 0; i < opts.previewEntities.length; i++) {
+      drawSingleCadEntity(
+        ctx,
+        opts.previewEntities[i],
+        layerMap,
+        doc,
+        vp,
+        opts.darkCanvas,
+        false,
+        true
+      );
+    }
+  }
+
+  // 3. Dynamic Input rubber-band angle arc & guide line
+  if (opts.dynamicRubberBand) {
+    const sFrom = worldToScreen(opts.dynamicRubberBand.from, vp);
+    const sTo = worldToScreen(opts.dynamicRubberBand.to, vp);
+    const segPx = Math.hypot(sTo.x - sFrom.x, sTo.y - sFrom.y);
+    if (segPx > 6) {
+      ctx.save();
+      ctx.strokeStyle = opts.darkCanvas
+        ? "rgba(56, 189, 248, 0.72)"
+        : "rgba(37, 99, 235, 0.65)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(sFrom.x, sFrom.y);
+      ctx.lineTo(sTo.x, sTo.y);
+      const arcR = Math.min(36, Math.max(16, segPx * 0.35));
+      ctx.moveTo(sFrom.x, sFrom.y);
+      ctx.lineTo(sFrom.x + arcR + 10, sFrom.y);
+      ctx.stroke();
+
+      const screenAng = Math.atan2(sTo.y - sFrom.y, sTo.x - sFrom.x);
+      if (Math.abs(screenAng) > 0.02) {
+        ctx.beginPath();
+        ctx.arc(sFrom.x, sFrom.y, arcR, 0, screenAng, screenAng < 0);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+  }
+
+  // 4. 2-point distance measure overlay
+  if (opts.measurePoints && opts.measurePoints.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = "#ec4899";
+    ctx.fillStyle = "#ec4899";
+    ctx.lineWidth = 2;
+    const pA = worldToScreen(opts.measurePoints[0], vp);
+    ctx.beginPath();
+    ctx.arc(pA.x, pA.y, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (opts.measurePoints.length >= 2) {
+      const pB = worldToScreen(opts.measurePoints[1], vp);
+      ctx.beginPath();
+      ctx.arc(pB.x, pB.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      ctx.moveTo(pA.x, pA.y);
+      ctx.lineTo(pB.x, pB.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const dMm = dist2D(opts.measurePoints[0], opts.measurePoints[1]);
+      const dx = Math.abs(opts.measurePoints[1].x - opts.measurePoints[0].x);
+      const dy = Math.abs(opts.measurePoints[1].y - opts.measurePoints[0].y);
+      const label = `${dMm.toFixed(1)} mm (ΔX:${dx.toFixed(0)} / ΔY:${dy.toFixed(0)})`;
+      const mx = (pA.x + pB.x) / 2;
+      const my = (pA.y + pB.y) / 2 - 10;
+
+      ctx.font = "bold 12px sans-serif";
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+      ctx.fillRect(mx - tw / 2 - 6, my - 13, tw + 12, 20);
+      ctx.fillStyle = "#f9a8d4";
+      ctx.textAlign = "center";
+      ctx.fillText(label, mx, my + 1);
+    }
+    ctx.restore();
+  }
+
+  // 5. Window Selection (Left->Right: Blue Solid) or Crossing Selection (Right->Left: Green Dashed)
+  if (opts.selectionMarquee) {
+    const { startScreen, currentScreen } = opts.selectionMarquee;
+    const isCrossing = currentScreen.x < startScreen.x;
+    const rx = Math.min(startScreen.x, currentScreen.x);
+    const ry = Math.min(startScreen.y, currentScreen.y);
+    const rw = Math.abs(currentScreen.x - startScreen.x);
+    const rh = Math.abs(currentScreen.y - startScreen.y);
+
+    if (rw > 2 || rh > 2) {
+      ctx.save();
+      ctx.fillStyle = isCrossing
+        ? "rgba(22, 163, 74, 0.14)"
+        : "rgba(37, 99, 235, 0.14)";
+      ctx.strokeStyle = isCrossing ? "#16a34a" : "#2563eb";
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash(isCrossing ? [6, 4] : []);
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+  }
+
+  // 6. Object Snap indicator marker
+  if (opts.activeSnap) {
+    drawSnapMarker(ctx, opts.activeSnap, vp);
+  }
+}
+
+/**
+ * 下層（ベースキャンバス）専用描画：背景・グリッド・図面枠・視界カリング済み本体図形・干渉マーカー
+ */
+export function renderCadBaseScene(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
@@ -430,245 +832,80 @@ export function renderCadScene(
     drawTitleBlockFrame(ctx, doc, vp, opts);
   }
 
+  // Viewport culling AABB with 32px screen margin converted to world coordinates
+  const padWorld = 32 / Math.max(vp.zoom, 1e-6);
+  const wTopLeft = screenToWorld({ x: 0, y: 0 }, vp);
+  const wBottomRight = screenToWorld({ x: width, y: height }, vp);
+  const viewMinX = Math.min(wTopLeft.x, wBottomRight.x) - padWorld;
+  const viewMaxX = Math.max(wTopLeft.x, wBottomRight.x) + padWorld;
+  const viewMinY = Math.min(wTopLeft.y, wBottomRight.y) - padWorld;
+  const viewMaxY = Math.max(wTopLeft.y, wBottomRight.y) + padWorld;
+
   const layerMap = new Map(doc.layers.map((l) => [l.id, l]));
+  const highlightOnBase = !opts.skipSelectedHighlightOnBase;
 
-  const drawSingleEntity = (ent: CadEntity, isPreview = false) => {
-    const layer = layerMap.get(ent.layerId);
-    if (!isPreview && layer && !layer.visible) return;
-
-    const isSelected = opts.selectedIds.has(ent.id);
-    const strokeColor = isSelected
-      ? "#f59e0b"
-      : resolveEntityDisplayColor(ent, layer, opts.darkCanvas);
-
-    const style: LineStyle =
-      ent.lineStyle === "BYLAYER"
-        ? layer?.lineStyle || "solid"
-        : ent.lineStyle;
-    const baseWidth =
-      ent.lineWidth > 0 ? ent.lineWidth : layer?.lineWidth || 1.5;
-
-    ctx.save();
-    if (layer?.isInterferenceOverlay && doc.interference?.enabled) {
-      ctx.globalAlpha = layer.overlayOpacity ?? 0.85;
-    }
-    if (isPreview) {
-      ctx.globalAlpha = 0.75;
-    }
-
-    ctx.strokeStyle = strokeColor;
-    ctx.fillStyle = strokeColor;
-    ctx.lineWidth = isSelected ? baseWidth + 1.4 : baseWidth;
-    applyDashPattern(ctx, style);
-
-    if (ent.type === "line") {
-      const s1 = worldToScreen(ent.p1, vp);
-      const s2 = worldToScreen(ent.p2, vp);
-      ctx.beginPath();
-      ctx.moveTo(s1.x, s1.y);
-      ctx.lineTo(s2.x, s2.y);
-      ctx.stroke();
-    } else if (ent.type === "gridAxis") {
-      const s1 = worldToScreen(ent.p1, vp);
-      const s2 = worldToScreen(ent.p2, vp);
-      applyDashPattern(ctx, "center");
-      ctx.beginPath();
-      ctx.moveTo(s1.x, s1.y);
-      ctx.lineTo(s2.x, s2.y);
-      ctx.stroke();
-
-      ctx.setLineDash([]);
-      const angle = Math.atan2(s1.y - s2.y, s1.x - s2.x);
-      const bx = s1.x + Math.cos(angle) * 16;
-      const by = s1.y + Math.sin(angle) * 16;
-      ctx.beginPath();
-      ctx.arc(bx, by, 13, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.font = "bold 11px sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(ent.label, bx, by);
-    } else if (ent.type === "rect") {
-      const s1 = worldToScreen({ x: ent.x, y: ent.y + ent.height }, vp);
-      ctx.strokeRect(s1.x, s1.y, ent.width * vp.zoom, ent.height * vp.zoom);
-    } else if (ent.type === "polyline") {
-      if (ent.points.length >= 2) {
-        ctx.beginPath();
-        const first = worldToScreen(ent.points[0], vp);
-        ctx.moveTo(first.x, first.y);
-        for (let i = 1; i < ent.points.length; i++) {
-          const sp = worldToScreen(ent.points[i], vp);
-          ctx.lineTo(sp.x, sp.y);
-        }
-        if (ent.closed) ctx.closePath();
-        ctx.stroke();
+  if (opts.spatialIndex) {
+    const items = opts.spatialIndex.items;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const bb = item.bbox;
+      if (
+        bb.maxX < viewMinX ||
+        bb.minX > viewMaxX ||
+        bb.maxY < viewMinY ||
+        bb.minY > viewMaxY
+      ) {
+        continue;
       }
-    } else if (ent.type === "circle") {
-      const sc = worldToScreen(ent.center, vp);
-      ctx.beginPath();
-      ctx.arc(sc.x, sc.y, Math.max(1, ent.radius * vp.zoom), 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (ent.type === "arc") {
-      const sc = worldToScreen(ent.center, vp);
-      const sweep = normalizePositiveArcSweep(ent.startAngle, ent.endAngle);
-      ctx.beginPath();
-      ctx.arc(
-        sc.x,
-        sc.y,
-        Math.max(1, ent.radius * vp.zoom),
-        -(ent.startAngle + sweep),
-        -ent.startAngle
+      const ent = item.entity;
+      drawSingleCadEntity(
+        ctx,
+        ent,
+        layerMap,
+        doc,
+        vp,
+        opts.darkCanvas,
+        highlightOnBase && opts.selectedIds.has(ent.id),
+        false
       );
-      ctx.stroke();
-    } else if (ent.type === "polygon") {
-      ctx.beginPath();
-      for (let i = 0; i < ent.sides; i++) {
-        const ang = (Math.PI * 2 * i) / ent.sides;
-        const wp = {
-          x: ent.center.x + Math.cos(ang) * ent.radius,
-          y: ent.center.y + Math.sin(ang) * ent.radius,
-        };
-        const sp = worldToScreen(wp, vp);
-        if (i === 0) ctx.moveTo(sp.x, sp.y);
-        else ctx.lineTo(sp.x, sp.y);
-      }
-      ctx.closePath();
-      ctx.stroke();
-    } else if (ent.type === "hatch") {
-      const topLeftScr = worldToScreen({ x: ent.x, y: ent.y + ent.height }, vp);
-      const wPx = ent.width * vp.zoom;
-      const hPx = ent.height * vp.zoom;
-      ctx.strokeRect(topLeftScr.x, topLeftScr.y, wPx, hPx);
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(topLeftScr.x, topLeftScr.y, wPx, hPx);
-      ctx.clip();
-      ctx.setLineDash([]);
-      ctx.lineWidth = 0.9;
-      const pitchPx = Math.max(6, (ent.pitch || 200) * vp.zoom);
-      for (let offset = -hPx; offset < wPx + hPx; offset += pitchPx) {
-        ctx.beginPath();
-        ctx.moveTo(topLeftScr.x + offset, topLeftScr.y + hPx);
-        ctx.lineTo(topLeftScr.x + offset + hPx, topLeftScr.y);
-        ctx.stroke();
-        if (ent.pattern === "cross") {
-          ctx.beginPath();
-          ctx.moveTo(topLeftScr.x + offset, topLeftScr.y);
-          ctx.lineTo(topLeftScr.x + offset + hPx, topLeftScr.y + hPx);
-          ctx.stroke();
+    }
+  } else {
+    for (let i = 0; i < doc.entities.length; i++) {
+      const ent = doc.entities[i];
+      if (ent.type === "line") {
+        const minX = ent.p1.x < ent.p2.x ? ent.p1.x : ent.p2.x;
+        const maxX = ent.p1.x > ent.p2.x ? ent.p1.x : ent.p2.x;
+        const minY = ent.p1.y < ent.p2.y ? ent.p1.y : ent.p2.y;
+        const maxY = ent.p1.y > ent.p2.y ? ent.p1.y : ent.p2.y;
+        if (
+          maxX < viewMinX ||
+          minX > viewMaxX ||
+          maxY < viewMinY ||
+          minY > viewMaxY
+        ) {
+          continue;
+        }
+      } else {
+        const bb = getEntityBoundingBox(ent);
+        if (
+          bb.maxX < viewMinX ||
+          bb.minX > viewMaxX ||
+          bb.maxY < viewMinY ||
+          bb.minY > viewMaxY
+        ) {
+          continue;
         }
       }
-      ctx.restore();
-    } else if (ent.type === "cloud") {
-      const sTopLeft = worldToScreen({ x: ent.x, y: ent.y + ent.height }, vp);
-      const w = ent.width * vp.zoom;
-      const h = ent.height * vp.zoom;
-      ctx.setLineDash([]);
-      drawRevisionCloudRect(ctx, sTopLeft.x, sTopLeft.y, w, h);
-      if (ent.note) {
-        ctx.font = "bold 11px sans-serif";
-        ctx.fillText(ent.note, sTopLeft.x + 6, sTopLeft.y - 6);
-      }
-    } else if (ent.type === "dimension") {
-      ctx.setLineDash([]);
-      drawDimensionEntity(ctx, ent, vp);
-    } else if (ent.type === "leader") {
-      ctx.setLineDash([]);
-      const sTip = worldToScreen(ent.arrowTip, vp);
-      const sElbow = worldToScreen(ent.elbow, vp);
-      const sLand = worldToScreen(ent.landing, vp);
-      ctx.beginPath();
-      ctx.moveTo(sTip.x, sTip.y);
-      ctx.lineTo(sElbow.x, sElbow.y);
-      ctx.lineTo(sLand.x, sLand.y);
-      ctx.stroke();
-
-      const ang = Math.atan2(sElbow.y - sTip.y, sElbow.x - sTip.x);
-      ctx.beginPath();
-      ctx.moveTo(sTip.x, sTip.y);
-      ctx.lineTo(
-        sTip.x + Math.cos(ang + 0.35) * 10,
-        sTip.y + Math.sin(ang + 0.35) * 10
+      drawSingleCadEntity(
+        ctx,
+        ent,
+        layerMap,
+        doc,
+        vp,
+        opts.darkCanvas,
+        highlightOnBase && opts.selectedIds.has(ent.id),
+        false
       );
-      ctx.lineTo(
-        sTip.x + Math.cos(ang - 0.35) * 10,
-        sTip.y + Math.sin(ang - 0.35) * 10
-      );
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.font = "12px sans-serif";
-      ctx.fillText(ent.text, Math.min(sElbow.x, sLand.x) + 4, sElbow.y - 5);
-    } else if (ent.type === "text") {
-      const rawPx = ent.fontSize * vp.zoom;
-      if (rawPx < 1.5) {
-        ctx.restore();
-        return;
-      }
-      const sp = worldToScreen(ent.position, vp);
-      const px = Math.max(3.5, Math.min(96, rawPx));
-      ctx.save();
-      ctx.translate(sp.x, sp.y);
-      if (ent.rotation) {
-        ctx.rotate((-ent.rotation * Math.PI) / 180);
-      }
-      const fontStyle = ent.italic ? "italic " : "";
-      const fontWeight = ent.bold ? "bold " : "";
-      ctx.font = `${fontStyle}${fontWeight}${px}px sans-serif`;
-      ctx.fillText(ent.text, 0, 0);
-      ctx.restore();
-    }
-
-    ctx.restore();
-  };
-
-  for (const ent of doc.entities) {
-    drawSingleEntity(ent, false);
-  }
-  if (opts.previewEntity) {
-    drawSingleEntity(opts.previewEntity, true);
-  }
-  if (opts.previewEntities && opts.previewEntities.length > 0) {
-    for (const pe of opts.previewEntities) {
-      drawSingleEntity(pe, true);
-    }
-  }
-  if (opts.dynamicRubberBand) {
-    const sFrom = worldToScreen(opts.dynamicRubberBand.from, vp);
-    const sTo = worldToScreen(opts.dynamicRubberBand.to, vp);
-    const segPx = Math.hypot(sTo.x - sFrom.x, sTo.y - sFrom.y);
-    if (segPx > 6) {
-      ctx.save();
-      ctx.strokeStyle = opts.darkCanvas
-        ? "rgba(56, 189, 248, 0.72)"
-        : "rgba(37, 99, 235, 0.65)";
-      ctx.lineWidth = 1.2;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.moveTo(sFrom.x, sFrom.y);
-      ctx.lineTo(sTo.x, sTo.y);
-      // Horizontal +X angle reference baseline & arc
-      const arcR = Math.min(36, Math.max(16, segPx * 0.35));
-      ctx.moveTo(sFrom.x, sFrom.y);
-      ctx.lineTo(sFrom.x + arcR + 10, sFrom.y);
-      ctx.stroke();
-
-      const screenAng = Math.atan2(sTo.y - sFrom.y, sTo.x - sFrom.x);
-      if (Math.abs(screenAng) > 0.02) {
-        ctx.beginPath();
-        ctx.arc(
-          sFrom.x,
-          sFrom.y,
-          arcR,
-          0,
-          screenAng,
-          screenAng < 0
-        );
-        ctx.stroke();
-      }
-      ctx.setLineDash([]);
-      ctx.restore();
     }
   }
 
@@ -699,71 +936,56 @@ export function renderCadScene(
     }
   }
 
-  if (opts.measurePoints && opts.measurePoints.length > 0) {
-    ctx.save();
-    ctx.strokeStyle = "#ec4899";
-    ctx.fillStyle = "#ec4899";
-    ctx.lineWidth = 2;
-    const pA = worldToScreen(opts.measurePoints[0], vp);
-    ctx.beginPath();
-    ctx.arc(pA.x, pA.y, 5, 0, Math.PI * 2);
-    ctx.fill();
+  ctx.restore();
+}
 
-    if (opts.measurePoints.length >= 2) {
-      const pB = worldToScreen(opts.measurePoints[1], vp);
-      ctx.beginPath();
-      ctx.arc(pB.x, pB.y, 5, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.setLineDash([5, 3]);
-      ctx.beginPath();
-      ctx.moveTo(pA.x, pA.y);
-      ctx.lineTo(pB.x, pB.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      const dMm = dist2D(opts.measurePoints[0], opts.measurePoints[1]);
-      const dx = Math.abs(opts.measurePoints[1].x - opts.measurePoints[0].x);
-      const dy = Math.abs(opts.measurePoints[1].y - opts.measurePoints[0].y);
-      const label = `${dMm.toFixed(1)} mm (ΔX:${dx.toFixed(0)} / ΔY:${dy.toFixed(0)})`;
-      const mx = (pA.x + pB.x) / 2;
-      const my = (pA.y + pB.y) / 2 - 10;
-
-      ctx.font = "bold 12px sans-serif";
-      const tw = ctx.measureText(label).width;
-      ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
-      ctx.fillRect(mx - tw / 2 - 6, my - 13, tw + 12, 20);
-      ctx.fillStyle = "#f9a8d4";
-      ctx.textAlign = "center";
-      ctx.fillText(label, mx, my + 1);
-    }
-    ctx.restore();
+/**
+ * 上層（オーバーレイキャンバス）専用描画：選択ハイライト・プレビュー・ラバーバンド・計測・選択枠・スナップマーカー
+ */
+export function renderCadOverlayScene(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  doc: CadDocument,
+  vp: ViewportTransform,
+  opts: RenderOptions
+) {
+  ctx.clearRect(0, 0, width, height);
+  if (
+    opts.selectedIds.size === 0 &&
+    !opts.previewEntity &&
+    (!opts.previewEntities || opts.previewEntities.length === 0) &&
+    !opts.dynamicRubberBand &&
+    (!opts.measurePoints || opts.measurePoints.length === 0) &&
+    !opts.selectionMarquee &&
+    !opts.activeSnap
+  ) {
+    return;
   }
+  const layerMap = new Map(doc.layers.map((l) => [l.id, l]));
+  ctx.save();
+  drawOverlayInternals(ctx, doc, vp, opts, layerMap, true);
+  ctx.restore();
+}
 
-  // Draw Window Selection (Left->Right: Blue Solid) or Crossing Selection (Right->Left: Green Dashed)
-  if (opts.selectionMarquee) {
-    const { startScreen, currentScreen } = opts.selectionMarquee;
-    const isCrossing = currentScreen.x < startScreen.x;
-    const rx = Math.min(startScreen.x, currentScreen.x);
-    const ry = Math.min(startScreen.y, currentScreen.y);
-    const rw = Math.abs(currentScreen.x - startScreen.x);
-    const rh = Math.abs(currentScreen.y - startScreen.y);
-
-    if (rw > 2 || rh > 2) {
-      ctx.save();
-      ctx.fillStyle = isCrossing
-        ? "rgba(22, 163, 74, 0.14)"
-        : "rgba(37, 99, 235, 0.14)";
-      ctx.strokeStyle = isCrossing ? "#16a34a" : "#2563eb";
-      ctx.lineWidth = 1.6;
-      ctx.setLineDash(isCrossing ? [6, 4] : []);
-      ctx.fillRect(rx, ry, rw, rh);
-      ctx.strokeRect(rx, ry, rw, rh);
-      ctx.setLineDash([]);
-      ctx.restore();
-    }
-  }
-
+/**
+ * 互換用・単層描画（PDF出力・QR閲覧ビュー・タブレットルーペ用）
+ */
+export function renderCadScene(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  doc: CadDocument,
+  vp: ViewportTransform,
+  opts: RenderOptions
+) {
+  renderCadBaseScene(ctx, width, height, doc, vp, {
+    ...opts,
+    skipSelectedHighlightOnBase: false,
+  });
+  const layerMap = new Map(doc.layers.map((l) => [l.id, l]));
+  ctx.save();
+  drawOverlayInternals(ctx, doc, vp, opts, layerMap, false);
   ctx.restore();
 }
 

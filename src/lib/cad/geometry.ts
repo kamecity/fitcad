@@ -4,6 +4,10 @@ import type {
   CadLayer,
   Point2D,
 } from "./types";
+import {
+  getOrBuildSpatialIndex,
+  type CadSpatialIndex,
+} from "./spatial-index";
 
 export interface SnapCandidate {
   point: Point2D;
@@ -292,37 +296,76 @@ export function getEntityBoundingBox(ent: CadEntity): BoundingBox2D {
   };
 }
 
+const MAX_INTERSECTION_SEGMENTS = 48;
+const MAX_INTERSECTION_PAIRS = 1000;
+
 export function findBestSnapPoint(
   doc: CadDocument,
   cursorWorld: Point2D,
   toleranceWorld: number,
   referencePoint?: Point2D | null,
-  enableSnaps = true
+  enableSnaps = true,
+  spatialIndex?: CadSpatialIndex | null
 ): SnapCandidate | null {
   if (!enableSnaps) return null;
 
-  const visibleLayerIds = new Set(
-    doc.layers.filter((l) => l.visible).map((l) => l.id)
-  );
-  const visibleEntities = doc.entities.filter((e) =>
-    visibleLayerIds.has(e.layerId)
-  );
+  const index = spatialIndex ?? getOrBuildSpatialIndex(doc);
+  const searchRadius = Math.max(toleranceWorld * 1.15, 1e-3);
+  const queryBox: BoundingBox2D = {
+    minX: cursorWorld.x - searchRadius,
+    minY: cursorWorld.y - searchRadius,
+    maxX: cursorWorld.x + searchRadius,
+    maxY: cursorWorld.y + searchRadius,
+  };
+  const nearbyItems = index.queryBBox(queryBox);
+  if (nearbyItems.length === 0) return null;
 
   const candidates: Array<SnapCandidate & { dist: number; priority: number }> =
     [];
 
-  const allSegments: Array<{
+  const nearbySegments: Array<{
     a: Point2D;
     b: Point2D;
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
     isAxis?: boolean;
     axisLabel?: string;
   }> = [];
 
-  for (const ent of visibleEntities) {
+  for (let k = 0; k < nearbyItems.length; k++) {
+    const ent = nearbyItems[k].entity;
     const segs = extractEntitySegments(ent);
-    allSegments.push(...segs);
 
-    for (const seg of segs) {
+    for (let s = 0; s < segs.length; s++) {
+      const seg = segs[s];
+      const segMinX = seg.a.x < seg.b.x ? seg.a.x : seg.b.x;
+      const segMaxX = seg.a.x > seg.b.x ? seg.a.x : seg.b.x;
+      const segMinY = seg.a.y < seg.b.y ? seg.a.y : seg.b.y;
+      const segMaxY = seg.a.y > seg.b.y ? seg.a.y : seg.b.y;
+      if (
+        segMaxX < queryBox.minX ||
+        segMinX > queryBox.maxX ||
+        segMaxY < queryBox.minY ||
+        segMinY > queryBox.maxY
+      ) {
+        continue;
+      }
+
+      if (nearbySegments.length < MAX_INTERSECTION_SEGMENTS) {
+        nearbySegments.push({
+          a: seg.a,
+          b: seg.b,
+          minX: segMinX,
+          minY: segMinY,
+          maxX: segMaxX,
+          maxY: segMaxY,
+          isAxis: seg.isAxis,
+          axisLabel: seg.axisLabel,
+        });
+      }
+
       // Endpoint
       for (const ep of [seg.a, seg.b]) {
         const d = dist2D(cursorWorld, ep);
@@ -469,24 +512,32 @@ export function findBestSnapPoint(
     }
   }
 
-  // Segment intersections (including Grid Axis intersections!)
-  for (let i = 0; i < allSegments.length; i++) {
-    for (let j = i + 1; j < allSegments.length; j++) {
-      const pt = segmentIntersection(
-        allSegments[i].a,
-        allSegments[i].b,
-        allSegments[j].a,
-        allSegments[j].b
-      );
+  // Segment intersections guarded by viewport culling + AABB overlap + pair cap
+  let pairChecks = 0;
+  for (let i = 0; i < nearbySegments.length; i++) {
+    const sA = nearbySegments[i];
+    for (let j = i + 1; j < nearbySegments.length; j++) {
+      if (pairChecks >= MAX_INTERSECTION_PAIRS) break;
+      const sB = nearbySegments[j];
+      if (
+        sA.maxX < sB.minX ||
+        sB.maxX < sA.minX ||
+        sA.maxY < sB.minY ||
+        sB.maxY < sA.minY
+      ) {
+        continue;
+      }
+      pairChecks++;
+      const pt = segmentIntersection(sA.a, sA.b, sB.a, sB.b);
       if (pt) {
         const d = dist2D(cursorWorld, pt);
         if (d <= toleranceWorld) {
-          const bothAxis = allSegments[i].isAxis && allSegments[j].isAxis;
+          const bothAxis = sA.isAxis && sB.isAxis;
           candidates.push({
             point: pt,
             kind: bothAxis ? "gridAxis" : "intersection",
             label: bothAxis
-              ? `通り芯交点 (${allSegments[i].axisLabel}-${allSegments[j].axisLabel})`
+              ? `通り芯交点 (${sA.axisLabel}-${sB.axisLabel})`
               : "交点",
             dist: d,
             priority: 0,
@@ -494,6 +545,7 @@ export function findBestSnapPoint(
         }
       }
     }
+    if (pairChecks >= MAX_INTERSECTION_PAIRS) break;
   }
 
   if (candidates.length === 0) return null;
@@ -508,6 +560,27 @@ export function findBestSnapPoint(
     kind: candidates[0].kind,
     label: candidates[0].label,
   };
+}
+
+/**
+ * 空間インデックスからカーソル直下の最前面エンティティを高速検索する
+ */
+export function pickEntityFromIndex(
+  index: CadSpatialIndex,
+  pt: Point2D,
+  tolerance: number
+): CadEntity | undefined {
+  const nearby = index.queryPoint(pt, tolerance * 1.5);
+  if (nearby.length === 0) return undefined;
+  let best: { entity: CadEntity; index: number } | undefined;
+  for (let i = 0; i < nearby.length; i++) {
+    const item = nearby[i];
+    if (best && item.index < best.index) continue;
+    if (hitTestEntity(item.entity, pt, tolerance)) {
+      best = item;
+    }
+  }
+  return best?.entity;
 }
 
 export function hitTestEntity(

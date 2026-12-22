@@ -78,13 +78,14 @@ import {
   dist2D,
   findBestSnapPoint,
   getEntityBoundingBox,
-  hitTestEntity,
+  pickEntityFromIndex,
   pointFromPolarDeg,
   rotateEntity,
   selectEntitiesByMarquee,
   translateEntity,
   type SnapCandidate,
 } from "@/lib/cad/geometry";
+import { CadSpatialIndex } from "@/lib/cad/spatial-index";
 import {
   alignEntities,
   applyFilletBetweenLines,
@@ -95,7 +96,8 @@ import {
 import {
   computeDynamicZoomLimits,
   computeFitViewport,
-  drawSnapMarker,
+  renderCadBaseScene,
+  renderCadOverlayScene,
   renderCadScene,
   screenToWorld,
   type ViewportTransform,
@@ -165,16 +167,35 @@ export function CadEditorClient({
 
   const editorRootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const loupeContainerRef = useRef<HTMLDivElement | null>(null);
+  const coordDisplayRef = useRef<HTMLSpanElement | null>(null);
+  const dynHudRef = useRef<HTMLDivElement | null>(null);
   const initialFitDoneRef = useRef(false);
   const canvasPixelSizeRef = useRef<{ w: number; h: number; dpr: number }>({
     w: 0,
     h: 0,
     dpr: 0,
   });
-  const renderRafRef = useRef<number | null>(null);
+  const baseRenderRafRef = useRef<number | null>(null);
+  const overlayRafRef = useRef<number | null>(null);
   const resizeRafRef = useRef<number | null>(null);
+  const baseRenderCountRef = useRef(0);
+  const overlayRenderCountRef = useRef(0);
+  const reactRenderCountRef = useRef(0);
   const lastTouchTimestampRef = useRef(0);
+  const [resizeTick, setResizeTick] = useState(0);
+
+  // Track committed React render count for diagnostics without mutating refs during render
+  useEffect(() => {
+    reactRenderCountRef.current += 1;
+    if (editorRootRef.current) {
+      editorRootRef.current.dataset.reactRenders = String(
+        reactRenderCountRef.current
+      );
+    }
+  });
 
   // Document & Undo/Redo History
   const [doc, setDoc] = useState<CadDocument>(initialDocument);
@@ -270,12 +291,13 @@ export function CadEditorClient({
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [orthoToggle, setOrthoToggle] = useState(false);
 
-  // Interactive drafting state
+  // Interactive drafting state (high-frequency pointer/snap data stored in refs to avoid React re-renders on pointermove)
   const [draftPoints, setDraftPoints] = useState<Point2D[]>([]);
-  const [cursorWorld, setCursorWorld] = useState<Point2D>({ x: 0, y: 0 });
-  const [rawCursorWorld, setRawCursorWorld] = useState<Point2D>({ x: 0, y: 0 });
-  const [cursorScreen, setCursorScreen] = useState<Point2D>({ x: 0, y: 0 });
-  const [activeSnap, setActiveSnap] = useState<SnapCandidate | null>(null);
+  const cursorWorldRef = useRef<Point2D>({ x: 0, y: 0 });
+  const rawCursorWorldRef = useRef<Point2D>({ x: 0, y: 0 });
+  const cursorScreenRef = useRef<Point2D>({ x: 0, y: 0 });
+  const activeSnapRef = useRef<SnapCandidate | null>(null);
+  const lastMoveMsRef = useRef(0);
   const [filletFirstLineId, setFilletFirstLineId] = useState<string | null>(
     null
   );
@@ -300,11 +322,7 @@ export function CadEditorClient({
     Exclude<CadTool, "select" | "pasteBase"> | null
   >(null);
 
-  // Window Selection (Left->Right, Blue Solid) & Crossing Selection (Right->Left, Green Dashed)
-  const [selectionMarquee, setSelectionMarquee] = useState<{
-    startScreen: Point2D;
-    currentScreen: Point2D;
-  } | null>(null);
+  // Window Selection (Left->Right, Blue Solid) & Crossing Selection (Right->Left, Green Dashed) — pure ref, zero React re-renders during drag
   const marqueeRef = useRef<{
     active: boolean;
     startScreen: Point2D;
@@ -608,39 +626,62 @@ export function CadEditorClient({
     };
   }, []);
 
+  const docRef = useRef<CadDocument>(doc);
+  const undoStackRef = useRef<CadDocument[]>(undoStack);
+  const redoStackRef = useRef<CadDocument[]>(redoStack);
+  useEffect(() => {
+    docRef.current = doc;
+  }, [doc]);
+  useEffect(() => {
+    undoStackRef.current = undoStack;
+  }, [undoStack]);
+  useEffect(() => {
+    redoStackRef.current = redoStack;
+  }, [redoStack]);
+
   const commitDocUpdate = useCallback(
     (updater: (prev: CadDocument) => CadDocument) => {
-      setDoc((prev) => {
-        setUndoStack((u) => [...u.slice(-39), prev]);
-        setRedoStack([]);
-        return updater(prev);
-      });
+      const prev = docRef.current;
+      const next = updater(prev);
+      const nextUndo = [...undoStackRef.current.slice(-39), prev];
+      docRef.current = next;
+      undoStackRef.current = nextUndo;
+      redoStackRef.current = [];
+      setDoc(next);
+      setUndoStack(nextUndo);
+      setRedoStack([]);
     },
     []
   );
 
   const handleUndo = useCallback(() => {
-    setUndoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1];
-      setDoc((cur) => {
-        setRedoStack((r) => [...r, cur]);
-        return last;
-      });
-      return prev.slice(0, -1);
-    });
+    const curUndo = undoStackRef.current;
+    if (curUndo.length === 0) return;
+    const last = curUndo[curUndo.length - 1];
+    const curDoc = docRef.current;
+    const nextUndo = curUndo.slice(0, -1);
+    const nextRedo = [...redoStackRef.current, curDoc];
+    docRef.current = last;
+    undoStackRef.current = nextUndo;
+    redoStackRef.current = nextRedo;
+    setDoc(last);
+    setUndoStack(nextUndo);
+    setRedoStack(nextRedo);
   }, []);
 
   const handleRedo = useCallback(() => {
-    setRedoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const next = prev[prev.length - 1];
-      setDoc((cur) => {
-        setUndoStack((u) => [...u, cur]);
-        return next;
-      });
-      return prev.slice(0, -1);
-    });
+    const curRedo = redoStackRef.current;
+    if (curRedo.length === 0) return;
+    const next = curRedo[curRedo.length - 1];
+    const curDoc = docRef.current;
+    const nextRedo = curRedo.slice(0, -1);
+    const nextUndo = [...undoStackRef.current, curDoc];
+    docRef.current = next;
+    undoStackRef.current = nextUndo;
+    redoStackRef.current = nextRedo;
+    setDoc(next);
+    setUndoStack(nextUndo);
+    setRedoStack(nextRedo);
   }, []);
 
   // Dynamically resolve live Tenant/User/Project/Drawing metadata into TitleBlockFrame (never baked into entities)
@@ -698,7 +739,7 @@ export function CadEditorClient({
       if (resizeRafRef.current !== null) cancelAnimationFrame(resizeRafRef.current);
       resizeRafRef.current = requestAnimationFrame(() => {
         resizeRafRef.current = null;
-        setVp((prev) => ({ ...prev }));
+        setResizeTick((t) => t + 1);
       });
     };
     document.addEventListener("fullscreenchange", onFsChange);
@@ -721,7 +762,7 @@ export function CadEditorClient({
       if (resizeRafRef.current !== null) cancelAnimationFrame(resizeRafRef.current);
       resizeRafRef.current = requestAnimationFrame(() => {
         resizeRafRef.current = null;
-        setVp((prev) => ({ ...prev }));
+        setResizeTick((t) => t + 1);
       });
     });
     ro.observe(parent);
@@ -815,21 +856,30 @@ export function CadEditorClient({
     return null;
   }, [tool, clipboard, measurePts, draftPoints]);
 
-  // Compute live polar values & effective constrained world point from Dynamic Input locks
-  const dynamicState = useMemo(() => {
+  // Spatial hash index rebuilt ONLY when entities or layer visibility changes (zero rebuild on pointermove/pan/zoom)
+  const spatialIndex = useMemo(() => {
+    const visibleLayerIds = new Set(
+      effectiveDoc.layers.filter((l) => l.visible).map((l) => l.id)
+    );
+    return new CadSpatialIndex(effectiveDoc.entities, visibleLayerIds);
+  }, [effectiveDoc.entities, effectiveDoc.layers]);
+
+  // Helper to read live dynamic polar state & constrained world point directly from refs (no React re-render on pointermove)
+  const computeLiveDynamicState = useCallback(() => {
+    const cursorW = cursorWorldRef.current;
+    const rawW = rawCursorWorldRef.current;
     if (!dynamicAnchorPt) {
       return {
         liveDistance: 0,
         liveAngleDeg: 0,
-        effectiveTarget: cursorWorld,
+        effectiveTarget: cursorW,
         hasLockedDist: false,
         hasLockedAngle: false,
       };
     }
 
-    const livePolar = computePolarDeg(dynamicAnchorPt, cursorWorld);
-    const rawDist =
-      Math.round(dist2D(dynamicAnchorPt, rawCursorWorld) * 10) / 10;
+    const livePolar = computePolarDeg(dynamicAnchorPt, cursorW);
+    const rawDist = Math.round(dist2D(dynamicAnchorPt, rawW) * 10) / 10;
 
     const parsedDist = Number(dynDistText);
     const hasLockedDist =
@@ -854,7 +904,7 @@ export function CadEditorClient({
     const effectiveTarget =
       hasLockedDist || hasLockedAngle
         ? pointFromPolarDeg(dynamicAnchorPt, effectiveDist, effectiveAngle)
-        : cursorWorld;
+        : cursorW;
 
     return {
       liveDistance: effectiveDist,
@@ -863,210 +913,197 @@ export function CadEditorClient({
       hasLockedDist,
       hasLockedAngle,
     };
-  }, [
-    dynamicAnchorPt,
-    cursorWorld,
-    rawCursorWorld,
-    dynDistText,
-    dynDistLocked,
-    dynAngleText,
-    dynAngleLocked,
-  ]);
+  }, [dynamicAnchorPt, dynDistText, dynDistLocked, dynAngleText, dynAngleLocked]);
 
-  const effectiveTargetWorld = dynamicState.effectiveTarget;
+  // Build live preview entity on demand from current target ref (called inside rAF overlay renderer)
+  const buildPreviewEntity = useCallback(
+    (targetWorld: Point2D): CadEntity | null => {
+      if (draftPoints.length === 0) return null;
+      const p1 = draftPoints[0];
+      const p2 = targetWorld;
+      const layerId = activeLayer?.id || doc.layers[0]?.id || "layer-0";
 
-  // Build live preview entity during drafting
-  const previewEntity: CadEntity | null = useMemo(() => {
-    if (draftPoints.length === 0) return null;
-    const p1 = draftPoints[0];
-    const p2 = effectiveTargetWorld;
-    const layerId = activeLayer?.id || doc.layers[0]?.id || "layer-0";
-
-    if (tool === "line") {
-      return {
-        id: "__preview",
-        type: "line",
-        layerId,
-        color: "BYLAYER",
-        lineStyle: "BYLAYER",
-        lineWidth: 0,
-        p1,
-        p2,
-      };
-    }
-    if (tool === "gridAxis") {
-      return {
-        id: "__preview",
-        type: "gridAxis",
-        layerId,
-        color: "BYLAYER",
-        lineStyle: "BYLAYER",
-        lineWidth: 0,
-        p1,
-        p2,
-        label: axisLabelInput || "X1",
-      };
-    }
-    if (tool === "rect") {
-      return {
-        id: "__preview",
-        type: "rect",
-        layerId,
-        color: "BYLAYER",
-        lineStyle: "BYLAYER",
-        lineWidth: 0,
-        x: Math.min(p1.x, p2.x),
-        y: Math.min(p1.y, p2.y),
-        width: Math.abs(p2.x - p1.x),
-        height: Math.abs(p2.y - p1.y),
-      };
-    }
-    if (tool === "cloud") {
-      return {
-        id: "__preview",
-        type: "cloud",
-        layerId,
-        color: "#ea580c",
-        lineStyle: "solid",
-        lineWidth: 1.5,
-        x: Math.min(p1.x, p2.x),
-        y: Math.min(p1.y, p2.y),
-        width: Math.abs(p2.x - p1.x),
-        height: Math.abs(p2.y - p1.y),
-        note: "確認",
-      };
-    }
-    if (tool === "hatch") {
-      return {
-        id: "__preview",
-        type: "hatch",
-        layerId,
-        color: "BYLAYER",
-        lineStyle: "BYLAYER",
-        lineWidth: 0,
-        x: Math.min(p1.x, p2.x),
-        y: Math.min(p1.y, p2.y),
-        width: Math.abs(p2.x - p1.x),
-        height: Math.abs(p2.y - p1.y),
-        pattern: hatchPattern,
-        pitch: 200,
-      };
-    }
-    if (tool === "circle") {
-      return {
-        id: "__preview",
-        type: "circle",
-        layerId,
-        color: "BYLAYER",
-        lineStyle: "BYLAYER",
-        lineWidth: 0,
-        center: p1,
-        radius: Math.max(5, dist2D(p1, p2)),
-      };
-    }
-    if (tool === "polygon") {
-      return {
-        id: "__preview",
-        type: "polygon",
-        layerId,
-        color: "BYLAYER",
-        lineStyle: "BYLAYER",
-        lineWidth: 0,
-        center: p1,
-        radius: Math.max(10, dist2D(p1, p2)),
-        sides: Math.max(3, polygonSides),
-      };
-    }
-    if (tool === "polyline") {
-      return {
-        id: "__preview",
-        type: "polyline",
-        layerId,
-        color: "BYLAYER",
-        lineStyle: "BYLAYER",
-        lineWidth: 0,
-        points: [...draftPoints, p2],
-      };
-    }
-    if (tool === "dimension" && draftPoints.length >= 1) {
-      return {
-        id: "__preview",
-        type: "dimension",
-        layerId,
-        color: "BYLAYER",
-        lineStyle: "BYLAYER",
-        lineWidth: 0,
-        dimMode,
-        p1: draftPoints[0],
-        p2: draftPoints.length >= 2 ? draftPoints[1] : p2,
-        offset:
-          draftPoints.length >= 2
-            ? p2.y - draftPoints[0].y
-            : -400,
-      };
-    }
-    if (tool === "leader") {
-      const elbow = draftPoints.length >= 2 ? draftPoints[1] : p2;
-      const landing =
-        draftPoints.length >= 2
-          ? p2
-          : { x: p2.x + 800, y: p2.y };
-      return {
-        id: "__preview",
-        type: "leader",
-        layerId,
-        color: "BYLAYER",
-        lineStyle: "BYLAYER",
-        lineWidth: 0,
-        arrowTip: draftPoints[0],
-        elbow,
-        landing,
-        text: textContentInput,
-      };
-    }
-    return null;
-  }, [
-    draftPoints,
-    effectiveTargetWorld,
-    tool,
-    activeLayer,
-    doc.layers,
-    axisLabelInput,
-    hatchPattern,
-    polygonSides,
-    dimMode,
-    textContentInput,
-  ]);
+      if (tool === "line") {
+        return {
+          id: "__preview",
+          type: "line",
+          layerId,
+          color: "BYLAYER",
+          lineStyle: "BYLAYER",
+          lineWidth: 0,
+          p1,
+          p2,
+        };
+      }
+      if (tool === "gridAxis") {
+        return {
+          id: "__preview",
+          type: "gridAxis",
+          layerId,
+          color: "BYLAYER",
+          lineStyle: "BYLAYER",
+          lineWidth: 0,
+          p1,
+          p2,
+          label: axisLabelInput || "X1",
+        };
+      }
+      if (tool === "rect") {
+        return {
+          id: "__preview",
+          type: "rect",
+          layerId,
+          color: "BYLAYER",
+          lineStyle: "BYLAYER",
+          lineWidth: 0,
+          x: Math.min(p1.x, p2.x),
+          y: Math.min(p1.y, p2.y),
+          width: Math.abs(p2.x - p1.x),
+          height: Math.abs(p2.y - p1.y),
+        };
+      }
+      if (tool === "cloud") {
+        return {
+          id: "__preview",
+          type: "cloud",
+          layerId,
+          color: "#ea580c",
+          lineStyle: "solid",
+          lineWidth: 1.5,
+          x: Math.min(p1.x, p2.x),
+          y: Math.min(p1.y, p2.y),
+          width: Math.abs(p2.x - p1.x),
+          height: Math.abs(p2.y - p1.y),
+          note: "確認",
+        };
+      }
+      if (tool === "hatch") {
+        return {
+          id: "__preview",
+          type: "hatch",
+          layerId,
+          color: "BYLAYER",
+          lineStyle: "BYLAYER",
+          lineWidth: 0,
+          x: Math.min(p1.x, p2.x),
+          y: Math.min(p1.y, p2.y),
+          width: Math.abs(p2.x - p1.x),
+          height: Math.abs(p2.y - p1.y),
+          pattern: hatchPattern,
+          pitch: 200,
+        };
+      }
+      if (tool === "circle") {
+        return {
+          id: "__preview",
+          type: "circle",
+          layerId,
+          color: "BYLAYER",
+          lineStyle: "BYLAYER",
+          lineWidth: 0,
+          center: p1,
+          radius: Math.max(5, dist2D(p1, p2)),
+        };
+      }
+      if (tool === "polygon") {
+        return {
+          id: "__preview",
+          type: "polygon",
+          layerId,
+          color: "BYLAYER",
+          lineStyle: "BYLAYER",
+          lineWidth: 0,
+          center: p1,
+          radius: Math.max(10, dist2D(p1, p2)),
+          sides: Math.max(3, polygonSides),
+        };
+      }
+      if (tool === "polyline") {
+        return {
+          id: "__preview",
+          type: "polyline",
+          layerId,
+          color: "BYLAYER",
+          lineStyle: "BYLAYER",
+          lineWidth: 0,
+          points: [...draftPoints, p2],
+        };
+      }
+      if (tool === "dimension" && draftPoints.length >= 1) {
+        return {
+          id: "__preview",
+          type: "dimension",
+          layerId,
+          color: "BYLAYER",
+          lineStyle: "BYLAYER",
+          lineWidth: 0,
+          dimMode,
+          p1: draftPoints[0],
+          p2: draftPoints.length >= 2 ? draftPoints[1] : p2,
+          offset: draftPoints.length >= 2 ? p2.y - draftPoints[0].y : -400,
+        };
+      }
+      if (tool === "leader") {
+        const elbow = draftPoints.length >= 2 ? draftPoints[1] : p2;
+        const landing =
+          draftPoints.length >= 2 ? p2 : { x: p2.x + 800, y: p2.y };
+        return {
+          id: "__preview",
+          type: "leader",
+          layerId,
+          color: "BYLAYER",
+          lineStyle: "BYLAYER",
+          lineWidth: 0,
+          arrowTip: draftPoints[0],
+          elbow,
+          landing,
+          text: textContentInput,
+        };
+      }
+      return null;
+    },
+    [
+      draftPoints,
+      tool,
+      activeLayer,
+      doc.layers,
+      axisLabelInput,
+      hatchPattern,
+      polygonSides,
+      dimMode,
+      textContentInput,
+    ]
+  );
 
   // Multi-entity preview for interactive Move (M) & Copy (CO)
-  const previewEntities: CadEntity[] = useMemo(() => {
-    if (
-      (tool === "move" || tool === "copy") &&
-      draftPoints.length >= 1 &&
-      selectedIds.size > 0
-    ) {
-      const base = draftPoints[0];
-      const dx = effectiveTargetWorld.x - base.x;
-      const dy = effectiveTargetWorld.y - base.y;
-      return doc.entities
-        .filter((e) => selectedIds.has(e.id))
-        .map((e, idx) => ({
-          ...translateEntity(e, dx, dy),
-          id: `__mvcp_preview_${idx}`,
-        }));
-    }
-    return [];
-  }, [tool, draftPoints, selectedIds, effectiveTargetWorld, doc.entities]);
+  const buildPreviewEntities = useCallback(
+    (targetWorld: Point2D): CadEntity[] => {
+      if (
+        (tool === "move" || tool === "copy") &&
+        draftPoints.length >= 1 &&
+        selectedIds.size > 0
+      ) {
+        const base = draftPoints[0];
+        const dx = targetWorld.x - base.x;
+        const dy = targetWorld.y - base.y;
+        const out: CadEntity[] = [];
+        let idx = 0;
+        selectedIds.forEach((id) => {
+          const e = spatialIndex.findEntityById(id);
+          if (!e) return;
+          out.push({
+            ...translateEntity(e, dx, dy),
+            id: `__mvcp_preview_${idx++}`,
+          });
+        });
+        return out;
+      }
+      return [];
+    },
+    [tool, draftPoints, selectedIds, spatialIndex]
+  );
 
-  const dynamicRubberBand = useMemo(() => {
-    if (!dynamicAnchorPt) return null;
-    return {
-      from: dynamicAnchorPt,
-      to: effectiveTargetWorld,
-    };
-  }, [dynamicAnchorPt, effectiveTargetWorld]);
-
-  // Resolve world coordinate with Snap + Shift/F8 Ortho Lock
+  // Resolve world coordinate with spatial-indexed Snap + Shift/F8 Ortho Lock (updates refs only — zero React re-render)
   const computeSnappedWorldPoint = useCallback(
     (screenX: number, screenY: number, shiftOrtho: boolean): Point2D => {
       const rawWorld = screenToWorld({ x: screenX, y: screenY }, vp);
@@ -1082,19 +1119,20 @@ export function CadEditorClient({
               : null;
 
       const snap = findBestSnapPoint(
-        doc,
+        effectiveDoc,
         rawWorld,
         16 / vp.zoom,
         refPt,
-        snapEnabled
+        snapEnabled,
+        spatialIndex
       );
-      setActiveSnap(snap);
+      activeSnapRef.current = snap;
 
       const unOrthoPt = snap ? snap.point : rawWorld;
-      setRawCursorWorld({
+      rawCursorWorldRef.current = {
         x: Math.round(unOrthoPt.x * 10) / 10,
         y: Math.round(unOrthoPt.y * 10) / 10,
-      });
+      };
 
       let worldPt = unOrthoPt;
       if (!snap && (shiftOrtho || orthoToggle) && refPt) {
@@ -1106,7 +1144,17 @@ export function CadEditorClient({
         y: Math.round(worldPt.y * 10) / 10,
       };
     },
-    [vp, tool, clipboard, measurePts, draftPoints, doc, snapEnabled, orthoToggle]
+    [
+      vp,
+      tool,
+      clipboard,
+      measurePts,
+      draftPoints,
+      effectiveDoc,
+      spatialIndex,
+      snapEnabled,
+      orthoToggle,
+    ]
   );
 
   const completeOperationAndReturnToSelect = useCallback(
@@ -1202,16 +1250,8 @@ export function CadEditorClient({
       }
 
       const layerMap = new Map(doc.layers.map((l) => [l.id, l]));
-      const pickEntity = (): CadEntity | undefined => {
-        const tol = 14 / vp.zoom;
-        for (let i = doc.entities.length - 1; i >= 0; i--) {
-          const e = doc.entities[i];
-          const l = layerMap.get(e.layerId);
-          if (l && !l.visible) continue;
-          if (hitTestEntity(e, pt, tol)) return e;
-        }
-        return undefined;
-      };
+      const pickEntity = (): CadEntity | undefined =>
+        pickEntityFromIndex(spatialIndex, pt, 14 / vp.zoom);
 
       if (tool === "select") {
         const hit = pickEntity();
@@ -1680,6 +1720,7 @@ export function CadEditorClient({
       tool,
       awaitingCopyBasePoint,
       doc,
+      spatialIndex,
       selectedIds,
       clipboard,
       commitDocUpdate,
@@ -1734,8 +1775,9 @@ export function CadEditorClient({
       const dist = Number(val);
       if (!Number.isNaN(dist) && dist > 0 && draftPoints.length > 0) {
         const base = draftPoints[draftPoints.length - 1];
-        const dx = cursorWorld.x - base.x;
-        const dy = cursorWorld.y - base.y;
+        const cw = cursorWorldRef.current;
+        const dx = cw.x - base.x;
+        const dy = cw.y - base.y;
         const len = Math.hypot(dx, dy);
         const ux = len > 1e-4 ? dx / len : 1;
         const uy = len > 1e-4 ? dy / len : 0;
@@ -1746,7 +1788,7 @@ export function CadEditorClient({
         setNumericBuffer("");
       }
     },
-    [draftPoints, cursorWorld, commitCanvasPoint]
+    [draftPoints, commitCanvasPoint]
   );
 
   const activateToolOrCommand = useCallback(
@@ -2124,7 +2166,7 @@ export function CadEditorClient({
         }
         // 4. Commit active Dynamic Input point (Distance / Angle)
         if (dynamicAnchorPt !== null) {
-          commitCanvasPoint(effectiveTargetWorld);
+          commitCanvasPoint(computeLiveDynamicState().effectiveTarget);
           return;
         }
         // 5. Idle Enter in Select mode -> Repeat Last Command (lastTool)
@@ -2268,7 +2310,7 @@ export function CadEditorClient({
     commitDocUpdate,
     completeOperationAndReturnToSelect,
     commitCanvasPoint,
-    effectiveTargetWorld,
+    computeLiveDynamicState,
     activateToolOrCommand,
     lastTool,
     selectedIds,
@@ -2294,7 +2336,8 @@ export function CadEditorClient({
         const limits = computeDynamicZoomLimits(
           effectiveDoc,
           rect.width || 800,
-          rect.height || 600
+          rect.height || 600,
+          spatialIndex.getBounds()
         );
         const worldX = (sx - prev.panX) / prev.zoom;
         const worldY = (prev.panY - sy) / prev.zoom;
@@ -2344,7 +2387,8 @@ export function CadEditorClient({
           const limits = computeDynamicZoomLimits(
             effectiveDoc,
             rect.width || 800,
-            rect.height || 600
+            rect.height || 600,
+            spatialIndex.getBounds()
           );
           const worldX = (prevMidSx - prev.panX) / prev.zoom;
           const worldY = (prev.panY - prevMidSy) / prev.zoom;
@@ -2367,16 +2411,194 @@ export function CadEditorClient({
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("touchmove", onTouchMove);
     };
-  }, [effectiveDoc]);
+  }, [effectiveDoc, spatialIndex]);
 
-  // Main Canvas + Tablet Offset Loupe Rendering (rAF-coalesced & resize-guarded to eliminate flicker)
-  useEffect(() => {
-    if (renderRafRef.current !== null) {
-      cancelAnimationFrame(renderRafRef.current);
+  // Direct imperative overlay painter (called on rAF during pointermove & after base canvas paint — ZERO React re-render)
+  const drawOverlayNow = useCallback(() => {
+    const t0 = performance.now();
+    const oCanvas = overlayCanvasRef.current;
+    const baseCanvas = canvasRef.current;
+    if (!oCanvas || !baseCanvas?.parentElement) return;
+    const parent = baseCanvas.parentElement;
+
+    const dpr = window.devicePixelRatio || 1;
+    const w = parent.clientWidth;
+    const h = parent.clientHeight;
+    if (w <= 0 || h <= 0) return;
+
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (oCanvas.width !== targetW || oCanvas.height !== targetH) {
+      oCanvas.width = targetW;
+      oCanvas.height = targetH;
+      oCanvas.style.width = `${w}px`;
+      oCanvas.style.height = `${h}px`;
     }
-    renderRafRef.current = requestAnimationFrame(() => {
-      renderRafRef.current = null;
+
+    const ctx = oCanvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const dynState = computeLiveDynamicState();
+    const targetWorld = dynState.effectiveTarget;
+    const previewEntity = isViewMode ? null : buildPreviewEntity(targetWorld);
+    const previewEntities = isViewMode ? [] : buildPreviewEntities(targetWorld);
+    const dynamicRubberBand =
+      !isViewMode && dynamicAnchorPt
+        ? { from: dynamicAnchorPt, to: targetWorld }
+        : null;
+    const selectionMarquee = marqueeRef.current.active
+      ? {
+          startScreen: marqueeRef.current.startScreen,
+          currentScreen: marqueeRef.current.currentScreen,
+        }
+      : null;
+
+    renderCadOverlayScene(ctx, w, h, effectiveDoc, vp, {
+      darkCanvas: resolvedDark,
+      hideBackgroundGrid: !editorShowGrid,
+      selectedIds: isViewMode ? new Set<string>() : selectedIds,
+      previewEntity,
+      previewEntities,
+      dynamicRubberBand,
+      selectionMarquee,
+      measurePoints: measurePts,
+      spatialIndex,
+      activeSnap: isViewMode ? null : activeSnapRef.current,
+    });
+
+    // Imperative DOM update: Bottom status bar X/Y coordinate readout (0 React re-renders)
+    if (coordDisplayRef.current) {
+      const displayPt = isViewMode ? cursorWorldRef.current : targetWorld;
+      coordDisplayRef.current.textContent = `X:${displayPt.x.toFixed(1)} Y:${displayPt.y.toFixed(1)} mm`;
+    }
+
+    // Imperative DOM update: Floating Dynamic Input HUD position & unlocked numeric values
+    if (!isViewMode && dynamicAnchorPt && dynHudRef.current) {
+      const cs = cursorScreenRef.current;
+      dynHudRef.current.style.left = `${Math.max(8, cs.x + 18)}px`;
+      dynHudRef.current.style.top = `${Math.max(8, cs.y + 18)}px`;
+      if (
+        !dynDistLocked &&
+        dynDistInputRef.current &&
+        document.activeElement !== dynDistInputRef.current
+      ) {
+        dynDistInputRef.current.value = dynState.liveDistance.toFixed(1);
+      }
+      if (
+        !dynAngleLocked &&
+        dynAngleInputRef.current &&
+        document.activeElement !== dynAngleInputRef.current
+      ) {
+        dynAngleInputRef.current.value = dynState.liveAngleDeg.toFixed(1);
+      }
+    }
+
+    // Imperative DOM update: Tablet Offset Magnifier Loupe position & canvas
+    if (effectiveMode === "tablet" && loupeActive) {
+      if (loupeContainerRef.current) {
+        const cs = cursorScreenRef.current;
+        loupeContainerRef.current.style.left = `${Math.max(12, cs.x - 150)}px`;
+        loupeContainerRef.current.style.top = `${Math.max(12, cs.y - 160)}px`;
+      }
+      if (loupeCanvasRef.current) {
+        const lCanvas = loupeCanvasRef.current;
+        const lSize = 136;
+        const lTarget = Math.round(lSize * dpr);
+        if (lCanvas.width !== lTarget || lCanvas.height !== lTarget) {
+          lCanvas.width = lTarget;
+          lCanvas.height = lTarget;
+        }
+        const lCtx = lCanvas.getContext("2d");
+        if (lCtx) {
+          lCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          const magZoom = vp.zoom * 2.4;
+          const loupeVp: ViewportTransform = {
+            zoom: magZoom,
+            panX: lSize / 2 - targetWorld.x * magZoom,
+            panY: lSize / 2 + targetWorld.y * magZoom,
+          };
+          renderCadScene(lCtx, lSize, lSize, effectiveDoc, loupeVp, {
+            darkCanvas: resolvedDark,
+            hideBackgroundGrid: !editorShowGrid,
+            selectedIds,
+            previewEntity,
+            previewEntities,
+            measurePoints: measurePts,
+            spatialIndex,
+          });
+          lCtx.strokeStyle = "#10b981";
+          lCtx.lineWidth = 1.4;
+          lCtx.beginPath();
+          lCtx.moveTo(lSize / 2 - 16, lSize / 2);
+          lCtx.lineTo(lSize / 2 + 16, lSize / 2);
+          lCtx.moveTo(lSize / 2, lSize / 2 - 16);
+          lCtx.lineTo(lSize / 2, lSize / 2 + 16);
+          lCtx.stroke();
+        }
+      }
+    }
+
+    const elapsedMs = performance.now() - t0;
+    overlayRenderCountRef.current += 1;
+    oCanvas.dataset.renderCount = String(overlayRenderCountRef.current);
+    oCanvas.dataset.lastOverlayMs = elapsedMs.toFixed(3);
+    oCanvas.dataset.lastMoveMs = lastMoveMsRef.current.toFixed(3);
+  }, [
+    computeLiveDynamicState,
+    buildPreviewEntity,
+    buildPreviewEntities,
+    isViewMode,
+    dynamicAnchorPt,
+    effectiveDoc,
+    vp,
+    resolvedDark,
+    editorShowGrid,
+    selectedIds,
+    measurePts,
+    spatialIndex,
+    dynDistLocked,
+    dynAngleLocked,
+    effectiveMode,
+    loupeActive,
+  ]);
+
+  const scheduleOverlayRender = useCallback(() => {
+    if (overlayRafRef.current !== null) return;
+    overlayRafRef.current = requestAnimationFrame(() => {
+      overlayRafRef.current = null;
+      drawOverlayNow();
+    });
+  }, [drawOverlayNow]);
+
+  // Keep latest drawOverlayNow ref for base canvas effect without adding overlay-only deps
+  const drawOverlayNowRef = useRef(drawOverlayNow);
+  useEffect(() => {
+    drawOverlayNowRef.current = drawOverlayNow;
+  }, [drawOverlayNow]);
+
+  // Sync locked dynamic input values to DOM inputs when React state updates them
+  useEffect(() => {
+    if (dynDistLocked && dynDistInputRef.current) {
+      dynDistInputRef.current.value = dynDistText;
+    }
+  }, [dynDistLocked, dynDistText]);
+
+  useEffect(() => {
+    if (dynAngleLocked && dynAngleInputRef.current) {
+      dynAngleInputRef.current.value = dynAngleText;
+    }
+  }, [dynAngleLocked, dynAngleText]);
+
+  // Layer 1 (Base Canvas): Re-renders ONLY on document/viewport/layer/theme/grid/QR/resize changes — NEVER on pointermove!
+  useEffect(() => {
+    if (baseRenderRafRef.current !== null) {
+      cancelAnimationFrame(baseRenderRafRef.current);
+    }
+    baseRenderRafRef.current = requestAnimationFrame(() => {
+      baseRenderRafRef.current = null;
       const canvas = canvasRef.current;
+      const oCanvas = overlayCanvasRef.current;
       if (!canvas) return;
       const parent = canvas.parentElement;
       if (!parent) return;
@@ -2394,72 +2616,37 @@ export function CadEditorClient({
         canvas.style.width = `${w}px`;
         canvas.style.height = `${h}px`;
       }
+      if (oCanvas && (oCanvas.width !== targetW || oCanvas.height !== targetH)) {
+        oCanvas.width = targetW;
+        oCanvas.height = targetH;
+        oCanvas.style.width = `${w}px`;
+        oCanvas.style.height = `${h}px`;
+      }
       canvasPixelSizeRef.current = { w, h, dpr };
 
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      renderCadScene(ctx, w, h, effectiveDoc, vp, {
+      renderCadBaseScene(ctx, w, h, effectiveDoc, vp, {
         darkCanvas: resolvedDark,
         hideBackgroundGrid: !editorShowGrid,
-        selectedIds,
-        previewEntity,
-        previewEntities,
-        dynamicRubberBand,
-        selectionMarquee,
-        measurePoints: measurePts,
+        selectedIds: new Set<string>(),
+        skipSelectedHighlightOnBase: true,
+        spatialIndex,
         qrImageElement: qrCanvasImg,
       });
 
-      // Draw Snap Indicator Marker (端点□・中点△・交点×・中心○・垂線∟・最近接◇)
-      if (activeSnap) {
-        drawSnapMarker(ctx, activeSnap, vp);
-      }
-
-      // Draw Offset Magnifier Loupe in Tablet Mode while finger is down
-      if (effectiveMode === "tablet" && loupeActive && loupeCanvasRef.current) {
-        const lCanvas = loupeCanvasRef.current;
-        const lSize = 136;
-        const lTarget = Math.round(lSize * dpr);
-        if (lCanvas.width !== lTarget || lCanvas.height !== lTarget) {
-          lCanvas.width = lTarget;
-          lCanvas.height = lTarget;
-        }
-        const lCtx = lCanvas.getContext("2d");
-        if (lCtx) {
-          lCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          const magZoom = vp.zoom * 2.4;
-          const loupeVp: ViewportTransform = {
-            zoom: magZoom,
-            panX: lSize / 2 - effectiveTargetWorld.x * magZoom,
-            panY: lSize / 2 + effectiveTargetWorld.y * magZoom,
-          };
-          renderCadScene(lCtx, lSize, lSize, effectiveDoc, loupeVp, {
-            darkCanvas: resolvedDark,
-            hideBackgroundGrid: !editorShowGrid,
-            selectedIds,
-            previewEntity,
-            previewEntities,
-            measurePoints: measurePts,
-          });
-          // Precision crosshair inside loupe
-          lCtx.strokeStyle = "#10b981";
-          lCtx.lineWidth = 1.4;
-          lCtx.beginPath();
-          lCtx.moveTo(lSize / 2 - 16, lSize / 2);
-          lCtx.lineTo(lSize / 2 + 16, lSize / 2);
-          lCtx.moveTo(lSize / 2, lSize / 2 - 16);
-          lCtx.lineTo(lSize / 2, lSize / 2 + 16);
-          lCtx.stroke();
-        }
-      }
+      baseRenderCountRef.current += 1;
+      canvas.dataset.renderCount = String(baseRenderCountRef.current);
+      // Re-sync overlay layer immediately after base canvas updates (e.g. pan/zoom/entity commit)
+      drawOverlayNowRef.current();
     });
 
     return () => {
-      if (renderRafRef.current !== null) {
-        cancelAnimationFrame(renderRafRef.current);
-        renderRafRef.current = null;
+      if (baseRenderRafRef.current !== null) {
+        cancelAnimationFrame(baseRenderRafRef.current);
+        baseRenderRafRef.current = null;
       }
     };
   }, [
@@ -2467,18 +2654,21 @@ export function CadEditorClient({
     vp,
     resolvedDark,
     editorShowGrid,
-    selectedIds,
-    previewEntity,
-    previewEntities,
-    dynamicRubberBand,
-    selectionMarquee,
-    measurePts,
-    activeSnap,
-    effectiveMode,
-    loupeActive,
-    effectiveTargetWorld,
+    spatialIndex,
     qrCanvasImg,
+    resizeTick,
   ]);
+
+  // Layer 2 (Overlay Canvas): Re-renders when overlay-only state changes (selection, draftPoints, tool, measure, dynamic locks, loupe)
+  useEffect(() => {
+    scheduleOverlayRender();
+    return () => {
+      if (overlayRafRef.current !== null) {
+        cancelAnimationFrame(overlayRafRef.current);
+        overlayRafRef.current = null;
+      }
+    };
+  }, [scheduleOverlayRender]);
 
   // Save Drawing / Create Revision
   const handleSaveDrawing = async (asNewRevision: boolean): Promise<boolean> => {
@@ -3461,6 +3651,7 @@ export function CadEditorClient({
         <div className="flex-1 relative overflow-hidden bg-white dark:bg-slate-950">
           <canvas
             ref={canvasRef}
+            data-testid="cad-base-canvas"
             style={{ touchAction: "none" }}
             className={`touch-none block ${
               isViewMode
@@ -3560,17 +3751,7 @@ export function CadEditorClient({
                 if (inSelectionPhase) {
                   const rawWorld = screenToWorld({ x: sx, y: sy }, vp);
                   const tol = 14 / vp.zoom;
-                  const layerMap = new Map(doc.layers.map((l) => [l.id, l]));
-                  let hitEnt: CadEntity | undefined;
-                  for (let i = doc.entities.length - 1; i >= 0; i--) {
-                    const ent = doc.entities[i];
-                    const l = layerMap.get(ent.layerId);
-                    if (l && !l.visible) continue;
-                    if (hitTestEntity(ent, rawWorld, tol)) {
-                      hitEnt = ent;
-                      break;
-                    }
-                  }
+                  const hitEnt = pickEntityFromIndex(spatialIndex, rawWorld, tol);
 
                   if (hitEnt) {
                     const hitId = hitEnt.id;
@@ -3589,23 +3770,22 @@ export function CadEditorClient({
                     currentScreen: { x: sx, y: sy },
                     shiftKey: e.shiftKey,
                   };
-                  setSelectionMarquee({
-                    startScreen: { x: sx, y: sy },
-                    currentScreen: { x: sx, y: sy },
-                  });
+                  scheduleOverlayRender();
                   return;
                 }
 
                 const snappedPt = computeSnappedWorldPoint(sx, sy, e.shiftKey);
+                cursorWorldRef.current = snappedPt;
+                const liveDyn = computeLiveDynamicState();
                 const commitPt =
                   dynamicAnchorPt &&
-                  (dynamicState.hasLockedDist || dynamicState.hasLockedAngle)
+                  (liveDyn.hasLockedDist || liveDyn.hasLockedAngle)
                     ? pointFromPolarDeg(
                         dynamicAnchorPt,
-                        dynamicState.hasLockedDist
+                        liveDyn.hasLockedDist
                           ? Number(dynDistText)
                           : dist2D(dynamicAnchorPt, snappedPt),
-                        dynamicState.hasLockedAngle
+                        liveDyn.hasLockedAngle
                           ? Number(dynAngleText)
                           : computePolarDeg(dynamicAnchorPt, snappedPt).angleDeg
                       )
@@ -3614,17 +3794,18 @@ export function CadEditorClient({
               }
             }}
             onMouseMove={(e) => {
+              const tStart = performance.now();
               const rect = e.currentTarget.getBoundingClientRect();
               const sx = e.clientX - rect.left;
               const sy = e.clientY - rect.top;
-              setCursorScreen({ x: sx, y: sy });
+              cursorScreenRef.current = { x: sx, y: sy };
 
               if (isViewMode) {
                 const rawW = screenToWorld({ x: sx, y: sy }, vp);
-                setCursorWorld({
+                cursorWorldRef.current = {
                   x: Math.round(rawW.x * 10) / 10,
                   y: Math.round(rawW.y * 10) / 10,
-                });
+                };
                 if (viewMouseDragRef.current.down) {
                   const dx = e.clientX - viewMouseDragRef.current.lastX;
                   const dy = e.clientY - viewMouseDragRef.current.lastY;
@@ -3645,7 +3826,10 @@ export function CadEditorClient({
                       panY: prev.panY + dy,
                     }));
                   }
+                } else {
+                  scheduleOverlayRender();
                 }
+                lastMoveMsRef.current = performance.now() - tStart;
                 return;
               }
 
@@ -3662,25 +3846,26 @@ export function CadEditorClient({
                   panX: prev.panX + dx,
                   panY: prev.panY + dy,
                 }));
+                lastMoveMsRef.current = performance.now() - tStart;
                 return;
               }
 
               if (marqueeRef.current.active) {
                 marqueeRef.current.currentScreen = { x: sx, y: sy };
-                setSelectionMarquee({
-                  startScreen: marqueeRef.current.startScreen,
-                  currentScreen: { x: sx, y: sy },
-                });
                 const rawW = screenToWorld({ x: sx, y: sy }, vp);
-                setCursorWorld({
+                cursorWorldRef.current = {
                   x: Math.round(rawW.x * 10) / 10,
                   y: Math.round(rawW.y * 10) / 10,
-                });
+                };
+                scheduleOverlayRender();
+                lastMoveMsRef.current = performance.now() - tStart;
                 return;
               }
 
               const pt = computeSnappedWorldPoint(sx, sy, e.shiftKey);
-              setCursorWorld(pt);
+              cursorWorldRef.current = pt;
+              scheduleOverlayRender();
+              lastMoveMsRef.current = performance.now() - tStart;
             }}
             onMouseUp={(e) => {
               if (isViewMode) {
@@ -3716,7 +3901,7 @@ export function CadEditorClient({
                 const startScreen = marqueeRef.current.startScreen;
                 const shiftHeld = marqueeRef.current.shiftKey || e.shiftKey;
                 marqueeRef.current.active = false;
-                setSelectionMarquee(null);
+                scheduleOverlayRender();
 
                 const dragDist = Math.hypot(
                   endScreen.x - startScreen.x,
@@ -3780,7 +3965,7 @@ export function CadEditorClient({
                 const t0 = e.touches[0];
                 const sx = t0.clientX - rect.left;
                 const sy = t0.clientY - rect.top;
-                setCursorScreen({ x: sx, y: sy });
+                cursorScreenRef.current = { x: sx, y: sy };
                 if (isViewMode) {
                   const rawPt = screenToWorld({ x: sx, y: sy }, vp);
                   touchStateRef.current = {
@@ -3799,8 +3984,9 @@ export function CadEditorClient({
                   return;
                 }
                 const pt = computeSnappedWorldPoint(sx, sy, false);
-                setCursorWorld(pt);
+                cursorWorldRef.current = pt;
                 setLoupeActive(true);
+                scheduleOverlayRender();
                 touchStateRef.current = {
                   activeCount: 1,
                   startTime: Date.now(),
@@ -3818,7 +4004,7 @@ export function CadEditorClient({
                 const t0 = e.touches[0];
                 const sx = t0.clientX - rect.left;
                 const sy = t0.clientY - rect.top;
-                setCursorScreen({ x: sx, y: sy });
+                cursorScreenRef.current = { x: sx, y: sy };
                 if (isViewMode) {
                   const prevSx = touchStateRef.current.lastSx ?? sx;
                   const prevSy = touchStateRef.current.lastSy ?? sy;
@@ -3841,8 +4027,9 @@ export function CadEditorClient({
                   return;
                 }
                 const pt = computeSnappedWorldPoint(sx, sy, false);
-                setCursorWorld(pt);
+                cursorWorldRef.current = pt;
                 touchStateRef.current.liftPoint = pt;
+                scheduleOverlayRender();
               }
             }}
             onTouchEnd={(e) => {
@@ -3890,7 +4077,15 @@ export function CadEditorClient({
             }}
           />
 
-          {/* Pinned Comment Markers Overlay (Separated from CAD entities, JWW/DXF, and default Print/PDF) */}
+          {/* Layer 2 (Overlay Canvas): Temporary previews, rubber-band, snap markers, selection highlights & marquee */}
+          <canvas
+            ref={overlayCanvasRef}
+            data-testid="cad-overlay-canvas"
+            style={{ touchAction: "none" }}
+            className="pointer-events-none absolute inset-0 block"
+          />
+
+          {/* Pinned Comment Markers Overlay (Separated from CAD entities, DXF/JWW, and default Print/PDF) */}
           <CanvasCommentPinsOverlay
             comments={comments}
             vp={vp}
@@ -3899,13 +4094,14 @@ export function CadEditorClient({
             onSelectPin={handleSelectCanvasPin}
           />
 
-          {/* Floating Dynamic Input HUD (Edit mode only) */}
+          {/* Floating Dynamic Input HUD (Edit mode only; position & unlocked values updated imperatively on rAF) */}
           {!isViewMode && dynamicAnchorPt !== null && (
             <div
+              ref={dynHudRef}
               data-testid="dynamic-input-hud"
               style={{
-                left: `${Math.max(8, cursorScreen.x + 18)}px`,
-                top: `${Math.max(8, cursorScreen.y + 18)}px`,
+                left: "26px",
+                top: "26px",
               }}
               className="pointer-events-none absolute z-30 flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/95 px-2 py-1 text-[11px] text-slate-100 shadow-xl backdrop-blur"
             >
@@ -3923,11 +4119,7 @@ export function CadEditorClient({
                   data-dyn-field="distance"
                   type="text"
                   inputMode="decimal"
-                  value={
-                    dynDistLocked
-                      ? dynDistText
-                      : dynamicState.liveDistance.toFixed(1)
-                  }
+                  defaultValue=""
                   onFocus={() => setDynActiveField("distance")}
                   onChange={(e) => {
                     const v = e.target.value;
@@ -3943,7 +4135,7 @@ export function CadEditorClient({
                     } else if (e.key === "Enter") {
                       e.preventDefault();
                       e.currentTarget.blur();
-                      commitCanvasPoint(effectiveTargetWorld);
+                      commitCanvasPoint(computeLiveDynamicState().effectiveTarget);
                     } else if (e.key === "Escape") {
                       e.preventDefault();
                       e.currentTarget.blur();
@@ -3971,11 +4163,7 @@ export function CadEditorClient({
                   data-dyn-field="angle"
                   type="text"
                   inputMode="decimal"
-                  value={
-                    dynAngleLocked
-                      ? dynAngleText
-                      : dynamicState.liveAngleDeg.toFixed(1)
-                  }
+                  defaultValue=""
                   onFocus={() => setDynActiveField("angle")}
                   onChange={(e) => {
                     const v = e.target.value;
@@ -3991,7 +4179,7 @@ export function CadEditorClient({
                     } else if (e.key === "Enter") {
                       e.preventDefault();
                       e.currentTarget.blur();
-                      commitCanvasPoint(effectiveTargetWorld);
+                      commitCanvasPoint(computeLiveDynamicState().effectiveTarget);
                     } else if (e.key === "Escape") {
                       e.preventDefault();
                       e.currentTarget.blur();
@@ -4011,12 +4199,13 @@ export function CadEditorClient({
             </div>
           )}
 
-          {/* Tablet Offset Magnifier Loupe (Positioned above-left of touch finger so finger never hides target) */}
+          {/* Tablet Offset Magnifier Loupe (Positioned imperatively via ref on rAF) */}
           {effectiveMode === "tablet" && loupeActive && (
             <div
+              ref={loupeContainerRef}
               style={{
-                left: `${Math.max(12, cursorScreen.x - 150)}px`,
-                top: `${Math.max(12, cursorScreen.y - 160)}px`,
+                left: "12px",
+                top: "12px",
               }}
               className="pointer-events-none absolute z-30 rounded-full border-4 border-emerald-500 shadow-2xl overflow-hidden bg-slate-900"
             >
@@ -5230,10 +5419,8 @@ export function CadEditorClient({
               <span>|</span>
             </>
           )}
-          <span>
-            X:{(isViewMode ? cursorWorld.x : effectiveTargetWorld.x).toFixed(1)}{" "}
-            Y:{(isViewMode ? cursorWorld.y : effectiveTargetWorld.y).toFixed(1)}{" "}
-            mm
+          <span ref={coordDisplayRef} data-testid="cad-cursor-coords">
+            X:0.0 Y:0.0 mm
           </span>
           <span>|</span>
           <span>Zoom:{(vp.zoom * 100).toFixed(2)}%</span>

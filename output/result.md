@@ -1017,3 +1017,47 @@
 - `src/generated/manual-data.json`
 - `src/i18n/dictionaries.ts`
 - `output/result.md`
+
+---
+
+## 21. 描画・作図の高速化（2層キャンバス化・空間分割スナップ・React再レンダリング回避・視界カリング）
+
+### 実施内容
+1. **軽量 2D 空間分割インデックスの新設（独自クリーンルーム実装）**
+   - `src/lib/cad/spatial-index.ts`（`CadSpatialIndex`）を新規作成。可視レイヤー別 AABB 事前計算、適応グリッドハッシュ、大型要素オーバーフローリスト、クエリごとの `Set` 確保ゼロの stamp 方式重複排除、`WeakMap` キャッシュ（`getOrBuildSpatialIndex`）、O(1) の `findEntityById` を実装。
+2. **スナップ計算・ヒットテストの空間インデックス化**
+   - `src/lib/cad/geometry.ts` の `findBestSnapPoint` を全件総当たりから `spatialIndex.queryBBox` によるカーソル近傍探索へ変更。
+   - 交点スナップ計算量爆発防止として、近傍線分上限（`MAX_INTERSECTION_SEGMENTS = 48`）・AABB 重なり判定・ペア判定上限（`MAX_INTERSECTION_PAIRS = 1000`）を追加。
+   - クリック選択用に `pickEntityFromIndex` を追加し、高密度図面の選択判定も高速化。
+3. **レンダラーのベース層/オーバーレイ層分離・視界カリング・極小文字スキップ**
+   - `src/lib/cad/renderer.ts` を `renderCadBaseScene`（背景・グリッド・図面枠・視界カリング済み本体図形・干渉マーカー）と `renderCadOverlayScene`（選択ハイライト・プレビュー・ラバーバンド・計測・窓/交差選択枠・スナップマーカー）へ分離。`renderCadScene` は PDF・QR閲覧・タブレットルーペ向けに後方互換維持。
+   - ベース層では画面矩形＋32px相当余白 AABB と交差しない図形をスキップ（視界カリング）。
+   - 画面上の描画文字高さが `3px` 未満の文字エンティティは `fillText` を完全スキップ。
+   - `computeDynamicZoomLimits` に `precomputedBounds` 引数を追加し、ホイール・ピンチズーム時の全件 bbox 再計算を廃止。
+4. **2層キャンバス化と `pointermove` 時の React 再レンダリング完全回避**
+   - `src/app/editor/[drawingId]/CadEditorClient.tsx` のキャンバスを下層ベース（`cad-base-canvas`）＋上層オーバーレイ（`cad-overlay-canvas`、`pointer-events: none`、DPR・リサイズ同期）に分離。
+   - 高頻度状態（`cursorWorld` / `rawCursorWorld` / `cursorScreen` / `activeSnap` / `selectionMarquee`）を `useState` から `useRef` へ移行し、`pointermove` 中は `requestAnimationFrame` で上層キャンバス・座標表示 `textContent`・ダイナミック入力 HUD・タブレットルーペを直接 DOM 更新。
+   - 回帰テストで判明した React 19 StrictMode 下での Undo/Redo ネスト `setState` 二重発火不具合を `docRef` / `undoStackRef` / `redoStackRef` 方式へ併せて修正。
+   - 内部パフォーマンス改善のみで UI・操作仕様変更がないため、`scripts/generate-manual.ts` は既存同期を維持（`sig=2b75ae8bcfa9`）。
+
+### 検証・実機計測結果
+- `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build`：すべて PASS
+- **10,000 要素合成図面スナップベンチマーク（Node / `tsx`）**：
+  - 空間インデックス構築時間（初回・編集時のみ）：`9.53 ms`
+  - 空間インデックス利用スナップ探索（50回平均）：**`0.0292 ms` / 回**（50回合計 `1.46 ms`、ヒット `33/50`）
+  - 旧総当たり方式（O(N²) 交点判定を 2.5% のみ模擬実行した 1 回分）：`42.22 ms` / 回（**約 1,445 倍高速**）
+- **実 JWW 図面（`A00 プラン図(千種区内山二丁目M) 20.1015 ys○` / 38レイヤー）実機 CDP 計測（`http://localhost:3020`）**：
+  - ステルス 0 バイト HTTP 404・知財クリーンルーム商標スキャン（0 件）：PASS
+  - 2層サイズ一致（`1440×721`）・上層 `pointer-events: none`：PASS
+  - **線分ツール始点クリック前（25回 `mousemove`）**：ベース層再描画 **`0` 回** / React 再レンダリング **`0` 回** / オーバーレイ更新 `25` 回 / 平均処理時間 **`0.568 ms`**（オーバーレイ描画平均 **`0.172 ms`**）
+  - **線分ツール始点クリック後・ラバーバンド＋ダイナミック入力 HUD（25回 `mousemove`）**：ベース層再描画 **`0` 回** / React 再レンダリング **`0` 回** / オーバーレイ更新 `25` 回 / 平均処理時間 **`0.400 ms`**（最大 `0.7 ms`、オーバーレイ描画平均 **`0.164 ms`**）
+  - 回帰検証：線分確定（ベース再描画）・ホイールズーム（`1.08%`→`1.24%`・ベース再描画）・`Ctrl+Z` Undo（`Redo` 有効化・ベース再描画）・`Ctrl+Y` Redo（`Redo` 無効化復帰・ベース再描画）すべて PASS
+  - 確認スクリーンショット：`verify-task18-two-layer-fast-drafting.png`
+- 開発サーバー状態：`http://localhost:3020` 常駐稼働中
+
+### 変更ファイル一覧
+- `src/lib/cad/spatial-index.ts`（新規）
+- `src/lib/cad/geometry.ts`
+- `src/lib/cad/renderer.ts`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `output/result.md`
