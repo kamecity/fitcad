@@ -237,7 +237,7 @@ export function SettingsClient({
         setStatusMsg(data.error || "法人ワークスペースの開設に失敗しました。");
         return;
       }
-      router.push("/tenant-admin");
+      router.push("/admin");
       router.refresh();
     } finally {
       setBusy(false);
@@ -266,7 +266,7 @@ export function SettingsClient({
           )}
         </div>
 
-        {/* Corporate OWNER / ADMIN guidance banner to /tenant-admin */}
+        {/* Corporate OWNER / ADMIN guidance banner to /admin */}
         {isCorpAdmin && (
           <section className="rounded-xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-indigo-950/40 p-5 flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
@@ -279,7 +279,7 @@ export function SettingsClient({
               </p>
             </div>
             <Link
-              href="/tenant-admin"
+              href="/admin"
               className="rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 text-xs font-bold whitespace-nowrap"
             >
               法人管理画面を開く →

@@ -45,7 +45,7 @@ interface InvitationRow {
   createdByName: string;
 }
 
-export function TenantAdminClient({
+export function AdminClient({
   navUser,
   currentRole,
   tenant,
@@ -72,7 +72,9 @@ export function TenantAdminClient({
 }) {
   const router = useRouter();
   const [members, setMembers] = useState<MemberRow[]>([]);
-  const [activeSeatCount, setActiveSeatCount] = useState(quota.billableSeatCount);
+  const [activeSeatCount, setActiveSeatCount] = useState(
+    quota.billableSeatCount
+  );
   const [seatInput, setSeatInput] = useState(String(tenant.seatLimit));
   const [invitations, setInvitations] = useState<InvitationRow[]>([]);
   const [invEmail, setInvEmail] = useState("");
@@ -88,8 +90,8 @@ export function TenantAdminClient({
 
   const loadData = useCallback(async () => {
     const [mRes, iRes] = await Promise.all([
-      fetch("/api/tenant-admin/members"),
-      fetch("/api/tenant-admin/invitations"),
+      fetch("/api/admin/members"),
+      fetch("/api/admin/invitations"),
     ]);
     if (mRes.ok) {
       const mJson = (await mRes.json()) as {
@@ -191,7 +193,9 @@ export function TenantAdminClient({
         body: JSON.stringify({ resume }),
       });
       const data = (await res.json()) as { message?: string; error?: string };
-      setMsg(res.ok ? data.message || "更新しました。" : data.error || "失敗しました。");
+      setMsg(
+        res.ok ? data.message || "更新しました。" : data.error || "失敗しました。"
+      );
       if (res.ok) router.refresh();
     } finally {
       setBusy(false);
@@ -208,7 +212,11 @@ export function TenantAdminClient({
         body: JSON.stringify({ seatLimit: Number(seatInput) }),
       });
       const data = (await res.json()) as { message?: string; error?: string };
-      setMsg(res.ok ? data.message || "シート数を更新しました。" : data.error || "更新に失敗しました。");
+      setMsg(
+        res.ok
+          ? data.message || "シート数を更新しました。"
+          : data.error || "更新に失敗しました。"
+      );
       if (res.ok) {
         await loadData();
         router.refresh();
@@ -223,7 +231,7 @@ export function TenantAdminClient({
     setBusy(true);
     setMsg(null);
     try {
-      const res = await fetch("/api/tenant-admin/invitations", {
+      const res = await fetch("/api/admin/invitations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -239,7 +247,9 @@ export function TenantAdminClient({
         return;
       }
       setInvEmail("");
-      setMsg("招待リンクを発行しました。個人Googleアカウント（@gmail.com等）でも参加できます。");
+      setMsg(
+        "招待リンクを発行しました。個人Googleアカウント（@gmail.com等）でも参加できます。"
+      );
       await loadData();
     } finally {
       setBusy(false);
@@ -247,16 +257,19 @@ export function TenantAdminClient({
   };
 
   const handleDeactivateInvitation = async (id: string) => {
-    await fetch(`/api/tenant-admin/invitations/${id}`, { method: "DELETE" });
+    await fetch(`/api/admin/invitations/${id}`, { method: "DELETE" });
     await loadData();
   };
 
   const handleUpdateMember = async (
     membershipId: string,
-    patch: { role?: "OWNER" | "ADMIN" | "MEMBER"; status?: "ACTIVE" | "REVOKED" }
+    patch: {
+      role?: "OWNER" | "ADMIN" | "MEMBER";
+      status?: "ACTIVE" | "REVOKED";
+    }
   ) => {
     setMsg(null);
-    const res = await fetch(`/api/tenant-admin/members/${membershipId}`, {
+    const res = await fetch(`/api/admin/members/${membershipId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
@@ -276,7 +289,7 @@ export function TenantAdminClient({
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <MemberHeader user={navUser} activeRoute="tenant-admin" />
+      <MemberHeader user={navUser} activeRoute="admin" />
 
       <main className="mx-auto max-w-6xl px-4 py-8 space-y-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -378,7 +391,7 @@ export function TenantAdminClient({
                   type="number"
                   min={1}
                   max={2000}
-                  data-testid="tenant-admin-seat-input"
+                  data-testid="admin-seat-input"
                   value={seatInput}
                   onChange={(e) => setSeatInput(e.target.value)}
                   className="w-28 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm"
@@ -386,7 +399,7 @@ export function TenantAdminClient({
                 <button
                   type="button"
                   disabled={busy}
-                  data-testid="tenant-admin-seat-save-btn"
+                  data-testid="admin-seat-save-btn"
                   onClick={handleUpdateSeats}
                   className="rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-1.5 font-bold"
                 >
@@ -396,7 +409,7 @@ export function TenantAdminClient({
             </div>
 
             <div className="space-y-2.5 text-xs">
-              <div className="font-semibold">プラン契約・お支払い管理（Stripe）</div>
+              <div className="font-semibold">プラン契約とお支払い管理（Stripe）</div>
               <div className="flex flex-wrap gap-2">
                 {tenant.planCode !== "CORP_STANDARD" && (
                   <>
@@ -503,7 +516,9 @@ export function TenantAdminClient({
               <label className="block font-medium mb-1">付与ロール</label>
               <select
                 value={invRole}
-                onChange={(e) => setInvRole(e.target.value as "MEMBER" | "ADMIN")}
+                onChange={(e) =>
+                  setInvRole(e.target.value as "MEMBER" | "ADMIN")
+                }
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
               >
                 <option value="MEMBER">MEMBER（一般メンバー）</option>
@@ -565,7 +580,9 @@ export function TenantAdminClient({
                       <td className="py-2 pr-3">
                         <span className="font-bold">{inv.role}</span>
                         {inv.email && (
-                          <span className="ml-1.5 text-slate-500">({inv.email})</span>
+                          <span className="ml-1.5 text-slate-500">
+                            ({inv.email})
+                          </span>
                         )}
                       </td>
                       <td className="py-2 pr-3">
@@ -582,7 +599,9 @@ export function TenantAdminClient({
                             <button
                               type="button"
                               onClick={() => {
-                                void navigator.clipboard.writeText(inv.inviteUrl);
+                                void navigator.clipboard.writeText(
+                                  inv.inviteUrl
+                                );
                                 setCopiedId(inv.id);
                                 setTimeout(() => setCopiedId(null), 1800);
                               }}
@@ -597,7 +616,9 @@ export function TenantAdminClient({
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleDeactivateInvitation(inv.id)}
+                              onClick={() =>
+                                void handleDeactivateInvitation(inv.id)
+                              }
                               className="inline-flex items-center gap-1 rounded border border-rose-300 text-rose-600 px-2 py-1 hover:bg-rose-50"
                             >
                               <Trash2 className="h-3 w-3" />
@@ -622,10 +643,10 @@ export function TenantAdminClient({
           <div>
             <h2 className="text-base font-bold flex items-center gap-2">
               <Users className="h-4 w-4 text-indigo-600" />
-              <span>所属メンバー管理と退職・外注終了時の切り離し</span>
+              <span>所属メンバー管理と退職や外注終了時の切り離し</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              「アクセス遮断（REVOKED）」を実行すると、相手の個人アカウントを削除せずに当法人データへのアクセスのみ即座に遮断します（図面・コメント履歴は法人側に残ります）。
+              「アクセス遮断（REVOKED）」を実行すると、相手の個人アカウントを削除せずに当法人データへのアクセスのみ即座に遮断します（図面とコメント履歴は法人側に残ります）。
             </p>
           </div>
 
@@ -656,7 +677,10 @@ export function TenantAdminClient({
                         value={m.role}
                         onChange={(e) =>
                           void handleUpdateMember(m.membershipId, {
-                            role: e.target.value as "OWNER" | "ADMIN" | "MEMBER",
+                            role: e.target.value as
+                              | "OWNER"
+                              | "ADMIN"
+                              | "MEMBER",
                           })
                         }
                         className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"

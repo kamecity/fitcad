@@ -43,7 +43,7 @@ export function MemberHeader({
     | "projects"
     | "tasks"
     | "clash-check"
-    | "tenant-admin"
+    | "admin"
     | "settings"
     | "device-settings"
     | "manual"
@@ -184,10 +184,10 @@ export function MemberHeader({
             </Link>
             {isCorpAdmin && (
               <Link
-                href="/tenant-admin"
-                data-testid="nav-tenant-admin"
+                href="/admin"
+                data-testid="nav-admin"
                 className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-bold transition ${
-                  activeRoute === "tenant-admin"
+                  activeRoute === "admin"
                     ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
                     : "text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50/70 dark:hover:bg-slate-800"
                 }`}

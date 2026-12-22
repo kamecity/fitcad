@@ -3232,7 +3232,7 @@ export function CadEditorClient({
       activeQrShareUrl ||
       (typeof window !== "undefined"
         ? `${window.location.origin}/v/preview`
-        : "https://fitcadapp.com/v/preview");
+        : "https://fitcad.app/v/preview");
     void QRCode.toDataURL(targetUrl, {
       margin: 1,
       width: 220,

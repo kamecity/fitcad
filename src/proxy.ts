@@ -20,7 +20,15 @@ import { verifyExternalApiRequest } from "@/lib/external-api-guard";
 import { mapMembershipRoleToTenantRole } from "@/lib/plans";
 
 // 公開固定ルート（未ログインでもアクセス可能）
-const PUBLIC_EXACT_PATHS = new Set(["/", "/login"]);
+const PUBLIC_EXACT_PATHS = new Set([
+  "/",
+  "/pricing",
+  "/legal",
+  "/terms",
+  "/privacy",
+  "/faq",
+  "/login",
+]);
 const PUBLIC_API_PATTERNS = [
   /^\/api\/auth\/(google|logout|me)$/,
 ];
@@ -30,7 +38,7 @@ const MEMBER_EXACT_PATHS = new Set([
   "/projects",
   "/tasks",
   "/clash-check",
-  "/tenant-admin",
+  "/admin",
   "/settings",
   "/device-settings",
   "/manual",
@@ -39,7 +47,7 @@ const MEMBER_API_PATTERNS = [
   /^\/api\/projects(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/tasks$/,
   /^\/api\/workspaces(\/(switch|claim-guest))?$/,
-  /^\/api\/tenant-admin\/(members|invitations)(\/[A-Za-z0-9_-]+)?$/,
+  /^\/api\/admin\/(members|invitations)(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/billing\/(checkout|portal|cancel|seats)$/,
   /^\/api\/models$/,
   /^\/api\/models\/[A-Za-z0-9_-]+$/,
@@ -432,7 +440,7 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 5. 会員エリアルート（`/projects`, `/settings`, `/tenant-admin`, `/manual`, 会員API）
+  // 5. 会員エリアルート（`/projects`, `/settings`, `/admin`, `/manual`, 会員API）
   if (isMemberPath(path)) {
     const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
     const session = verifySessionToken(token);
@@ -473,10 +481,10 @@ export async function proxy(request: NextRequest) {
       return createStealth404Response();
     }
 
-    // 法人管理画面（`/tenant-admin`, `/api/tenant-admin/*`）は 法人テナントの OWNER / ADMIN のみ許可（MEMBER や個人プランは 0バイト 404）
+    // 法人管理画面（`/admin`, `/api/admin/*`）は 法人テナントの OWNER / ADMIN のみ許可（MEMBER や個人プランは 0バイト 404）
     if (
-      path === "/tenant-admin" ||
-      path.startsWith("/api/tenant-admin/")
+      path === "/admin" ||
+      path.startsWith("/api/admin/")
     ) {
       if (
         effectiveTenantType !== "CORPORATE" ||

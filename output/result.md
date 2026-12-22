@@ -1637,3 +1637,66 @@
 - `scripts/generate-manual.ts`
 - `src/generated/manual-data.json`
 - `output/result.md`
+
+
+## 31. 本番公開準備（`/admin` 統一・Stripe審査対応 `(public)` 公開6ページ整備・GCP / Cloud SQL / Cloud Run 本番構築）
+
+### 実施内容
+1. **法人管理画面パスの統一（`/tenant-admin` → `/admin`）**
+   - `src/app/tenant-admin` → `src/app/admin`（`page.tsx` / `AdminClient.tsx`）および `src/app/api/tenant-admin/*` → `src/app/api/admin/*`（`members` / `invitations`）へ完全移行。
+   - `src/proxy.ts`、`src/components/MemberHeader.tsx`、`src/app/settings/SettingsClient.tsx`、`src/app/api/billing/checkout/route.ts`、`src/app/api/billing/portal/route.ts`、`scripts/generate-manual.ts` の参照をすべて `/admin` へ統一。
+   - 法人 `OWNER` / `ADMIN` 以外（未ログイン・個人契約・法人 `MEMBER`）の `/admin` アクセス、および廃止した旧 `/tenant-admin` への全アクセス（法人 `OWNER` を含む）に対してボディ完全空（0バイト）の HTTP 404 を返却。
+2. **Stripe審査対応 `(public)` 公開ページ群の実装（ログイン不要）**
+   - `src/lib/legal.ts`：販売事業者（`大井企画`）、運営統括責任者、所在地、連絡先メールアドレス・電話番号、営業時間等の定数を一元管理し、`NEXT_PUBLIC_LEGAL_*` 環境変数での差し替えに対応。
+   - `src/components/PublicSiteShell.tsx` および `src/app/(public)/layout.tsx`：全公開ページ共通ヘッダー・フッターナビゲーション（`/`・`/pricing`・`/faq`・`/terms`・`/privacy`・`/legal`・`/login`）。
+   - `src/app/(public)/page.tsx`（`/`）：ブラウザ完結 2D/2.5D CAD・Web Worker 干渉チェック・ティアドロップ型ピン連携・QR図面共有の概要、料金プラン概要、`/pricing` および `/login` 導線。
+   - `src/app/(public)/pricing/page.tsx`（`/pricing`）：`src/lib/plans.ts` 直結の全6プラン（個人4・法人2）詳細カードおよび機能比較表、セルフサービス方針の明記。
+   - `src/app/(public)/legal/page.tsx`（`/legal`）：特定商取引法に基づく表記（販売価格・支払方法と時期・即時引渡・期間満了解約条件・動作環境）。
+   - `src/app/(public)/terms/page.tsx`（`/terms`）：SaaS 利用規約（Google認証、法人招待と `REVOKED` 即時遮断、Stripe決済と日割り、期間満了解約と無料枠自動移行、免責、東京地裁合意管轄）。
+   - `src/app/(public)/privacy/page.tsx`（`/privacy`）：プライバシーポリシー（Google最小スコープ情報、図面JSON、Stripe PCI DSS 非保持決済、委託先 Google Cloud / Firebase / Stripe、開示請求窓口）。
+   - `src/app/(public)/faq/page.tsx`（`/faq`）：料金プラン、干渉チェック月5回制限とWeb Worker演算、非会員QR共有、解約、法人アカウント管理、動作環境とDXF/JWW互換に関するFAQ。
+3. **GCP / Firebase / Cloud SQL / Cloud Run 本番基盤構築（`project = fitcad` / `asia-northeast1`）**
+   - **API 有効化**：`run.googleapis.com`、`sqladmin.googleapis.com`、`artifactregistry.googleapis.com`、`secretmanager.googleapis.com`、`firebase.googleapis.com`、`identitytoolkit.googleapis.com`、`cloudbuild.googleapis.com`。
+   - **Artifact Registry**：`asia-northeast1-docker.pkg.dev/fitcad/fitcad`（Docker 形式）を作成。
+   - **Cloud SQL（PostgreSQL 16）**：インスタンス `fitcad-db`（`asia-northeast1`、`ENTERPRISE` / `db-f1-micro` / 10GB SSD）、DB `fitcad`、専用ユーザー `fitcad_app` を作成し、`cloud-sql-proxy` v2.14.3 経由で既存 **Migration 1〜13 すべてを本番適用完了**。
+   - **Secret Manager & IAM**：本番 Unix ソケット接続用 `DATABASE_URL` および `FITCAD_SESSION_SECRET` を Secret Manager に登録。最小権限の専用実行 SA `fitcad-cloudrun@fitcad.iam.gserviceaccount.com`（`roles/cloudsql.client`, `roles/secretmanager.secretAccessor`, `roles/firebaseauth.admin`）を作成。
+   - **Firebase Authentication**：GCP プロジェクト `fitcad` に Firebase および Web アプリ `fitcad-web`（`1:27945614706:web:824ac66503781b76c731eb`）を追加し、Identity Toolkit 承認済みドメインに `fitcad.app` を追加完了。
+   - **コンテナビルド & Cloud Run デプロイ**：`Dockerfile`（`node:22-bookworm-slim` / `output: "standalone"` / Prisma エンジン同梱 / 本番 `NEXT_PUBLIC_ENABLE_DEV_LOGIN=false`）および `.dockerignore` を作成し、Cloud Build でビルド・プッシュ後、Cloud Run サービス `fitcad`（`https://fitcad-27945614706.asia-northeast1.run.app`）へデプロイ完了。
+   - **カスタムドメインマッピング**：Cloud Run `DomainMapping` リソース `fitcad.app` → `fitcad`（`asia-northeast1`）を作成済み（Google Search Console でのドメイン所有権確認完了後に証明書発行・ルーティング有効化）。
+
+### 検証結果
+- ローカルビルド検証：`npx next typegen` / `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build` すべて PASS（全62ルート正常ビルド・`tenant-admin` コード残存 0 件）
+- ローカル & 本番 Cloud Run（`https://fitcad-27945614706.asia-northeast1.run.app`）実機疎通検証：
+  - 未ログイン HTTP 200：`/`、`/pricing`、`/legal`、`/terms`、`/privacy`、`/faq`、`/login`、`/api/auth/me` すべて HTTP 200 PASS
+  - `/admin` 権限検証：法人 `OWNER` / `ADMIN` のみ HTTP 200、未ログイン・個人契約・法人 `MEMBER`・旧 `/tenant-admin` はすべてボディ完全空（0バイト）の HTTP 404 PASS
+  - 本番 Cloud Run ステルス 0 バイト HTTP 404：`/admin`、`/api/admin/members`、`/tenant-admin`、`/projects`、`/sysadmin`、POST `/api/auth/dev-login`、`/api/external/v1/projects`、`/robots.txt`、未定義パスすべて `status=404`・`bytes=0`・`set-cookie=null`・`x-powered-by=null` PASS
+
+### 変更・新規作成ファイル一覧
+- `..\common\ENVIRONMENT.md`
+- `.env.example`
+- `Dockerfile`（新規）
+- `.dockerignore`（新規）
+- `src/lib/legal.ts`（新規）
+- `src/components/PublicSiteShell.tsx`（新規）
+- `src/app/(public)/layout.tsx`（新規）
+- `src/app/(public)/page.tsx`（新規、`src/app/page.tsx` から移行・刷新）
+- `src/app/(public)/pricing/page.tsx`（新規）
+- `src/app/(public)/legal/page.tsx`（新規）
+- `src/app/(public)/terms/page.tsx`（新規）
+- `src/app/(public)/privacy/page.tsx`（新規）
+- `src/app/(public)/faq/page.tsx`（新規）
+- `src/app/admin/page.tsx`（`src/app/tenant-admin/page.tsx` から移動）
+- `src/app/admin/AdminClient.tsx`（`src/app/tenant-admin/TenantAdminClient.tsx` から移動）
+- `src/app/api/admin/members/route.ts`（移動）
+- `src/app/api/admin/members/[membershipId]/route.ts`（移動）
+- `src/app/api/admin/invitations/route.ts`（移動）
+- `src/app/api/admin/invitations/[invitationId]/route.ts`（移動）
+- `src/proxy.ts`
+- `src/components/MemberHeader.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/api/billing/checkout/route.ts`
+- `src/app/api/billing/portal/route.ts`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `scripts/generate-manual.ts`
+- `src/generated/manual-data.json`
+- `output/result.md`

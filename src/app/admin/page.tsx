@@ -1,9 +1,9 @@
 import { notFound } from "next/navigation";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { computeEffectiveQuota } from "@/lib/quota";
-import { TenantAdminClient } from "./TenantAdminClient";
+import { AdminClient } from "./AdminClient";
 
-export default async function TenantAdminPage() {
+export default async function CorporateAdminPage() {
   const ctx = await getAuthenticatedContext();
   if (
     !ctx ||
@@ -16,7 +16,7 @@ export default async function TenantAdminPage() {
   const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
 
   return (
-    <TenantAdminClient
+    <AdminClient
       navUser={{
         displayName: ctx.user.displayName,
         email: ctx.user.email,
@@ -33,7 +33,10 @@ export default async function TenantAdminPage() {
         tenantNumber: ctx.tenant.tenantNumber,
         tenantCode: ctx.tenant.tenantCode,
         planCode: ctx.tenant.planCode,
-        seatLimit: Math.max(1, ctx.tenant.seatLimit || ctx.tenant.maxBillableSeats || 1),
+        seatLimit: Math.max(
+          1,
+          ctx.tenant.seatLimit || ctx.tenant.maxBillableSeats || 1
+        ),
         storageLimitMb: ctx.tenant.storageLimitMb,
         clashCheckMonthlyLimit: ctx.tenant.clashCheckMonthlyLimit,
         stripeStatus: ctx.tenant.stripeStatus,

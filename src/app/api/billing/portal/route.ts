@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
 
   const origin = resolveModelPublicOrigin(request);
   const returnPath =
-    ctx.tenant.tenantType === "CORPORATE" ? "/tenant-admin" : "/settings";
+    ctx.tenant.tenantType === "CORPORATE" ? "/admin" : "/settings";
 
   if (isStripeConfigured()) {
     try {
