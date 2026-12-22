@@ -506,7 +506,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
       setSelectedFolderId(null);
     }
     setStatusMsg(
-      `プロジェクト「${target.name}」を削除しました（残存図面は work 直下へ退避済み）。`
+      `プロジェクト「${target.name}」を削除しました（残存図面は「作業用」直下へ退避済み）。`
     );
     await loadProjects();
   };
@@ -1821,7 +1821,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                                 )}
                               </div>
                               <div className="text-[10px] text-slate-400 truncate">
-                                {proj?.name || "work"}
+                                {proj?.name || "作業用"}
                                 {folder ? ` / ${folder.name}` : "（直下）"}
                                 {hasDistinctDrawingTitle
                                   ? ` | 表題欄: ${d.drawingTitle}`
@@ -2121,7 +2121,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                 <p>
                   削除を実行するとフォルダ構成は解除され、配下の図面{" "}
                   {deleteTargetDrawingCount} 件は削除せず既定の{" "}
-                  <b>work プロジェクト直下</b>へ安全に自動退避されます。
+                  <b>作業用 プロジェクト直下</b>へ安全に自動退避されます。
                 </p>
               </div>
             ) : (
@@ -2164,7 +2164,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
               <p className="text-[11px] text-slate-500 mt-0.5">
                 作成先:{" "}
                 <b>
-                  {projectMap.get(folderCreateModal.projectId)?.name || "work"}
+                  {projectMap.get(folderCreateModal.projectId)?.name || "作業用"}
                 </b>
               </p>
             </div>
@@ -2268,7 +2268,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                   ）は削除されず、親プロジェクト「
                   <b>
                     {projectMap.get(folderDeleteTarget.projectId)?.name ||
-                      "work"}
+                      "作業用"}
                   </b>
                   」直下へ安全に移動します。
                 </>
@@ -2362,7 +2362,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                   >
                     {editableProjects.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.isDefaultWork ? "work（作業用既定）" : p.name}
+                        {p.isDefaultWork ? "作業用（既定）" : p.name}
                       </option>
                     ))}
                   </select>
@@ -2458,7 +2458,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   表題欄の工事名は所属プロジェクト「
                   <b>
-                    {projectMap.get(editModalDrawing.projectId)?.name || "work"}
+                    {projectMap.get(editModalDrawing.projectId)?.name || "作業用"}
                   </b>
                   」が自動反映されます。
                 </p>
@@ -2566,7 +2566,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                       >
                         {editableProjects.map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.isDefaultWork ? "work" : p.name}
+                            {p.isDefaultWork ? "作業用" : p.name}
                           </option>
                         ))}
                       </select>

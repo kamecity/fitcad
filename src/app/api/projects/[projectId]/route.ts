@@ -28,7 +28,7 @@ export async function PATCH(
 
   if (project.isDefaultWork) {
     return NextResponse.json(
-      { error: "既定の「work」プロジェクトは名称変更・外部コード紐付け・共有制限できません。" },
+      { error: "既定の「作業用」プロジェクトは名称変更・外部コード紐付け・共有制限できません。" },
       { status: 400 }
     );
   }
@@ -58,9 +58,9 @@ export async function PATCH(
         { status: 400 }
       );
     }
-    if (trimmed.toLowerCase() === "work") {
+    if (trimmed === "作業用") {
       return NextResponse.json(
-        { error: "「work」は既定プロジェクト専用名のため使用できません。" },
+        { error: "「作業用」は既定プロジェクト専用名のため使用できません。" },
         { status: 400 }
       );
     }
@@ -195,7 +195,7 @@ export async function DELETE(
 
   if (project.isDefaultWork) {
     return NextResponse.json(
-      { error: "既定の「work」プロジェクトは削除できません。" },
+      { error: "既定の「作業用」プロジェクトは削除できません。" },
       { status: 400 }
     );
   }
@@ -215,7 +215,7 @@ export async function DELETE(
   const now = new Date();
 
   await prisma.$transaction([
-    // プロジェクト配下に残っている未削除図面は安全に work 直下へ退避する
+    // プロジェクト配下に残っている未削除図面は安全に作業用直下へ退避する
     prisma.drawing.updateMany({
       where: {
         tenantId: ctx.tenant.id,

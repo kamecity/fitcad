@@ -915,3 +915,56 @@
 - `src/app/manual/ManualClient.tsx`
 - `src/generated/manual-data.json`（自動生成更新）
 - `output/result.md`
+
+---
+
+## 19. 既定プロジェクト名の変更（`work` → `作業用`）
+
+### 実施内容
+1. **内部仕様の維持と非破壊 DB マイグレーション**
+   - `isDefaultWork` カラム、`workProjectId` API レスポンスキー、`ensureTenantWorkProject` 関数等の内部識別子・互換構造は一切変更せず維持。
+   - 非破壊マイグレーション `prisma/migrations/20261222052500_rename_default_project_to_sagyouyou/migration.sql` を作成・適用し、全テナントの既定プロジェクト（`isDefaultWork = TRUE` かつ `deletedAt IS NULL`）の `name` を `作業用` へ更新。
+   - 適用後確認：個人テナント・法人テナント計2件がすべて `作業用` に統一され、`name <> '作業用'` および重複ともに `0` 件であることを確認。
+2. **シード・バックエンド・予約名バリデーション更新**
+   - `prisma/seed.ts`、`src/lib/projects-access.ts` の新規作成名称を `作業用` に変更（再シード時の既存名称補正も追加）。
+   - `src/app/api/projects/route.ts` および `src/app/api/projects/[projectId]/route.ts` の予約名検証・保護エラーメッセージを `作業用` に統一。
+   - `src/app/api/drawings/export-zip/route.ts`、`src/app/api/public/share/[token]/route.ts`、`src/app/v/[token]/page.tsx` のフォールバック名を `作業用` に統一。
+   - `prisma/schema.prisma` の `isDefaultWork` 説明コメントを `作業用` に更新。
+3. **UI 表示・マニュアルの統一**
+   - `src/app/projects/ProjectsClient.tsx` の格納先表示（`作業用（直下）`）、新規図面作成モーダル（`作業用（既定）`）、編集モーダルコピー先（`作業用`）、フォルダ作成・削除確認モーダル、削除後メッセージ、各フォールバックを `作業用` に統一。
+   - `src/app/editor/[drawingId]/CadEditorClient.tsx` の `currentProject` 既定props表示名を `作業用` に更新。
+   - `scripts/generate-manual.ts`、`src/app/manual/ManualClient.tsx` に既定プロジェクト `作業用`（編集・削除不可、未指定図面の格納先・退避先）を追記し、`npm run generate:manual` で `src/generated/manual-data.json` を最新化（署名 `2c5941e28782`）。
+
+### 検証結果
+- `npx prisma migrate deploy`：PASS（7 migrations applied）
+- `npm run generate:manual`：PASS（`sig=2c5941e28782`, `tools=20`, `langs=9`）
+- `npx tsc --noEmit`：PASS（エラー 0 件）
+- `npm run lint`：PASS（エラー・警告 0 件）
+- `npm run verify:jww`：PASS（Ver.600 / Ver.803 / DXF AC1009 / 参照15ファイル全件）
+- `npm run build`：PASS（Next.js 16.5.0 Turbopack 本番ビルド成功）
+- 実機ブラウザ確認（Headless Chrome CDP / `http://localhost:3020`）：
+  - ステルス 0 バイト HTTP 404（`/nonexistent-stealth-t16`, `/api/projects`, `/manual`）：PASS（`x-robots-tag` / `cache-control` のみ、`content-type` / `set-cookie` / `x-powered-by` 非付与）
+  - 知財クリーンルーム商標スキャン（`AutoCAD` / `Autodesk` / `Jw_cad`）：PASS（0 件）
+  - `/projects` 左ツリー既定行：`作業用` + `既定` バッジ + ブリーフケースアイコン + 直下件数 `(4)` + `+` ボタンのみ（ペン・削除なし）を確認
+  - 右ペインパンくず：`[ブリーフケース] 作業用`、一覧格納先：全4行 `作業用（直下）` を確認
+  - 新規作成モーダル（`作業用（既定）`）・編集モーダルコピー先（`作業用`）および `/manual`・`/editor` 切替メニューで不要な `work` 表記 `0` 件を確認
+  - API 保護：`POST /api/projects { name: "作業用" }`、`PATCH /api/projects/<id>`、`DELETE /api/projects/<id>` がすべて HTTP `400` で拒否されることを確認
+  - 確認スクリーンショット：`verify-task16-default-project-sagyouyou.png`
+- 開発サーバー状態：`http://localhost:3020` 常駐稼働中
+
+### 変更ファイル一覧
+- `prisma/migrations/20261222052500_rename_default_project_to_sagyouyou/migration.sql`（新規）
+- `prisma/schema.prisma`
+- `prisma/seed.ts`
+- `scripts/generate-manual.ts`
+- `src/app/api/drawings/export-zip/route.ts`
+- `src/app/api/projects/[projectId]/route.ts`
+- `src/app/api/projects/route.ts`
+- `src/app/api/public/share/[token]/route.ts`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/manual/ManualClient.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/v/[token]/page.tsx`
+- `src/generated/manual-data.json`
+- `src/lib/projects-access.ts`
+- `output/result.md`

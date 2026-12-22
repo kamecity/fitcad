@@ -183,9 +183,9 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
-  if (name.toLowerCase() === "work") {
+  if (name === "作業用") {
     return NextResponse.json(
-      { error: "「work」は既定の作業用プロジェクト名のため新規作成できません。" },
+      { error: "「作業用」は既定プロジェクト専用名のため新規作成できません。" },
       { status: 400 }
     );
   }

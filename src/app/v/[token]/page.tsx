@@ -79,7 +79,7 @@ export default async function PublicShareViewerPage(context: {
     scale: share.drawing.scale,
     paperSize: (share.drawing.paperSize as PaperSize) || "A3",
     companyName: share.drawing.tenant.name,
-    projectName: share.drawing.project?.name || "work",
+    projectName: share.drawing.project?.name || "作業用",
     authorName: effectiveAuthor,
     updatedAt: effectiveDate,
   }) as unknown as Record<string, unknown>;

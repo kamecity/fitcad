@@ -194,7 +194,7 @@ model Project {
   id                String          @id @default(cuid())
   tenantId          String
   name              String
-  isDefaultWork     Boolean         @default(false) // テナント既定の「work」作業用プロジェクト（削除・名称変更不可）
+  isDefaultWork     Boolean         @default(false) // テナント既定の「作業用」プロジェクト（削除・名称変更不可）
   externalProjectId String?                         // 社内ポータル自動接続用の外部プロジェクトID（一般UI非表示）
   externalSiteCode  String?                         // 外部現場コード（一般UI非表示）
   externalSyncedAt  DateTime?                       // 外部正本からの最終同期日時

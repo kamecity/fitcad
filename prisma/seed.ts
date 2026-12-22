@@ -24,10 +24,15 @@ async function ensureWorkProjectForSeed(tenantId: string) {
     work = await prisma.project.create({
       data: {
         tenantId,
-        name: "work",
+        name: "作業用",
         isDefaultWork: true,
         sortOrder: -100,
       },
+    });
+  } else if (work.name !== "作業用") {
+    work = await prisma.project.update({
+      where: { id: work.id },
+      data: { name: "作業用" },
     });
   }
   await prisma.folder.updateMany({

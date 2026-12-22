@@ -57,7 +57,7 @@ export async function POST(request: NextRequest) {
     const proj = viewableProjects.get(pId || workProject.id);
     const projSegment = proj
       ? proj.name.replace(/[\\/:*?"<>|]/g, "_")
-      : "work";
+      : "作業用";
     if (!fId) return projSegment;
     const names: string[] = [];
     let cur = folderMap.get(fId);

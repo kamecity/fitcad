@@ -37,8 +37,8 @@ export function isProjectExternallyManaged(project: {
 }
 
 /**
- * テナントごとの既定作業用プロジェクト「work」（外部連携なし・削除および名称変更不可）を保証し、
- * projectId 未割当の既存フォルダ・図面を安全に work（または親フォルダのプロジェクト）へ紐付ける。
+ * テナントごとの既定プロジェクト「作業用」（外部連携なし・削除および名称変更不可）を保証し、
+ * projectId 未割当の既存フォルダ・図面を安全に作業用（または親フォルダのプロジェクト）へ紐付ける。
  */
 export async function ensureTenantWorkProject(tenantId: string) {
   let work = await prisma.project.findFirst({
@@ -59,7 +59,7 @@ export async function ensureTenantWorkProject(tenantId: string) {
     work = await prisma.project.create({
       data: {
         tenantId,
-        name: "work",
+        name: "作業用",
         isDefaultWork: true,
         sortOrder: -100,
       },
@@ -71,7 +71,7 @@ export async function ensureTenantWorkProject(tenantId: string) {
     });
   }
 
-  // 未割当フォルダ・図面があれば work（または所属フォルダの projectId）へバックフィル
+  // 未割当フォルダ・図面があれば作業用（または所属フォルダの projectId）へバックフィル
   const [unassignedFolderCount, unassignedDrawingCount] = await Promise.all([
     prisma.folder.count({
       where: { tenantId, projectId: null, deletedAt: null },
@@ -124,7 +124,7 @@ export function resolveProjectAccess(
   const hasCadLicense = hasCadLicenseRole(user.tenantRole);
   const isTenantAdmin = hasTenantAdminRole(user.tenantRole);
 
-  // 1. 既定の work プロジェクト: テナント内の有効メンバー全員が利用可能（削除・名称変更・共有制限は不可）
+  // 1. 既定の作業用プロジェクト: テナント内の有効メンバー全員が利用可能（削除・名称変更・共有制限は不可）
   if (project.isDefaultWork) {
     return {
       canView: true,

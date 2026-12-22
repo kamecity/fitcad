@@ -107,7 +107,7 @@ export function CadEditorClient({
   drawingId,
   currentProject = {
     id: "work",
-    name: "work",
+    name: "作業用",
     isDefaultWork: true,
     isExternallyManaged: false,
   },
