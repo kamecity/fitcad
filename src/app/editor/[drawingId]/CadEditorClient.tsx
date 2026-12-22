@@ -156,7 +156,8 @@ export function CadEditorClient({
     updatedDate: string;
   };
 }) {
-  const { t, resolvedDark, inputMode, setShowGrid } = useAppPreferences();
+  const { t, resolvedDark, inputMode, setShowGrid, lineWidthMode } =
+    useAppPreferences();
   const editorShowGrid = Boolean(initialShowGrid);
 
   useEffect(() => {
@@ -2457,6 +2458,7 @@ export function CadEditorClient({
     renderCadOverlayScene(ctx, w, h, effectiveDoc, vp, {
       darkCanvas: resolvedDark,
       hideBackgroundGrid: !editorShowGrid,
+      lineWidthMode,
       selectedIds: isViewMode ? new Set<string>() : selectedIds,
       previewEntity,
       previewEntities,
@@ -2521,6 +2523,7 @@ export function CadEditorClient({
           renderCadScene(lCtx, lSize, lSize, effectiveDoc, loupeVp, {
             darkCanvas: resolvedDark,
             hideBackgroundGrid: !editorShowGrid,
+            lineWidthMode,
             selectedIds,
             previewEntity,
             previewEntities,
@@ -2554,6 +2557,7 @@ export function CadEditorClient({
     vp,
     resolvedDark,
     editorShowGrid,
+    lineWidthMode,
     selectedIds,
     measurePts,
     spatialIndex,
@@ -2631,6 +2635,7 @@ export function CadEditorClient({
       renderCadBaseScene(ctx, w, h, effectiveDoc, vp, {
         darkCanvas: resolvedDark,
         hideBackgroundGrid: !editorShowGrid,
+        lineWidthMode,
         selectedIds: new Set<string>(),
         skipSelectedHighlightOnBase: true,
         spatialIndex,
@@ -2639,6 +2644,7 @@ export function CadEditorClient({
 
       baseRenderCountRef.current += 1;
       canvas.dataset.renderCount = String(baseRenderCountRef.current);
+      canvas.dataset.lineWidthMode = lineWidthMode;
       // Re-sync overlay layer immediately after base canvas updates (e.g. pan/zoom/entity commit)
       drawOverlayNowRef.current();
     });
@@ -2654,6 +2660,7 @@ export function CadEditorClient({
     vp,
     resolvedDark,
     editorShowGrid,
+    lineWidthMode,
     spatialIndex,
     qrCanvasImg,
     resizeTick,

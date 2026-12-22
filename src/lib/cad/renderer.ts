@@ -17,6 +17,10 @@ import {
   type BoundingBox2D,
   type SnapCandidate,
 } from "./geometry";
+import {
+  resolveDisplayLineWidth,
+  type LineWidthDisplayMode,
+} from "./line-width-mode";
 import type { CadSpatialIndex } from "./spatial-index";
 
 export interface ViewportTransform {
@@ -76,6 +80,7 @@ export interface RenderOptions {
   spatialIndex?: CadSpatialIndex | null;
   skipSelectedHighlightOnBase?: boolean;
   activeSnap?: SnapCandidate | null;
+  lineWidthMode?: LineWidthDisplayMode;
   overrideFrameSpec?: {
     enabled: boolean;
     paperSize: PaperSize;
@@ -388,7 +393,8 @@ function drawSingleCadEntity(
   vp: ViewportTransform,
   darkCanvas: boolean,
   isSelected: boolean,
-  isPreview: boolean
+  isPreview: boolean,
+  lineWidthMode?: LineWidthDisplayMode
 ) {
   const layer = layerMap.get(ent.layerId);
   if (!isPreview && layer && !layer.visible) return;
@@ -403,6 +409,7 @@ function drawSingleCadEntity(
       : ent.lineStyle;
   const baseWidth =
     ent.lineWidth > 0 ? ent.lineWidth : layer?.lineWidth || 1.5;
+  const resolvedWidth = resolveDisplayLineWidth(baseWidth, lineWidthMode);
 
   // Text culling: skip fillText entirely when rendered height is under 3px
   if (ent.type === "text") {
@@ -442,7 +449,7 @@ function drawSingleCadEntity(
 
   ctx.strokeStyle = strokeColor;
   ctx.fillStyle = strokeColor;
-  ctx.lineWidth = isSelected ? baseWidth + 1.4 : baseWidth;
+  ctx.lineWidth = isSelected ? resolvedWidth + 1.4 : resolvedWidth;
   applyDashPattern(ctx, style);
 
   if (ent.type === "line") {
@@ -529,7 +536,7 @@ function drawSingleCadEntity(
     ctx.rect(topLeftScr.x, topLeftScr.y, wPx, hPx);
     ctx.clip();
     ctx.setLineDash([]);
-    ctx.lineWidth = 0.9;
+    ctx.lineWidth = resolveDisplayLineWidth(0.9, lineWidthMode);
     const pitchPx = Math.max(6, (ent.pitch || 200) * vp.zoom);
     for (let offset = -hPx; offset < wPx + hPx; offset += pitchPx) {
       ctx.beginPath();
@@ -556,7 +563,7 @@ function drawSingleCadEntity(
     }
   } else if (ent.type === "dimension") {
     ctx.setLineDash([]);
-    drawDimensionEntity(ctx, ent, vp);
+    drawDimensionEntity(ctx, ent, vp, lineWidthMode);
   } else if (ent.type === "leader") {
     ctx.setLineDash([]);
     const sTip = worldToScreen(ent.arrowTip, vp);
@@ -611,7 +618,8 @@ function drawOverlayInternals(
           vp,
           opts.darkCanvas,
           true,
-          false
+          false,
+          opts.lineWidthMode
         );
       });
     } else {
@@ -626,7 +634,8 @@ function drawOverlayInternals(
           vp,
           opts.darkCanvas,
           true,
-          false
+          false,
+          opts.lineWidthMode
         );
       }
     }
@@ -642,7 +651,8 @@ function drawOverlayInternals(
       vp,
       opts.darkCanvas,
       false,
-      true
+      true,
+      opts.lineWidthMode
     );
   }
   if (opts.previewEntities && opts.previewEntities.length > 0) {
@@ -655,7 +665,8 @@ function drawOverlayInternals(
         vp,
         opts.darkCanvas,
         false,
-        true
+        true,
+        opts.lineWidthMode
       );
     }
   }
@@ -866,7 +877,8 @@ export function renderCadBaseScene(
         vp,
         opts.darkCanvas,
         highlightOnBase && opts.selectedIds.has(ent.id),
-        false
+        false,
+        opts.lineWidthMode
       );
     }
   } else {
@@ -904,7 +916,8 @@ export function renderCadBaseScene(
         vp,
         opts.darkCanvas,
         highlightOnBase && opts.selectedIds.has(ent.id),
-        false
+        false,
+        opts.lineWidthMode
       );
     }
   }
@@ -1077,7 +1090,8 @@ export function drawSnapMarker(
 function drawDimensionEntity(
   ctx: CanvasRenderingContext2D,
   ent: Extract<CadEntity, { type: "dimension" }>,
-  vp: ViewportTransform
+  vp: ViewportTransform,
+  lineWidthMode?: LineWidthDisplayMode
 ) {
   let d1: Point2D;
   let d2: Point2D;
@@ -1108,7 +1122,7 @@ function drawDimensionEntity(
   const sD2 = worldToScreen(d2, vp);
 
   ctx.save();
-  ctx.lineWidth = 1;
+  ctx.lineWidth = resolveDisplayLineWidth(1, lineWidthMode);
   ctx.beginPath();
   ctx.moveTo(sP1.x, sP1.y);
   ctx.lineTo(sD1.x, sD1.y);

@@ -38,7 +38,7 @@ export function PublicQrViewerClient({
   requiresPasscode: boolean;
   initialDrawing: SharedDrawingPayload | null;
 }) {
-  const { t, resolvedDark, showGrid } = useAppPreferences();
+  const { t, resolvedDark, showGrid, lineWidthMode } = useAppPreferences();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -310,13 +310,14 @@ export function PublicQrViewerClient({
       renderCadScene(ctx, w, h, doc, vp, {
         darkCanvas: resolvedDark,
         hideBackgroundGrid: !showGrid,
+        lineWidthMode,
         selectedIds: new Set(),
         measurePoints: measurePts,
         qrImageElement: qrImg,
       });
     });
     return () => cancelAnimationFrame(rafId);
-  }, [doc, vp, resolvedDark, showGrid, measurePts, qrImg]);
+  }, [doc, vp, resolvedDark, showGrid, lineWidthMode, measurePts, qrImg]);
 
   if (!unlocked || !drawing || !doc) {
     return (

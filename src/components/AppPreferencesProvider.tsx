@@ -16,7 +16,15 @@ import {
   type SupportedLanguage,
   type TranslationKey,
 } from "@/i18n/dictionaries";
+import {
+  detectDefaultLineWidthMode,
+  LINE_WIDTH_MODE_STORAGE_KEY,
+  readLineWidthModeOverride,
+  saveLineWidthModeOverride,
+  type LineWidthDisplayMode,
+} from "@/lib/cad/line-width-mode";
 
+export type { LineWidthDisplayMode };
 export type ThemePreference = "light" | "dark" | "system";
 export type InputModePreference = "auto" | "pc" | "tablet";
 
@@ -31,6 +39,10 @@ interface PreferencesContextValue {
   setShowGrid: (show: boolean) => void;
   inputMode: InputModePreference;
   setInputMode: (mode: InputModePreference) => void;
+  lineWidthMode: LineWidthDisplayMode;
+  lineWidthOverride: LineWidthDisplayMode | null;
+  detectedLineWidthMode: LineWidthDisplayMode;
+  setLineWidthOverride: (mode: LineWidthDisplayMode | null) => void;
 }
 
 const PreferencesContext = createContext<PreferencesContextValue>({
@@ -44,6 +56,10 @@ const PreferencesContext = createContext<PreferencesContextValue>({
   setShowGrid: () => {},
   inputMode: "auto",
   setInputMode: () => {},
+  lineWidthMode: "standard",
+  lineWidthOverride: null,
+  detectedLineWidthMode: "standard",
+  setLineWidthOverride: () => {},
 });
 
 const LANG_STORAGE_KEY = "fitcad_lang";
@@ -60,6 +76,10 @@ export function AppPreferencesProvider({
   const [theme, setThemeState] = useState<ThemePreference>("system");
   const [showGrid, setShowGridState] = useState<boolean>(false);
   const [inputMode, setInputModeState] = useState<InputModePreference>("auto");
+  const [lineWidthOverride, setLineWidthOverrideState] =
+    useState<LineWidthDisplayMode | null>(null);
+  const [detectedLineWidthMode, setDetectedLineWidthMode] =
+    useState<LineWidthDisplayMode>("standard");
   const [systemDark, setSystemDark] = useState(false);
 
   useEffect(() => {
@@ -90,6 +110,8 @@ export function AppPreferencesProvider({
       ) {
         setInputModeState(savedInput);
       }
+      setLineWidthOverrideState(readLineWidthModeOverride());
+      setDetectedLineWidthMode(detectDefaultLineWidthMode());
     };
 
     queueMicrotask(() => {
@@ -98,16 +120,28 @@ export function AppPreferencesProvider({
     });
 
     const listener = (e: MediaQueryListEvent) => setSystemDark(e.matches);
-    const onStorage = () => syncFromStorage();
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === LINE_WIDTH_MODE_STORAGE_KEY) {
+        setLineWidthOverrideState(readLineWidthModeOverride());
+      }
+      syncFromStorage();
+    };
+    const onResize = () => {
+      setDetectedLineWidthMode(detectDefaultLineWidthMode());
+    };
     mq.addEventListener("change", listener);
     window.addEventListener("storage", onStorage);
+    window.addEventListener("resize", onResize);
     return () => {
       mq.removeEventListener("change", listener);
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener("resize", onResize);
     };
   }, []);
 
   const resolvedDark = theme === "dark" || (theme === "system" && systemDark);
+  const lineWidthMode: LineWidthDisplayMode =
+    lineWidthOverride ?? detectedLineWidthMode;
 
   useEffect(() => {
     const root = document.documentElement;
@@ -140,6 +174,14 @@ export function AppPreferencesProvider({
     window.localStorage.setItem(INPUT_MODE_STORAGE_KEY, nextMode);
   }, []);
 
+  const setLineWidthOverride = useCallback(
+    (nextMode: LineWidthDisplayMode | null) => {
+      setLineWidthOverrideState(nextMode);
+      saveLineWidthModeOverride(nextMode);
+    },
+    []
+  );
+
   const t = useCallback(
     (key: TranslationKey) => translate(language, key),
     [language]
@@ -157,6 +199,10 @@ export function AppPreferencesProvider({
       setShowGrid,
       inputMode,
       setInputMode,
+      lineWidthMode,
+      lineWidthOverride,
+      detectedLineWidthMode,
+      setLineWidthOverride,
     }),
     [
       language,
@@ -169,6 +215,10 @@ export function AppPreferencesProvider({
       setShowGrid,
       inputMode,
       setInputMode,
+      lineWidthMode,
+      lineWidthOverride,
+      detectedLineWidthMode,
+      setLineWidthOverride,
     ]
   );
 

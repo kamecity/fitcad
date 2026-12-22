@@ -8,6 +8,10 @@ import {
   CAD_TOOL_DEFINITIONS,
 } from "../src/lib/cad/tools-catalog";
 import { createBaseLayers, PAPER_DIMENSIONS_MM } from "../src/lib/cad/types";
+import {
+  LINE_WIDTH_MODE_CONFIG,
+  type LineWidthDisplayMode,
+} from "../src/lib/cad/line-width-mode";
 import { LANGUAGE_LABELS, SUPPORTED_LANGUAGES } from "../src/i18n/dictionaries";
 
 function extractQuotaDefaultsFromSchema(schemaText: string) {
@@ -52,6 +56,13 @@ function main() {
     "paper-scale-calc.ts"
   );
   const typesPath = path.join(rootDir, "src", "lib", "cad", "types.ts");
+  const lineWidthPath = path.join(
+    rootDir,
+    "src",
+    "lib",
+    "cad",
+    "line-width-mode.ts"
+  );
   const dictPath = path.join(rootDir, "src", "i18n", "dictionaries.ts");
 
   const schemaText = fs.readFileSync(schemaPath, "utf8");
@@ -61,6 +72,7 @@ function main() {
     .update(fs.readFileSync(toolsCatalogPath, "utf8"))
     .update(fs.readFileSync(paperScaleCalcPath, "utf8"))
     .update(fs.readFileSync(typesPath, "utf8"))
+    .update(fs.readFileSync(lineWidthPath, "utf8"))
     .update(fs.readFileSync(dictPath, "utf8"))
     .digest("hex")
     .slice(0, 12);
@@ -108,6 +120,21 @@ function main() {
     supportedLanguages: SUPPORTED_LANGUAGES.map((code) => ({
       code,
       label: LANGUAGE_LABELS[code],
+    })),
+    lineWidthModes: (
+      ["thin", "standard", "bold"] as LineWidthDisplayMode[]
+    ).map((mode) => ({
+      mode,
+      label: LINE_WIDTH_MODE_CONFIG[mode].label,
+      scale: LINE_WIDTH_MODE_CONFIG[mode].scale,
+      minPx: LINE_WIDTH_MODE_CONFIG[mode].minPx,
+      maxPx: LINE_WIDTH_MODE_CONFIG[mode].maxPx,
+      note:
+        mode === "thin"
+          ? "PC幅（1024px以上）の自動初期値・密集図面向けシャープ表示"
+          : mode === "standard"
+            ? "タブレットとスマホ幅（1024px未満）の自動初期値・屋外視認性向け"
+            : "標準より一段太め（視認性重視の端末上書きオプション）",
     })),
     quotas,
     corporateRoles: [

@@ -6,8 +6,10 @@ import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
 import {
   useAppPreferences,
   type InputModePreference,
+  type LineWidthDisplayMode,
   type ThemePreference,
 } from "@/components/AppPreferencesProvider";
+import { LINE_WIDTH_MODE_CONFIG } from "@/lib/cad/line-width-mode";
 import {
   LANGUAGE_LABELS,
   SUPPORTED_LANGUAGES,
@@ -92,6 +94,10 @@ export function SettingsClient({
     setTheme,
     setShowGrid,
     setInputMode,
+    lineWidthMode,
+    lineWidthOverride,
+    detectedLineWidthMode,
+    setLineWidthOverride,
   } = useAppPreferences();
   const router = useRouter();
 
@@ -427,6 +433,54 @@ export function SettingsClient({
                   />
                 </span>
               </button>
+            </div>
+            <div data-testid="line-width-mode-section">
+              <label className="block text-xs font-medium mb-1">
+                線の表示太さ（この端末）
+              </label>
+              <div className="grid grid-cols-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-xs font-semibold">
+                {(["thin", "standard", "bold"] as LineWidthDisplayMode[]).map(
+                  (mode) => {
+                    const active = lineWidthMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        data-testid={`line-width-opt-${mode}`}
+                        aria-pressed={active}
+                        onClick={() => setLineWidthOverride(mode)}
+                        className={`rounded-md py-1.5 transition ${
+                          active
+                            ? "bg-blue-600 text-white shadow-xs"
+                            : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                        }`}
+                      >
+                        {LINE_WIDTH_MODE_CONFIG[mode].label}
+                      </button>
+                    );
+                  }
+                )}
+              </div>
+              <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span data-testid="line-width-status">
+                  {lineWidthOverride === null
+                    ? `自動（端末既定: ${LINE_WIDTH_MODE_CONFIG[detectedLineWidthMode].label}）`
+                    : "この端末で上書き中"}
+                </span>
+                {lineWidthOverride !== null && (
+                  <button
+                    type="button"
+                    data-testid="line-width-reset-btn"
+                    onClick={() => setLineWidthOverride(null)}
+                    className="font-semibold text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                  >
+                    端末既定に戻す
+                  </button>
+                )}
+              </div>
+              <p className="mt-0.5 text-[10px] text-slate-400">
+                画面表示のみ適用（印刷とPDF出力およびDXF/JWW出力線幅には非影響）
+              </p>
             </div>
             <div>
               <label className="block text-xs font-medium mb-1">

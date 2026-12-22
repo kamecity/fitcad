@@ -1,7 +1,7 @@
 {
   "productName": "FitCAD",
   "editionNote": "自動生成マニュアル（常に最新の単一版を表示・版管理なし）",
-  "sourceSignature": "2b75ae8bcfa9",
+  "sourceSignature": "4f1564b9d2b5",
   "initialLayers": [
     {
       "id": "layer-0",
@@ -95,6 +95,32 @@
     {
       "code": "fil",
       "label": "Filipino"
+    }
+  ],
+  "lineWidthModes": [
+    {
+      "mode": "thin",
+      "label": "細線",
+      "scale": 0.48,
+      "minPx": 0.55,
+      "maxPx": 1.35,
+      "note": "PC幅（1024px以上）の自動初期値・密集図面向けシャープ表示"
+    },
+    {
+      "mode": "standard",
+      "label": "標準",
+      "scale": 1,
+      "minPx": 1,
+      "maxPx": 4,
+      "note": "タブレットとスマホ幅（1024px未満）の自動初期値・屋外視認性向け"
+    },
+    {
+      "mode": "bold",
+      "label": "太め",
+      "scale": 1.65,
+      "minPx": 1.8,
+      "maxPx": 6,
+      "note": "標準より一段太め（視認性重視の端末上書きオプション）"
     }
   ],
   "quotas": {

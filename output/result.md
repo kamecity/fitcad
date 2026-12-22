@@ -1061,3 +1061,55 @@
 - `src/lib/cad/renderer.ts`
 - `src/app/editor/[drawingId]/CadEditorClient.tsx`
 - `output/result.md`
+
+---
+
+## 22. 端末別のベース線幅表示モード追加（`localStorage` 上書き・PC細線／タブ標準）
+
+### 実施内容
+1. **端末判定＋`localStorage` 管理ヘルパー新設（DBスキーマ変更なし）**
+   - `src/lib/cad/line-width-mode.ts` を新規作成し、`LineWidthDisplayMode`（`"thin" | "standard" | "bold"`）、`LINE_WIDTH_MODE_STORAGE_KEY`（`fitcad_line_width_mode`）、`detectDefaultLineWidthMode()`（PC幅 `>= 1024px`: `thin`、タブレット・スマホ幅 `< 1024px`: `standard`）、`readLineWidthModeOverride()`、`getEffectiveLineWidthMode()`、`saveLineWidthModeOverride()`、`resolveDisplayLineWidth()` を実装。
+   - **画面表示線幅調整値（`LINE_WIDTH_MODE_CONFIG`）**：
+     - `thin`（細線）：倍率 `0.48` / 最小 `0.55 px` / 最大 `1.35 px`
+     - `standard`（標準）：倍率 `1.00` / 最小 `1.00 px` / 最大 `4.00 px`
+     - `bold`（太め）：倍率 `1.65` / 最小 `1.80 px` / 最大 `6.00 px`
+     - 印刷・PDF出力（`src/lib/cad/pdf-print.ts`）では `lineWidthMode` を渡さないため、`resolveDisplayLineWidth` は図面・レイヤーの実寸基準線幅をそのまま返す。
+2. **リアクティブ共有（Hydration mismatch 回避）**
+   - `src/components/AppPreferencesProvider.tsx` に `lineWidthMode` / `lineWidthOverride` / `detectedLineWidthMode` / `setLineWidthOverride` を追加。初期 state を SSR/初回描画で安全な値（`null` / `"standard"`）に固定し、`useEffect`（`queueMicrotask`・`storage`・`resize` イベント）で端末判定および `localStorage` 上書き値を同期。
+3. **レンダラー・エディタ・QR閲覧ビュー対応**
+   - `src/lib/cad/renderer.ts` の `RenderOptions` に `lineWidthMode?: LineWidthDisplayMode` を追加し、単体図形（`drawSingleCadEntity`）・ハッチング内部線（基準 `0.9`）・寸法線（基準 `1.0`）へ適用。
+   - `src/app/editor/[drawingId]/CadEditorClient.tsx` で `renderCadBaseScene`・`renderCadOverlayScene`・タブレットルーペ `renderCadScene` へ `lineWidthMode` を渡し、ベース層再描画トリガー依存配列に追加（2層キャンバス化・`pointermove` 時ベース再描画 `0` 回・React 再レンダリング `0` 回を維持）。
+   - `src/app/v/[token]/PublicQrViewerClient.tsx` にも `lineWidthMode` を連動。
+4. **`/settings` 個人設定 UI 追加・マニュアル自動同期**
+   - `src/app/settings/SettingsClient.tsx` の `背景グリッド表示` の横に **`線の表示太さ（この端末）`**（`細線` / `標準` / `太め` セグメントボタン、`自動（端末既定: 細線/標準）` または `この端末で上書き中` 補足、上書き時のみ表示される `端末既定に戻す` ボタン）を追加。
+   - `scripts/generate-manual.ts`（`lineWidthModes` 配列・署名対象追加）および `src/app/manual/ManualClient.tsx` を更新し、`npm run generate:manual` で `src/generated/manual-data.json` を最新化（署名 `4f1564b9d2b5`）。
+
+### 検証結果
+- `npm run generate:manual`：PASS（`sig=4f1564b9d2b5`, `tools=20`, `langs=9`）
+- `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build`：すべて PASS
+- 実機検証（Headless Chrome CDP / `http://localhost:3020`）：
+  - ステルス 0 バイト HTTP 404（`/nonexistent-stealth-t19`, `/api/projects`, `/manual`）：PASS
+  - 知財クリーンルーム商標スキャン（`AutoCAD` / `Autodesk` / `Jw_cad`）：PASS（0 件）
+  - `/settings` 端末判定・上書き・リセット：
+    - PC幅（`1440×900`）未設定：`localStorage=null` / `自動（端末既定: 細線）` / `細線` 選択
+    - タブレット幅（`768×1024`）未設定：`自動（端末既定: 標準）` / `標準` 選択
+    - `太め` クリック：`localStorage="bold"` / `この端末で上書き中` / `端末既定に戻す` 表示
+    - `端末既定に戻す` クリック：`localStorage=null` / `自動（端末既定: 細線）` へ復帰
+  - 実 JWW 図面（`A00 プラン図(千種区内山二丁目M) 20.1015 ys○`）描画ピクセル差分・性能：
+    - 描画インクピクセル数：`thin`（細線） **`61,714 px`** vs `bold`（太め） **`98,621 px`**（**`+59.8%`**）
+    - `mousemove` 20回計測：ベース層再描画 **`0` 回** / React 再レンダリング **`0` 回** / オーバーレイ更新 `20` 回
+  - `/manual`：`線の表示太さ（この端末）` の記載反映を確認
+  - 確認スクリーンショット：`verify-task19-settings-line-width.png`、`verify-task19-editor-thin.png`、`verify-task19-editor-bold.png`
+- 開発サーバー状態：`http://localhost:3020` 常駐稼働中
+
+### 変更ファイル一覧
+- `src/lib/cad/line-width-mode.ts`（新規）
+- `src/components/AppPreferencesProvider.tsx`
+- `src/lib/cad/renderer.ts`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `scripts/generate-manual.ts`
+- `src/app/manual/ManualClient.tsx`
+- `src/generated/manual-data.json`
+- `output/result.md`
