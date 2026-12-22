@@ -11,6 +11,7 @@ import {
   detectLayerInterferences,
   dist2D,
   getEntityBoundingBox,
+  normalizePositiveArcSweep,
   resolveEntityDisplayColor,
   type SnapCandidate,
 } from "./geometry";
@@ -509,12 +510,13 @@ export function renderCadScene(
       ctx.stroke();
     } else if (ent.type === "arc") {
       const sc = worldToScreen(ent.center, vp);
+      const sweep = normalizePositiveArcSweep(ent.startAngle, ent.endAngle);
       ctx.beginPath();
       ctx.arc(
         sc.x,
         sc.y,
         Math.max(1, ent.radius * vp.zoom),
-        -ent.endAngle,
+        -(ent.startAngle + sweep),
         -ent.startAngle
       );
       ctx.stroke();
@@ -599,8 +601,13 @@ export function renderCadScene(
       ctx.font = "12px sans-serif";
       ctx.fillText(ent.text, Math.min(sElbow.x, sLand.x) + 4, sElbow.y - 5);
     } else if (ent.type === "text") {
+      const rawPx = ent.fontSize * vp.zoom;
+      if (rawPx < 1.5) {
+        ctx.restore();
+        return;
+      }
       const sp = worldToScreen(ent.position, vp);
-      const px = Math.max(10, Math.min(60, ent.fontSize * vp.zoom));
+      const px = Math.max(3.5, Math.min(96, rawPx));
       ctx.save();
       ctx.translate(sp.x, sp.y);
       if (ent.rotation) {

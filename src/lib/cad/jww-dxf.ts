@@ -19,12 +19,15 @@ import {
  */
 export function normalizeArchitecturalSymbolsToUnicode(text: string): string {
   return text
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, "")
     .replace(/%%[cC]/g, "⌀")
     .replace(/%%[pP]/g, "±")
     .replace(/%%[dD]/g, "°")
     .replace(/φ|Φ|マル/g, "⌀")
-    .replace(/m\^2|M2/g, "㎡")
-    .replace(/m\^3|M3/g, "㎥");
+    .replace(/[mM]\^u2|m\^2|M2/g, "㎡")
+    .replace(/[mM]\^u3|m\^3|M3/g, "㎥")
+    .replace(/\^u2/g, "²")
+    .replace(/\^u3/g, "³");
 }
 
 export function normalizeUnicodeToCp932Safe(text: string): string {
@@ -1201,11 +1204,28 @@ export function exportCadToJwwBuffer(doc: CadDocument): Buffer {
 // 正規 MFC CArchive JWW バイナリリーダー（ラウンドトリップ検証および実ファイルインポート用）
 // ============================================================================
 
+const KNOWN_JWW_ENTITY_CLASSES = new Set([
+  "CDataSen",
+  "CDataEnko",
+  "CDataTen",
+  "CDataMoji",
+  "CDataSolid",
+  "CDataSunpou",
+  "CDataBlock",
+  "CDataList",
+]);
+
+type MfcClassReadResult =
+  | { kind: "null" }
+  | { kind: "class"; name: string }
+  | { kind: "backref"; pid: number };
+
 class MfcArchiveReader {
-  private buf: Buffer;
+  public readonly buf: Buffer;
   public pos: number;
   public unicode: boolean | null = null;
-  private classTable = new Map<number, { name: string; schema: number }>();
+  public readonly classTable = new Map<number, { name: string; schema: number }>();
+  public readonly objectClassByPid = new Map<number, string>();
   private nextPid = 1;
 
   constructor(buf: Buffer, start = 0) {
@@ -1213,13 +1233,17 @@ class MfcArchiveReader {
     this.pos = start;
   }
 
+  get currentNextPid(): number {
+    return this.nextPid;
+  }
+
   get remaining(): number {
     return Math.max(0, this.buf.length - this.pos);
   }
 
   take(n: number): Buffer {
-    if (this.pos + n > this.buf.length) {
-      throw new Error("JWW_EOF");
+    if (n < 0 || this.pos + n > this.buf.length) {
+      throw new Error(`JWW_EOF_AT_${this.pos}_NEED_${n}_LEN_${this.buf.length}`);
     }
     const sub = this.buf.subarray(this.pos, this.pos + n);
     this.pos += n;
@@ -1278,15 +1302,18 @@ class MfcArchiveReader {
     return w === 0xffff ? this.u32() : w;
   }
 
-  readObjectClass(): string | null {
+  readObjectHeader(): MfcClassReadResult {
     const word = this.u16();
     if (word === NEW_CLASS_TAG) {
       const schema = this.u16();
       const nameLen = this.u16();
+      if (nameLen === 0 || nameLen > 64) {
+        throw new Error(`INVALID_JWW_CLASS_NAMELEN_${nameLen}_AT_${this.pos}`);
+      }
       const name = this.take(nameLen).toString("ascii");
       this.classTable.set(this.nextPid, { name, schema });
       this.nextPid++;
-      return name;
+      return { kind: "class", name };
     }
     const big = word === BIG_OBJECT_TAG;
     const tag = big
@@ -1294,56 +1321,408 @@ class MfcArchiveReader {
       : (((word & CLASS_TAG) << 16) >>> 0) | (word & 0x7fff);
     if ((tag & BIG_CLASS_TAG) !== 0) {
       const pid = (tag & ~BIG_CLASS_TAG) >>> 0;
-      if (pid === 0) return null;
+      if (pid === 0) return { kind: "null" };
       const entry = this.classTable.get(pid);
-      if (!entry) throw new Error(`UNKNOWN_JWW_CLASS_PID_${pid}`);
-      return entry.name;
+      if (!entry) throw new Error(`UNKNOWN_JWW_CLASS_PID_${pid}_AT_${this.pos}`);
+      return { kind: "class", name: entry.name };
     }
-    if (tag === 0) return null;
-    throw new Error("UNSUPPORTED_OBJECT_BACKREF");
+    if (tag === 0) return { kind: "null" };
+    if (tag < this.nextPid) {
+      return { kind: "backref", pid: tag };
+    }
+    throw new Error(`INVALID_JWW_OBJECT_TAG_${tag}_AT_${this.pos}`);
   }
 
-  reserveObjectPid(): void {
-    this.nextPid++;
+  reserveObjectPid(className: string): number {
+    const pid = this.nextPid++;
+    this.objectClassByPid.set(pid, className);
+    return pid;
   }
 }
 
-function findJwwEntityListOffset(buf: Buffer): number | null {
-  for (let i = 100; i + 14 < buf.length; i++) {
+interface JwwRawBase {
+  group: number;
+  penStyle: number;
+  penColor: number;
+  penWidth: number;
+  layer: number;
+  layerGroup: number;
+  flag: number;
+}
+
+type JwwRawRecord =
+  | {
+      kind: "CDataSen";
+      offset: number;
+      base: JwwRawBase;
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+    }
+  | {
+      kind: "CDataEnko";
+      offset: number;
+      base: JwwRawBase;
+      cx: number;
+      cy: number;
+      rad: number;
+      startAngle: number;
+      sweepAngle: number;
+      tilt: number;
+      flat: number;
+      fullFlg: number;
+    }
+  | {
+      kind: "CDataMoji";
+      offset: number;
+      base: JwwRawBase;
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      mojiShu: number;
+      sizeX: number;
+      sizeY: number;
+      kankaku: number;
+      deg: number;
+      fontName: string;
+      rawText: string;
+    }
+  | {
+      kind: "CDataTen";
+      offset: number;
+      base: JwwRawBase;
+      px: number;
+      py: number;
+      kariten: number;
+      code: number;
+      rotRad: number;
+      scale: number;
+    }
+  | {
+      kind: "CDataSolid";
+      offset: number;
+      base: JwwRawBase;
+      pts: [Point2D, Point2D, Point2D, Point2D];
+      customColorRef: number | null;
+    }
+  | {
+      kind: "CDataSunpou";
+      offset: number;
+      base: JwwRawBase;
+      senBase: JwwRawBase;
+      sx1: number;
+      sy1: number;
+      sx2: number;
+      sy2: number;
+      mojiBase: JwwRawBase;
+      mx1: number;
+      my1: number;
+      mx2: number;
+      my2: number;
+      mojiShu: number;
+      mSizeX: number;
+      mSizeY: number;
+      mKankaku: number;
+      mDeg: number;
+      mFontName: string;
+      rawDimText: string;
+      sxfMode: number;
+      extLines: Array<{ x1: number; y1: number; x2: number; y2: number }>;
+      tenPts: Point2D[];
+    }
+  | {
+      kind: "CDataBlock";
+      offset: number;
+      base: JwwRawBase;
+      refX: number;
+      refY: number;
+      scaleX: number;
+      scaleY: number;
+      rotationRad: number;
+      blockNumber: number;
+    };
+
+interface JwwBlockDefinition {
+  blockNumber: number;
+  name: string;
+  records: JwwRawRecord[];
+}
+
+interface JwwAffine2D {
+  // Paper-space affine transform: P' = M * P + T
+  m00: number;
+  m01: number;
+  m10: number;
+  m11: number;
+  tx: number;
+  ty: number;
+}
+
+const IDENTITY_AFFINE: JwwAffine2D = {
+  m00: 1,
+  m01: 0,
+  m10: 0,
+  m11: 1,
+  tx: 0,
+  ty: 0,
+};
+
+function composeJwwBlockTransform(
+  parent: JwwAffine2D,
+  refX: number,
+  refY: number,
+  scaleX: number,
+  scaleY: number,
+  rotationRad: number
+): JwwAffine2D {
+  const cos = Math.cos(rotationRad);
+  const sin = Math.sin(rotationRad);
+  // Local block transform L: first scale (sx, sy), then rotate by rotationRad, then translate (refX, refY)
+  const l00 = cos * scaleX;
+  const l01 = -sin * scaleY;
+  const l10 = sin * scaleX;
+  const l11 = cos * scaleY;
+  return {
+    m00: parent.m00 * l00 + parent.m01 * l10,
+    m01: parent.m00 * l01 + parent.m01 * l11,
+    m10: parent.m10 * l00 + parent.m11 * l10,
+    m11: parent.m10 * l01 + parent.m11 * l11,
+    tx: parent.m00 * refX + parent.m01 * refY + parent.tx,
+    ty: parent.m10 * refX + parent.m11 * refY + parent.ty,
+  };
+}
+
+function applyJwwAffine(pt: Point2D, xf: JwwAffine2D): Point2D {
+  return {
+    x: xf.m00 * pt.x + xf.m01 * pt.y + xf.tx,
+    y: xf.m10 * pt.x + xf.m11 * pt.y + xf.ty,
+  };
+}
+
+function isIdentityOrUniformPositiveAffine(xf: JwwAffine2D): {
+  uniform: boolean;
+  scale: number;
+  rotationRad: number;
+} {
+  const det = xf.m00 * xf.m11 - xf.m01 * xf.m10;
+  if (det <= 1e-9) {
+    return { uniform: false, scale: 1, rotationRad: 0 };
+  }
+  const sx = Math.hypot(xf.m00, xf.m10);
+  const sy = Math.hypot(xf.m01, xf.m11);
+  const dot = xf.m00 * xf.m01 + xf.m10 * xf.m11;
+  if (Math.abs(sx - sy) > 1e-4 * Math.max(1, sx) || Math.abs(dot) > 1e-4 * sx * sy) {
+    return { uniform: false, scale: sx, rotationRad: 0 };
+  }
+  return {
+    uniform: true,
+    scale: sx,
+    rotationRad: Math.atan2(xf.m10, xf.m00),
+  };
+}
+
+/**
+ * Win32 COLORREF (0x00BBGGRR) を明暗両キャンバスで視認可能な #rrggbb へ変換する
+ */
+function colorRefToReadableHex(colorRef: number): string {
+  let r = colorRef & 0xff;
+  let g = (colorRef >>> 8) & 0xff;
+  let b = (colorRef >>> 16) & 0xff;
+
+  // 純白または極端な高輝度無彩色（黒背景CAD画面用の白線）は標準濃色へ正規化
+  // （ダークモード表示時は resolveEntityDisplayColor が自動で明色へ反転表示する）
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  const spread = Math.max(Math.abs(r - g), Math.abs(g - b), Math.abs(r - b));
+  if (lum > 235 && spread < 24) {
+    return "#0f172a";
+  }
+  // 白背景上で見えにくい高輝度イエロー/シアンは彩度を保ったまま適度に締める
+  if (lum > 210) {
+    r = Math.round(r * 0.76);
+    g = Math.round(g * 0.72);
+    b = Math.round(b * 0.76);
+  }
+  const hex = (v: number) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0");
+  return `#${hex(r)}${hex(g)}${hex(b)}`;
+}
+
+/**
+ * Ver.8系以降で後方互換のために CDataMoji として末尾(0, -1000mm等)へ埋め込まれる
+ * 非表示システム設定文字列（Printer_* / View_* / Draw_*）および画像マクロ文字列を判定する
+ */
+function isHiddenJwwSystemMoji(
+  rawText: string,
+  xPaperMm: number,
+  yPaperMm: number
+): boolean {
+  const trimmed = rawText.trim();
+  if (!trimmed) return true;
+  if (/^(Printer_|View_Direct2d|Draw_BMPTOUKA|Pdf_|Key_)[A-Za-z0-9_]*\s*=/i.test(trimmed)) {
+    return true;
+  }
+  if (/^\^@(BM|PM)/i.test(trimmed)) {
+    return true;
+  }
+  if (
+    Math.abs(xPaperMm) < 1e-2 &&
+    yPaperMm <= -999 &&
+    /^[A-Za-z][A-Za-z0-9_]*\s*=\s*[-0-9.]+$/.test(trimmed)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 確定ヘッダー終端位置 startFrom 以降で正規 m_DataList (CObList) 先頭オフセットを検証付きで特定する
+ */
+function findValidatedJwwEntityListOffset(
+  buf: Buffer,
+  startFrom: number
+): number | null {
+  const scanStart = Math.max(100, startFrom);
+  // Empty CObList right at deterministic header end (count == 0, followed by m_DataListList count == 0 at EOF)
+  if (
+    scanStart + 2 <= buf.length &&
+    buf.readUInt16LE(scanStart) === 0 &&
+    buf.length - scanStart <= 8
+  ) {
+    return scanStart;
+  }
+
+  for (let i = scanStart; i + 14 < buf.length; i++) {
     if (buf[i] !== 0xff || buf[i + 1] !== 0xff) continue;
     const nameLen = buf.readUInt16LE(i + 4);
-    if (nameLen < 8 || nameLen > 32) continue;
-    if (buf.subarray(i + 6, i + 11).toString("ascii") !== "CData") continue;
-    if (i >= 6 && buf[i - 6] === 0xff && buf[i - 5] === 0xff) {
+    if (nameLen < 8 || nameLen > 20 || i + 6 + nameLen > buf.length) continue;
+    const clsName = buf.subarray(i + 6, i + 6 + nameLen).toString("ascii");
+    if (!KNOWN_JWW_ENTITY_CLASSES.has(clsName) || clsName === "CDataList") {
+      continue;
+    }
+    if (i >= scanStart + 6 && buf[i - 6] === 0xff && buf[i - 5] === 0xff) {
       const bigCount = buf.readUInt32LE(i - 4);
-      if (bigCount >= 0xffff && bigCount * 20 <= buf.length) {
+      if (bigCount >= 0xffff && bigCount * 15 <= buf.length) {
         return i - 6;
       }
     }
-    return i - 2;
+    if (i >= scanStart + 2) {
+      const smallCount = buf.readUInt16LE(i - 2);
+      if (smallCount >= 1 && smallCount < 0xffff) {
+        return i - 2;
+      }
+    }
   }
   return null;
 }
 
-export function parseGenuineJwwBinary(
+/**
+ * CDataList (ブロック定義) 内の CTime (32-bit 4B / 64-bit 8B) 差異を後続 CString + CObList 構造から決定論的に判定する
+ */
+function advanceCDataListTimestamp(r: MfcArchiveReader): void {
+  const basePos = r.pos;
+  const looksLikeValidNameAndChildList = (candidatePos: number): boolean => {
+    if (candidatePos + 3 > r.buf.length) return false;
+    const strLen = r.buf[candidatePos];
+    if (strLen === 0xff) return false;
+    const afterStr = candidatePos + 1 + strLen;
+    if (afterStr + 2 > r.buf.length) return false;
+    const rawCount = r.buf.readUInt16LE(afterStr);
+    let tagPos = afterStr + 2;
+    let count = rawCount;
+    if (rawCount === 0xffff) {
+      if (tagPos + 4 > r.buf.length) return false;
+      count = r.buf.readUInt32LE(tagPos);
+      tagPos += 4;
+    }
+    if (count === 0) {
+      if (tagPos === r.buf.length) return true;
+      if (tagPos + 2 <= r.buf.length) {
+        const nextWord = r.buf.readUInt16LE(tagPos);
+        if (nextWord === NEW_CLASS_TAG) return true;
+        if ((nextWord & CLASS_TAG) !== 0 && r.classTable.has(nextWord & 0x7fff)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (tagPos + 2 > r.buf.length) return false;
+    const word = r.buf.readUInt16LE(tagPos);
+    if (word === NEW_CLASS_TAG) {
+      if (tagPos + 6 > r.buf.length) return false;
+      const nlen = r.buf.readUInt16LE(tagPos + 4);
+      if (nlen < 8 || nlen > 20 || tagPos + 6 + nlen > r.buf.length) return false;
+      const cname = r.buf.subarray(tagPos + 6, tagPos + 6 + nlen).toString("ascii");
+      return KNOWN_JWW_ENTITY_CLASSES.has(cname);
+    }
+    if (word === BIG_OBJECT_TAG) {
+      if (tagPos + 6 > r.buf.length) return false;
+      const bigTag = r.buf.readUInt32LE(tagPos + 2);
+      if ((bigTag & BIG_CLASS_TAG) !== 0) {
+        return r.classTable.has((bigTag & ~BIG_CLASS_TAG) >>> 0);
+      }
+      return false;
+    }
+    if ((word & CLASS_TAG) !== 0) {
+      return r.classTable.has(word & 0x7fff);
+    }
+    return false;
+  };
+
+  if (
+    basePos + 8 <= r.buf.length &&
+    r.buf.readUInt32LE(basePos + 4) === 0 &&
+    !looksLikeValidNameAndChildList(basePos + 4) &&
+    looksLikeValidNameAndChildList(basePos + 8)
+  ) {
+    r.take(8);
+    return;
+  }
+  r.take(4);
+}
+
+export interface JwwParseDiagnostics {
+  version: number;
+  paperSize: PaperSize;
+  deterministicHeaderEndOffset: number;
+  entityListStartOffset: number;
+  entityListEndOffset: number;
+  rawEntityCount: number;
+  rawCountsByClass: Record<string, number>;
+  blockDefinitionCount: number;
+  expandedBlockInstances: number;
+  filteredSystemStrings: number;
+  rejectedInvalidEntities: number;
+  unifiedSheetScale: number;
+  groupScales: number[];
+  emittedCountsByType: Record<string, number>;
+  boundingBox: {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+  } | null;
+}
+
+function parseGenuineJwwBinaryInternal(
   fileName: string,
   buffer: Buffer
-): CadDocument {
+): { doc: CadDocument; diagnostics: JwwParseDiagnostics } {
   const baseTitle = fileName.replace(/\.jww$/i, "") || "JWW読込図面";
   const r = new MfcArchiveReader(buffer, 8);
   const version = r.u32();
   const memo = r.cstring();
   const paperCode = r.u32();
-  const _writeGroup = r.u32();
-  void _writeGroup;
+  const writeGroup = r.u32() & 0x0f;
 
+  const groupStates: number[] = [];
   const groupScales: number[] = [];
   const layerStates: number[][] = [];
   for (let g = 0; g < 16; g++) {
-    r.u32(); // gState
+    groupStates.push(r.u32());
     r.u32(); // writeLay
     const scale = r.f64();
-    groupScales.push(scale > 0 && Number.isFinite(scale) ? scale : 50);
+    groupScales.push(scale > 0 && Number.isFinite(scale) ? scale : 100);
     r.u32(); // gProtect
     const lStates: number[] = [];
     for (let l = 0; l < 16; l++) {
@@ -1353,7 +1732,7 @@ export function parseGenuineJwwBinary(
     layerStates.push(lStates);
   }
 
-  // Skip General Settings before Layer Names (23*4 + 8*8 = 156 bytes)
+  // General Settings before Layer Names (23*4 + 8*8 = 156 bytes)
   r.take(23 * 4 + 8 * 8);
 
   const layerNames: string[] = [];
@@ -1364,97 +1743,94 @@ export function parseGenuineJwwBinary(
     r.cstring(); // groupNames
   }
 
-  // Position directly at the start of entity data list across JWW format versions 2.xx - 10.xx
-  const detectedListStart = findJwwEntityListOffset(buffer);
-  if (detectedListStart !== null && detectedListStart >= r.pos) {
-    r.pos = detectedListStart;
-  } else {
-    // Empty entity list fallback: advance through Display + SXF + Text settings
-    if (version >= 300) r.take(16);
-    r.take(28 + 52);
-    const jumpCount = version >= 300 ? 8 : 4;
-    for (let j = 0; j < jumpCount; j++) {
-      r.take(24 + (version >= 300 ? 4 : 0));
+  // Deterministic traversal of Display + Pen + SXF + Text settings (Ver.230 - Ver.600+)
+  const screenPenHex: Record<number, string> = {};
+  const printerPenHex: Record<number, string> = {};
+  const sxfPenHex: Record<number, string> = {};
+  const textStyleHeightsMm: Record<number, number> = {};
+
+  r.take(28); // shadow_level(8), latitude(8), shadow_hours(4), wall_shadow(8)
+  if (version >= 300) r.take(16); // sky_level(8), sky_diameter(8)
+  r.take(52); // mm_3d(4) + view(24) + range(24)
+  const jumpCount = version >= 300 ? 8 : 4;
+  for (let j = 0; j < jumpCount; j++) {
+    r.take(24 + (version >= 300 ? 4 : 0));
+  }
+  if (version >= 300) r.take(56);
+  r.take(88); // fukusen(80) + tomeDe(8)
+
+  // Screen Pens (10 * 8 = 80 bytes) & Printer Pens (10 * 16 = 160 bytes)
+  for (let n = 0; n < 10; n++) {
+    const col = r.u32();
+    r.u32();
+    screenPenHex[n] = colorRefToReadableHex(col);
+  }
+  for (let n = 0; n < 10; n++) {
+    const col = r.u32();
+    r.u32();
+    r.f64();
+    printerPenHex[n] = colorRefToReadableHex(col);
+  }
+  // LineTypes(128) + RandomLines(100) + LongLineTypes(64) = 292 bytes
+  r.take(292);
+  r.take(44);
+  if (version >= 223) r.take(60);
+  if (version >= 225) r.take(32);
+  if (version >= 230) r.take(8);
+
+  if (version >= 420 && r.remaining > 4000) {
+    for (let n = 0; n <= 256; n++) {
+      const col = r.u32();
+      r.u32();
+      sxfPenHex[n] = colorRefToReadableHex(col);
     }
-    if (version >= 300) r.take(56);
-    r.take(88 + 532 + 44);
-    if (version >= 223) r.take(60);
-    if (version >= 225) r.take(32);
-    if (version >= 230) r.take(8);
-    if (version >= 420 && r.remaining > 4000) {
-      r.take(257 * 8);
-      for (let n = 0; n <= 256; n++) {
-        r.cstring();
-        r.take(16);
-      }
-      r.take(33 * 16);
-      for (let n = 0; n <= 32; n++) {
-        r.cstring();
-        r.take(84);
+    for (let n = 0; n <= 256; n++) {
+      r.cstring();
+      const col = r.u32();
+      r.u32();
+      r.f64();
+      if (!sxfPenHex[n]) {
+        sxfPenHex[n] = colorRefToReadableHex(col);
       }
     }
-    if (r.remaining >= 384) {
-      r.take(380);
+    r.take(33 * 16);
+    for (let n = 0; n <= 32; n++) {
+      r.cstring();
+      r.take(84);
     }
   }
 
-  const paperSize: PaperSize =
-    paperCode === 1
-      ? "A1"
-      : paperCode === 2
-        ? "A2"
-        : paperCode === 4
-          ? "A4"
-          : "A3";
-  const primaryScale = Math.round(groupScales[0] || 50);
-
-  const doc = createInitialCadDocument({
-    title: normalizeArchitecturalSymbolsToUnicode(baseTitle),
-    drawingNumber: "JWW-01",
-    paperSize,
-    scale: `1:${primaryScale}`,
-    initialState: "blank",
-  });
-  if (memo) {
-    doc.titleBlock.siteBenchmarkNote = normalizeArchitecturalSymbolsToUnicode(memo);
+  if (r.remaining >= 380) {
+    for (let i = 1; i <= 10; i++) {
+      r.f64(); // wx
+      const hy = r.f64();
+      r.f64(); // sp
+      r.u32(); // col
+      if (hy > 0 && Number.isFinite(hy)) {
+        textStyleHeightsMm[i] = hy;
+      }
+    }
+    r.take(100);
   }
 
-  const layerIdBySlot = new Map<number, string>();
-  doc.layers = [];
+  const deterministicHeaderEndOffset = r.pos;
+  let entityListStartOffset = deterministicHeaderEndOffset;
 
-  const ensureSlotLayer = (group: number, layer: number, penColor: number): string => {
-    const slot = (group & 0x0f) * 16 + (layer & 0x0f);
-    const existing = layerIdBySlot.get(slot);
-    if (existing) return existing;
-    const rawName = layerNames[slot]?.trim();
-    const id = `jww-lay-${group}-${layer}`;
-    const paletteHex: Record<number, string> = {
-      1: "#0284c7",
-      2: "#0f172a",
-      3: "#16a34a",
-      4: "#0891b2",
-      5: "#9333ea",
-      6: "#dc2626",
-      7: "#ca8a04",
-      8: "#2563eb",
-      9: "#64748b",
-    };
-    doc.layers.push({
-      id,
-      name: rawName
-        ? normalizeArchitecturalSymbolsToUnicode(rawName)
-        : `${group.toString(16).toUpperCase()}-${layer.toString(16).toUpperCase()}`,
-      color: paletteHex[penColor] || "#0f172a",
-      lineStyle: "solid",
-      lineWidth: 1.5,
-      visible: (layerStates[group]?.[layer] ?? 2) !== 0,
-      locked: false,
-    });
-    layerIdBySlot.set(slot, id);
-    return id;
-  };
+  // Ver.700+ adds post-Ver.600 header extensions (line width / printer / image flags) before m_DataList
+  const detectedOffset = findValidatedJwwEntityListOffset(
+    buffer,
+    deterministicHeaderEndOffset
+  );
+  if (detectedOffset !== null) {
+    entityListStartOffset = detectedOffset;
+    r.pos = detectedOffset;
+  } else if (version > 600) {
+    // Empty entity list in Ver.700+ file
+    entityListStartOffset = buffer.length;
+    r.pos = buffer.length;
+  }
 
-  const readBase = () => {
+  const readBase = (): JwwRawBase => {
     const group = r.u32();
     const penStyle = r.u8();
     const penColor = r.u16();
@@ -1465,211 +1841,1085 @@ export function parseGenuineJwwBinary(
     return { group, penStyle, penColor, penWidth, layer, layerGroup, flag };
   };
 
-  const penStyleToCad = (ps: number): LineStyle => {
-    if (ps === 5 || ps === 6 || ps === 7 || ps === 8) return "center";
-    if (ps === 2) return "dotted";
-    if (ps >= 3 && ps <= 9) return "dashed";
-    return "solid";
-  };
+  const rawCountsByClass: Record<string, number> = {};
+  const rawByObjectPid = new Map<number, JwwRawRecord>();
 
-  const entityCount = r.readCount();
-  for (let i = 0; i < entityCount; i++) {
-    const cls = r.readObjectClass();
-    if (!cls) continue;
-    r.reserveObjectPid();
+  const readRawRecord = (): JwwRawRecord | null => {
+    const offset = r.pos;
+    const header = r.readObjectHeader();
+    if (header.kind === "null") return null;
+    if (header.kind === "backref") {
+      return rawByObjectPid.get(header.pid) ?? null;
+    }
+    const cls = header.name;
+    const objPid = r.reserveObjectPid(cls);
+    rawCountsByClass[cls] = (rawCountsByClass[cls] || 0) + 1;
 
-    const b = readBase();
-    const gScale = groupScales[b.layerGroup] || primaryScale;
-    const layerId = ensureSlotLayer(b.layerGroup, b.layer, b.penColor);
-    const lStyle = penStyleToCad(b.penStyle);
-    const entId = `jww-ent-${i + 1}`;
+    const base = readBase();
+    let rec: JwwRawRecord | null = null;
 
     if (cls === "CDataSen") {
-      const x1 = r.f64() * gScale;
-      const y1 = r.f64() * gScale;
-      const x2 = r.f64() * gScale;
-      const y2 = r.f64() * gScale;
-      doc.entities.push({
-        id: entId,
-        type: "line",
-        layerId,
-        color: "BYLAYER",
-        lineStyle: lStyle,
-        lineWidth: 0,
-        p1: { x: Math.round(x1 * 100) / 100, y: Math.round(y1 * 100) / 100 },
-        p2: { x: Math.round(x2 * 100) / 100, y: Math.round(y2 * 100) / 100 },
-      });
+      rec = {
+        kind: "CDataSen",
+        offset,
+        base,
+        x1: r.f64(),
+        y1: r.f64(),
+        x2: r.f64(),
+        y2: r.f64(),
+      };
     } else if (cls === "CDataEnko") {
-      const cx = r.f64() * gScale;
-      const cy = r.f64() * gScale;
-      const rad = Math.abs(r.f64()) * gScale;
-      const startAngle = r.f64();
-      const sweepAngle = r.f64();
-      const _tilt = r.f64();
-      const _flat = r.f64();
-      void _tilt;
-      void _flat;
-      const fullFlg = r.u32();
-      if (fullFlg !== 0 || Math.abs(Math.abs(sweepAngle) - Math.PI * 2) < 1e-3) {
-        doc.entities.push({
-          id: entId,
-          type: "circle",
-          layerId,
-          color: "BYLAYER",
-          lineStyle: lStyle,
-          lineWidth: 0,
-          center: { x: Math.round(cx * 100) / 100, y: Math.round(cy * 100) / 100 },
-          radius: Math.round(rad * 100) / 100,
-        });
-      } else {
-        doc.entities.push({
-          id: entId,
-          type: "arc",
-          layerId,
-          color: "BYLAYER",
-          lineStyle: lStyle,
-          lineWidth: 0,
-          center: { x: Math.round(cx * 100) / 100, y: Math.round(cy * 100) / 100 },
-          radius: Math.round(rad * 100) / 100,
-          startAngle,
-          endAngle: startAngle + sweepAngle,
-        });
-      }
+      rec = {
+        kind: "CDataEnko",
+        offset,
+        base,
+        cx: r.f64(),
+        cy: r.f64(),
+        rad: r.f64(),
+        startAngle: r.f64(),
+        sweepAngle: r.f64(),
+        tilt: r.f64(),
+        flat: r.f64(),
+        fullFlg: r.u32(),
+      };
     } else if (cls === "CDataMoji") {
-      const x1 = r.f64() * gScale;
-      const y1 = r.f64() * gScale;
-      r.f64();
-      r.f64();
-      r.u32(); // mojiShu
-      const sizeX = r.f64();
-      const sizeY = r.f64();
-      void sizeX;
-      r.f64(); // kankaku
-      const deg = r.f64();
-      r.cstring(); // fontName
-      const content = normalizeArchitecturalSymbolsToUnicode(r.cstring());
-      if (content.trim()) {
-        doc.entities.push({
-          id: entId,
-          type: "text",
-          layerId,
-          color: "BYLAYER",
-          lineStyle: "BYLAYER",
-          lineWidth: 0,
-          position: { x: Math.round(x1 * 100) / 100, y: Math.round(y1 * 100) / 100 },
-          fontSize: Math.max(40, Math.round(sizeY * gScale)),
-          rotation: deg,
-          text: content,
-        });
-      }
+      rec = {
+        kind: "CDataMoji",
+        offset,
+        base,
+        x1: r.f64(),
+        y1: r.f64(),
+        x2: r.f64(),
+        y2: r.f64(),
+        mojiShu: r.u32(),
+        sizeX: r.f64(),
+        sizeY: r.f64(),
+        kankaku: r.f64(),
+        deg: r.f64(),
+        fontName: r.cstring(),
+        rawText: r.cstring(),
+      };
     } else if (cls === "CDataTen") {
-      const px = r.f64() * gScale;
-      const py = r.f64() * gScale;
-      r.u32();
-      if (b.penStyle === 100) {
-        r.u32();
-        r.f64();
-        r.f64();
+      const px = r.f64();
+      const py = r.f64();
+      const kariten = r.u32();
+      let code = 0;
+      let rotRad = 0;
+      let scale = 1;
+      if (base.penStyle === 100) {
+        code = r.u32();
+        rotRad = r.f64();
+        scale = r.f64();
       }
-      doc.entities.push({
-        id: entId,
-        type: "circle",
-        layerId,
-        color: "BYLAYER",
-        lineStyle: "solid",
-        lineWidth: 0,
-        center: { x: px, y: py },
-        radius: 15,
-      });
+      rec = {
+        kind: "CDataTen",
+        offset,
+        base,
+        px,
+        py,
+        kariten,
+        code,
+        rotRad,
+        scale,
+      };
     } else if (cls === "CDataSolid") {
-      const pts: Point2D[] = [];
-      for (let k = 0; k < 4; k++) {
-        pts.push({ x: r.f64() * gScale, y: r.f64() * gScale });
-      }
-      if (b.penColor === 10) r.u32();
-      doc.entities.push({
-        id: entId,
-        type: "polyline",
-        layerId,
-        color: "BYLAYER",
-        lineStyle: "solid",
-        lineWidth: 0,
-        points: pts,
-        closed: true,
-      });
+      const p0 = { x: r.f64(), y: r.f64() };
+      const p1 = { x: r.f64(), y: r.f64() };
+      const p2 = { x: r.f64(), y: r.f64() };
+      const p3 = { x: r.f64(), y: r.f64() };
+      const customColorRef = base.penColor === 10 ? r.u32() : null;
+      rec = {
+        kind: "CDataSolid",
+        offset,
+        base,
+        pts: [p0, p1, p2, p3],
+        customColorRef,
+      };
     } else if (cls === "CDataSunpou") {
-      // m_Sen
-      readBase();
-      const sx1 = r.f64() * gScale;
-      const sy1 = r.f64() * gScale;
-      const sx2 = r.f64() * gScale;
-      const sy2 = r.f64() * gScale;
-      // m_Moji
-      readBase();
-      r.f64();
-      r.f64();
-      r.f64();
-      r.f64();
-      r.u32();
-      r.f64();
-      r.f64();
-      r.f64();
-      r.f64();
-      r.cstring();
-      const dimText = normalizeArchitecturalSymbolsToUnicode(r.cstring());
-      let p1 = { x: sx1, y: sy1 };
-      let p2 = { x: sx2, y: sy2 };
+      const senBase = readBase();
+      const sx1 = r.f64();
+      const sy1 = r.f64();
+      const sx2 = r.f64();
+      const sy2 = r.f64();
+
+      const mojiBase = readBase();
+      const mx1 = r.f64();
+      const my1 = r.f64();
+      const mx2 = r.f64();
+      const my2 = r.f64();
+      const mojiShu = r.u32();
+      const mSizeX = r.f64();
+      const mSizeY = r.f64();
+      const mKankaku = r.f64();
+      const mDeg = r.f64();
+      const mFontName = r.cstring();
+      const rawDimText = r.cstring();
+
+      let sxfMode = 0;
+      const extLines: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+      const tenPts: Point2D[] = [];
       if (version >= 420) {
-        r.u16(); // sxfMode
+        sxfMode = r.u16();
         for (let k = 0; k < 2; k++) {
           readBase();
-          r.f64();
-          r.f64();
-          r.f64();
-          r.f64();
+          extLines.push({
+            x1: r.f64(),
+            y1: r.f64(),
+            x2: r.f64(),
+            y2: r.f64(),
+          });
         }
         for (let k = 0; k < 4; k++) {
           const tb = readBase();
-          const tx = r.f64() * gScale;
-          const ty = r.f64() * gScale;
+          const tx = r.f64();
+          const ty = r.f64();
           r.u32();
           if (tb.penStyle === 100) {
             r.u32();
             r.f64();
             r.f64();
           }
-          if (k === 2) p1 = { x: tx, y: ty };
-          if (k === 3) p2 = { x: tx, y: ty };
+          tenPts.push({ x: tx, y: ty });
         }
       }
+      rec = {
+        kind: "CDataSunpou",
+        offset,
+        base,
+        senBase,
+        sx1,
+        sy1,
+        sx2,
+        sy2,
+        mojiBase,
+        mx1,
+        my1,
+        mx2,
+        my2,
+        mojiShu,
+        mSizeX,
+        mSizeY,
+        mKankaku,
+        mDeg,
+        mFontName,
+        rawDimText,
+        sxfMode,
+        extLines,
+        tenPts,
+      };
+    } else if (cls === "CDataBlock") {
+      rec = {
+        kind: "CDataBlock",
+        offset,
+        base,
+        refX: r.f64(),
+        refY: r.f64(),
+        scaleX: r.f64(),
+        scaleY: r.f64(),
+        rotationRad: r.f64(),
+        blockNumber: r.u32(),
+      };
+    } else {
+      throw new Error(`UNSUPPORTED_JWW_ENTITY_CLASS_${cls}_AT_${offset}`);
+    }
+
+    if (rec) {
+      rawByObjectPid.set(objPid, rec);
+    }
+    return rec;
+  };
+
+  // Pass 1A: Read top-level m_DataList
+  const rawEntityCount = r.remaining >= 2 ? r.readCount() : 0;
+  const topRecords: JwwRawRecord[] = [];
+  for (let i = 0; i < rawEntityCount; i++) {
+    const rec = readRawRecord();
+    if (rec) topRecords.push(rec);
+  }
+  const entityListEndOffset = r.pos;
+
+  // Pass 1B: Read m_DataListList (CDataList block definitions referenced by CDataBlock)
+  const blockDefsByNumber = new Map<number, JwwBlockDefinition>();
+  const blockDefsList: JwwBlockDefinition[] = [];
+  if (r.remaining >= 2) {
+    try {
+      const blockCount = r.readCount();
+      for (let bIdx = 0; bIdx < blockCount && r.remaining > 0; bIdx++) {
+        const hdr = r.readObjectHeader();
+        if (hdr.kind === "null") continue;
+        if (hdr.kind === "backref") continue;
+        r.reserveObjectPid(hdr.name);
+        if (hdr.name !== "CDataList") break;
+        rawCountsByClass.CDataList = (rawCountsByClass.CDataList || 0) + 1;
+
+        readBase();
+        const blockNumber = r.u32();
+        r.u32(); // m_bReffered
+        advanceCDataListTimestamp(r);
+        const blockName = r.cstring();
+        const childCount = r.readCount();
+        const children: JwwRawRecord[] = [];
+        for (let c = 0; c < childCount; c++) {
+          const child = readRawRecord();
+          if (child) children.push(child);
+        }
+        const def: JwwBlockDefinition = {
+          blockNumber,
+          name: blockName,
+          records: children,
+        };
+        blockDefsByNumber.set(blockNumber, def);
+        blockDefsList.push(def);
+      }
+    } catch (err) {
+      console.warn(
+        `[JWW Parser] Block definition list trailing parse stopped cleanly at pos=${r.pos}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  }
+
+  // Pass 2: Compute unified sheet reference scale across multi-scale layer groups
+  // JWW stores ALL entity coordinates in paper millimeters on a single shared sheet plane.
+  // Using a single dominant drawing scale preserves exact 1:1 real-world coordinates for single-scale
+  // drawings while keeping 1:1 outer frames / bottom title strips and multi-scale views 100% aligned.
+  const isGroupLayerVisible = (group: number, layer: number): boolean =>
+    (groupStates[group] ?? 2) !== 0 && (layerStates[group]?.[layer] ?? 2) !== 0;
+
+  const entityWeightByScale = new Map<number, number>();
+  for (const rec of topRecords) {
+    if (
+      rec.kind === "CDataMoji" &&
+      isHiddenJwwSystemMoji(rec.rawText, rec.x1, rec.y1)
+    ) {
+      continue;
+    }
+    const g = rec.base.layerGroup & 0x0f;
+    const l = rec.base.layer & 0x0f;
+    if (!isGroupLayerVisible(g, l)) continue;
+    const sc = groupScales[g] || 100;
+    if (sc > 1.01 && Number.isFinite(sc)) {
+      entityWeightByScale.set(sc, (entityWeightByScale.get(sc) || 0) + 1);
+    }
+  }
+
+  let unifiedSheetScale = groupScales[writeGroup] || groupScales[0] || 100;
+  if (entityWeightByScale.size > 0) {
+    let bestScale = unifiedSheetScale;
+    let bestCount = -1;
+    for (const [sc, cnt] of entityWeightByScale.entries()) {
+      if (cnt > bestCount || (cnt === bestCount && sc > bestScale)) {
+        bestCount = cnt;
+        bestScale = sc;
+      }
+    }
+    unifiedSheetScale = bestScale;
+  } else if (unifiedSheetScale <= 1.01) {
+    const firstScaled = groupScales.find((s) => s > 1.01 && Number.isFinite(s));
+    if (firstScaled && topRecords.length === 0) {
+      unifiedSheetScale = firstScaled;
+    }
+  }
+
+  const paperSize: PaperSize =
+    paperCode === 0 || paperCode === 1
+      ? "A1"
+      : paperCode === 2
+        ? "A2"
+        : paperCode === 4
+          ? "A4"
+          : "A3";
+  const roundedScale = Math.max(1, Math.round(unifiedSheetScale));
+
+  const doc = createInitialCadDocument({
+    title: normalizeArchitecturalSymbolsToUnicode(baseTitle),
+    drawingNumber: "JWW-01",
+    paperSize,
+    scale: `1:${roundedScale}`,
+    initialState: "blank",
+  });
+  if (memo) {
+    doc.titleBlock.siteBenchmarkNote = normalizeArchitecturalSymbolsToUnicode(memo);
+  }
+
+  const resolvePenHex = (penColor: number, customColorRef?: number | null): string => {
+    if (penColor === 10 && customColorRef !== null && customColorRef !== undefined) {
+      return colorRefToReadableHex(customColorRef);
+    }
+    if (penColor === 9) {
+      return "#94a3b8"; // 補助線色
+    }
+    if (penColor >= 101 && penColor <= 356) {
+      const sxfIdx = penColor - 100;
+      if (sxfPenHex[sxfIdx]) return sxfPenHex[sxfIdx];
+    }
+    if (printerPenHex[penColor]) {
+      return printerPenHex[penColor];
+    }
+    if (screenPenHex[penColor]) {
+      return screenPenHex[penColor];
+    }
+    const fallbackPalette: Record<number, string> = {
+      1: "#0891b2",
+      2: "#0f172a",
+      3: "#16a34a",
+      4: "#ca8a04",
+      5: "#9333ea",
+      6: "#2563eb",
+      7: "#0d9488",
+      8: "#dc2626",
+      9: "#94a3b8",
+    };
+    return fallbackPalette[penColor] || "#0f172a";
+  };
+
+  const layerBySlot = new Map<number, CadLayer>();
+  doc.layers = [];
+
+  const ensureSlotLayer = (
+    group: number,
+    layer: number,
+    initialHex: string
+  ): CadLayer => {
+    const g = group & 0x0f;
+    const l = layer & 0x0f;
+    const slot = g * 16 + l;
+    const existing = layerBySlot.get(slot);
+    if (existing) return existing;
+    const rawName = layerNames[slot]?.trim();
+    const cadLayer: CadLayer = {
+      id: `jww-lay-${g}-${l}`,
+      name: rawName
+        ? normalizeArchitecturalSymbolsToUnicode(rawName)
+        : `${g.toString(16).toUpperCase()}-${l.toString(16).toUpperCase()}`,
+      color: initialHex,
+      lineStyle: "solid",
+      lineWidth: 1.5,
+      visible: isGroupLayerVisible(g, l),
+      locked: false,
+    };
+    doc.layers.push(cadLayer);
+    layerBySlot.set(slot, cadLayer);
+    return cadLayer;
+  };
+
+  const penStyleToCad = (ps: number): LineStyle => {
+    if (ps === 5 || ps === 6 || ps === 7 || ps === 8) return "center";
+    if (ps === 2 || ps === 9) return "dotted";
+    if (ps >= 3 && ps <= 4) return "dashed";
+    if (ps >= 101) return "solid";
+    return "solid";
+  };
+
+  // Sanity guard against stream corruption / NaN / extreme outlier coordinates
+  const MAX_PAPER_ABS_MM = 200_000; // 200m in paper space
+  const MAX_WORLD_ABS_MM = 50_000_000; // 50km in world space
+  let filteredSystemStrings = 0;
+  let rejectedInvalidEntities = 0;
+  let expandedBlockInstances = 0;
+  let nextEntSeq = 1;
+
+  const isValidPaperCoord = (v: number) =>
+    Number.isFinite(v) && Math.abs(v) <= MAX_PAPER_ABS_MM;
+  const isValidWorldCoord = (v: number) =>
+    Number.isFinite(v) && Math.abs(v) <= MAX_WORLD_ABS_MM;
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+
+  const rejectWithWarn = (reason: string, rec: JwwRawRecord) => {
+    rejectedInvalidEntities++;
+    console.warn(
+      `[JWW Parser] Skipped anomalous ${rec.kind} at byteOffset=${rec.offset}: ${reason}`
+    );
+  };
+
+  const emitEnkoGeometry = (
+    rec: JwwRawRecord,
+    layer: CadLayer,
+    entityColor: string,
+    lStyle: LineStyle,
+    lineWidth: number,
+    cxPaper: number,
+    cyPaper: number,
+    radPaper: number,
+    startAngle: number,
+    sweepAngle: number,
+    tilt: number,
+    flat: number,
+    fullFlg: number,
+    xf: JwwAffine2D
+  ) => {
+    const absRadPaper = Math.abs(radPaper);
+    if (
+      !Number.isFinite(cxPaper) ||
+      !Number.isFinite(cyPaper) ||
+      !Number.isFinite(absRadPaper) ||
+      !Number.isFinite(startAngle) ||
+      !Number.isFinite(sweepAngle) ||
+      !Number.isFinite(tilt) ||
+      !Number.isFinite(flat) ||
+      absRadPaper <= 1e-6
+    ) {
+      rejectWithWarn("non-finite or zero radius arc/circle parameters", rec);
+      return;
+    }
+
+    const isFull =
+      fullFlg !== 0 || Math.abs(sweepAngle) >= Math.PI * 2 - 1e-4;
+    const isCircular = Math.abs(flat - 1) <= 1e-4;
+    const xfCheck = isIdentityOrUniformPositiveAffine(xf);
+    const scaledRadiusWorld = absRadPaper * xfCheck.scale * unifiedSheetScale;
+
+    // Shallow huge-radius arcs (e.g. R > 50,000mm with tiny sweep angle) or ellipses / mirrored blocks:
+    // Tessellate directly along the true curve so centers 10+ km away never pollute bounding boxes or Canvas2D precision
+    const isShallowHugeRadiusArc =
+      !isFull && scaledRadiusWorld > 50_000 && Math.abs(sweepAngle) < 0.35;
+
+    if (!isCircular || !xfCheck.uniform || isShallowHugeRadiusArc) {
+      const tStart = isFull ? 0 : startAngle;
+      const tSweep = isFull ? Math.PI * 2 : sweepAngle;
+      const approxArcLenWorld =
+        scaledRadiusWorld * Math.max(1, Math.abs(flat)) * Math.abs(tSweep);
+      if (
+        !Number.isFinite(approxArcLenWorld) ||
+        approxArcLenWorld > MAX_WORLD_ABS_MM
+      ) {
+        rejectWithWarn(`abnormal arc length ${approxArcLenWorld}`, rec);
+        return;
+      }
+      const steps = isShallowHugeRadiusArc
+        ? Math.max(4, Math.min(48, Math.ceil(approxArcLenWorld / 200)))
+        : Math.max(
+            12,
+            Math.min(72, Math.ceil((Math.abs(tSweep) / (Math.PI * 2)) * 48))
+          );
+
+      const cosTilt = Math.cos(tilt);
+      const sinTilt = Math.sin(tilt);
+      const rx = absRadPaper;
+      const ry = absRadPaper * flat;
+      const pts: Point2D[] = [];
+      const countPts = isFull ? steps : steps + 1;
+      for (let s = 0; s < countPts; s++) {
+        const th = tStart + (tSweep * s) / steps;
+        const lx = rx * Math.cos(th);
+        const ly = ry * Math.sin(th);
+        const px = cxPaper + lx * cosTilt - ly * sinTilt;
+        const py = cyPaper + lx * sinTilt + ly * cosTilt;
+        const pXf = applyJwwAffine({ x: px, y: py }, xf);
+        const wx = pXf.x * unifiedSheetScale;
+        const wy = pXf.y * unifiedSheetScale;
+        if (!isValidWorldCoord(wx) || !isValidWorldCoord(wy)) {
+          rejectWithWarn(`out-of-range tessellated arc point (${wx}, ${wy})`, rec);
+          return;
+        }
+        pts.push({ x: round2(wx), y: round2(wy) });
+      }
+      if (pts.length >= 2) {
+        doc.entities.push({
+          id: `jww-ent-${nextEntSeq++}`,
+          type: "polyline",
+          layerId: layer.id,
+          color: entityColor,
+          lineStyle: lStyle,
+          lineWidth,
+          points: pts,
+          closed: isFull,
+        });
+      }
+      return;
+    }
+
+    // Uniform circular circle or circular arc
+    const centerPaper = applyJwwAffine({ x: cxPaper, y: cyPaper }, xf);
+    const cxWorld = centerPaper.x * unifiedSheetScale;
+    const cyWorld = centerPaper.y * unifiedSheetScale;
+    if (
+      !isValidWorldCoord(cxWorld) ||
+      !isValidWorldCoord(cyWorld) ||
+      !isValidWorldCoord(scaledRadiusWorld)
+    ) {
+      rejectWithWarn(
+        `out-of-range circle/arc center=(${cxWorld},${cyWorld}) R=${scaledRadiusWorld}`,
+        rec
+      );
+      return;
+    }
+
+    if (isFull) {
       doc.entities.push({
-        id: entId,
-        type: "dimension",
-        layerId,
-        color: "BYLAYER",
+        id: `jww-ent-${nextEntSeq++}`,
+        type: "circle",
+        layerId: layer.id,
+        color: entityColor,
+        lineStyle: lStyle,
+        lineWidth,
+        center: { x: round2(cxWorld), y: round2(cyWorld) },
+        radius: round2(scaledRadiusWorld),
+      });
+    } else {
+      // JWW CDataEnko startAngle is relative to m_dKatamukiKakudo (tilt), and sweepAngle may be negative (CW)
+      const baseTilt = tilt + xfCheck.rotationRad;
+      const ccwStart =
+        sweepAngle >= 0
+          ? baseTilt + startAngle
+          : baseTilt + startAngle + sweepAngle;
+      const ccwEnd = ccwStart + Math.abs(sweepAngle);
+      doc.entities.push({
+        id: `jww-ent-${nextEntSeq++}`,
+        type: "arc",
+        layerId: layer.id,
+        color: entityColor,
+        lineStyle: lStyle,
+        lineWidth,
+        center: { x: round2(cxWorld), y: round2(cyWorld) },
+        radius: round2(scaledRadiusWorld),
+        startAngle: ccwStart,
+        endAngle: ccwEnd,
+      });
+    }
+  };
+
+  const emitRecord = (
+    rec: JwwRawRecord,
+    xf: JwwAffine2D,
+    depth: number,
+    inheritedBase?: JwwRawBase
+  ) => {
+    if (depth > 8) return;
+
+    const effectiveBase = inheritedBase ?? rec.base;
+    const penHex = resolvePenHex(
+      rec.base.penColor,
+      rec.kind === "CDataSolid" ? rec.customColorRef : null
+    );
+    const layer = ensureSlotLayer(
+      effectiveBase.layerGroup,
+      effectiveBase.layer,
+      penHex
+    );
+    const entityColor = penHex === layer.color ? "BYLAYER" : penHex;
+    const isAux = rec.base.penColor === 9 || rec.base.penStyle === 9;
+    const lineWidth = isAux ? 0.8 : 0;
+    const lStyle = penStyleToCad(rec.base.penStyle);
+
+    if (rec.kind === "CDataSen") {
+      if (
+        !isValidPaperCoord(rec.x1) ||
+        !isValidPaperCoord(rec.y1) ||
+        !isValidPaperCoord(rec.x2) ||
+        !isValidPaperCoord(rec.y2)
+      ) {
+        rejectWithWarn("invalid line coordinates", rec);
+        return;
+      }
+      const a = applyJwwAffine({ x: rec.x1, y: rec.y1 }, xf);
+      const b = applyJwwAffine({ x: rec.x2, y: rec.y2 }, xf);
+      const wx1 = a.x * unifiedSheetScale;
+      const wy1 = a.y * unifiedSheetScale;
+      const wx2 = b.x * unifiedSheetScale;
+      const wy2 = b.y * unifiedSheetScale;
+      if (
+        !isValidWorldCoord(wx1) ||
+        !isValidWorldCoord(wy1) ||
+        !isValidWorldCoord(wx2) ||
+        !isValidWorldCoord(wy2)
+      ) {
+        rejectWithWarn("out-of-range world line coordinates", rec);
+        return;
+      }
+      doc.entities.push({
+        id: `jww-ent-${nextEntSeq++}`,
+        type: "line",
+        layerId: layer.id,
+        color: entityColor,
+        lineStyle: lStyle,
+        lineWidth,
+        p1: { x: round2(wx1), y: round2(wy1) },
+        p2: { x: round2(wx2), y: round2(wy2) },
+      });
+    } else if (rec.kind === "CDataEnko") {
+      emitEnkoGeometry(
+        rec,
+        layer,
+        entityColor,
+        lStyle,
+        lineWidth,
+        rec.cx,
+        rec.cy,
+        rec.rad,
+        rec.startAngle,
+        rec.sweepAngle,
+        rec.tilt,
+        rec.flat,
+        rec.fullFlg,
+        xf
+      );
+    } else if (rec.kind === "CDataMoji") {
+      if (isHiddenJwwSystemMoji(rec.rawText, rec.x1, rec.y1)) {
+        filteredSystemStrings++;
+        return;
+      }
+      if (!isValidPaperCoord(rec.x1) || !isValidPaperCoord(rec.y1)) {
+        rejectWithWarn("invalid text coordinates", rec);
+        return;
+      }
+      const content = normalizeArchitecturalSymbolsToUnicode(rec.rawText);
+      if (!content.trim()) return;
+
+      const pStartPaper = applyJwwAffine({ x: rec.x1, y: rec.y1 }, xf);
+      const pEndPaper = applyJwwAffine({ x: rec.x2, y: rec.y2 }, xf);
+      const radLocal = ((Number.isFinite(rec.deg) ? rec.deg : 0) * Math.PI) / 180;
+      const dirPaper = {
+        x: xf.m00 * Math.cos(radLocal) + xf.m01 * Math.sin(radLocal),
+        y: xf.m10 * Math.cos(radLocal) + xf.m11 * Math.sin(radLocal),
+      };
+      let worldRotDeg =
+        Math.hypot(dirPaper.x, dirPaper.y) > 1e-6
+          ? (Math.atan2(dirPaper.y, dirPaper.x) * 180) / Math.PI
+          : 0;
+      let anchorPaper = pStartPaper;
+      const det = xf.m00 * xf.m11 - xf.m01 * xf.m10;
+      if (det < 0 && (worldRotDeg > 90 || worldRotDeg < -90)) {
+        // Keep text inside mirrored blocks upright and readable from left-to-right
+        if (Math.hypot(pEndPaper.x - pStartPaper.x, pEndPaper.y - pStartPaper.y) > 1e-3) {
+          anchorPaper = pEndPaper;
+        }
+        worldRotDeg += worldRotDeg > 0 ? -180 : 180;
+      }
+
+      const wx = anchorPaper.x * unifiedSheetScale;
+      const wy = anchorPaper.y * unifiedSheetScale;
+      if (!isValidWorldCoord(wx) || !isValidWorldCoord(wy)) {
+        rejectWithWarn("out-of-range world text coordinates", rec);
+        return;
+      }
+
+      const styleIdx = rec.mojiShu % 10000;
+      const baseHeightMm =
+        rec.sizeY > 0 && Number.isFinite(rec.sizeY) && rec.sizeY < 500
+          ? rec.sizeY
+          : textStyleHeightsMm[styleIdx] || 3.0;
+      const xfScaleY = Math.max(0.1, Math.hypot(xf.m01, xf.m11));
+      const worldFontSize = Math.max(
+        20,
+        Math.round(baseHeightMm * xfScaleY * unifiedSheetScale)
+      );
+
+      doc.entities.push({
+        id: `jww-ent-${nextEntSeq++}`,
+        type: "text",
+        layerId: layer.id,
+        color: entityColor,
+        lineStyle: "BYLAYER",
+        lineWidth: 0,
+        position: { x: round2(wx), y: round2(wy) },
+        fontSize: worldFontSize,
+        rotation: Math.round(worldRotDeg * 100) / 100,
+        text: content,
+      });
+    } else if (rec.kind === "CDataTen") {
+      // Skip temporary non-printing construction points (仮点)
+      if (rec.kariten !== 0 || isAux) return;
+      if (!isValidPaperCoord(rec.px) || !isValidPaperCoord(rec.py)) {
+        rejectWithWarn("invalid point coordinates", rec);
+        return;
+      }
+      const p = applyJwwAffine({ x: rec.px, y: rec.py }, xf);
+      const wx = p.x * unifiedSheetScale;
+      const wy = p.y * unifiedSheetScale;
+      if (!isValidWorldCoord(wx) || !isValidWorldCoord(wy)) return;
+      doc.entities.push({
+        id: `jww-ent-${nextEntSeq++}`,
+        type: "circle",
+        layerId: layer.id,
+        color: entityColor,
         lineStyle: "solid",
         lineWidth: 0,
-        dimMode:
-          Math.abs(sy2 - sy1) < 1
-            ? "horizontal"
-            : Math.abs(sx2 - sx1) < 1
-              ? "vertical"
-              : "aligned",
-        p1,
-        p2,
-        offset: sy1 - p1.y || sx1 - p1.x || -300,
-        overrideText: dimText || undefined,
+        center: { x: round2(wx), y: round2(wy) },
+        radius: Math.max(8, round2(0.2 * unifiedSheetScale)),
       });
-    } else if (cls === "CDataBlock") {
-      r.take(8 * 5 + 4);
+    } else if (rec.kind === "CDataSolid") {
+      // JWW circle / arc / ring solids pack (cx,cy), (r,flat), (tilt,startAngle), (sweepAngle,innerR) into pts[0..3]
+      if (rec.base.penStyle >= 101) {
+        const cx = rec.pts[0].x;
+        const cy = rec.pts[0].y;
+        const rad = rec.pts[1].x;
+        const flat = rec.pts[1].y > 0 ? rec.pts[1].y : 1;
+        const tilt = rec.pts[2].x;
+        const st = rec.pts[2].y;
+        const sw = rec.pts[3].x;
+        const isFullCircle = Math.abs(sw) >= Math.PI * 2 - 1e-4 ? 1 : 0;
+        emitEnkoGeometry(
+          rec,
+          layer,
+          entityColor,
+          "solid",
+          lineWidth,
+          cx,
+          cy,
+          rad,
+          st,
+          sw || Math.PI * 2,
+          tilt,
+          flat,
+          isFullCircle,
+          xf
+        );
+        if (rec.base.penStyle === 111 && rec.pts[3].y > 1e-4) {
+          // Inner ring circle/arc
+          emitEnkoGeometry(
+            rec,
+            layer,
+            entityColor,
+            "solid",
+            lineWidth,
+            cx,
+            cy,
+            rec.pts[3].y,
+            st,
+            sw || Math.PI * 2,
+            tilt,
+            flat,
+            isFullCircle,
+            xf
+          );
+        }
+        return;
+      }
+
+      const worldPts: Point2D[] = [];
+      for (const pt of rec.pts) {
+        if (!isValidPaperCoord(pt.x) || !isValidPaperCoord(pt.y)) {
+          rejectWithWarn("invalid solid vertex coordinates", rec);
+          return;
+        }
+        const tp = applyJwwAffine(pt, xf);
+        const wx = round2(tp.x * unifiedSheetScale);
+        const wy = round2(tp.y * unifiedSheetScale);
+        if (!isValidWorldCoord(wx) || !isValidWorldCoord(wy)) {
+          rejectWithWarn("out-of-range world solid vertex", rec);
+          return;
+        }
+        const prev = worldPts[worldPts.length - 1];
+        if (!prev || Math.hypot(wx - prev.x, wy - prev.y) > 0.01) {
+          worldPts.push({ x: wx, y: wy });
+        }
+      }
+      if (worldPts.length >= 2) {
+        doc.entities.push({
+          id: `jww-ent-${nextEntSeq++}`,
+          type: "polyline",
+          layerId: layer.id,
+          color: entityColor,
+          lineStyle: "solid",
+          lineWidth,
+          points: worldPts,
+          closed: worldPts.length >= 3,
+        });
+      }
+    } else if (rec.kind === "CDataSunpou") {
+      // Check if SXF / FitCAD extension points tenPts[2] & tenPts[3] and extLines[0..1] are genuinely populated
+      const d1Paper = applyJwwAffine({ x: rec.sx1, y: rec.sy1 }, xf);
+      const d2Paper = applyJwwAffine({ x: rec.sx2, y: rec.sy2 }, xf);
+      const dimText = normalizeArchitecturalSymbolsToUnicode(rec.rawDimText);
+      const xfCheck = isIdentityOrUniformPositiveAffine(xf);
+
+      let emittedStructuredDim = false;
+      if (rec.tenPts.length === 4 && rec.extLines.length === 2 && xfCheck.uniform) {
+        const origin1 = applyJwwAffine(rec.tenPts[2], xf);
+        const origin2 = applyJwwAffine(rec.tenPts[3], xf);
+        const extEnd1 = applyJwwAffine(
+          { x: rec.extLines[0].x2, y: rec.extLines[0].y2 },
+          xf
+        );
+        const extEnd2 = applyJwwAffine(
+          { x: rec.extLines[1].x2, y: rec.extLines[1].y2 },
+          xf
+        );
+        const originSpan = Math.hypot(origin2.x - origin1.x, origin2.y - origin1.y);
+        const connectsToDimLine =
+          Math.hypot(extEnd1.x - d1Paper.x, extEnd1.y - d1Paper.y) < 1.0 &&
+          Math.hypot(extEnd2.x - d2Paper.x, extEnd2.y - d2Paper.y) < 1.0;
+
+        if (
+          originSpan > 0.05 &&
+          connectsToDimLine &&
+          isValidPaperCoord(origin1.x) &&
+          isValidPaperCoord(origin1.y) &&
+          isValidPaperCoord(origin2.x) &&
+          isValidPaperCoord(origin2.y)
+        ) {
+          const p1 = {
+            x: round2(origin1.x * unifiedSheetScale),
+            y: round2(origin1.y * unifiedSheetScale),
+          };
+          const p2 = {
+            x: round2(origin2.x * unifiedSheetScale),
+            y: round2(origin2.y * unifiedSheetScale),
+          };
+          const sd1 = {
+            x: d1Paper.x * unifiedSheetScale,
+            y: d1Paper.y * unifiedSheetScale,
+          };
+          const sd2 = {
+            x: d2Paper.x * unifiedSheetScale,
+            y: d2Paper.y * unifiedSheetScale,
+          };
+          const dimMode =
+            Math.abs(sd2.y - sd1.y) < 1
+              ? "horizontal"
+              : Math.abs(sd2.x - sd1.x) < 1
+                ? "vertical"
+                : "aligned";
+          const offset =
+            dimMode === "horizontal"
+              ? round2(sd1.y - p1.y)
+              : dimMode === "vertical"
+                ? round2(sd1.x - p1.x)
+                : round2(
+                    -(sd1.x - p1.x) *
+                      Math.sin(Math.atan2(p2.y - p1.y, p2.x - p1.x)) +
+                      (sd1.y - p1.y) *
+                        Math.cos(Math.atan2(p2.y - p1.y, p2.x - p1.x))
+                  );
+          doc.entities.push({
+            id: `jww-ent-${nextEntSeq++}`,
+            type: "dimension",
+            layerId: layer.id,
+            color: entityColor,
+            lineStyle: "solid",
+            lineWidth: 0,
+            dimMode,
+            p1,
+            p2,
+            offset,
+            overrideText: dimText || undefined,
+          });
+          emittedStructuredDim = true;
+        }
+      }
+
+      if (!emittedStructuredDim) {
+        // Standard JWW CDataSunpou (sxfMode == 0): emit exact m_Sen dimension line + m_Moji dimension text
+        // at their true paper coordinates so dimension texts (e.g. "1,500") never collapse to (0,0) or stale offsets
+        if (
+          isValidPaperCoord(rec.sx1) &&
+          isValidPaperCoord(rec.sy1) &&
+          isValidPaperCoord(rec.sx2) &&
+          isValidPaperCoord(rec.sy2)
+        ) {
+          const wx1 = d1Paper.x * unifiedSheetScale;
+          const wy1 = d1Paper.y * unifiedSheetScale;
+          const wx2 = d2Paper.x * unifiedSheetScale;
+          const wy2 = d2Paper.y * unifiedSheetScale;
+          if (
+            Math.hypot(wx2 - wx1, wy2 - wy1) > 0.5 &&
+            isValidWorldCoord(wx1) &&
+            isValidWorldCoord(wy1) &&
+            isValidWorldCoord(wx2) &&
+            isValidWorldCoord(wy2)
+          ) {
+            const senHex = resolvePenHex(rec.senBase.penColor);
+            doc.entities.push({
+              id: `jww-ent-${nextEntSeq++}`,
+              type: "line",
+              layerId: layer.id,
+              color: senHex === layer.color ? "BYLAYER" : senHex,
+              lineStyle: penStyleToCad(rec.senBase.penStyle),
+              lineWidth: 0,
+              p1: { x: round2(wx1), y: round2(wy1) },
+              p2: { x: round2(wx2), y: round2(wy2) },
+            });
+          }
+        }
+        if (rec.sxfMode !== 0) {
+          for (const ext of rec.extLines) {
+            if (
+              isValidPaperCoord(ext.x1) &&
+              isValidPaperCoord(ext.y1) &&
+              isValidPaperCoord(ext.x2) &&
+              isValidPaperCoord(ext.y2)
+            ) {
+              const ea = applyJwwAffine({ x: ext.x1, y: ext.y1 }, xf);
+              const eb = applyJwwAffine({ x: ext.x2, y: ext.y2 }, xf);
+              if (Math.hypot(eb.x - ea.x, eb.y - ea.y) > 0.05) {
+                doc.entities.push({
+                  id: `jww-ent-${nextEntSeq++}`,
+                  type: "line",
+                  layerId: layer.id,
+                  color: entityColor,
+                  lineStyle: "solid",
+                  lineWidth: 0,
+                  p1: {
+                    x: round2(ea.x * unifiedSheetScale),
+                    y: round2(ea.y * unifiedSheetScale),
+                  },
+                  p2: {
+                    x: round2(eb.x * unifiedSheetScale),
+                    y: round2(eb.y * unifiedSheetScale),
+                  },
+                });
+              }
+            }
+          }
+        }
+        if (
+          dimText.trim() &&
+          isValidPaperCoord(rec.mx1) &&
+          isValidPaperCoord(rec.my1)
+        ) {
+          const mp = applyJwwAffine({ x: rec.mx1, y: rec.my1 }, xf);
+          const mwx = mp.x * unifiedSheetScale;
+          const mwy = mp.y * unifiedSheetScale;
+          if (isValidWorldCoord(mwx) && isValidWorldCoord(mwy)) {
+            const mojiHex = resolvePenHex(rec.mojiBase.penColor);
+            const styleIdx = rec.mojiShu % 10000;
+            const hPaper =
+              rec.mSizeY > 0 && Number.isFinite(rec.mSizeY) && rec.mSizeY < 500
+                ? rec.mSizeY
+                : textStyleHeightsMm[styleIdx] || 2.5;
+            const xfScaleY = Math.max(0.1, Math.hypot(xf.m01, xf.m11));
+            const radLocal =
+              ((Number.isFinite(rec.mDeg) ? rec.mDeg : 0) * Math.PI) / 180;
+            const dirPaper = {
+              x: xf.m00 * Math.cos(radLocal) + xf.m01 * Math.sin(radLocal),
+              y: xf.m10 * Math.cos(radLocal) + xf.m11 * Math.sin(radLocal),
+            };
+            const worldRotDeg =
+              Math.hypot(dirPaper.x, dirPaper.y) > 1e-6
+                ? (Math.atan2(dirPaper.y, dirPaper.x) * 180) / Math.PI
+                : 0;
+            doc.entities.push({
+              id: `jww-ent-${nextEntSeq++}`,
+              type: "text",
+              layerId: layer.id,
+              color: mojiHex === layer.color ? "BYLAYER" : mojiHex,
+              lineStyle: "BYLAYER",
+              lineWidth: 0,
+              position: { x: round2(mwx), y: round2(mwy) },
+              fontSize: Math.max(
+                20,
+                Math.round(hPaper * xfScaleY * unifiedSheetScale)
+              ),
+              rotation: Math.round(worldRotDeg * 100) / 100,
+              text: dimText,
+            });
+          }
+        }
+      }
+    } else if (rec.kind === "CDataBlock") {
+      if (
+        !isValidPaperCoord(rec.refX) ||
+        !isValidPaperCoord(rec.refY) ||
+        !Number.isFinite(rec.scaleX) ||
+        !Number.isFinite(rec.scaleY) ||
+        !Number.isFinite(rec.rotationRad)
+      ) {
+        rejectWithWarn("invalid block transform", rec);
+        return;
+      }
+      const def =
+        blockDefsByNumber.get(rec.blockNumber) ??
+        blockDefsList[rec.blockNumber];
+      if (!def || /^\^@(BM|PM)/i.test(def.name)) return;
+
+      expandedBlockInstances++;
+      const childXf = composeJwwBlockTransform(
+        xf,
+        rec.refX,
+        rec.refY,
+        rec.scaleX,
+        rec.scaleY,
+        rec.rotationRad
+      );
+      for (const child of def.records) {
+        emitRecord(child, childXf, depth + 1);
+      }
     }
+  };
+
+  for (const rec of topRecords) {
+    emitRecord(rec, IDENTITY_AFFINE, 0);
   }
 
   if (doc.layers.length === 0) {
     doc.layers = createInitialCadDocument({ initialState: "blank" }).layers;
   }
-  doc.activeLayerId = doc.layers[0].id;
-  return doc;
+  doc.activeLayerId =
+    doc.layers.find((l) => l.visible)?.id || doc.layers[0].id;
+
+  // Compute diagnostic summary
+  const emittedCountsByType: Record<string, number> = {};
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const markPt = (x: number, y: number) => {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  };
+  for (const e of doc.entities) {
+    emittedCountsByType[e.type] = (emittedCountsByType[e.type] || 0) + 1;
+    if ("p1" in e && "p2" in e) {
+      markPt(e.p1.x, e.p1.y);
+      markPt(e.p2.x, e.p2.y);
+    } else if (e.type === "polyline") {
+      for (const pt of e.points) markPt(pt.x, pt.y);
+    } else if (e.type === "circle" || e.type === "polygon") {
+      markPt(e.center.x - e.radius, e.center.y - e.radius);
+      markPt(e.center.x + e.radius, e.center.y + e.radius);
+    } else if (e.type === "arc") {
+      markPt(
+        e.center.x + Math.cos(e.startAngle) * e.radius,
+        e.center.y + Math.sin(e.startAngle) * e.radius
+      );
+      markPt(
+        e.center.x + Math.cos(e.endAngle) * e.radius,
+        e.center.y + Math.sin(e.endAngle) * e.radius
+      );
+    } else if (e.type === "text") {
+      markPt(e.position.x, e.position.y);
+    }
+  }
+
+  return {
+    doc,
+    diagnostics: {
+      version,
+      paperSize,
+      deterministicHeaderEndOffset,
+      entityListStartOffset,
+      entityListEndOffset,
+      rawEntityCount,
+      rawCountsByClass,
+      blockDefinitionCount: blockDefsList.length,
+      expandedBlockInstances,
+      filteredSystemStrings,
+      rejectedInvalidEntities,
+      unifiedSheetScale,
+      groupScales,
+      emittedCountsByType,
+      boundingBox: Number.isFinite(minX)
+        ? { minX, minY, maxX, maxY }
+        : null,
+    },
+  };
+}
+
+export function inspectJwwBinaryDiagnostics(
+  fileName: string,
+  buffer: Buffer
+): { doc: CadDocument; diagnostics: JwwParseDiagnostics } {
+  return parseGenuineJwwBinaryInternal(fileName, buffer);
+}
+
+export function parseGenuineJwwBinary(
+  fileName: string,
+  buffer: Buffer
+): CadDocument {
+  return parseGenuineJwwBinaryInternal(fileName, buffer).doc;
 }
 
 // ============================================================================
@@ -2304,6 +3554,9 @@ export function parseImportedCadBuffer(
         radius: Number(getSingle(40)) || 100,
       });
     } else if (entityKind === "ARC") {
+      const startRad = ((Number(getSingle(50)) || 0) * Math.PI) / 180;
+      let endRad = ((Number(getSingle(51)) || 90) * Math.PI) / 180;
+      while (endRad <= startRad) endRad += Math.PI * 2;
       doc.entities.push({
         id: entId,
         type: "arc",
@@ -2316,8 +3569,8 @@ export function parseImportedCadBuffer(
           y: Number(getSingle(20)) || 0,
         },
         radius: Number(getSingle(40)) || 100,
-        startAngle: ((Number(getSingle(50)) || 0) * Math.PI) / 180,
-        endAngle: ((Number(getSingle(51)) || 90) * Math.PI) / 180,
+        startAngle: startRad,
+        endAngle: endRad,
       });
     } else if (entityKind === "TEXT" || entityKind === "MTEXT") {
       doc.entities.push({

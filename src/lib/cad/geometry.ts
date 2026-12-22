@@ -176,6 +176,36 @@ export function extractEntitySegments(
   return [];
 }
 
+export function normalizePositiveArcSweep(
+  startAngle: number,
+  endAngle: number
+): number {
+  let sweep = endAngle - startAngle;
+  if (!Number.isFinite(sweep)) return Math.PI * 2;
+  if (Math.abs(sweep) >= Math.PI * 2 - 1e-9 && sweep > 0) {
+    return Math.PI * 2;
+  }
+  while (sweep <= 0) sweep += Math.PI * 2;
+  if (sweep > Math.PI * 2) sweep = Math.PI * 2;
+  return sweep;
+}
+
+export function isAngleWithinArcSweep(
+  angleRad: number,
+  startAngle: number,
+  endAngle: number,
+  eps = 1e-6
+): boolean {
+  const sweep = normalizePositiveArcSweep(startAngle, endAngle);
+  if (sweep >= Math.PI * 2 - eps) return true;
+  const twoPi = Math.PI * 2;
+  let rel = (angleRad - startAngle) % twoPi;
+  if (rel < 0) rel += twoPi;
+  if (rel <= sweep + eps) return true;
+  if (twoPi - rel <= eps) return true;
+  return false;
+}
+
 export function getEntityBoundingBox(ent: CadEntity): BoundingBox2D {
   if (ent.type === "line" || ent.type === "gridAxis" || ent.type === "dimension") {
     return {
@@ -193,7 +223,40 @@ export function getEntityBoundingBox(ent: CadEntity): BoundingBox2D {
       maxY: Math.max(ent.y, ent.y + ent.height),
     };
   }
-  if (ent.type === "circle" || ent.type === "arc" || ent.type === "polygon") {
+  if (ent.type === "arc") {
+    const sweep = normalizePositiveArcSweep(ent.startAngle, ent.endAngle);
+    if (sweep >= Math.PI * 2 - 1e-6) {
+      return {
+        minX: ent.center.x - ent.radius,
+        minY: ent.center.y - ent.radius,
+        maxX: ent.center.x + ent.radius,
+        maxY: ent.center.y + ent.radius,
+      };
+    }
+    const endRad = ent.startAngle + sweep;
+    const xStart = ent.center.x + Math.cos(ent.startAngle) * ent.radius;
+    const yStart = ent.center.y + Math.sin(ent.startAngle) * ent.radius;
+    const xEnd = ent.center.x + Math.cos(endRad) * ent.radius;
+    const yEnd = ent.center.y + Math.sin(endRad) * ent.radius;
+    let minX = Math.min(xStart, xEnd);
+    let minY = Math.min(yStart, yEnd);
+    let maxX = Math.max(xStart, xEnd);
+    let maxY = Math.max(yStart, yEnd);
+
+    const cardinals = [0, Math.PI / 2, Math.PI, (Math.PI * 3) / 2];
+    for (const c of cardinals) {
+      if (isAngleWithinArcSweep(c, ent.startAngle, ent.endAngle)) {
+        const cx = ent.center.x + Math.cos(c) * ent.radius;
+        const cy = ent.center.y + Math.sin(c) * ent.radius;
+        if (cx < minX) minX = cx;
+        if (cy < minY) minY = cy;
+        if (cx > maxX) maxX = cx;
+        if (cy > maxY) maxY = cy;
+      }
+    }
+    return { minX, minY, maxX, maxY };
+  }
+  if (ent.type === "circle" || ent.type === "polygon") {
     return {
       minX: ent.center.x - ent.radius,
       minY: ent.center.y - ent.radius,
@@ -464,7 +527,10 @@ export function hitTestEntity(
   }
   if (ent.type === "arc") {
     const d = Math.abs(dist2D(pt, ent.center) - ent.radius);
-    return d <= tolerance * 1.3;
+    if (d > tolerance * 1.3) return false;
+    const ang = Math.atan2(pt.y - ent.center.y, pt.x - ent.center.x);
+    const angTol = ent.radius > 1e-3 ? (tolerance * 1.5) / ent.radius : 0.05;
+    return isAngleWithinArcSweep(ang, ent.startAngle, ent.endAngle, angTol);
   }
   if (ent.type === "dimension") {
     const a = { x: ent.p1.x, y: ent.p1.y + ent.offset };
