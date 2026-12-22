@@ -1,7 +1,7 @@
 {
   "productName": "FitCAD",
   "editionNote": "自動生成マニュアル（常に最新の単一版を表示・版管理なし）",
-  "sourceSignature": "40eec6a4ac0a",
+  "sourceSignature": "5bdc8a8b811e",
   "initialLayers": [
     {
       "id": "layer-0",
@@ -121,6 +121,26 @@
       "minPx": 1.8,
       "maxPx": 6,
       "note": "標準より一段太め（視認性重視の端末上書きオプション）"
+    }
+  ],
+  "printColorModes": [
+    {
+      "value": "color_adjusted",
+      "label": "カラー（白背景向け補正）",
+      "description": "元の色味を活かしつつ、白や黄色など白紙で読みにくい明色を濃色へ自動補正して出力します（画面表示色には非影響）。",
+      "recommended": true
+    },
+    {
+      "value": "monochrome",
+      "label": "モノクロ（黒）",
+      "description": "図形・文字・寸法・図面枠をすべて黒（#000000）で出力します。",
+      "recommended": false
+    },
+    {
+      "value": "original",
+      "label": "そのまま（元の色）",
+      "description": "図形およびレイヤーに設定された元の色を補正せずそのまま出力します。",
+      "recommended": false
     }
   ],
   "quotas": {

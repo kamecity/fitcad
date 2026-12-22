@@ -1174,3 +1174,61 @@
 - `src/app/projects/ProjectsClient.tsx`
 - `scripts/generate-manual.ts`、`src/generated/manual-data.json`
 - `output/result.md`
+
+---
+
+## 24. 印刷・PDF出力時のカラーモード追加（画面色と印刷色の分離）
+
+### 実施内容
+1. **印刷・PDFカラーモードの型定義と色補正モジュール新設**
+   - `src/lib/cad/types.ts` に `PrintColorMode = "monochrome" | "color_adjusted" | "original"` を追加し、`PrintConfig.colorMode`（既定値 `"color_adjusted"`）を追加。
+   - `src/lib/cad/print-color.ts` を新規作成し、`PRINT_COLOR_MODE_OPTIONS`・`parseCssColorToRgb`・`computeRelativeLuminance`・`computeContrastOnWhite`・`adjustColorForWhitePaper`・`resolveEntityPrintColor` を実装。
+2. **色補正ロジック（`color_adjusted`：白背景向け自動補正）**
+   - 無彩色〜低彩度（`s < 0.14`）：`l >= 0.85` → `#000000`、`l >= 0.62` → `#334155`、その他は維持。
+   - 明色有彩色（`Y > 0.50` / `l > 0.50` / 白背景コントラスト `< 4.5:1`）：色相別に濃色へ変換し、WCAG AA `4.5:1` 以上を満たすまで明度を自動調整。
+     - `#ffffff`（1.00:1）→ `#000000`（21.00:1）
+     - `#ffff00`（1.07:1）→ `#996b00`（4.71:1：濃茶・アンバー系）
+     - `#00ffff`（1.25:1）→ `#007a7a`（5.17:1：濃ティール系）
+     - `#00ff00`（1.37:1）→ `#008500`（4.82:1：深緑系）
+     - `#a3e635`（1.51:1）→ `#557f10`（4.74:1：深黄緑系）
+     - `#e2e8f0`（1.23:1）→ `#205397`（7.65:1）
+     - `#38bdf8`（2.14:1）→ `#056894`（6.15:1）
+     - `#f472b6`（2.65:1）→ `#aa0d5f`（7.16:1）
+     - `#ff8800`（2.39:1）→ `#ad5c00`（4.87:1）
+     - `#1e3a8a`（10.36:1）・`#b91c1c`（6.47:1）などの既存濃色はそのまま維持。
+3. **レンダラー・PDF出力・UI分離統合**
+   - `src/lib/cad/renderer.ts`：`RenderOptions.printColorMode` を追加。印刷・PDF時のみ `resolveEntityPrintColor` を使用（線分・図形・文字・寸法値・引出線・図面枠すべて追従、文字カリング下限も印刷時は `1px` に緩和）。画面表示（`resolveEntityDisplayColor`）は一切変更しない。`monochrome` 時は外枠・表題欄テキストも `#000000` で統一。
+   - `src/lib/cad/pdf-print.ts`：`renderPrintableSheetCanvas` から `printColorMode` を渡し、`scaleMode === "fixed"` 時のフレーム位置算出を `getTitleFrameWorldRect` ベースへ改善（JWW中央原点図面のズレ防止）。
+   - `src/app/editor/[drawingId]/CadEditorClient.tsx`：印刷・PDF出力設定モーダル内に「カラーモード」（**カラー（白背景向け補正）[推奨]** / **モノクロ（黒）** / **そのまま（元の色）**）の3択セレクタと、白背景ライブプレビューキャンバスを追加（モーダルを `max-w-2xl` に拡大し、`閉じる` ボタンの折り返し防止を調整）。
+   - `src/app/projects/ProjectsClient.tsx`：版固定PDFダウンロード時も `colorMode` を引き継ぐよう更新。
+4. **マニュアル自動同期**
+   - `scripts/generate-manual.ts` に `printColorModes` を追加し、`src/app/manual/ManualClient.tsx` 第4章に反映。
+
+### 検証結果
+- `npm run generate:manual`：PASS（`sig=5bdc8a8b811e`, tools=20, langs=9）
+- `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build`：すべて PASS（0エラー・0警告・全38ルート正常ビルド）
+- 単体コントラスト検証（`print-color.ts`）：検証11色すべて WCAG `4.5:1` 以上、3モード切替ロジック PASS
+- Headless Chrome CDP E2E（`scratch/verify-task21-print-color-cdp.mjs`）：全6項目 PASS
+  - ステルス0バイト HTTP 404（`/nonexistent-stealth-t21`, `/api/projects`, `/manual`, `/tasks`, `/guest`）：PASS
+  - 知財クリーンルーム商標スキャン（`AutoCAD` / `Autodesk` / `Jw_cad`）：PASS（0件）
+  - 暗背景エディタ画面に対する白・黄・シアン・黄緑の線／文字／寸法の白背景プレビュー実測：
+    - `color_adjusted`：`inkPixels=13327` / `darkChromatic=5576` / `brightYellowLike=0` / `brightCyanLike=0` PASS
+    - `monochrome`：`inkPixels=13321` / `chromaticPixels=0`（100%純黒）PASS
+    - `original`：`inkPixels=11211`（白文字・白線が白紙上で消失することを確認）/ `brightYellowLike=2055` / `brightCyanLike=1413` PASS
+  - PDF出力ボタン実行（コンソールエラー0件）および画面側ダークキャンバスピクセルハッシュ完全一致（画面色非影響）：PASS
+  - 実 JWW 図面（`A00 プラン図`）印刷プレビュー＆`/manual` 記載反映：PASS
+  - 検証後の一時テスト図面はDBから削除済み
+- 確認スクリーンショット：`verify-task21-print-modal-adjusted.png`、`verify-task21-print-modal-mono.png`、`verify-task21-jww-print-preview.png`
+- 開発サーバー状態：`http://localhost:3020` 常駐稼働中
+
+### 変更ファイル一覧
+- `src/lib/cad/print-color.ts`（新規）
+- `src/lib/cad/types.ts`
+- `src/lib/cad/renderer.ts`
+- `src/lib/cad/pdf-print.ts`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `scripts/generate-manual.ts`
+- `src/app/manual/ManualClient.tsx`
+- `src/generated/manual-data.json`
+- `output/result.md`

@@ -90,12 +90,24 @@ export async function renderPrintableSheetCanvas(options: {
     const frameW = sheet.widthMm * scaleDenom;
     const frameH = sheet.heightMm * scaleDenom;
 
-    // Center content or align with existing frame origin (-2200, -1800)
-    const contentBounds = computeDrawingContentBounds(doc);
-    const cx = (contentBounds.minX + contentBounds.maxX) / 2;
-    const cy = (contentBounds.minY + contentBounds.maxY) / 2;
-    const fx = doc.titleBlock?.enabled ? -2200 : cx - frameW / 2;
-    const fy = doc.titleBlock?.enabled ? -1800 : cy - frameH / 2;
+    // Center content or align with robust frame bounds (handles JWW center-origin drawings)
+    let fx: number;
+    let fy: number;
+    if (doc.titleBlock?.enabled) {
+      const f = getTitleFrameWorldRect(doc, {
+        paperSize: printConfig.paperSize,
+        orientation: printConfig.orientation,
+        scale: printConfig.scale,
+      });
+      fx = f.fx;
+      fy = f.fy;
+    } else {
+      const contentBounds = computeDrawingContentBounds(doc);
+      const cx = (contentBounds.minX + contentBounds.maxX) / 2;
+      const cy = (contentBounds.minY + contentBounds.maxY) / 2;
+      fx = cx - frameW / 2;
+      fy = cy - frameH / 2;
+    }
 
     frameBounds = { fx, fy, frameW, frameH };
     vp = {
@@ -153,7 +165,8 @@ export async function renderPrintableSheetCanvas(options: {
   if (!ctx) throw new Error("Canvas 2D context unavailable");
 
   renderCadScene(ctx, canvasW, canvasH, renderDoc, vp, {
-    darkCanvas: false, // Print & PDF always use clean white engineering paper & true colors
+    darkCanvas: false, // Print & PDF always use clean white engineering paper
+    printColorMode: printConfig.colorMode || "color_adjusted",
     selectedIds: new Set(),
     qrImageElement: qrImg,
     qrBadgeLabel: options.qrBadgeLabel,

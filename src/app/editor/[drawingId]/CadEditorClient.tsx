@@ -55,6 +55,7 @@ import {
 import {
   applyDynamicFrameMetadata,
   formatCadDateYmd,
+  getPaperSheetMm,
   resolveEffectiveDrawingTitle,
   type CadDocument,
   type CadEntity,
@@ -64,9 +65,11 @@ import {
   type PaperOrientation,
   type PaperSize,
   type Point2D,
+  type PrintColorMode,
   type PrintConfig,
   type QrEmbedPlacement,
 } from "@/lib/cad/types";
+import { PRINT_COLOR_MODE_OPTIONS } from "@/lib/cad/print-color";
 import {
   exportCadDocumentToPdf,
   openBrowserPrintDialog,
@@ -94,8 +97,10 @@ import {
   trimLineEntityAtClick,
 } from "@/lib/cad/operations";
 import {
+  computeDrawingContentBounds,
   computeDynamicZoomLimits,
   computeFitViewport,
+  getTitleFrameWorldRect,
   renderCadBaseScene,
   renderCadOverlayScene,
   renderCadScene,
@@ -413,6 +418,7 @@ export function CadEditorClient({
   // Independent Print / PDF Export Modal & Live QR Image for Frame Embedding
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [printBusy, setPrintBusy] = useState(false);
+  const printPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [printCfg, setPrintCfg] = useState<PrintConfig>(() => ({
     paperSize:
       initialDocument.printConfig?.paperSize ||
@@ -430,6 +436,7 @@ export function CadEditorClient({
       initialDocument.printConfig?.includeTitleFrame ??
       Boolean(initialDocument.titleBlock?.enabled),
     includeQrCode: initialDocument.printConfig?.includeQrCode ?? true,
+    colorMode: initialDocument.printConfig?.colorMode || "color_adjusted",
   }));
 
   const [shareLinks, setShareLinks] = useState<
@@ -3046,6 +3053,92 @@ export function CadEditorClient({
     [effectiveDoc, printCfg.paperSize, printCfg.scale, printCfg.includeTitleFrame]
   );
 
+  // Live white-paper Print / PDF color mode preview (rendered only while modal is open; screen canvases untouched)
+  useEffect(() => {
+    if (!showPrintModal) return;
+    const rafId = requestAnimationFrame(() => {
+      const canvas = printPreviewCanvasRef.current;
+      if (!canvas) return;
+      const sheet = getPaperSheetMm(printCfg.paperSize, printCfg.orientation);
+      const maxW = 520;
+      const maxH = 220;
+      const pxPerMm = Math.min(maxW / sheet.widthMm, maxH / sheet.heightMm);
+      const w = Math.max(120, Math.round(sheet.widthMm * pxPerMm));
+      const h = Math.max(80, Math.round(sheet.heightMm * pxPerMm));
+      const dpr = window.devicePixelRatio || 1;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+        canvas.style.width = `${w}px`;
+        canvas.style.height = `${h}px`;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      let frameBounds: { fx: number; fy: number; frameW: number; frameH: number };
+      let effectiveScaleLabel = printCfg.scale;
+      let zoom: number;
+
+      if (printCfg.scaleMode === "fixed") {
+        const scaleDenom = Math.max(1, Number(printCfg.scale.split(":")[1]) || 50);
+        zoom = pxPerMm / scaleDenom;
+        const frameW = sheet.widthMm * scaleDenom;
+        const frameH = sheet.heightMm * scaleDenom;
+        if (effectiveDoc.titleBlock?.enabled) {
+          const f = getTitleFrameWorldRect(effectiveDoc, {
+            paperSize: printCfg.paperSize,
+            orientation: printCfg.orientation,
+            scale: printCfg.scale,
+          });
+          frameBounds = { fx: f.fx, fy: f.fy, frameW, frameH };
+        } else {
+          const bounds = computeDrawingContentBounds(effectiveDoc);
+          const cx = (bounds.minX + bounds.maxX) / 2;
+          const cy = (bounds.minY + bounds.maxY) / 2;
+          frameBounds = { fx: cx - frameW / 2, fy: cy - frameH / 2, frameW, frameH };
+        }
+      } else {
+        const bounds = computeDrawingContentBounds(effectiveDoc);
+        const contentW = Math.max(500, bounds.maxX - bounds.minX);
+        const contentH = Math.max(500, bounds.maxY - bounds.minY);
+        const usablePaperW = Math.max(50, sheet.widthMm - 28);
+        const usablePaperH = Math.max(50, sheet.heightMm - 28);
+        const scaleDenomFit = Math.max(contentW / usablePaperW, contentH / usablePaperH);
+        effectiveScaleLabel = `FIT (約1:${Math.round(scaleDenomFit)})`;
+        zoom = pxPerMm / scaleDenomFit;
+        const frameW = sheet.widthMm * scaleDenomFit;
+        const frameH = sheet.heightMm * scaleDenomFit;
+        const cx = (bounds.minX + bounds.maxX) / 2;
+        const cy = (bounds.minY + bounds.maxY) / 2;
+        frameBounds = { fx: cx - frameW / 2, fy: cy - frameH / 2, frameW, frameH };
+      }
+
+      const previewVp: ViewportTransform = {
+        zoom,
+        panX: -frameBounds.fx * zoom,
+        panY: h + frameBounds.fy * zoom,
+      };
+      const activeMode: PrintColorMode = printCfg.colorMode || "color_adjusted";
+
+      renderCadScene(ctx, w, h, effectiveDoc, previewVp, {
+        darkCanvas: false,
+        printColorMode: activeMode,
+        selectedIds: new Set(),
+        hideBackgroundGrid: true,
+        hideClashMarkers: true,
+        overrideFrameSpec: {
+          enabled: printCfg.includeTitleFrame,
+          paperSize: printCfg.paperSize,
+          orientation: printCfg.orientation,
+          scale: effectiveScaleLabel,
+          worldBounds: frameBounds,
+        },
+      });
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [showPrintModal, effectiveDoc, printCfg]);
+
   // Numeric Move / Rotate / Benchmark Coordinate Placement / Copy to Layer
   const handleNumericMove = () => {
     const dx = Number(moveDx) || 0;
@@ -5572,8 +5665,8 @@ export function CadEditorClient({
       {/* Modal: Independent Print & PDF Output Settings with Bidirectional Paper ⇔ Scale Recommendation */}
       {showPrintModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 select-auto">
-          <div className="w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
-            <div className="flex items-center justify-between">
+          <div className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3.5 text-xs shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="font-bold text-base">
                   印刷とPDF出力設定（用紙 ⇔ 縮尺 双方向連動）
@@ -5587,7 +5680,7 @@ export function CadEditorClient({
               <button
                 type="button"
                 onClick={() => setShowPrintModal(false)}
-                className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1"
+                className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 閉じる
               </button>
@@ -5770,6 +5863,66 @@ export function CadEditorClient({
                   </div>
                 </div>
               )}
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block font-semibold">
+                  カラーモード（印刷とPDF出力専用）
+                </label>
+                <span className="text-[10px] text-slate-500">
+                  画面表示色には影響しません
+                </span>
+              </div>
+              <div className="grid sm:grid-cols-3 gap-2">
+                {PRINT_COLOR_MODE_OPTIONS.map((opt) => {
+                  const selected =
+                    (printCfg.colorMode || "color_adjusted") === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      data-testid={`print-color-mode-${opt.value}`}
+                      onClick={() =>
+                        setPrintCfg((p) => ({ ...p, colorMode: opt.value }))
+                      }
+                      className={`rounded-xl border p-2.5 text-left transition ${
+                        selected
+                          ? "border-blue-600 bg-blue-50 dark:bg-blue-950/60 ring-1 ring-blue-500"
+                          : "border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                      }`}
+                    >
+                      <div className="flex items-center gap-1 flex-wrap font-bold text-[11px]">
+                        <span>{opt.label}</span>
+                        {opt.recommended && (
+                          <span className="rounded bg-blue-600 text-white px-1 py-0.2 text-[9px] font-bold">
+                            推奨
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
+                        {opt.description}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 p-2.5 flex flex-col items-center gap-1.5">
+                <div className="w-full flex items-center justify-between text-[10px] text-slate-500">
+                  <span>出力プレビュー（白背景）</span>
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    {PRINT_COLOR_MODE_OPTIONS.find(
+                      (o) =>
+                        o.value === (printCfg.colorMode || "color_adjusted")
+                    )?.label || "カラー（白背景向け補正）"}
+                  </span>
+                </div>
+                <canvas
+                  ref={printPreviewCanvasRef}
+                  data-testid="print-preview-canvas"
+                  className="rounded border border-slate-300 dark:border-slate-700 bg-white shadow-xs"
+                />
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-4 pt-1">

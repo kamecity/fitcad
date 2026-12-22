@@ -7,6 +7,7 @@ import {
   type PaperOrientation,
   type PaperSize,
   type Point2D,
+  type PrintColorMode,
 } from "./types";
 import {
   detectLayerInterferences,
@@ -21,6 +22,7 @@ import {
   resolveDisplayLineWidth,
   type LineWidthDisplayMode,
 } from "./line-width-mode";
+import { resolveEntityPrintColor } from "./print-color";
 import type { CadSpatialIndex } from "./spatial-index";
 
 export interface ViewportTransform {
@@ -92,6 +94,7 @@ export interface RenderOptions {
   skipSelectedHighlightOnBase?: boolean;
   activeSnap?: SnapCandidate | null;
   lineWidthMode?: LineWidthDisplayMode;
+  printColorMode?: PrintColorMode;
   overlayComments?: OverlayCommentItem[];
   hoveredCommentId?: string | null;
   activeCommentId?: string | null;
@@ -500,14 +503,17 @@ function drawSingleCadEntity(
   darkCanvas: boolean,
   isSelected: boolean,
   isPreview: boolean,
-  lineWidthMode?: LineWidthDisplayMode
+  lineWidthMode?: LineWidthDisplayMode,
+  printColorMode?: PrintColorMode
 ) {
   const layer = layerMap.get(ent.layerId);
   if (!isPreview && layer && !layer.visible) return;
 
   const strokeColor = isSelected
     ? "#f59e0b"
-    : resolveEntityDisplayColor(ent, layer, darkCanvas);
+    : printColorMode
+      ? resolveEntityPrintColor(ent, layer, printColorMode)
+      : resolveEntityDisplayColor(ent, layer, darkCanvas);
 
   const style: LineStyle =
     ent.lineStyle === "BYLAYER"
@@ -517,10 +523,10 @@ function drawSingleCadEntity(
     ent.lineWidth > 0 ? ent.lineWidth : layer?.lineWidth || 1.5;
   const resolvedWidth = resolveDisplayLineWidth(baseWidth, lineWidthMode);
 
-  // Text culling: skip fillText entirely when rendered height is under 3px
+  // Text culling: skip fillText when rendered height is under 3px (screen) or 1px (print/PDF)
   if (ent.type === "text") {
     const rawPx = ent.fontSize * vp.zoom;
-    if (rawPx < 3) {
+    if (rawPx < (printColorMode ? 1 : 3)) {
       return;
     }
     ctx.save();
@@ -725,7 +731,8 @@ function drawOverlayInternals(
           opts.darkCanvas,
           true,
           false,
-          opts.lineWidthMode
+          opts.lineWidthMode,
+          opts.printColorMode
         );
       });
     } else {
@@ -741,7 +748,8 @@ function drawOverlayInternals(
           opts.darkCanvas,
           true,
           false,
-          opts.lineWidthMode
+          opts.lineWidthMode,
+          opts.printColorMode
         );
       }
     }
@@ -758,7 +766,8 @@ function drawOverlayInternals(
       opts.darkCanvas,
       false,
       true,
-      opts.lineWidthMode
+      opts.lineWidthMode,
+      opts.printColorMode
     );
   }
   if (opts.previewEntities && opts.previewEntities.length > 0) {
@@ -772,7 +781,8 @@ function drawOverlayInternals(
         opts.darkCanvas,
         false,
         true,
-        opts.lineWidthMode
+        opts.lineWidthMode,
+        opts.printColorMode
       );
     }
   }
@@ -1133,7 +1143,8 @@ export function renderCadBaseScene(
         opts.darkCanvas,
         highlightOnBase && opts.selectedIds.has(ent.id),
         false,
-        opts.lineWidthMode
+        opts.lineWidthMode,
+        opts.printColorMode
       );
     }
   } else {
@@ -1172,7 +1183,8 @@ export function renderCadBaseScene(
         opts.darkCanvas,
         highlightOnBase && opts.selectedIds.has(ent.id),
         false,
-        opts.lineWidthMode
+        opts.lineWidthMode,
+        opts.printColorMode
       );
     }
   }
@@ -1497,7 +1509,12 @@ function drawTitleBlockFrame(
   }
 
   // 2. 全体を囲う外枠四角
-  const frameStroke = opts.darkCanvas ? "#94a3b8" : "#1e293b";
+  const isMonoPrint = opts.printColorMode === "monochrome";
+  const frameStroke = isMonoPrint
+    ? "#000000"
+    : opts.darkCanvas
+      ? "#94a3b8"
+      : "#1e293b";
   ctx.setLineDash([]);
   ctx.strokeStyle = frameStroke;
   ctx.lineWidth = Math.max(1.6, Math.min(4, stripHpx * 0.04));
@@ -1542,7 +1559,11 @@ function drawTitleBlockFrame(
       }
 
       if (cellW > padX * 2 + 8) {
-        ctx.fillStyle = opts.darkCanvas ? "#94a3b8" : "#64748b";
+        ctx.fillStyle = isMonoPrint
+          ? "#000000"
+          : opts.darkCanvas
+            ? "#94a3b8"
+            : "#64748b";
         ctx.font = `600 ${captionFontPx}px sans-serif`;
         ctx.fillText(
           cell.caption,
@@ -1551,7 +1572,11 @@ function drawTitleBlockFrame(
           cellW - padX * 2
         );
 
-        ctx.fillStyle = opts.darkCanvas ? "#f1f5f9" : "#0f172a";
+        ctx.fillStyle = isMonoPrint
+          ? "#000000"
+          : opts.darkCanvas
+            ? "#f1f5f9"
+            : "#0f172a";
         ctx.font = `bold ${valueFontPx}px sans-serif`;
         ctx.fillText(
           cell.value,

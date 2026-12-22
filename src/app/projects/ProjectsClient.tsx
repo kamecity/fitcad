@@ -1326,6 +1326,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
         scale: userOutputDefaults.scale || "1:100",
         includeTitleFrame: true,
         includeQrCode: true,
+        colorMode: "color_adjusted",
       };
 
       const badgeLabel =
@@ -1340,6 +1341,7 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
           orientation: "landscape",
           includeTitleFrame: true,
           includeQrCode: Boolean(shareUrl),
+          colorMode: printCfg.colorMode || "color_adjusted",
         },
         shareUrl: shareUrl || null,
         qrBadgeLabel: badgeLabel,

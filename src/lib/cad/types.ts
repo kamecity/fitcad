@@ -170,6 +170,8 @@ export interface QrEmbedConfig {
   sizeMm: number; // Paper mm size when printed (e.g. 22 mm)
 }
 
+export type PrintColorMode = "monochrome" | "color_adjusted" | "original";
+
 export interface PrintConfig {
   paperSize: PaperSize;
   orientation: PaperOrientation;
@@ -177,6 +179,7 @@ export interface PrintConfig {
   scale: string; // "1:20" | "1:50" | "1:100" | "1:200" | "1:500"
   includeTitleFrame: boolean;
   includeQrCode: boolean;
+  colorMode?: PrintColorMode;
 }
 
 export interface TitleBlockFrame {
@@ -464,6 +467,7 @@ export function createInitialCadDocument(options: {
       scale,
       includeTitleFrame: initialState === "framed",
       includeQrCode: true,
+      colorMode: "color_adjusted",
     },
     interference: {
       enabled: false,
@@ -737,6 +741,7 @@ export function createDefaultCadDocument(
       scale: "1:50",
       includeTitleFrame: true,
       includeQrCode: true,
+      colorMode: "color_adjusted",
     },
     interference: {
       enabled: true,

@@ -12,6 +12,7 @@ import {
   LINE_WIDTH_MODE_CONFIG,
   type LineWidthDisplayMode,
 } from "../src/lib/cad/line-width-mode";
+import { PRINT_COLOR_MODE_OPTIONS } from "../src/lib/cad/print-color";
 import { LANGUAGE_LABELS, SUPPORTED_LANGUAGES } from "../src/i18n/dictionaries";
 
 function extractQuotaDefaultsFromSchema(schemaText: string) {
@@ -63,6 +64,13 @@ function main() {
     "cad",
     "line-width-mode.ts"
   );
+  const printColorPath = path.join(
+    rootDir,
+    "src",
+    "lib",
+    "cad",
+    "print-color.ts"
+  );
   const dictPath = path.join(rootDir, "src", "i18n", "dictionaries.ts");
 
   const schemaText = fs.readFileSync(schemaPath, "utf8");
@@ -73,6 +81,7 @@ function main() {
     .update(fs.readFileSync(paperScaleCalcPath, "utf8"))
     .update(fs.readFileSync(typesPath, "utf8"))
     .update(fs.readFileSync(lineWidthPath, "utf8"))
+    .update(fs.readFileSync(printColorPath, "utf8"))
     .update(fs.readFileSync(dictPath, "utf8"))
     .digest("hex")
     .slice(0, 12);
@@ -135,6 +144,12 @@ function main() {
           : mode === "standard"
             ? "タブレットとスマホ幅（1024px未満）の自動初期値・屋外視認性向け"
             : "標準より一段太め（視認性重視の端末上書きオプション）",
+    })),
+    printColorModes: PRINT_COLOR_MODE_OPTIONS.map((opt) => ({
+      value: opt.value,
+      label: opt.label,
+      description: opt.description,
+      recommended: Boolean(opt.recommended),
     })),
     quotas,
     corporateRoles: [

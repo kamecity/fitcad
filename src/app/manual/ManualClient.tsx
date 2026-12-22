@@ -377,6 +377,14 @@ export function ManualClient({
                 <div>
                   <b>対応縮尺:</b> {manual.supportedScales.join(" / ")}
                 </div>
+                <div>
+                  <b>カラーモード（印刷とPDF出力専用・画面表示色には非影響）:</b>{" "}
+                  {manual.printColorModes
+                    .map((m) =>
+                      m.recommended ? `${m.label}（推奨）` : m.label
+                    )
+                    .join(" / ")}
+                </div>
               </div>
             </div>
 
