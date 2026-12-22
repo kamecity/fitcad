@@ -1453,3 +1453,74 @@
 - `src/generated/manual-data.json`
 - `scripts/generate-manual.ts`
 - `output/result.md`
+
+## 29. ピン形状のティアドロップ化＆ドラッグ移動・図面メタ情報拡張・区分フォルダ単位2.5Dモデル生成／干渉チェック・モデルQR共有＆3D空間コメント
+
+### 実施内容
+1. **コメントピンのティアドロップ化（先端アンカー）とドラッグ移動（2D / 2.5D 共通）**
+   - `src/lib/cad/renderer.ts`：画面px基準（ズーム不変）の Google マップ風ドロップピン描画ヘルパー `drawTeardropPin` およびヒットテスト `hitTestTeardropPinScreen` を共通エクスポート。先端 `(tipX, tipY)` を実座標へ厳密一致させ、`overlayComments`・`PublicQrViewerClient.tsx`・3D ビューワすべてで統一。
+   - `src/app/api/drawings/[drawingId]/comments/[commentId]/route.ts`：`PATCH` に `worldX / worldY` 座標更新を追加（保護中 `isProtected = true` 図面は `403` で移動禁止、編集権限／作成者本人検証付き）。
+   - `src/app/editor/[drawingId]/CadEditorClient.tsx`：`draggingPinRef` によりドラッグ中は上層オーバーレイキャンバスのみ再描画（ベースキャンバス再描画 `0` 回・React再レンダリング `0` 回）、ドロップ時に `PATCH` で DB 永続化。失敗時は元座標へ自動ロールバック。
+   - `src/components/EditorCommentsAndModals.tsx`：コメント一覧サブ画面にドラッグ移動案内（保護中は移動無効案内）を追加。
+2. **図面のモデル化メタ情報と非破壊 DB スキーマ拡張（Migration 12）**
+   - `prisma/schema.prisma` および `prisma/migrations/20261222130000_add_25d_modeling_and_spatial_comments/migration.sql`：
+     - `Drawing` に任意メタ情報 7 カラムを追加（`drawingKind` / `discipline` / `floorLabel` / `baseElevationMm`（負値許容） / `extrusionHeightMm` / `originX` / `originY`）。
+     - `ModelSet`・`ModelComment`・`ModelCommentReply` テーブルを新設（保護フラグ・QR共有トークン・カメラ視点保存・ゲスト端末対応）。
+   - `src/app/api/drawings/[drawingId]/route.ts`：`GET` / `PATCH` で上記 7 メタ情報の取得・バリデーション付き保存に対応（通常の作図・登録時は既定値で任意のまま）。
+3. **2.5D 空間モデル生成・自動干渉検出エンジン＆3D ビューワ（クリーンルーム独自実装）**
+   - `src/lib/cad/model-25d.ts`：物理フォルダ構成を維持したまま図面群から 2.5D シーンを構築（平面系は押し出しボックス／円柱、立面図・断面図・ボーリング柱状図は垂直参照板）。異区分間かつ X/Y（OBB/円柱 SAT 判定）と Z 高さ範囲が重複する箇所（建築：梁×ダクト、地盤：杭×地下埋設物等）をクラスタリングして自動抽出。
+   - `src/lib/cad/model-viewer-3d.ts`・`src/components/ModelViewer3DCanvas.tsx`：外部 WebGL 依存なし（ヘッドレス環境・任意ブラウザで確実に動作する純粋 TypeScript Canvas2D 3D 透視投影エンジン）。左ドラッグ回転・右/Shiftドラッグパン・ホイール/2本指ピンチズーム・視点プリセット（鳥瞰/平面/正面/側面/全体）・半透明赤/オレンジ干渉ボックス・3Dティアドロップピン・水平面レイ交差によるピン配置＆ドラッグ移動を実装。
+4. **2.5D 干渉チェック画面（`/clash-check`）・モデルQR共有（`/v/model/[token]`）・API 群**
+   - 会員向け API：`src/lib/model-set-helper.ts`、`src/app/api/models/route.ts`、`src/app/api/models/[modelId]/route.ts`、`src/app/api/models/[modelId]/share/route.ts`、`src/app/api/models/[modelId]/comments/route.ts`、`src/app/api/models/[modelId]/comments/[commentId]/route.ts`。
+   - 公開モデル共有 API：`src/app/api/public/model-share/[token]/route.ts`、`src/app/api/public/model-share/[token]/comments/route.ts`、`src/app/api/public/model-share/[token]/comments/[commentId]/route.ts`（ゲスト端末 Cookie 記憶＋認証ユーザー対応）。
+   - 画面：`src/app/clash-check/page.tsx`・`ClashCheckClient.tsx`、`src/app/v/model/[token]/page.tsx`・`PublicModelViewerClient.tsx`。区分表示 ON/OFF、個別図面除外、図面メタ編集・DB保存、干渉候補クリックフォーカス、空間コメント（座標 `(X,Y,Z)`＋カメラ視点保存・選択時視点復元・3ステータス厳密フィルタ・3段階表示切替）、保護ロック、QR共有（`resolveModelPublicOrigin` により `0.0.0.0` 非露出）。
+   - `src/components/MemberHeader.tsx`・`src/app/projects/ProjectsClient.tsx`：`2.5D干渉チェック` 導線を追加。
+   - `src/proxy.ts`：`/clash-check`、`/api/models*`、`/v/model/[token]`、`/api/public/model-share/[token]*` をステルス 0 バイト HTTP 404 検証対象へ登録。
+5. **マニュアル自動同期**
+   - `scripts/generate-manual.ts`・`src/generated/manual-data.json` を最新仕様へ更新（`sig=d0f5ad093e00`）。
+
+### 検証結果
+- `npx prisma migrate deploy && npx prisma generate`：12 マイグレーション適用完了・Prisma Client 再生成 OK
+- `npm run generate:manual` / `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build`：すべて PASS（0エラー・全42ルート正常ビルド・公式サンプル `.jww` 全15件 22,564図形同期OK）
+- Headless Chrome CDP E2E（`verify-task26-all-cdp.mjs`）：全項目 PASS
+  - ステルス 0 バイト HTTP 404（`/clash-check`, `/api/models`, `/v/model/invalid-token-123456`, `/api/public/model-share/invalid-token-123456`, `/undefined-task26-probe`）：PASS
+  - 知財クリーンルーム商標スキャン（0件）：PASS
+  - 2D ティアドロップピン描画＆ドラッグ移動：`baseBefore=1 -> baseDuring=1`（ベース再描画0回）、`orig=(5000,5000) -> after=(12922.1,11898.8) distMm=10504.9` DB永続化確認：PASS
+  - `/clash-check` 2.5Dモデル生成・回転・自動干渉検出：`clashes=5`（構造×機械＋電気地中配管×地盤杭）、`yaw 0.72 -> -0.16`：PASS
+  - 3D 空間コメント視点復元：`savedYaw=-0.16 -> movedAway=-1.6 -> restored=-0.16`：PASS
+  - モデルQR共有 `/v/model/[token]`：`http://localhost:3020/v/model/...`（`0.0.0.0` 非含有）、QR画像生成OK、公開ビュー `clashes=5`、機械区分OFFで `clashes=1`：PASS
+  - 検証用一時レコード（2Dコメント・モデルセット・図面4件・フォルダ1件）はすべて削除済み
+- 確認スクリーンショット：`verify-task26-2d-teardrop-pin.png`、`verify-task26-2d-pin-dragged.png`、`verify-task26-clash-check-3d.png`、`verify-task26-spatial-comment-restore.png`、`verify-task26-public-model-qr.png`
+- 開発サーバー状態：`http://localhost:3020` 常駐稼働中
+
+### 変更・新規作成ファイル一覧
+- `prisma/schema.prisma`
+- `prisma/migrations/20261222130000_add_25d_modeling_and_spatial_comments/migration.sql`
+- `src/lib/cad/renderer.ts`
+- `src/lib/cad/model-25d.ts`
+- `src/lib/cad/model-viewer-3d.ts`
+- `src/lib/model-set-helper.ts`
+- `src/components/ModelViewer3DCanvas.tsx`
+- `src/components/EditorCommentsAndModals.tsx`
+- `src/components/MemberHeader.tsx`
+- `src/proxy.ts`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `src/app/clash-check/page.tsx`
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `src/app/v/model/[token]/page.tsx`
+- `src/app/v/model/[token]/PublicModelViewerClient.tsx`
+- `src/app/api/drawings/[drawingId]/route.ts`
+- `src/app/api/drawings/[drawingId]/comments/[commentId]/route.ts`
+- `src/app/api/models/route.ts`
+- `src/app/api/models/[modelId]/route.ts`
+- `src/app/api/models/[modelId]/share/route.ts`
+- `src/app/api/models/[modelId]/comments/route.ts`
+- `src/app/api/models/[modelId]/comments/[commentId]/route.ts`
+- `src/app/api/public/model-share/[token]/route.ts`
+- `src/app/api/public/model-share/[token]/comments/route.ts`
+- `src/app/api/public/model-share/[token]/comments/[commentId]/route.ts`
+- `scripts/generate-manual.ts`
+- `src/generated/manual-data.json`
+- `output/result.md`

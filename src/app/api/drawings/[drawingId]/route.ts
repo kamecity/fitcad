@@ -16,6 +16,12 @@ import {
 } from "@/lib/cad/types";
 import { resolveTargetProjectWithAccess } from "@/lib/projects-access";
 import { createStealth404Response } from "@/lib/stealth-404";
+import {
+  isValidDiscipline,
+  isValidDrawingKind,
+  type DrawingDiscipline,
+  type DrawingKind,
+} from "@/lib/cad/model-25d";
 
 export async function GET(
   _request: NextRequest,
@@ -77,6 +83,13 @@ export async function GET(
       paperSize: drawing.paperSize,
       currentRevisionNo: drawing.currentRevisionNo,
       isProtected: drawing.isProtected,
+      drawingKind: drawing.drawingKind,
+      discipline: drawing.discipline,
+      floorLabel: drawing.floorLabel,
+      baseElevationMm: drawing.baseElevationMm,
+      extrusionHeightMm: drawing.extrusionHeightMm,
+      originX: drawing.originX,
+      originY: drawing.originY,
       canToggleProtect:
         ctx.user.tenantRole === "ADMIN_AND_USER" ||
         ctx.user.tenantRole === "ADMIN_ONLY" ||
@@ -143,7 +156,23 @@ export async function PATCH(
     saveAsNewRevision?: boolean;
     revisionComment?: string;
     isProtected?: boolean;
+    drawingKind?: DrawingKind;
+    discipline?: DrawingDiscipline;
+    floorLabel?: string;
+    baseElevationMm?: number;
+    extrusionHeightMm?: number;
+    originX?: number;
+    originY?: number;
   };
+
+  const hasModelMetaFields =
+    body.drawingKind !== undefined ||
+    body.discipline !== undefined ||
+    body.floorLabel !== undefined ||
+    body.baseElevationMm !== undefined ||
+    body.extrusionHeightMm !== undefined ||
+    body.originX !== undefined ||
+    body.originY !== undefined;
 
   const hasEditFields =
     body.title !== undefined ||
@@ -152,7 +181,8 @@ export async function PATCH(
     body.projectId !== undefined ||
     body.folderId !== undefined ||
     body.cadData !== undefined ||
-    body.saveAsNewRevision !== undefined;
+    body.saveAsNewRevision !== undefined ||
+    hasModelMetaFields;
 
   const isProtectToggleOnly =
     typeof body.isProtected === "boolean" && !hasEditFields;
@@ -325,6 +355,37 @@ export async function PATCH(
     ? drawing.currentRevisionNo + 1
     : drawing.currentRevisionNo;
 
+  const nextDrawingKind =
+    body.drawingKind !== undefined && isValidDrawingKind(body.drawingKind)
+      ? body.drawingKind
+      : drawing.drawingKind;
+  const nextDiscipline =
+    body.discipline !== undefined && isValidDiscipline(body.discipline)
+      ? body.discipline
+      : drawing.discipline;
+  const nextFloorLabel =
+    typeof body.floorLabel === "string"
+      ? body.floorLabel.trim().slice(0, 32) || "1F"
+      : drawing.floorLabel;
+  const nextBaseElevationMm =
+    typeof body.baseElevationMm === "number" &&
+    Number.isFinite(body.baseElevationMm)
+      ? body.baseElevationMm
+      : drawing.baseElevationMm;
+  const nextExtrusionHeightMm =
+    typeof body.extrusionHeightMm === "number" &&
+    Number.isFinite(body.extrusionHeightMm)
+      ? body.extrusionHeightMm
+      : drawing.extrusionHeightMm;
+  const nextOriginX =
+    typeof body.originX === "number" && Number.isFinite(body.originX)
+      ? body.originX
+      : drawing.originX;
+  const nextOriginY =
+    typeof body.originY === "number" && Number.isFinite(body.originY)
+      ? body.originY
+      : drawing.originY;
+
   const updated = await prisma.$transaction(async (tx) => {
     const d = await tx.drawing.update({
       where: { id: drawing.id },
@@ -334,6 +395,13 @@ export async function PATCH(
         drawingNumber: nextDrawingNumber,
         projectId: nextProjectId,
         folderId: nextFolderId,
+        drawingKind: nextDrawingKind,
+        discipline: nextDiscipline,
+        floorLabel: nextFloorLabel,
+        baseElevationMm: nextBaseElevationMm,
+        extrusionHeightMm: nextExtrusionHeightMm,
+        originX: nextOriginX,
+        originY: nextOriginY,
         cadData: nextCad as unknown as object,
         scale: nextCad.titleBlock?.scale || drawing.scale,
         paperSize: nextCad.titleBlock?.paperSize || drawing.paperSize,

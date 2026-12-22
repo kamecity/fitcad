@@ -316,6 +316,7 @@ export function CommentsListDrawer({
   onChangeCommentDisplayMode,
   pinAddMode = false,
   onTogglePinAddMode,
+  isProtected = false,
   onJumpToComment,
   onReply,
   onToggleResolve,
@@ -335,6 +336,7 @@ export function CommentsListDrawer({
   onChangeCommentDisplayMode?: (mode: CommentDisplayMode) => void;
   pinAddMode?: boolean;
   onTogglePinAddMode?: () => void;
+  isProtected?: boolean;
   onJumpToComment: (comment: DrawingCommentItem) => void;
   onReply: (
     commentId: string,
@@ -491,6 +493,14 @@ export function CommentsListDrawer({
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {!guestMode && commentDisplayMode !== "none" && (
+        <div className="shrink-0 px-3 py-1 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-[10px] text-slate-500 dark:text-slate-400">
+          {isProtected
+            ? "保護中の図面のため既存ピンの移動は無効です（コメント追加と返信は可能）"
+            : "ピン先端が実座標です。ドラッグで位置を微調整できます"}
         </div>
       )}
 

@@ -128,6 +128,8 @@ model Tenant {
   folders               Folder[]
   drawings              Drawing[]
   drawingComments       DrawingComment[]
+  modelSets             ModelSet[]
+  modelComments         ModelComment[]
   billingRecords        CorporateBillingRecord[]
   syncChanges           SyncChangeLog[]
 
@@ -186,6 +188,9 @@ model User {
   revisions             DrawingRevision[]
   drawingComments       DrawingComment[]
   commentReplies        DrawingCommentReply[]
+  createdModelSets      ModelSet[]            @relation("ModelSetCreator")
+  modelComments         ModelComment[]
+  modelCommentReplies   ModelCommentReply[]
   collaborations        DrawingCollaborator[]
 
   @@unique([tenantId, email])
@@ -210,6 +215,7 @@ model Project {
   members           ProjectMember[]
   folders           Folder[]
   drawings          Drawing[]
+  modelSets         ModelSet[]
 
   @@unique([tenantId, externalProjectId])
   @@index([tenantId, isDefaultWork])
@@ -251,6 +257,7 @@ model Folder {
   parent           Folder?   @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
   children         Folder[]  @relation("FolderHierarchy")
   drawings         Drawing[]
+  modelSets        ModelSet[]
 
   @@index([tenantId, projectId, parentId])
 }
@@ -270,6 +277,14 @@ model Drawing {
   unit              String    @default("mm")
   currentRevisionNo Int       @default(1)
   isProtected       Boolean   @default(false) // 保護（編集・削除ロック／閲覧・コメント・共有・複製は可）
+  // 2.5D モデル化・干渉チェック用メタ情報（通常作図時は任意）
+  drawingKind       String    @default("PLAN") // PLAN | CEILING | BEAM | ELEVATION | SECTION | FOUNDATION | BORING | RETAINING | OTHER
+  discipline        String    @default("ARCHITECTURAL") // ARCHITECTURAL | STRUCTURAL | ELECTRICAL | MECHANICAL | GROUND | OTHER
+  floorLabel        String    @default("1F")
+  baseElevationMm   Float     @default(0) // FL または GL からの mm（地盤の深さは負値も許容）
+  extrusionHeightMm Float     @default(2800) // 押出し高さ（mm）
+  originX           Float     @default(0) // 通り芯基準点 X ローカル座標（mm）
+  originY           Float     @default(0) // 通り芯基準点 Y ローカル座標（mm）
   cadData           Json      // Full 2D CAD document payload (1:1 world mm coordinates)
   dataSizeBytes     Int       @default(0)
 
@@ -353,11 +368,92 @@ model GuestDevice {
   createdAt    DateTime             @default(now())
   updatedAt    DateTime             @updatedAt
 
-  sharedAccess GuestSharedDrawing[]
-  comments     DrawingComment[]
-  replies      DrawingCommentReply[]
+  sharedAccess        GuestSharedDrawing[]
+  comments            DrawingComment[]
+  replies             DrawingCommentReply[]
+  modelComments       ModelComment[]
+  modelCommentReplies ModelCommentReply[]
 
   @@index([mergedUserId])
+}
+
+model ModelSet {
+  id                     String         @id @default(cuid())
+  tenantId               String
+  projectId              String?
+  folderId               String?
+  name                   String
+  drawingIdsJson         Json           @default("[]")
+  excludedDrawingIdsJson Json           @default("[]")
+  isProtected            Boolean        @default(false)
+  shareToken             String?        @unique
+  shareActive            Boolean        @default(false)
+  allowComments          Boolean        @default(true)
+  createdByUserId        String
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+  deletedAt              DateTime?
+
+  tenant                 Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project                Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  folder                 Folder?        @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  createdBy              User           @relation("ModelSetCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  comments               ModelComment[]
+
+  @@index([tenantId, deletedAt])
+  @@index([projectId, folderId])
+}
+
+model ModelComment {
+  id             String               @id @default(cuid())
+  tenantId       String
+  modelSetId     String
+  pinNo          Int
+  worldX         Float
+  worldY         Float
+  worldZ         Float
+  cameraYaw      Float                @default(0.68)
+  cameraPitch    Float                @default(0.52)
+  cameraDist     Float                @default(14000)
+  cameraTargetX  Float                @default(0)
+  cameraTargetY  Float                @default(0)
+  cameraTargetZ  Float                @default(1000)
+  body           String
+  status         DrawingCommentStatus @default(OPEN)
+  authorId       String?
+  guestDeviceId  String?
+  authorName     String
+  resolvedAt     DateTime?
+  resolvedByName String?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  tenant         Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  modelSet       ModelSet             @relation(fields: [modelSetId], references: [id], onDelete: Cascade)
+  author         User?                @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  guestDevice    GuestDevice?         @relation(fields: [guestDeviceId], references: [id], onDelete: SetNull)
+  replies        ModelCommentReply[]
+
+  @@index([modelSetId, createdAt])
+  @@index([tenantId, modelSetId, status])
+  @@index([guestDeviceId])
+}
+
+model ModelCommentReply {
+  id            String       @id @default(cuid())
+  commentId     String
+  body          String
+  authorId      String?
+  guestDeviceId String?
+  authorName    String
+  createdAt     DateTime     @default(now())
+
+  comment       ModelComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  author        User?        @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  guestDevice   GuestDevice? @relation(fields: [guestDeviceId], references: [id], onDelete: SetNull)
+
+  @@index([commentId, createdAt])
+  @@index([guestDeviceId])
 }
 
 model GuestSharedDrawing {

@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookOpen, CheckSquare, MonitorSmartphone } from "lucide-react";
+import { BookOpen, Box, CheckSquare, MonitorSmartphone } from "lucide-react";
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
 
 export interface NavUserSummary {
@@ -24,6 +24,7 @@ export function MemberHeader({
   activeRoute:
     | "projects"
     | "tasks"
+    | "clash-check"
     | "settings"
     | "device-settings"
     | "manual"
@@ -102,6 +103,18 @@ export function MemberHeader({
             >
               <CheckSquare className="h-3.5 w-3.5" />
               <span>タスク一覧</span>
+            </Link>
+            <Link
+              href="/clash-check"
+              data-testid="nav-clash-check"
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition ${
+                activeRoute === "clash-check"
+                  ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              }`}
+            >
+              <Box className="h-3.5 w-3.5" />
+              <span>2.5D干渉チェック</span>
             </Link>
             <Link
               href="/settings"

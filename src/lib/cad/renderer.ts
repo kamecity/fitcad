@@ -100,6 +100,11 @@ export interface RenderOptions {
   overlayComments?: OverlayCommentItem[];
   hoveredCommentId?: string | null;
   activeCommentId?: string | null;
+  draggingCommentOverride?: {
+    id: string;
+    worldX: number;
+    worldY: number;
+  } | null;
   commentDisplayMode?: CommentDisplayMode;
   showCommentBalloons?: boolean;
   overrideFrameSpec?: {
@@ -907,9 +912,136 @@ function drawOverlayInternals(
       Boolean(opts.darkCanvas),
       opts.hoveredCommentId || null,
       opts.activeCommentId || null,
-      commentMode === "balloons"
+      commentMode === "balloons",
+      opts.draggingCommentOverride || null
     );
   }
+}
+
+/**
+ * 画面px基準のティアドロップ型ピン描画（先端 tipX, tipY を厳密な実座標へアンカー・ズーム不変）
+ * 2Dエディタ / 公開QRビュー / 2.5Dモデルビューワで共通利用
+ */
+export function drawTeardropPin(
+  ctx: CanvasRenderingContext2D,
+  tipX: number,
+  tipY: number,
+  fillColor: string,
+  label: string,
+  opts?: { isHot?: boolean; isDragging?: boolean }
+): { headCenterY: number; headRadius: number } {
+  const isHot = Boolean(opts?.isHot);
+  const isDragging = Boolean(opts?.isDragging);
+  const r = isHot || isDragging ? 13 : 11.5;
+  const headCy = tipY - r * 2.18;
+
+  ctx.save();
+
+  // Dragging precision anchor reticle at exact tip coordinate
+  if (isDragging) {
+    ctx.strokeStyle = "#f59e0b";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(tipX - 10, tipY);
+    ctx.lineTo(tipX + 10, tipY);
+    ctx.moveTo(tipX, tipY - 10);
+    ctx.lineTo(tipX, tipY + 10);
+    ctx.stroke();
+  }
+
+  // Highlight halo around circular head
+  if (isHot || isDragging) {
+    ctx.fillStyle = isDragging
+      ? "rgba(245, 158, 11, 0.36)"
+      : "rgba(251, 191, 36, 0.32)";
+    ctx.beginPath();
+    ctx.arc(tipX, headCy, r + 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Ground anchor contact dot
+  ctx.fillStyle = "rgba(15, 23, 42, 0.32)";
+  ctx.beginPath();
+  ctx.ellipse(tipX, tipY + 0.5, isDragging ? 4.5 : 3.2, 1.6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Continuous teardrop path whose sharp bottom tip sits strictly at (tipX, tipY)
+  const joinAngle = Math.PI * 0.22; // ~40° below horizontal on each side
+  const rightJoinX = tipX + r * Math.cos(joinAngle);
+  const rightJoinY = headCy + r * Math.sin(joinAngle);
+  const leftJoinX = tipX - r * Math.cos(joinAngle);
+  const leftJoinY = rightJoinY;
+
+  ctx.shadowColor = "rgba(15, 23, 42, 0.28)";
+  ctx.shadowBlur = isDragging ? 10 : 5;
+  ctx.shadowOffsetY = isDragging ? 4 : 2;
+
+  ctx.beginPath();
+  ctx.moveTo(tipX, tipY);
+  // Left tapered edge curving up smoothly into left side of circle
+  ctx.bezierCurveTo(
+    tipX - r * 0.16,
+    tipY - r * 0.62,
+    leftJoinX - r * 0.22,
+    leftJoinY + r * 0.32,
+    leftJoinX,
+    leftJoinY
+  );
+  // Upper circular arc around head center
+  ctx.arc(tipX, headCy, r, Math.PI - joinAngle, joinAngle, false);
+  // Right tapered edge curving smoothly down to exact tip (tipX, tipY)
+  ctx.bezierCurveTo(
+    rightJoinX + r * 0.22,
+    rightJoinY + r * 0.32,
+    tipX + r * 0.16,
+    tipY - r * 0.62,
+    tipX,
+    tipY
+  );
+  ctx.closePath();
+
+  ctx.fillStyle = fillColor;
+  ctx.fill();
+  ctx.shadowColor = "transparent";
+  ctx.lineWidth = isDragging ? 2.4 : 2;
+  ctx.strokeStyle = "#ffffff";
+  ctx.stroke();
+
+  // Centered pin number inside the circular head
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `bold ${isHot || isDragging ? 11 : 10}px sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, tipX, headCy + 0.5);
+
+  ctx.restore();
+  return { headCenterY: headCy, headRadius: r };
+}
+
+/**
+ * ティアドロップ型ピンの画面pxヒットテスト（丸胴体＋先端テーパー領域）
+ */
+export function hitTestTeardropPinScreen(
+  sx: number,
+  sy: number,
+  tipX: number,
+  tipY: number
+): boolean {
+  const headCy = tipY - 25.5;
+  if (Math.hypot(sx - tipX, sy - headCy) <= 15.5) {
+    return true;
+  }
+  if (sy >= headCy && sy <= tipY + 4) {
+    const ratio = Math.max(0, Math.min(1, (tipY - sy) / 25.5));
+    const halfWidth = ratio * 12.5 + 4.5;
+    if (Math.abs(sx - tipX) <= halfWidth) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function drawRoundedRectPath(
@@ -941,7 +1073,8 @@ function drawOverlayCommentBalloons(
   darkCanvas: boolean,
   hoveredId: string | null,
   activeId: string | null,
-  expandAllBalloons: boolean
+  expandAllBalloons: boolean,
+  draggingOverride: { id: string; worldX: number; worldY: number } | null
 ) {
   const statusPalette = {
     OPEN: { bg: "#e11d48", label: "依頼中", lightBg: "#fff1f2", text: "#be123c" },
@@ -949,56 +1082,41 @@ function drawOverlayCommentBalloons(
     RESOLVED: { bg: "#059669", label: "クローズ", lightBg: "#ecfdf5", text: "#047857" },
   };
 
-  // Draw pins first (normal pins, then active/hovered on top)
+  // Draw pins first (normal pins, then active/hovered/dragging on top)
   const ordered = [...comments].sort((a, b) => {
-    const scoreA = a.id === hoveredId ? 2 : a.id === activeId ? 1 : 0;
-    const scoreB = b.id === hoveredId ? 2 : b.id === activeId ? 1 : 0;
-    return scoreA - scoreB;
+    const score = (id: string) =>
+      draggingOverride?.id === id
+        ? 3
+        : id === hoveredId
+          ? 2
+          : id === activeId
+            ? 1
+            : 0;
+    return score(a.id) - score(b.id);
   });
 
   for (let i = 0; i < ordered.length; i++) {
     const c = ordered[i];
-    const sp = worldToScreen({ x: c.worldX, y: c.worldY }, vp);
+    const isDragging = draggingOverride?.id === c.id;
+    const wx = isDragging ? draggingOverride!.worldX : c.worldX;
+    const wy = isDragging ? draggingOverride!.worldY : c.worldY;
+    const sp = worldToScreen({ x: wx, y: wy }, vp);
     const pal = statusPalette[c.status] || statusPalette.OPEN;
     const isHot = c.id === hoveredId || c.id === activeId;
-    const pinR = isHot ? 13 : 11;
-    const pinCy = sp.y - pinR - 5;
+    const label = c.status === "RESOLVED" ? `✓${c.pinNo}` : String(c.pinNo);
 
-    ctx.save();
-    // Highlight halo
-    if (isHot) {
-      ctx.fillStyle = "rgba(251, 191, 36, 0.32)";
-      ctx.beginPath();
-      ctx.arc(sp.x, pinCy, pinR + 5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Pointer triangle touching exact world coordinate
-    ctx.fillStyle = pal.bg;
-    ctx.beginPath();
-    ctx.moveTo(sp.x - 5, sp.y - 8);
-    ctx.lineTo(sp.x + 5, sp.y - 8);
-    ctx.lineTo(sp.x, sp.y);
-    ctx.closePath();
-    ctx.fill();
-
-    // Pin badge circle
-    ctx.beginPath();
-    ctx.arc(sp.x, pinCy, pinR, 0, Math.PI * 2);
-    ctx.fillStyle = pal.bg;
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = "#ffffff";
-    ctx.stroke();
-
-    ctx.fillStyle = "#ffffff";
-    ctx.font = `bold ${isHot ? 11 : 10}px sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(c.status === "RESOLVED" ? `✓${c.pinNo}` : String(c.pinNo), sp.x, pinCy + 0.5);
+    const { headCenterY, headRadius } = drawTeardropPin(
+      ctx,
+      sp.x,
+      sp.y,
+      pal.bg,
+      label,
+      { isHot, isDragging }
+    );
 
     // Speech balloon callout (drawn strictly in "balloons" display mode; "pins" shows numbered pins only)
-    if (expandAllBalloons) {
+    if (expandAllBalloons && !isDragging) {
+      ctx.save();
       const bodyRaw = c.body.replace(/\s+/g, " ").trim();
       const bodyShort = bodyRaw.length > 22 ? bodyRaw.slice(0, 22) + "…" : bodyRaw;
       const meta = `#${c.pinNo} ${pal.label} | ${c.authorName}${c.replyCount > 0 ? ` (返信${c.replyCount})` : ""}`;
@@ -1009,15 +1127,15 @@ function drawOverlayCommentBalloons(
       const bodyW = ctx.measureText(bodyShort).width;
       const boxW = Math.min(260, Math.max(138, Math.max(metaW, bodyW) + 18));
       const boxH = 40;
-      const bx = sp.x + pinR + 8;
-      const by = pinCy - boxH / 2 - 4;
+      const bx = sp.x + headRadius + 9;
+      const by = headCenterY - boxH / 2;
 
-      // Connector stem from pin to balloon
+      // Connector stem from teardrop head to balloon
       ctx.strokeStyle = pal.bg;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(sp.x + pinR - 1, pinCy);
-      ctx.lineTo(bx, by + boxH * 0.58);
+      ctx.moveTo(sp.x + headRadius - 1, headCenterY);
+      ctx.lineTo(bx, by + boxH * 0.52);
       ctx.stroke();
 
       // Drop shadow & balloon body
@@ -1042,9 +1160,8 @@ function drawOverlayCommentBalloons(
       ctx.font = "11px sans-serif";
       ctx.fillStyle = darkCanvas ? "#cbd5e1" : "#1e293b";
       ctx.fillText(bodyShort, bx + 9, by + 21, boxW - 18);
+      ctx.restore();
     }
-
-    ctx.restore();
   }
 }
 

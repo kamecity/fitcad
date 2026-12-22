@@ -26,6 +26,7 @@ const PUBLIC_API_PATTERNS = [
 const MEMBER_EXACT_PATHS = new Set([
   "/projects",
   "/tasks",
+  "/clash-check",
   "/settings",
   "/device-settings",
   "/manual",
@@ -33,6 +34,10 @@ const MEMBER_EXACT_PATHS = new Set([
 const MEMBER_API_PATTERNS = [
   /^\/api\/projects(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/tasks$/,
+  /^\/api\/models$/,
+  /^\/api\/models\/[A-Za-z0-9_-]+$/,
+  /^\/api\/models\/[A-Za-z0-9_-]+\/(share|comments)$/,
+  /^\/api\/models\/[A-Za-z0-9_-]+\/comments\/[A-Za-z0-9_-]+$/,
   /^\/api\/folders(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/drawings$/,
   /^\/api\/drawings\/bulk-delete$/,
@@ -94,6 +99,52 @@ export async function proxy(request: NextRequest) {
 
   // 1. 公開固定ルート（LP `/`, `/login`, 認証API）
   if (isPublicFixedPath(path)) {
+    return NextResponse.next();
+  }
+
+  // 2a. 2.5D モデル共有ビュー (`/v/model/[token]`) および公開モデルAPI (`/api/public/model-share/[token](/comments(/[id])?)?`)
+  const modelPageMatch = path.match(/^\/v\/model\/([A-Za-z0-9_-]{8,128})$/);
+  const modelApiMatch = path.match(
+    /^\/api\/public\/model-share\/([A-Za-z0-9_-]{8,128})(\/comments(\/[A-Za-z0-9_-]+)?)?$/
+  );
+  if (modelPageMatch || modelApiMatch) {
+    if (modelApiMatch) {
+      const subPath = modelApiMatch[2] || "";
+      if (!subPath && request.method !== "GET") {
+        return createStealth404Response();
+      }
+      if (
+        subPath === "/comments" &&
+        request.method !== "GET" &&
+        request.method !== "POST"
+      ) {
+        return createStealth404Response();
+      }
+      if (
+        subPath.startsWith("/comments/") &&
+        request.method !== "POST" &&
+        request.method !== "PATCH"
+      ) {
+        return createStealth404Response();
+      }
+    }
+    const token = modelPageMatch ? modelPageMatch[1] : modelApiMatch![1];
+    const modelShare = await prisma.modelSet.findUnique({
+      where: { shareToken: token },
+      select: {
+        shareActive: true,
+        deletedAt: true,
+        tenant: { select: { isActive: true } },
+      },
+    });
+    if (
+      !modelShare ||
+      !modelShare.shareActive ||
+      modelShare.deletedAt !== null ||
+      !modelShare.tenant.isActive
+    ) {
+      return createStealth404Response();
+    }
     return NextResponse.next();
   }
 

@@ -108,41 +108,94 @@ export async function PATCH(
   });
   if (!comment) return createStealth404Response();
 
-  // クローズ/ステータス変更は 図面オーナー（自テナントCAD編集権限者）または コメント作成者本人
-  if (!accessInfo.access.canEditCad && comment.authorId !== ctx.user.id) {
-    return NextResponse.json(
-      { error: "コメントのステータスを変更する権限がありません。" },
-      { status: 403 }
-    );
-  }
-
   const payload = (await request.json().catch(() => ({}))) as {
     status?: "OPEN" | "ANSWERED" | "RESOLVED";
+    worldX?: unknown;
+    worldY?: unknown;
   };
 
-  let nextStatus: "OPEN" | "ANSWERED" | "RESOLVED";
-  if (
-    payload.status === "OPEN" ||
-    payload.status === "ANSWERED" ||
-    payload.status === "RESOLVED"
-  ) {
-    nextStatus = payload.status;
-  } else {
-    nextStatus = comment.status === "RESOLVED" ? "OPEN" : "RESOLVED";
+  const hasCoordUpdate =
+    payload.worldX !== undefined || payload.worldY !== undefined;
+
+  if (hasCoordUpdate) {
+    if (
+      typeof payload.worldX !== "number" ||
+      typeof payload.worldY !== "number" ||
+      !Number.isFinite(payload.worldX) ||
+      !Number.isFinite(payload.worldY)
+    ) {
+      return NextResponse.json(
+        { error: "座標値（worldX / worldY）が不正です。" },
+        { status: 400 }
+      );
+    }
+    if (accessInfo.drawing.isProtected) {
+      return NextResponse.json(
+        {
+          error:
+            "保護（ロック）中の図面では既存コメントピンの位置移動はできません。",
+        },
+        { status: 403 }
+      );
+    }
+    if (
+      !accessInfo.access.canEditCad &&
+      comment.authorId !== ctx.user.id &&
+      ctx.user.tenantRole !== "ADMIN_AND_USER"
+    ) {
+      return NextResponse.json(
+        { error: "コメントピンを移動する権限がありません。" },
+        { status: 403 }
+      );
+    }
+  }
+
+  const updateData: {
+    status?: "OPEN" | "ANSWERED" | "RESOLVED";
+    resolvedAt?: Date | null;
+    resolvedByName?: string | null;
+    worldX?: number;
+    worldY?: number;
+  } = {};
+
+  if (payload.status !== undefined || !hasCoordUpdate) {
+    let nextStatus: "OPEN" | "ANSWERED" | "RESOLVED";
+    if (
+      payload.status === "OPEN" ||
+      payload.status === "ANSWERED" ||
+      payload.status === "RESOLVED"
+    ) {
+      nextStatus = payload.status;
+    } else {
+      nextStatus = comment.status === "RESOLVED" ? "OPEN" : "RESOLVED";
+    }
+    if (!accessInfo.access.canEditCad && comment.authorId !== ctx.user.id) {
+      return NextResponse.json(
+        { error: "コメントのステータスを変更する権限がありません。" },
+        { status: 403 }
+      );
+    }
+    updateData.status = nextStatus;
+    updateData.resolvedAt = nextStatus === "RESOLVED" ? new Date() : null;
+    updateData.resolvedByName =
+      nextStatus === "RESOLVED" ? ctx.user.displayName : null;
+  }
+
+  if (hasCoordUpdate) {
+    updateData.worldX = Math.round((payload.worldX as number) * 10) / 10;
+    updateData.worldY = Math.round((payload.worldY as number) * 10) / 10;
   }
 
   const updated = await prisma.drawingComment.update({
     where: { id: comment.id },
-    data: {
-      status: nextStatus,
-      resolvedAt: nextStatus === "RESOLVED" ? new Date() : null,
-      resolvedByName:
-        nextStatus === "RESOLVED" ? ctx.user.displayName : null,
-    },
+    data: updateData,
   });
 
   return NextResponse.json({
     ok: true,
+    id: updated.id,
+    worldX: updated.worldX,
+    worldY: updated.worldY,
     status: updated.status,
     resolvedAt: updated.resolvedAt,
     resolvedByName: updated.resolvedByName,

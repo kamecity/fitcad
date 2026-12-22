@@ -1,0 +1,476 @@
+"use client";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Compass, RotateCcw } from "lucide-react";
+import type { ModelClashItem, Scene25D, Vec3 } from "@/lib/cad/model-25d";
+import type { CommentDisplayMode } from "@/lib/cad/renderer";
+import {
+  computeFitCamera3D,
+  hitTestClash3D,
+  hitTestSpatialCommentPin3D,
+  panCameraByScreenDelta,
+  renderScene3D,
+  unprojectScreenToHorizontalPlane,
+  type Camera3D,
+  type SpatialCommentOverlayItem,
+} from "@/lib/cad/model-viewer-3d";
+
+export function ModelViewer3DCanvas({
+  scene,
+  clashes,
+  comments,
+  camera,
+  onChangeCamera,
+  darkCanvas = true,
+  showClashes = true,
+  activeClashId = null,
+  commentDisplayMode = "pins",
+  activeCommentId = null,
+  commentAddMode = false,
+  canDragPins = true,
+  onSelectClash,
+  onSelectComment,
+  onPickCommentPoint,
+  onMoveCommentPin,
+}: {
+  scene: Scene25D;
+  clashes: ModelClashItem[];
+  comments: SpatialCommentOverlayItem[];
+  camera: Camera3D;
+  onChangeCamera: (next: Camera3D) => void;
+  darkCanvas?: boolean;
+  showClashes?: boolean;
+  activeClashId?: string | null;
+  commentDisplayMode?: CommentDisplayMode;
+  activeCommentId?: string | null;
+  commentAddMode?: boolean;
+  canDragPins?: boolean;
+  onSelectClash?: (clash: ModelClashItem) => void;
+  onSelectComment?: (comment: SpatialCommentOverlayItem) => void;
+  onPickCommentPoint?: (point: Vec3, cam: Camera3D) => void;
+  onMoveCommentPin?: (id: string, x: number, y: number, z: number) => void;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sizeRef = useRef({ w: 800, h: 520, dpr: 1 });
+  const hoveredCommentIdRef = useRef<string | null>(null);
+  const [resizeTick, setResizeTick] = useState(0);
+
+  const dragRef = useRef<
+    | {
+        mode: "orbit" | "pan";
+        startX: number;
+        startY: number;
+        lastX: number;
+        lastY: number;
+        moved: boolean;
+      }
+    | {
+        mode: "pin";
+        id: string;
+        planeZ: number;
+        startX: number;
+        startY: number;
+        worldX: number;
+        worldY: number;
+        worldZ: number;
+        moved: boolean;
+      }
+    | null
+  >(null);
+
+  const touchRef = useRef<{
+    lastDist: number;
+    lastMidX: number;
+    lastMidY: number;
+    lastX: number;
+    lastY: number;
+  }>({ lastDist: 0, lastMidX: 0, lastMidY: 0, lastX: 0, lastY: 0 });
+
+  const camRef = useRef(camera);
+  useEffect(() => {
+    camRef.current = camera;
+  }, [camera]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setResizeTick((t) => t + 1));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const drawNow = useCallback(() => {
+    const canvas = canvasRef.current;
+    const wrap = containerRef.current;
+    if (!canvas || !wrap) return;
+    const w = wrap.clientWidth;
+    const h = wrap.clientHeight;
+    if (w <= 0 || h <= 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const tw = Math.round(w * dpr);
+    const th = Math.round(h * dpr);
+    if (canvas.width !== tw || canvas.height !== th) {
+      canvas.width = tw;
+      canvas.height = th;
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+    }
+    sizeRef.current = { w, h, dpr };
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const drag = dragRef.current;
+    renderScene3D(ctx, w, h, scene, clashes, comments, camRef.current, {
+      darkCanvas,
+      showClashes,
+      activeClashId,
+      commentDisplayMode,
+      activeCommentId,
+      hoveredCommentId: hoveredCommentIdRef.current,
+      draggingCommentOverride:
+        drag && drag.mode === "pin"
+          ? {
+              id: drag.id,
+              worldX: drag.worldX,
+              worldY: drag.worldY,
+              worldZ: drag.worldZ,
+            }
+          : null,
+    });
+  }, [
+    scene,
+    clashes,
+    comments,
+    darkCanvas,
+    showClashes,
+    activeClashId,
+    commentDisplayMode,
+    activeCommentId,
+  ]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(drawNow);
+    return () => cancelAnimationFrame(raf);
+  }, [drawNow, camera, resizeTick]);
+
+  // Prevent browser page zoom/scroll on wheel & multi-touch pinch strictly inside canvas wrapper
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY > 0 ? 1.12 : 0.89;
+      const cur = camRef.current;
+      onChangeCamera({
+        ...cur,
+        dist: Math.max(1200, Math.min(250000, cur.dist * factor)),
+      });
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchmove", onTouchMove);
+    };
+  }, [onChangeCamera]);
+
+  const applyPreset = (preset: "iso" | "top" | "front" | "side" | "fit") => {
+    const fit = computeFitCamera3D(scene.bounds);
+    if (preset === "fit" || preset === "iso") {
+      onChangeCamera(fit);
+    } else if (preset === "top") {
+      onChangeCamera({ ...fit, yaw: -Math.PI / 2, pitch: 1.44 });
+    } else if (preset === "front") {
+      onChangeCamera({ ...fit, yaw: -Math.PI / 2, pitch: 0.04 });
+    } else if (preset === "side") {
+      onChangeCamera({ ...fit, yaw: 0, pitch: 0.04 });
+    }
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      className={`relative w-full h-full overflow-hidden select-none touch-none ${
+        commentAddMode ? "cursor-crosshair" : "cursor-grab active:cursor-grabbing"
+      }`}
+      onContextMenu={(e) => e.preventDefault()}
+      onMouseDown={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        const { w, h } = sizeRef.current;
+
+        if (e.button === 0 && !commentAddMode && !e.shiftKey) {
+          const hitPin = hitTestSpatialCommentPin3D(
+            sx,
+            sy,
+            comments,
+            commentDisplayMode,
+            camRef.current,
+            w,
+            h
+          );
+          if (hitPin) {
+            e.preventDefault();
+            if (canDragPins) {
+              dragRef.current = {
+                mode: "pin",
+                id: hitPin.id,
+                planeZ: hitPin.worldZ,
+                startX: e.clientX,
+                startY: e.clientY,
+                worldX: hitPin.worldX,
+                worldY: hitPin.worldY,
+                worldZ: hitPin.worldZ,
+                moved: false,
+              };
+            } else {
+              onSelectComment?.(hitPin);
+            }
+            return;
+          }
+        }
+
+        const isPan = e.button === 2 || e.button === 1 || e.shiftKey;
+        dragRef.current = {
+          mode: isPan ? "pan" : "orbit",
+          startX: e.clientX,
+          startY: e.clientY,
+          lastX: e.clientX,
+          lastY: e.clientY,
+          moved: false,
+        };
+      }}
+      onMouseMove={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        const { w, h } = sizeRef.current;
+        const drag = dragRef.current;
+
+        if (drag) {
+          if (drag.mode === "pin") {
+            if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 4) {
+              drag.moved = true;
+            }
+            const pt = unprojectScreenToHorizontalPlane(
+              sx,
+              sy,
+              drag.planeZ,
+              camRef.current,
+              w,
+              h
+            );
+            if (pt) {
+              drag.worldX = pt.x;
+              drag.worldY = pt.y;
+              drag.worldZ = pt.z;
+              drawNow();
+            }
+            return;
+          }
+          const dx = e.clientX - drag.lastX;
+          const dy = e.clientY - drag.lastY;
+          drag.lastX = e.clientX;
+          drag.lastY = e.clientY;
+          if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 4) {
+            drag.moved = true;
+          }
+          if (drag.mode === "orbit") {
+            const cur = camRef.current;
+            onChangeCamera({
+              ...cur,
+              yaw: cur.yaw - dx * 0.008,
+              pitch: Math.max(-1.45, Math.min(1.45, cur.pitch + dy * 0.008)),
+            });
+          } else {
+            onChangeCamera(panCameraByScreenDelta(camRef.current, dx, dy, w, h));
+          }
+          return;
+        }
+
+        const hitPin = hitTestSpatialCommentPin3D(
+          sx,
+          sy,
+          comments,
+          commentDisplayMode,
+          camRef.current,
+          w,
+          h
+        );
+        const nextHover = hitPin ? hitPin.id : null;
+        if (hoveredCommentIdRef.current !== nextHover) {
+          hoveredCommentIdRef.current = nextHover;
+          drawNow();
+        }
+      }}
+      onMouseUp={(e) => {
+        const drag = dragRef.current;
+        dragRef.current = null;
+        if (!drag) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        const { w, h } = sizeRef.current;
+
+        if (drag.mode === "pin") {
+          drawNow();
+          if (drag.moved) {
+            onMoveCommentPin?.(drag.id, drag.worldX, drag.worldY, drag.worldZ);
+          } else {
+            const target = comments.find((c) => c.id === drag.id);
+            if (target) onSelectComment?.(target);
+          }
+          return;
+        }
+
+        if (!drag.moved && e.button === 0) {
+          if (showClashes) {
+            const hitClash = hitTestClash3D(sx, sy, clashes, camRef.current, w, h);
+            if (hitClash) {
+              if (commentAddMode) {
+                onPickCommentPoint?.(
+                  { x: hitClash.x, y: hitClash.y, z: hitClash.z },
+                  camRef.current
+                );
+              } else {
+                onSelectClash?.(hitClash);
+              }
+              return;
+            }
+          }
+          if (commentAddMode) {
+            const picked =
+              unprojectScreenToHorizontalPlane(
+                sx,
+                sy,
+                camRef.current.targetZ,
+                camRef.current,
+                w,
+                h
+              ) || {
+                x: Math.round(camRef.current.targetX),
+                y: Math.round(camRef.current.targetY),
+                z: Math.round(camRef.current.targetZ),
+              };
+            onPickCommentPoint?.(picked, camRef.current);
+          }
+        }
+      }}
+      onTouchStart={(e) => {
+        if (e.touches.length === 1) {
+          touchRef.current.lastX = e.touches[0].clientX;
+          touchRef.current.lastY = e.touches[0].clientY;
+        } else if (e.touches.length >= 2) {
+          const [a, b] = [e.touches[0], e.touches[1]];
+          touchRef.current.lastDist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+          touchRef.current.lastMidX = (a.clientX + b.clientX) / 2;
+          touchRef.current.lastMidY = (a.clientY + b.clientY) / 2;
+        }
+      }}
+      onTouchMove={(e) => {
+        const { w, h } = sizeRef.current;
+        if (e.touches.length === 1) {
+          const dx = e.touches[0].clientX - touchRef.current.lastX;
+          const dy = e.touches[0].clientY - touchRef.current.lastY;
+          touchRef.current.lastX = e.touches[0].clientX;
+          touchRef.current.lastY = e.touches[0].clientY;
+          const cur = camRef.current;
+          onChangeCamera({
+            ...cur,
+            yaw: cur.yaw - dx * 0.008,
+            pitch: Math.max(-1.45, Math.min(1.45, cur.pitch + dy * 0.008)),
+          });
+        } else if (e.touches.length >= 2) {
+          const [a, b] = [e.touches[0], e.touches[1]];
+          const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+          const midX = (a.clientX + b.clientX) / 2;
+          const midY = (a.clientY + b.clientY) / 2;
+          const ratio =
+            touchRef.current.lastDist > 0 ? touchRef.current.lastDist / dist : 1;
+          const dMx = midX - touchRef.current.lastMidX;
+          const dMy = midY - touchRef.current.lastMidY;
+          touchRef.current.lastDist = dist;
+          touchRef.current.lastMidX = midX;
+          touchRef.current.lastMidY = midY;
+          const panned = panCameraByScreenDelta(camRef.current, dMx, dMy, w, h);
+          onChangeCamera({
+            ...panned,
+            dist: Math.max(1200, Math.min(250000, panned.dist * ratio)),
+          });
+        }
+      }}
+    >
+      <canvas
+        ref={canvasRef}
+        data-testid="model-3d-canvas"
+        data-yaw={camera.yaw.toFixed(3)}
+        data-pitch={camera.pitch.toFixed(3)}
+        data-dist={Math.round(camera.dist)}
+        data-clash-count={clashes.length}
+        data-primitive-count={scene.stats.primitiveCount}
+        className="block w-full h-full"
+      />
+
+      {/* Preset Camera Toolbar */}
+      <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1 rounded-lg border border-slate-300/80 dark:border-slate-700/80 bg-white/90 dark:bg-slate-900/90 backdrop-blur px-1.5 py-1 text-[11px] font-bold shadow">
+        <span className="inline-flex items-center gap-1 px-1 text-slate-500 dark:text-slate-400">
+          <Compass className="h-3.5 w-3.5" />
+          視点
+        </span>
+        {(
+          [
+            ["iso", "鳥瞰"],
+            ["top", "平面"],
+            ["front", "正面"],
+            ["side", "側面"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              applyPreset(key);
+            }}
+            className="rounded px-2 py-0.5 hover:bg-blue-600 hover:text-white text-slate-700 dark:text-slate-200 transition"
+          >
+            {label}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            applyPreset("fit");
+          }}
+          className="inline-flex items-center gap-1 rounded border-l border-slate-200 dark:border-slate-700 pl-2 pr-1.5 py-0.5 hover:text-blue-600 text-slate-600 dark:text-slate-300"
+          title="全体フィット"
+        >
+          <RotateCcw className="h-3 w-3" />
+          <span>全体</span>
+        </button>
+      </div>
+
+      {/* Subtle bottom control guide */}
+      <div className="pointer-events-none absolute bottom-2 left-3 right-3 flex items-center justify-between gap-2 text-[10px]">
+        <span className="rounded bg-slate-900/75 text-slate-100 px-2 py-0.5 backdrop-blur">
+          {commentAddMode
+            ? "空間コメント追加ON: モデルまたは干渉箇所をクリックして座標と視点を保存"
+            : "左ドラッグ: 回転 / 右ドラッグ / Shift+ドラッグ: パン / ホイール: ズーム / ピンドラッグ: 移動"}
+        </span>
+        <span className="rounded bg-slate-900/75 text-slate-200 px-2 py-0.5 font-mono backdrop-blur hidden sm:inline">
+          要素:{scene.stats.primitiveCount} | 干渉:{clashes.length} | 距離:
+          {Math.round(camera.dist)}mm
+        </span>
+      </div>
+    </div>
+  );
+}

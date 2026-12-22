@@ -19,6 +19,7 @@ import { findBestSnapPoint } from "@/lib/cad/geometry";
 import {
   computeDynamicZoomLimits,
   computeFitViewport,
+  hitTestTeardropPinScreen,
   renderCadScene,
   screenToWorld,
   worldToScreen,
@@ -415,7 +416,7 @@ export function PublicQrViewerClient({
       for (let i = overlayComments.length - 1; i >= 0; i--) {
         const c = overlayComments[i];
         const sp = worldToScreen({ x: c.worldX, y: c.worldY }, vp);
-        if (Math.hypot(sx - sp.x, sy - (sp.y - 16)) <= 18 || Math.hypot(sx - sp.x, sy - sp.y) <= 12) {
+        if (hitTestTeardropPinScreen(sx, sy, sp.x, sp.y)) {
           return c;
         }
       }

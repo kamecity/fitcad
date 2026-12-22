@@ -107,6 +107,7 @@ import {
   computeDynamicZoomLimits,
   computeFitViewport,
   getTitleFrameWorldRect,
+  hitTestTeardropPinScreen,
   renderCadBaseScene,
   renderCadOverlayScene,
   renderCadScene,
@@ -264,6 +265,17 @@ export function CadEditorClient({
   const [commentDisplayMode, setCommentDisplayMode] =
     useState<CommentDisplayMode>(initialFocusCommentId ? "balloons" : "pins");
   const hoveredCommentIdRef = useRef<string | null>(null);
+  const draggingPinRef = useRef<{
+    id: string;
+    pinNo: number;
+    startClientX: number;
+    startClientY: number;
+    origWorldX: number;
+    origWorldY: number;
+    worldX: number;
+    worldY: number;
+    moved: boolean;
+  } | null>(null);
   const focusCommentAppliedRef = useRef(false);
   const [pinAddMode, setPinAddMode] = useState(false);
   const [pendingPinPoint, setPendingPinPoint] = useState<Point2D | null>(null);
@@ -2546,6 +2558,13 @@ export function CadEditorClient({
       overlayComments,
       hoveredCommentId: hoveredCommentIdRef.current,
       activeCommentId,
+      draggingCommentOverride: draggingPinRef.current
+        ? {
+            id: draggingPinRef.current.id,
+            worldX: draggingPinRef.current.worldX,
+            worldY: draggingPinRef.current.worldY,
+          }
+        : null,
       commentDisplayMode,
     });
 
@@ -2930,14 +2949,61 @@ export function CadEditorClient({
       for (let i = overlayComments.length - 1; i >= 0; i--) {
         const c = overlayComments[i];
         const sp = worldToScreen({ x: c.worldX, y: c.worldY }, vp);
-        const pinCy = sp.y - 16;
-        if (Math.hypot(sx - sp.x, sy - pinCy) <= 18 || Math.hypot(sx - sp.x, sy - sp.y) <= 12) {
+        if (hitTestTeardropPinScreen(sx, sy, sp.x, sp.y)) {
           return c;
         }
       }
       return null;
     },
     [commentDisplayMode, overlayComments, vp]
+  );
+
+  const handleMoveCommentPin = useCallback(
+    async (commentId: string, worldX: number, worldY: number, origX: number, origY: number) => {
+      const rx = Math.round(worldX * 10) / 10;
+      const ry = Math.round(worldY * 10) / 10;
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === commentId ? { ...c, worldX: rx, worldY: ry } : c
+        )
+      );
+      try {
+        const res = await fetch(
+          `/api/drawings/${drawingId}/comments/${commentId}`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ worldX: rx, worldY: ry }),
+          }
+        );
+        const out = (await res.json()) as {
+          ok?: boolean;
+          worldX?: number;
+          worldY?: number;
+          error?: string;
+        };
+        if (!res.ok) {
+          setComments((prev) =>
+            prev.map((c) =>
+              c.id === commentId ? { ...c, worldX: origX, worldY: origY } : c
+            )
+          );
+          setStatusNotice(out.error || "ピン位置の保存に失敗しました。");
+          return;
+        }
+        setStatusNotice(
+          `ピン位置を更新しました（X:${(out.worldX ?? rx).toFixed(1)} Y:${(out.worldY ?? ry).toFixed(1)} mm）`
+        );
+      } catch {
+        setComments((prev) =>
+          prev.map((c) =>
+            c.id === commentId ? { ...c, worldX: origX, worldY: origY } : c
+          )
+        );
+        setStatusNotice("ピン位置の保存中に通信エラーが発生しました。");
+      }
+    },
+    [drawingId]
   );
 
   const handleCreatePinComment = useCallback(
@@ -3716,6 +3782,20 @@ export function CadEditorClient({
                     const target = comments.find((c) => c.id === hitPin.id);
                     if (target) {
                       e.preventDefault();
+                      if (!isProtected && commentsPanelOpen) {
+                        draggingPinRef.current = {
+                          id: target.id,
+                          pinNo: target.pinNo,
+                          startClientX: e.clientX,
+                          startClientY: e.clientY,
+                          origWorldX: target.worldX,
+                          origWorldY: target.worldY,
+                          worldX: target.worldX,
+                          worldY: target.worldY,
+                          moved: false,
+                        };
+                        return;
+                      }
                       handleSelectCanvasPin(target);
                       return;
                     }
@@ -3818,11 +3898,25 @@ export function CadEditorClient({
                       selectedIds.size === 0));
 
                 if (inSelectionPhase) {
-                  // Select mode also lets users click a comment pin on the overlay canvas
+                  // Select mode also lets users click or drag a comment pin on the overlay canvas
                   const hitPin = hitTestCommentPinAtScreen(sx, sy);
                   if (hitPin) {
                     const target = comments.find((c) => c.id === hitPin.id);
                     if (target) {
+                      if (!isProtected && (canEditCad || commentsPanelOpen)) {
+                        draggingPinRef.current = {
+                          id: target.id,
+                          pinNo: target.pinNo,
+                          startClientX: e.clientX,
+                          startClientY: e.clientY,
+                          origWorldX: target.worldX,
+                          origWorldY: target.worldY,
+                          worldX: target.worldX,
+                          worldY: target.worldY,
+                          moved: false,
+                        };
+                        return;
+                      }
                       handleSelectCanvasPin(target);
                       return;
                     }
@@ -3877,6 +3971,31 @@ export function CadEditorClient({
               const sx = e.clientX - rect.left;
               const sy = e.clientY - rect.top;
               cursorScreenRef.current = { x: sx, y: sy };
+
+              // Dragging an existing teardrop comment pin (0 base canvas redraws, 0 React rerenders during drag)
+              if (draggingPinRef.current) {
+                const drag = draggingPinRef.current;
+                const worldPt = screenToWorld({ x: sx, y: sy }, vp);
+                const rx = Math.round(worldPt.x * 10) / 10;
+                const ry = Math.round(worldPt.y * 10) / 10;
+                drag.worldX = rx;
+                drag.worldY = ry;
+                if (
+                  Math.hypot(
+                    e.clientX - drag.startClientX,
+                    e.clientY - drag.startClientY
+                  ) > 4
+                ) {
+                  drag.moved = true;
+                }
+                cursorWorldRef.current = { x: rx, y: ry };
+                if (coordDisplayRef.current) {
+                  coordDisplayRef.current.textContent = `ピン#${drag.pinNo}移動中 X:${rx.toFixed(1)} Y:${ry.toFixed(1)} mm`;
+                }
+                scheduleOverlayRender();
+                lastMoveMsRef.current = performance.now() - tStart;
+                return;
+              }
 
               if (isViewMode) {
                 const rawW = screenToWorld({ x: sx, y: sy }, vp);
@@ -3955,6 +4074,25 @@ export function CadEditorClient({
               lastMoveMsRef.current = performance.now() - tStart;
             }}
             onMouseUp={(e) => {
+              if (draggingPinRef.current) {
+                const drag = draggingPinRef.current;
+                draggingPinRef.current = null;
+                scheduleOverlayRender();
+                if (drag.moved) {
+                  void handleMoveCommentPin(
+                    drag.id,
+                    drag.worldX,
+                    drag.worldY,
+                    drag.origWorldX,
+                    drag.origWorldY
+                  );
+                } else {
+                  const target = comments.find((c) => c.id === drag.id);
+                  if (target) handleSelectCanvasPin(target);
+                }
+                return;
+              }
+
               if (isViewMode) {
                 if (viewMouseDragRef.current.down) {
                   const wasMoved = viewMouseDragRef.current.moved;
@@ -4410,6 +4548,7 @@ export function CadEditorClient({
               onChangeCommentDisplayMode={setCommentDisplayMode}
               pinAddMode={pinAddMode}
               onTogglePinAddMode={() => setPinAddMode((v) => !v)}
+              isProtected={isProtected}
               onJumpToComment={handleJumpToComment}
               onReply={handleReplyComment}
               onToggleResolve={handleToggleResolveComment}
