@@ -1,5 +1,13 @@
-import type { PlanType, SystemConfig, Tenant, TenantRole, User } from "@prisma/client";
+import type {
+  PlanCode,
+  PlanType,
+  SystemConfig,
+  Tenant,
+  TenantRole,
+  User,
+} from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { getCurrentJstMonthKey, getPlanDefinition } from "@/lib/plans";
 
 export const MB_BYTES = 1024 * 1024;
 
@@ -11,11 +19,28 @@ export function hasTenantAdminRole(role: TenantRole): boolean {
   return role === "ADMIN_AND_USER" || role === "ADMIN_ONLY";
 }
 
-export function planAllowsDesktopExe(plan: PlanType): boolean {
+export function planAllowsDesktopExe(
+  plan: PlanType,
+  planCode?: PlanCode | string | null
+): boolean {
+  if (
+    planCode === "PERSONAL_PRO" ||
+    planCode === "PERSONAL_MAX" ||
+    planCode === "CORP_STANDARD"
+  ) {
+    return true;
+  }
   return plan === "PERSONAL_PAID" || plan === "CORPORATE_PAID";
 }
 
-export function planShowsAds(plan: PlanType): boolean {
+export function planShowsAds(
+  plan: PlanType,
+  tenantOpts?: { isAdHidden?: boolean; planCode?: PlanCode | string | null }
+): boolean {
+  if (tenantOpts?.isAdHidden) return false;
+  if (tenantOpts?.planCode) {
+    return !getPlanDefinition(tenantOpts.planCode).isAdHidden;
+  }
   return plan === "PERSONAL_FREE" || plan === "CORPORATE_FREE";
 }
 
@@ -90,6 +115,12 @@ export interface EffectiveQuotaSummary {
   // Billable seat count
   billableSeatCount: number;
   maxBillableSeats: number;
+  // SaaS Plan & Clash limits
+  storageLimitMb: number;
+  modelLimit: number;
+  clashCheckMonthlyLimit: number | null;
+  clashCheckUsedCount: number;
+  clashCheckMonth: string;
 }
 
 export async function computeEffectiveQuota(
@@ -98,9 +129,15 @@ export async function computeEffectiveQuota(
 ): Promise<EffectiveQuotaSummary> {
   const sysConfig = await getOrCreateSystemConfig();
   const layer1 = resolveLayer1PlanDefaults(sysConfig, tenant.planType);
+  const storageBytesFromMb =
+    tenant.storageLimitMb > 0
+      ? tenant.storageLimitMb * MB_BYTES
+      : Number(layer1.maxDbBytes);
 
   const tenantMaxDrawings = tenant.quotaMaxDrawings ?? layer1.maxDrawings;
-  const tenantMaxDbBytes = Number(tenant.quotaMaxDbBytes ?? layer1.maxDbBytes);
+  const tenantMaxDbBytes = Number(
+    tenant.quotaMaxDbBytes ?? BigInt(storageBytesFromMb)
+  );
 
   const userAllocDrawings = user.allocatedMaxDrawings;
   const userAllocBytes =
@@ -115,13 +152,31 @@ export async function computeEffectiveQuota(
       ? Math.min(tenantMaxDbBytes, userAllocBytes)
       : tenantMaxDbBytes;
 
-  const billableSeatCount = await prisma.user.count({
+  const activeMembershipCount = await prisma.membership.count({
     where: {
       tenantId: tenant.id,
-      isActive: true,
-      tenantRole: { in: ["ADMIN_AND_USER", "CAD_USER"] },
+      status: "ACTIVE",
+      user: { isActive: true, isSuspended: false },
     },
   });
+  const billableSeatCount =
+    activeMembershipCount > 0
+      ? activeMembershipCount
+      : await prisma.user.count({
+          where: {
+            tenantId: tenant.id,
+            isActive: true,
+            isSuspended: false,
+            tenantRole: { in: ["ADMIN_AND_USER", "CAD_USER"] },
+          },
+        });
+
+  const currentMonth = getCurrentJstMonthKey();
+  const clashUsed =
+    tenant.clashCheckUsedMonth === currentMonth
+      ? tenant.clashCheckUsedCount
+      : 0;
+  const maxSeats = Math.max(1, tenant.seatLimit || tenant.maxBillableSeats || 1);
 
   return {
     systemMaxDrawings: layer1.maxDrawings,
@@ -139,7 +194,12 @@ export async function computeEffectiveQuota(
     userUsedDrawings: user.usedDrawingCount,
     userUsedDbBytes: Number(user.usedDbBytes),
     billableSeatCount,
-    maxBillableSeats: tenant.maxBillableSeats,
+    maxBillableSeats: maxSeats,
+    storageLimitMb: Math.round(tenantMaxDbBytes / MB_BYTES),
+    modelLimit: tenant.modelLimit || 10,
+    clashCheckMonthlyLimit: tenant.clashCheckMonthlyLimit,
+    clashCheckUsedCount: clashUsed,
+    clashCheckMonth: currentMonth,
   };
 }
 

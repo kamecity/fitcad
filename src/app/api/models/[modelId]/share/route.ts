@@ -24,6 +24,7 @@ export async function POST(
     shareActive?: boolean;
     allowComments?: boolean;
     rotateToken?: boolean;
+    expiresInDays?: number | null;
   };
 
   const nextActive =
@@ -32,6 +33,13 @@ export async function POST(
     typeof body.allowComments === "boolean"
       ? body.allowComments
       : modelSet.allowComments;
+
+  const nextExpiresAt =
+    body.expiresInDays === null || body.expiresInDays === 0
+      ? null
+      : typeof body.expiresInDays === "number" && body.expiresInDays > 0
+        ? new Date(Date.now() + body.expiresInDays * 86400 * 1000)
+        : modelSet.shareExpiresAt;
 
   const nextToken =
     body.rotateToken || !modelSet.shareToken
@@ -44,6 +52,7 @@ export async function POST(
       shareToken: nextToken,
       shareActive: nextActive,
       allowComments: nextAllowComments,
+      shareExpiresAt: nextExpiresAt,
     },
   });
 
@@ -58,6 +67,7 @@ export async function POST(
     shareToken: updated.shareToken,
     shareActive: updated.shareActive,
     allowComments: updated.allowComments,
+    shareExpiresAt: updated.shareExpiresAt,
     shareUrl,
     qrDataUrl,
   });

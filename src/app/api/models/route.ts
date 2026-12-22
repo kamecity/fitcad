@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 import { normalizeStringArray } from "@/lib/model-set-helper";
+import { getCurrentJstMonthKey } from "@/lib/plans";
 
 export async function GET() {
   const ctx = await getAuthenticatedContext();
@@ -49,7 +50,18 @@ export async function GET() {
     }),
   ]);
 
+  const currentMonth = getCurrentJstMonthKey();
+  const clashUsedCount =
+    ctx.tenant.clashCheckUsedMonth === currentMonth
+      ? ctx.tenant.clashCheckUsedCount
+      : 0;
+
   return NextResponse.json({
+    clashQuota: {
+      month: currentMonth,
+      usedCount: clashUsedCount,
+      monthlyLimit: ctx.tenant.clashCheckMonthlyLimit,
+    },
     projects,
     folders,
     drawings,

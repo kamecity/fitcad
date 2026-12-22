@@ -92,7 +92,10 @@ export async function POST(
 
   if (ctx) {
     authorId = ctx.user.id;
-    authorName = ctx.user.displayName;
+    authorName =
+      ctx.tenant.tenantType === "CORPORATE"
+        ? `${ctx.user.displayName}（${ctx.tenant.name}）`
+        : ctx.user.displayName;
   } else {
     const incomingToken = request.cookies.get(GUEST_COOKIE_NAME)?.value;
     const guest = await getOrCreateGuestDevice(incomingToken);
@@ -111,6 +114,20 @@ export async function POST(
         data: { displayName: providedName.slice(0, 60) },
       });
     }
+    await prisma.guestSharedModel.upsert({
+      where: {
+        guestDeviceId_modelSetId: {
+          guestDeviceId: guest.id,
+          modelSetId: modelSet.id,
+        },
+      },
+      update: { lastViewedAt: new Date(), shareToken: token },
+      create: {
+        guestDeviceId: guest.id,
+        modelSetId: modelSet.id,
+        shareToken: token,
+      },
+    });
     guestDeviceId = guest.id;
     authorName = resolvedName.slice(0, 60);
     newGuestToken = guest.token;

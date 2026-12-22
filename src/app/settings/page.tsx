@@ -2,13 +2,9 @@ import { notFound } from "next/navigation";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import {
   computeEffectiveQuota,
-  hasCadLicenseRole,
-  hasTenantAdminRole,
-  MB_BYTES,
   planAllowsDesktopExe,
   planShowsAds,
 } from "@/lib/quota";
-import { prisma } from "@/lib/prisma";
 import { SettingsClient } from "./SettingsClient";
 
 export default async function SettingsPage() {
@@ -18,16 +14,8 @@ export default async function SettingsPage() {
   }
 
   const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
-  const isTenantAdmin = hasTenantAdminRole(ctx.user.tenantRole);
-  const isCorporate = ctx.tenant.tenantType === "CORPORATE";
-
-  const corpUsers =
-    isCorporate && isTenantAdmin
-      ? await prisma.user.findMany({
-          where: { tenantId: ctx.tenant.id },
-          orderBy: { createdAt: "asc" },
-        })
-      : [];
+  const isTenantAdmin =
+    ctx.membershipRole === "OWNER" || ctx.membershipRole === "ADMIN";
 
   return (
     <SettingsClient
@@ -40,6 +28,7 @@ export default async function SettingsPage() {
         systemRole: ctx.user.systemRole,
         impersonatedByUserId: ctx.session.impersonatedByUserId ?? null,
       }}
+      membershipRole={ctx.membershipRole}
       profile={{
         id: ctx.user.id,
         displayName: ctx.user.displayName,
@@ -59,32 +48,25 @@ export default async function SettingsPage() {
         name: ctx.tenant.name,
         tenantType: ctx.tenant.tenantType,
         planType: ctx.tenant.planType,
+        planCode: ctx.tenant.planCode,
+        stripeStatus: ctx.tenant.stripeStatus,
+        stripeCustomerId: ctx.tenant.stripeCustomerId,
+        stripeSubscriptionId: ctx.tenant.stripeSubscriptionId,
+        currentPeriodEnd: ctx.tenant.currentPeriodEnd
+          ? ctx.tenant.currentPeriodEnd.toISOString()
+          : null,
         defaultLanguage: ctx.tenant.defaultLanguage,
-        allowsDesktopExe: planAllowsDesktopExe(ctx.tenant.planType),
-        showsAds: planShowsAds(ctx.tenant.planType),
+        allowsDesktopExe: planAllowsDesktopExe(
+          ctx.tenant.planType,
+          ctx.tenant.planCode
+        ),
+        showsAds: planShowsAds(ctx.tenant.planType, {
+          isAdHidden: ctx.tenant.isAdHidden,
+          planCode: ctx.tenant.planCode,
+        }),
         isTenantAdmin,
-        featureFlags: (ctx.tenant.featureFlags as Record<string, unknown>) || {},
-        brandSettings:
-          (ctx.tenant.brandSettings as Record<string, unknown>) || {},
-        externalIntegration:
-          (ctx.tenant.externalIntegration as Record<string, unknown>) || {},
       }}
       quota={quota}
-      initialCorpUsers={corpUsers.map((u) => ({
-        id: u.id,
-        email: u.email,
-        displayName: u.displayName,
-        tenantRole: u.tenantRole,
-        isBillableSeat: u.isActive && hasCadLicenseRole(u.tenantRole),
-        isActive: u.isActive,
-        allocatedMaxDrawings: u.allocatedMaxDrawings,
-        allocatedMaxDbMb:
-          u.allocatedMaxDbBytes !== null
-            ? Math.round(Number(u.allocatedMaxDbBytes) / MB_BYTES)
-            : null,
-        usedDrawingCount: u.usedDrawingCount,
-        usedDbMb: Number((Number(u.usedDbBytes) / MB_BYTES).toFixed(2)),
-      }))}
     />
   );
 }

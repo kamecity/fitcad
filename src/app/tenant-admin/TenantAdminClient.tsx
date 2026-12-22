@@ -1,0 +1,723 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  Check,
+  Copy,
+  CreditCard,
+  Link2,
+  ShieldCheck,
+  Trash2,
+  UserMinus,
+  Users,
+} from "lucide-react";
+import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
+import type { EffectiveQuotaSummary } from "@/lib/quota";
+import {
+  getPlanDefinition,
+  SELF_SERVICE_SUPPORT_POLICY_TEXT,
+} from "@/lib/plans";
+
+interface MemberRow {
+  membershipId: string;
+  userId: string;
+  email: string;
+  displayName: string;
+  role: "OWNER" | "ADMIN" | "MEMBER";
+  status: "ACTIVE" | "INVITED" | "REVOKED";
+  lastLoginAt: string | null;
+  isSuspended: boolean;
+  usedDrawingCount: number;
+  usedDbMb: number;
+}
+
+interface InvitationRow {
+  id: string;
+  token: string;
+  inviteUrl: string;
+  email: string | null;
+  role: "OWNER" | "ADMIN" | "MEMBER";
+  maxUses: number;
+  usedCount: number;
+  expiresAt: string | null;
+  isActive: boolean;
+  createdByName: string;
+}
+
+export function TenantAdminClient({
+  navUser,
+  currentRole,
+  tenant,
+  quota,
+}: {
+  navUser: NavUserSummary;
+  currentRole: "OWNER" | "ADMIN";
+  tenant: {
+    id: string;
+    name: string;
+    tenantNumber: string;
+    tenantCode: string;
+    planCode: string;
+    seatLimit: number;
+    storageLimitMb: number;
+    clashCheckMonthlyLimit: number | null;
+    stripeStatus: string;
+    stripeCustomerId: string | null;
+    stripeSubscriptionId: string | null;
+    currentPeriodEnd: string | null;
+    defaultLanguage: string;
+  };
+  quota: EffectiveQuotaSummary;
+}) {
+  const router = useRouter();
+  const [members, setMembers] = useState<MemberRow[]>([]);
+  const [activeSeatCount, setActiveSeatCount] = useState(quota.billableSeatCount);
+  const [seatInput, setSeatInput] = useState(String(tenant.seatLimit));
+  const [invitations, setInvitations] = useState<InvitationRow[]>([]);
+  const [invEmail, setInvEmail] = useState("");
+  const [invRole, setInvRole] = useState<"MEMBER" | "ADMIN">("MEMBER");
+  const [invMaxUses, setInvMaxUses] = useState("10");
+  const [invDays, setInvDays] = useState("7");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [tenantNameInput, setTenantNameInput] = useState(tenant.name);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const planDef = getPlanDefinition(tenant.planCode);
+
+  const loadData = useCallback(async () => {
+    const [mRes, iRes] = await Promise.all([
+      fetch("/api/tenant-admin/members"),
+      fetch("/api/tenant-admin/invitations"),
+    ]);
+    if (mRes.ok) {
+      const mJson = (await mRes.json()) as {
+        activeSeatCount: number;
+        members: MemberRow[];
+      };
+      setMembers(mJson.members || []);
+      setActiveSeatCount(mJson.activeSeatCount);
+    }
+    if (iRes.ok) {
+      const iJson = (await iRes.json()) as { invitations: InvitationRow[] };
+      setInvitations(iJson.invitations || []);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadData();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [loadData]);
+
+  const handleSaveCompanyName = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/settings/tenant", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: tenantNameInput,
+          defaultLanguage: tenant.defaultLanguage,
+        }),
+      });
+      if (res.ok) {
+        setMsg("法人名称を更新しました。");
+        router.refresh();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStartCheckout = async (
+    billingInterval: "monthly" | "annual",
+    paymentMethod: "card" | "bank_transfer"
+  ) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/billing/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          planCode: "CORP_STANDARD",
+          billingInterval,
+          paymentMethod,
+          seatCount: Math.max(1, Number(seatInput) || tenant.seatLimit),
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        checkoutUrl?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.checkoutUrl) {
+        setMsg(data.error || "決済画面の起動に失敗しました。");
+        return;
+      }
+      window.location.href = data.checkoutUrl;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpenPortal = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/billing/portal", { method: "POST" });
+      const data = (await res.json()) as { portalUrl?: string; error?: string };
+      if (!res.ok || !data.portalUrl) {
+        setMsg(data.error || "請求管理ポータルの起動に失敗しました。");
+        return;
+      }
+      window.location.href = data.portalUrl;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleCancel = async (resume: boolean) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/billing/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resume }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      setMsg(res.ok ? data.message || "更新しました。" : data.error || "失敗しました。");
+      if (res.ok) router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateSeats = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/billing/seats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ seatLimit: Number(seatInput) }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      setMsg(res.ok ? data.message || "シート数を更新しました。" : data.error || "更新に失敗しました。");
+      if (res.ok) {
+        await loadData();
+        router.refresh();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateInvitation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/tenant-admin/invitations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: invEmail.trim() || undefined,
+          role: invRole,
+          maxUses: Number(invMaxUses) || 10,
+          expiresInDays: Number(invDays) || 7,
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setMsg(data.error || "招待リンクの発行に失敗しました。");
+        return;
+      }
+      setInvEmail("");
+      setMsg("招待リンクを発行しました。個人Googleアカウント（@gmail.com等）でも参加できます。");
+      await loadData();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeactivateInvitation = async (id: string) => {
+    await fetch(`/api/tenant-admin/invitations/${id}`, { method: "DELETE" });
+    await loadData();
+  };
+
+  const handleUpdateMember = async (
+    membershipId: string,
+    patch: { role?: "OWNER" | "ADMIN" | "MEMBER"; status?: "ACTIVE" | "REVOKED" }
+  ) => {
+    setMsg(null);
+    const res = await fetch(`/api/tenant-admin/members/${membershipId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const data = (await res.json()) as { error?: string };
+    if (!res.ok) {
+      setMsg(data.error || "メンバー更新に失敗しました。");
+      return;
+    }
+    setMsg(
+      patch.status === "REVOKED"
+        ? "メンバーのアクセス権を即時遮断（REVOKED）しました。作成済みの図面とコメントは法人テナント内に保持されます。"
+        : "メンバー権限を更新しました。"
+    );
+    await loadData();
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <MemberHeader user={navUser} activeRoute="tenant-admin" />
+
+      <main className="mx-auto max-w-6xl px-4 py-8 space-y-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold flex items-center gap-2">
+              <ShieldCheck className="h-6 w-6 text-indigo-600" />
+              <span>法人テナント管理画面</span>
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              6桁テナント番号:{" "}
+              <span className="font-mono font-bold">{tenant.tenantNumber}</span>{" "}
+              （8桁識別コード: {tenant.tenantCode}） / あなたのロール:{" "}
+              <span className="font-bold">{currentRole}</span>
+            </p>
+          </div>
+          {msg && (
+            <div className="rounded-lg bg-indigo-50 dark:bg-indigo-950 border border-indigo-200 dark:border-indigo-800 px-3.5 py-2 text-xs font-medium text-indigo-800 dark:text-indigo-200">
+              {msg}
+            </div>
+          )}
+        </div>
+
+        {/* 1. Contract Plan, Seats & Stripe Billing */}
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold flex items-center gap-2">
+                <CreditCard className="h-4 w-4 text-blue-600" />
+                <span>契約プランとシート数および請求管理</span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">{planDef.summary}</p>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="rounded-full bg-blue-100 dark:bg-blue-950 px-3 py-1 font-bold text-blue-800 dark:text-blue-300">
+                {planDef.name}
+              </span>
+              <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-3 py-1 font-mono font-semibold">
+                Stripe: {tenant.stripeStatus}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-4 gap-3 text-xs">
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-3">
+              <div className="text-slate-500">有効シート数 / 上限</div>
+              <div className="text-lg font-bold mt-1">
+                {activeSeatCount} / {tenant.seatLimit} 名
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-3">
+              <div className="text-slate-500">図面枚数</div>
+              <div className="text-lg font-bold mt-1">
+                {quota.tenantUsedDrawings} / {quota.tenantMaxDrawings} 枚
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-3">
+              <div className="text-slate-500">保管容量上限</div>
+              <div className="text-lg font-bold mt-1">
+                {(quota.tenantUsedDbBytes / (1024 * 1024)).toFixed(1)} /{" "}
+                {quota.storageLimitMb} MB
+              </div>
+            </div>
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-3">
+              <div className="text-slate-500">今月の2.5D干渉チェック</div>
+              <div className="text-lg font-bold mt-1">
+                {quota.clashCheckUsedCount} /{" "}
+                {quota.clashCheckMonthlyLimit === null
+                  ? "無制限"
+                  : `${quota.clashCheckMonthlyLimit} 回`}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="space-y-2 text-xs">
+              <label className="font-semibold block">法人名称（図面枠連動）</label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={tenantNameInput}
+                  onChange={(e) => setTenantNameInput(e.target.value)}
+                  className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm"
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleSaveCompanyName}
+                  className="rounded-lg bg-slate-800 hover:bg-slate-700 text-white px-3.5 py-1.5 font-bold"
+                >
+                  保存
+                </button>
+              </div>
+
+              <label className="font-semibold block pt-2">
+                契約シート上限の変更（増減時はStripeで自動日割り計算）
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  max={2000}
+                  data-testid="tenant-admin-seat-input"
+                  value={seatInput}
+                  onChange={(e) => setSeatInput(e.target.value)}
+                  className="w-28 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm"
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="tenant-admin-seat-save-btn"
+                  onClick={handleUpdateSeats}
+                  className="rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-1.5 font-bold"
+                >
+                  シート数を更新
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2.5 text-xs">
+              <div className="font-semibold">プラン契約・お支払い管理（Stripe）</div>
+              <div className="flex flex-wrap gap-2">
+                {tenant.planCode !== "CORP_STANDARD" && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      data-testid="corp-checkout-card-btn"
+                      onClick={() => void handleStartCheckout("monthly", "card")}
+                      className="rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 font-bold"
+                    >
+                      法人Standardを契約（月額カード）
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      data-testid="corp-checkout-bank-btn"
+                      onClick={() =>
+                        void handleStartCheckout("annual", "bank_transfer")
+                      }
+                      className="rounded-lg border border-blue-600 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-slate-800 px-3.5 py-2 font-bold"
+                    >
+                      年額契約（銀行振込バーチャル口座 / カード）
+                    </button>
+                  </>
+                )}
+                {tenant.stripeCustomerId && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleOpenPortal}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    カード変更 / 領収書ダウンロード（Stripe Portal）
+                  </button>
+                )}
+                {tenant.stripeSubscriptionId &&
+                  tenant.stripeStatus !== "CANCEL_AT_PERIOD_END" &&
+                  tenant.stripeStatus !== "CANCELED" && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      data-testid="corp-cancel-sub-btn"
+                      onClick={() => void handleToggleCancel(false)}
+                      className="rounded-lg border border-rose-300 text-rose-700 dark:text-rose-300 px-3.5 py-2 font-semibold hover:bg-rose-50 dark:hover:bg-rose-950"
+                    >
+                      解約する（期間満了まで利用継続）
+                    </button>
+                  )}
+                {tenant.stripeStatus === "CANCEL_AT_PERIOD_END" && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleToggleCancel(true)}
+                    className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 font-bold"
+                  >
+                    解約予約を取り消す
+                  </button>
+                )}
+              </div>
+              {tenant.currentPeriodEnd && (
+                <div className="text-[11px] text-slate-500">
+                  現在の契約期間満了日:{" "}
+                  {new Date(tenant.currentPeriodEnd).toLocaleDateString("ja-JP")}
+                  {tenant.stripeStatus === "CANCEL_AT_PERIOD_END" &&
+                    "（満了日に自動で法人無料枠へ移行します）"}
+                </div>
+              )}
+              <div className="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 p-2.5 text-[11px] text-amber-800 dark:text-amber-200">
+                {SELF_SERVICE_SUPPORT_POLICY_TEXT}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 2. Invitation Links */}
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+          <div>
+            <h2 className="text-base font-bold flex items-center gap-2">
+              <Link2 className="h-4 w-4 text-emerald-600" />
+              <span>招待リンクの発行（個人Googleアカウント参加対応）</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              有効期限と最大参加人数を指定して招待URLを発行できます。社員や外注パートナー個人の @gmail.com アカウントでそのまま参加可能です。
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleCreateInvitation}
+            className="grid sm:grid-cols-5 gap-2.5 items-end text-xs"
+          >
+            <div className="sm:col-span-2">
+              <label className="block font-medium mb-1">
+                対象メールアドレス（空欄でリンク共有全員可）
+              </label>
+              <input
+                type="email"
+                placeholder="指定する場合のみ: partner@gmail.com"
+                value={invEmail}
+                onChange={(e) => setInvEmail(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5"
+              />
+            </div>
+            <div>
+              <label className="block font-medium mb-1">付与ロール</label>
+              <select
+                value={invRole}
+                onChange={(e) => setInvRole(e.target.value as "MEMBER" | "ADMIN")}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+              >
+                <option value="MEMBER">MEMBER（一般メンバー）</option>
+                <option value="ADMIN">ADMIN（法人管理者）</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <div>
+                <label className="block font-medium mb-1">最大人数</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={invMaxUses}
+                  onChange={(e) => setInvMaxUses(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">有効日数</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={invDays}
+                  onChange={(e) => setInvDays(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={busy}
+              data-testid="issue-invite-link-btn"
+              className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 font-bold"
+            >
+              招待リンクを発行
+            </button>
+          </form>
+
+          {invitations.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
+                    <th className="py-2 pr-3">招待URL</th>
+                    <th className="py-2 pr-3">ロール / 制限</th>
+                    <th className="py-2 pr-3">使用数</th>
+                    <th className="py-2 pr-3">有効期限</th>
+                    <th className="py-2 text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {invitations.map((inv) => (
+                    <tr key={inv.id} className={inv.isActive ? "" : "opacity-45"}>
+                      <td className="py-2 pr-3 font-mono text-[11px] max-w-xs truncate">
+                        {inv.inviteUrl}
+                      </td>
+                      <td className="py-2 pr-3">
+                        <span className="font-bold">{inv.role}</span>
+                        {inv.email && (
+                          <span className="ml-1.5 text-slate-500">({inv.email})</span>
+                        )}
+                      </td>
+                      <td className="py-2 pr-3">
+                        {inv.usedCount} / {inv.maxUses}
+                      </td>
+                      <td className="py-2 pr-3">
+                        {inv.expiresAt
+                          ? new Date(inv.expiresAt).toLocaleDateString("ja-JP")
+                          : "無期限"}
+                      </td>
+                      <td className="py-2 text-right space-x-1.5">
+                        {inv.isActive && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard.writeText(inv.inviteUrl);
+                                setCopiedId(inv.id);
+                                setTimeout(() => setCopiedId(null), 1800);
+                              }}
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-700 px-2 py-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            >
+                              {copiedId === inv.id ? (
+                                <Check className="h-3 w-3 text-emerald-600" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                              <span>コピー</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeactivateInvitation(inv.id)}
+                              className="inline-flex items-center gap-1 rounded border border-rose-300 text-rose-600 px-2 py-1 hover:bg-rose-50"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>失効</span>
+                            </button>
+                          </>
+                        )}
+                        {!inv.isActive && (
+                          <span className="text-slate-400">失効済</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* 3. Corporate Membership & Offboarding (REVOKED) */}
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+          <div>
+            <h2 className="text-base font-bold flex items-center gap-2">
+              <Users className="h-4 w-4 text-indigo-600" />
+              <span>所属メンバー管理と退職・外注終了時の切り離し</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              「アクセス遮断（REVOKED）」を実行すると、相手の個人アカウントを削除せずに当法人データへのアクセスのみ即座に遮断します（図面・コメント履歴は法人側に残ります）。
+            </p>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
+                  <th className="py-2 pr-3">氏名 / メール</th>
+                  <th className="py-2 pr-3">ロール</th>
+                  <th className="py-2 pr-3">状態</th>
+                  <th className="py-2 pr-3">最終ログイン</th>
+                  <th className="py-2 text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {members.map((m) => (
+                  <tr key={m.membershipId}>
+                    <td className="py-2.5 pr-3">
+                      <div className="font-semibold">{m.displayName}</div>
+                      <div className="text-slate-500">{m.email}</div>
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      <select
+                        disabled={
+                          m.status !== "ACTIVE" ||
+                          (currentRole !== "OWNER" && m.role === "OWNER")
+                        }
+                        value={m.role}
+                        onChange={(e) =>
+                          void handleUpdateMember(m.membershipId, {
+                            role: e.target.value as "OWNER" | "ADMIN" | "MEMBER",
+                          })
+                        }
+                        className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                      >
+                        <option value="OWNER">OWNER</option>
+                        <option value="ADMIN">ADMIN</option>
+                        <option value="MEMBER">MEMBER</option>
+                      </select>
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 font-bold ${
+                          m.status === "ACTIVE"
+                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                            : "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300"
+                        }`}
+                      >
+                        {m.status}
+                      </span>
+                    </td>
+                    <td className="py-2.5 pr-3 text-slate-500">
+                      {m.lastLoginAt
+                        ? new Date(m.lastLoginAt).toLocaleString("ja-JP")
+                        : "-"}
+                    </td>
+                    <td className="py-2.5 text-right">
+                      {m.status === "ACTIVE" ? (
+                        <button
+                          type="button"
+                          data-testid={`revoke-member-${m.userId}`}
+                          onClick={() =>
+                            void handleUpdateMember(m.membershipId, {
+                              status: "REVOKED",
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded border border-rose-300 text-rose-700 dark:text-rose-300 px-2.5 py-1 font-semibold hover:bg-rose-50 dark:hover:bg-rose-950"
+                        >
+                          <UserMinus className="h-3 w-3" />
+                          <span>アクセス遮断</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleUpdateMember(m.membershipId, {
+                              status: "ACTIVE",
+                            })
+                          }
+                          className="rounded border border-emerald-400 text-emerald-700 px-2.5 py-1 font-semibold hover:bg-emerald-50"
+                        >
+                          再有効化
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}

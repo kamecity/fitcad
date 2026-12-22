@@ -16,6 +16,7 @@ import {
 } from "@/components/EditorCommentsAndModals";
 import type { CadDocument, Point2D } from "@/lib/cad/types";
 import { findBestSnapPoint } from "@/lib/cad/geometry";
+import { recordGuestShareVisitInLocalStorage } from "@/lib/guest-promotion-client";
 import {
   computeDynamicZoomLimits,
   computeFitViewport,
@@ -701,6 +702,21 @@ export function PublicQrViewerClient({
                   ? "図面一覧へ"
                   : `共有図面とタスク (${guestSharedCount}/${guestTaskCount})`}
               </span>
+            </Link>
+          )}
+          {!isAuthenticated && (
+            <Link
+              href="/login?promote=1"
+              data-testid="guest-promote-login-link"
+              onClick={() =>
+                recordGuestShareVisitInLocalStorage({
+                  drawingToken: token,
+                  displayName: guestDisplayName,
+                })
+              }
+              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 px-2.5 py-1.5 text-xs font-bold text-white shadow-xs"
+            >
+              <span>アカウントで保存して管理</span>
             </Link>
           )}
           <button

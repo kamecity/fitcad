@@ -6,11 +6,22 @@ export type AdSlotPlacement = "projects-bottom" | "projects-sidebar";
 
 export function isAdPlanEligible(planType?: string | null, showsAds?: boolean): boolean {
   if (showsAds === false) return false;
-  if (planType === "PERSONAL_PAID" || planType === "CORPORATE_PAID") {
+  if (
+    planType === "PERSONAL_PAID" ||
+    planType === "CORPORATE_PAID" ||
+    planType === "PERSONAL_ADFREE" ||
+    planType === "PERSONAL_PRO" ||
+    planType === "PERSONAL_MAX" ||
+    planType === "CORP_STANDARD"
+  ) {
     return false;
   }
   if (typeof showsAds === "boolean") return showsAds;
-  return planType === "PERSONAL_FREE" || planType === "CORPORATE_FREE";
+  return (
+    planType === "PERSONAL_FREE" ||
+    planType === "CORPORATE_FREE" ||
+    planType === "CORP_FREE"
+  );
 }
 
 export function resolveExternalAdSlotConfig(

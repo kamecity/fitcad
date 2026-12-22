@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -8,6 +8,36 @@ import {
   useAppPreferences,
 } from "@/components/AppPreferencesProvider";
 import { signInWithGoogleMinimalScope } from "@/lib/firebase-client";
+
+export const GUEST_PROMOTION_STORAGE_KEY = "fitcad_guest_promotion_v1";
+
+interface GuestPromotionStore {
+  displayName?: string;
+  drawingTokens?: string[];
+  modelTokens?: string[];
+}
+
+function readGuestPromotionTokens(): {
+  drawingTokens: string[];
+  modelTokens: string[];
+} {
+  if (typeof window === "undefined") {
+    return { drawingTokens: [], modelTokens: [] };
+  }
+  try {
+    const raw = window.localStorage.getItem(GUEST_PROMOTION_STORAGE_KEY);
+    if (!raw) return { drawingTokens: [], modelTokens: [] };
+    const parsed = JSON.parse(raw) as GuestPromotionStore;
+    return {
+      drawingTokens: Array.isArray(parsed.drawingTokens)
+        ? parsed.drawingTokens
+        : [],
+      modelTokens: Array.isArray(parsed.modelTokens) ? parsed.modelTokens : [],
+    };
+  } catch {
+    return { drawingTokens: [], modelTokens: [] };
+  }
+}
 
 export function LoginClient({
   showDevLogin,
@@ -21,6 +51,25 @@ export function LoginClient({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [tenantCodeInput, setTenantCodeInput] = useState("");
+  const [inviteToken, setInviteToken] = useState("");
+  const [isPromoteFlow, setIsPromoteFlow] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const inv = sp.get("invite") || "";
+    const promote = sp.get("promote") === "1";
+    queueMicrotask(() => {
+      if (inv) setInviteToken(inv);
+      if (promote) setIsPromoteFlow(true);
+    });
+  }, []);
+
+  const clearGuestPromotionStore = () => {
+    try {
+      window.localStorage.removeItem(GUEST_PROMOTION_STORAGE_KEY);
+    } catch {}
+  };
 
   const handleGoogleLogin = async () => {
     setErrorMsg(null);
@@ -33,12 +82,16 @@ export function LoginClient({
     setLoading(true);
     try {
       const idToken = await signInWithGoogleMinimalScope();
+      const guestTokens = readGuestPromotionTokens();
       const res = await fetch("/api/auth/google", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           idToken,
           tenantCode: tenantCodeInput.trim() || undefined,
+          inviteToken: inviteToken || undefined,
+          claimDrawingTokens: guestTokens.drawingTokens,
+          claimModelTokens: guestTokens.modelTokens,
         }),
       });
       const data = (await res.json()) as {
@@ -49,6 +102,7 @@ export function LoginClient({
       if (!res.ok || !data.ok) {
         throw new Error(data.error || "認証に失敗しました");
       }
+      clearGuestPromotionStore();
       router.push(data.redirectTo || "/projects");
       router.refresh();
     } catch (err) {
@@ -62,15 +116,22 @@ export function LoginClient({
     setErrorMsg(null);
     setLoading(true);
     try {
+      const guestTokens = readGuestPromotionTokens();
       const res = await fetch("/api/auth/dev-login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ preset }),
+        body: JSON.stringify({
+          preset,
+          inviteToken: inviteToken || undefined,
+          claimDrawingTokens: guestTokens.drawingTokens,
+          claimModelTokens: guestTokens.modelTokens,
+        }),
       });
       if (!res.ok) {
         throw new Error("ローカル開発ログインが無効です");
       }
       const data = (await res.json()) as { redirectTo?: string };
+      clearGuestPromotionStore();
       router.push(data.redirectTo || "/projects");
       router.refresh();
     } catch (err) {
@@ -102,6 +163,18 @@ export function LoginClient({
               {t("login.desc")}
             </p>
           </div>
+
+          {inviteToken && (
+            <div className="rounded-lg border border-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 dark:border-indigo-800 px-3.5 py-2.5 text-xs text-indigo-800 dark:text-indigo-200">
+              法人招待リンクが選択されています。個人の Google アカウント（@gmail.com 等）でログインすると自動的に法人ワークスペースへ参加します。
+            </div>
+          )}
+
+          {isPromoteFlow && (
+            <div className="rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 dark:border-emerald-800 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-200">
+              ログインすると、これまで閲覧・返信していた共有図面とモデルおよびコメント履歴が「他者から共有」へ自動で紐付けられます。
+            </div>
+          )}
 
           {errorMsg && (
             <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/60 dark:border-red-800 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">

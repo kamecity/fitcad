@@ -1,11 +1,11 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { AlertTriangle, Box, Lock, MapPin, MessageSquare, Send, X } from "lucide-react";
 import { ModelViewer3DCanvas } from "@/components/ModelViewer3DCanvas";
 import {
   build25DScene,
-  detectModelClashes,
   DISCIPLINE_OPTIONS,
   getDisciplineMeta,
   type DrawingDiscipline,
@@ -13,6 +13,8 @@ import {
   type ModelDrawingInput,
   type Vec3,
 } from "@/lib/cad/model-25d";
+import { runClashCheckInWorker } from "@/lib/cad/clash-worker-client";
+import { recordGuestShareVisitInLocalStorage } from "@/lib/guest-promotion-client";
 import {
   computeFitCamera3D,
   type Camera3D,
@@ -56,6 +58,8 @@ export function PublicModelViewerClient({ token }: { token: string }) {
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
   const [comments, setComments] = useState<PublicComment[]>([]);
   const [guestName, setGuestName] = useState("");
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [clashes, setClashes] = useState<ModelClashItem[]>([]);
 
   const [visibleDisciplines, setVisibleDisciplines] = useState<Set<DrawingDiscipline>>(
     () => new Set(DISCIPLINE_OPTIONS.map((o) => o.value))
@@ -97,6 +101,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
       };
       drawings: ModelDrawingInput[];
       comments: PublicComment[];
+      isAuthenticated?: boolean;
       guestDisplayName: string;
     };
     setModelName(json.modelSet.name);
@@ -106,7 +111,14 @@ export function PublicModelViewerClient({ token }: { token: string }) {
     setDrawings(json.drawings || []);
     setExcludedIds(new Set(json.modelSet.excludedDrawingIds || []));
     setComments(json.comments || []);
+    setIsAuthenticated(Boolean(json.isAuthenticated));
     setGuestName(json.guestDisplayName || "");
+    if (!json.isAuthenticated) {
+      recordGuestShareVisitInLocalStorage({
+        modelToken: token,
+        displayName: json.guestDisplayName || "",
+      });
+    }
     const sc = build25DScene(
       json.drawings || [],
       new Set(DISCIPLINE_OPTIONS.map((o) => o.value)),
@@ -127,7 +139,16 @@ export function PublicModelViewerClient({ token }: { token: string }) {
     () => build25DScene(drawings, visibleDisciplines, excludedIds),
     [drawings, visibleDisciplines, excludedIds]
   );
-  const clashes = useMemo(() => detectModelClashes(scene), [scene]);
+
+  useEffect(() => {
+    let active = true;
+    void runClashCheckInWorker(scene).then((detected) => {
+      if (active) setClashes(detected);
+    });
+    return () => {
+      active = false;
+    };
+  }, [scene]);
 
   const filteredComments = useMemo(
     () =>
@@ -310,6 +331,21 @@ export function PublicModelViewerClient({ token }: { token: string }) {
             <AlertTriangle className="h-3 w-3" />
             <span>干渉 ({clashes.length})</span>
           </button>
+          {!isAuthenticated && (
+            <Link
+              href="/login?promote=1"
+              data-testid="public-model-promote-link"
+              onClick={() =>
+                recordGuestShareVisitInLocalStorage({
+                  modelToken: token,
+                  displayName: guestName,
+                })
+              }
+              className="inline-flex items-center gap-1 rounded bg-blue-600 hover:bg-blue-700 px-2.5 py-1 text-[11px] font-bold text-white"
+            >
+              <span>アカウントで保存して管理</span>
+            </Link>
+          )}
         </div>
       </header>
 

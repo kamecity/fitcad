@@ -48,17 +48,47 @@ enum DrawingCommentStatus {
   RESOLVED // クローズ（完了）
 }
 
+enum PlanCode {
+  PERSONAL_FREE
+  PERSONAL_ADFREE
+  PERSONAL_PRO
+  PERSONAL_MAX
+  CORP_FREE
+  CORP_STANDARD
+}
+
+enum StripeSubscriptionStatus {
+  NONE
+  ACTIVE
+  CANCEL_AT_PERIOD_END
+  PAST_DUE
+  CANCELED
+}
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum MembershipStatus {
+  ACTIVE
+  INVITED
+  REVOKED
+}
+
 model SystemConfig {
   id                       String   @id @default("default")
   appCode                  String   @default("24") // 2-digit app prefix for 8-digit tenant code
   personalFreeMaxDrawings  Int      @default(100)
   personalFreeMaxDbBytes   BigInt   @default(104857600) // 100 MB (100 * 1024 * 1024)
   corporateFreeMaxDrawings Int      @default(1000)
-  corporateFreeMaxDbBytes  BigInt   @default(1048576000) // 1,000 MB (1000 * 1024 * 1024)
+  corporateFreeMaxDbBytes  BigInt   @default(1048576000) // 1,000 MB
   personalPaidMaxDrawings  Int      @default(5000)
   personalPaidMaxDbBytes   BigInt   @default(10737418240) // 10 GB
   corporatePaidMaxDrawings Int      @default(50000)
   corporatePaidMaxDbBytes  BigInt   @default(107374182400) // 100 GB
+  externalApiEnabled       Boolean  @default(false) // 全体スイッチ: 外部 API 公開可否（既定 OFF）
   defaultLanguage          String   @default("ja")
   updatedAt                DateTime @updatedAt
 }
@@ -98,10 +128,32 @@ model Tenant {
   name                  String
   tenantType            TenantType    @default(PERSONAL)
   planType              PlanType      @default(PERSONAL_FREE)
+  planCode              PlanCode      @default(PERSONAL_FREE)
   defaultLanguage       String        @default("ja")
   isActive              Boolean       @default(true)
 
-  // Billing & seat limit
+  // SaaS Plan & Quota Axes
+  isAdHidden            Boolean       @default(false)
+  seatLimit             Int           @default(1) // 個人は 1 固定、法人は契約シート数上限
+  storageLimitMb        Int           @default(100) // 画像R2圧縮保管およびDB容量上限（MB）
+  modelLimit            Int           @default(10) // 2.5D モデルセット数上限
+  clashCheckMonthlyLimit Int?         @default(5) // 月間干渉チェック回数上限（null は無制限）
+  clashCheckUsedMonth   String        @default("") // YYYY-MM
+  clashCheckUsedCount   Int           @default(0)
+
+  // Stripe Billing & Subscription Sync
+  stripeCustomerId      String?       @unique
+  stripeSubscriptionId  String?       @unique
+  stripeStatus          StripeSubscriptionStatus @default(NONE)
+  currentPeriodEnd      DateTime?
+
+  // External API & ooicp Portal Gateway Control
+  apiEnabled            Boolean       @default(false)
+  apiKeyHash            String?
+  apiKeyPrefix          String?
+  apiAllowedIps         String[]      @default([])
+
+  // Legacy / Manual Billing & seat limit
   maxBillableSeats      Int           @default(1)
   billingStatus         BillingStatus @default(UNBILLED)
   lastPaymentConfirmedAt DateTime?
@@ -124,6 +176,8 @@ model Tenant {
   updatedAt             DateTime      @updatedAt
 
   users                 User[]
+  memberships           Membership[]
+  invitations           Invitation[]
   projects              Project[]
   folders               Folder[]
   drawings              Drawing[]
@@ -158,8 +212,11 @@ model User {
   id                    String     @id @default(cuid())
   tenantId              String
   email                 String
+  googleSub             String?    @unique
   firebaseUid           String?
   displayName           String
+  avatarUrl             String?
+  isSuspended           Boolean    @default(false)
   tenantRole            TenantRole @default(ADMIN_AND_USER)
   systemRole            SystemRole @default(NONE)
   preferredLanguage     String     @default("ja")
@@ -183,6 +240,8 @@ model User {
   updatedAt             DateTime   @updatedAt
 
   tenant                Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberships           Membership[]
+  createdInvitations    Invitation[]          @relation("InvitationCreator")
   projectMemberships    ProjectMember[]
   createdDrawings       Drawing[]  @relation("DrawingCreator")
   revisions             DrawingRevision[]
@@ -192,6 +251,7 @@ model User {
   modelComments         ModelComment[]
   modelCommentReplies   ModelCommentReply[]
   collaborations        DrawingCollaborator[]
+  modelCollaborations   ModelSetCollaborator[]
 
   @@unique([tenantId, email])
   @@index([email])
@@ -369,6 +429,7 @@ model GuestDevice {
   updatedAt    DateTime             @updatedAt
 
   sharedAccess        GuestSharedDrawing[]
+  sharedModels        GuestSharedModel[]
   comments            DrawingComment[]
   replies             DrawingCommentReply[]
   modelComments       ModelComment[]
@@ -388,7 +449,10 @@ model ModelSet {
   isProtected            Boolean        @default(false)
   shareToken             String?        @unique
   shareActive            Boolean        @default(false)
+  shareExpiresAt         DateTime?
   allowComments          Boolean        @default(true)
+  clashSummaryJson       Json           @default("[]")
+  lastClashCheckedAt     DateTime?
   createdByUserId        String
   createdAt              DateTime       @default(now())
   updatedAt              DateTime       @updatedAt
@@ -399,6 +463,8 @@ model ModelSet {
   folder                 Folder?        @relation(fields: [folderId], references: [id], onDelete: SetNull)
   createdBy              User           @relation("ModelSetCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
   comments               ModelComment[]
+  collaborators          ModelSetCollaborator[]
+  guestAccess            GuestSharedModel[]
 
   @@index([tenantId, deletedAt])
   @@index([projectId, folderId])
@@ -547,4 +613,77 @@ model SyncChangeLog {
   tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, id])
+}
+
+model Membership {
+  id        String           @id @default(cuid())
+  userId    String
+  tenantId  String
+  role      MembershipRole   @default(MEMBER)
+  status    MembershipStatus @default(ACTIVE)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tenantId])
+  @@index([tenantId, status])
+  @@index([userId, status])
+}
+
+model Invitation {
+  id          String         @id @default(cuid())
+  tenantId    String
+  token       String         @unique
+  email       String?
+  role        MembershipRole @default(MEMBER)
+  maxUses     Int            @default(10)
+  usedCount   Int            @default(0)
+  expiresAt   DateTime?
+  isActive    Boolean        @default(true)
+  createdById String
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  tenant      Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy   User           @relation("InvitationCreator", fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, isActive])
+}
+
+model GuestSharedModel {
+  id            String      @id @default(cuid())
+  guestDeviceId String
+  modelSetId    String
+  shareToken    String
+  lastViewedAt  DateTime    @default(now())
+  createdAt     DateTime    @default(now())
+
+  guestDevice   GuestDevice @relation(fields: [guestDeviceId], references: [id], onDelete: Cascade)
+  modelSet      ModelSet    @relation(fields: [modelSetId], references: [id], onDelete: Cascade)
+
+  @@unique([guestDeviceId, modelSetId])
+  @@index([modelSetId])
+}
+
+model ModelSetCollaborator {
+  id          String            @id @default(cuid())
+  modelSetId  String
+  userId      String
+  role        ProjectMemberRole @default(VIEWER_COMMENTER)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  modelSet    ModelSet          @relation(fields: [modelSetId], references: [id], onDelete: Cascade)
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([modelSetId, userId])
+  @@index([userId])
+}
+
+model StripeWebhookEvent {
+  id          String   @id
+  eventType   String
+  processedAt DateTime @default(now())
 }

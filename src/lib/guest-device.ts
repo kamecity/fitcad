@@ -53,29 +53,45 @@ export async function mergeGuestDeviceIntoUser(
     return { mergedComments: 0, mergedReplies: 0, mergedDrawings: 0 };
   }
 
-  const [commentRes, replyRes, sharedItems] = await Promise.all([
-    prisma.drawingComment.updateMany({
-      where: { guestDeviceId: guest.id, authorId: null },
-      data: { authorId: user.id },
-    }),
-    prisma.drawingCommentReply.updateMany({
-      where: { guestDeviceId: guest.id, authorId: null },
-      data: { authorId: user.id },
-    }),
-    prisma.guestSharedDrawing.findMany({
-      where: { guestDeviceId: guest.id },
-      include: {
-        drawing: {
-          select: { id: true, tenantId: true, deletedAt: true },
+  const [commentRes, replyRes, modelCommentRes, modelReplyRes, sharedItems, sharedModels] =
+    await Promise.all([
+      prisma.drawingComment.updateMany({
+        where: { guestDeviceId: guest.id, authorId: null },
+        data: { authorId: user.id },
+      }),
+      prisma.drawingCommentReply.updateMany({
+        where: { guestDeviceId: guest.id, authorId: null },
+        data: { authorId: user.id },
+      }),
+      prisma.modelComment.updateMany({
+        where: { guestDeviceId: guest.id, authorId: null },
+        data: { authorId: user.id },
+      }),
+      prisma.modelCommentReply.updateMany({
+        where: { guestDeviceId: guest.id, authorId: null },
+        data: { authorId: user.id },
+      }),
+      prisma.guestSharedDrawing.findMany({
+        where: { guestDeviceId: guest.id },
+        include: {
+          drawing: {
+            select: { id: true, tenantId: true, deletedAt: true },
+          },
         },
-      },
-    }),
-  ]);
+      }),
+      prisma.guestSharedModel.findMany({
+        where: { guestDeviceId: guest.id },
+        include: {
+          modelSet: {
+            select: { id: true, tenantId: true, deletedAt: true },
+          },
+        },
+      }),
+    ]);
 
   let mergedDrawings = 0;
   for (const item of sharedItems) {
     if (!item.drawing || item.drawing.deletedAt !== null) continue;
-    // Only add as external collaborator if drawing belongs to a different tenant
     if (item.drawing.tenantId !== user.tenantId) {
       await prisma.drawingCollaborator.upsert({
         where: {
@@ -95,6 +111,26 @@ export async function mergeGuestDeviceIntoUser(
     }
   }
 
+  for (const item of sharedModels) {
+    if (!item.modelSet || item.modelSet.deletedAt !== null) continue;
+    if (item.modelSet.tenantId !== user.tenantId) {
+      await prisma.modelSetCollaborator.upsert({
+        where: {
+          modelSetId_userId: {
+            modelSetId: item.modelSet.id,
+            userId: user.id,
+          },
+        },
+        update: {},
+        create: {
+          modelSetId: item.modelSet.id,
+          userId: user.id,
+          role: "VIEWER_COMMENTER",
+        },
+      });
+    }
+  }
+
   await prisma.guestDevice.update({
     where: { id: guest.id },
     data: {
@@ -105,8 +141,82 @@ export async function mergeGuestDeviceIntoUser(
   });
 
   return {
-    mergedComments: commentRes.count,
-    mergedReplies: replyRes.count,
+    mergedComments: commentRes.count + modelCommentRes.count,
+    mergedReplies: replyRes.count + modelReplyRes.count,
     mergedDrawings,
   };
+}
+
+/**
+ * 非会員がブラウザ localStorage に保持していた共有トークン（図面 / 2.5Dモデル）をログイン後に自動紐付けする
+ */
+export async function claimLocalShareTokensForUser(
+  userId: string,
+  activeTenantId: string,
+  tokens: { drawingTokens?: string[]; modelTokens?: string[] }
+): Promise<{ claimedDrawings: number; claimedModels: number }> {
+  let claimedDrawings = 0;
+  let claimedModels = 0;
+
+  const dTokens = (tokens.drawingTokens || []).filter(
+    (t) => typeof t === "string" && t.length >= 8 && t.length <= 128
+  );
+  if (dTokens.length > 0) {
+    const links = await prisma.shareLink.findMany({
+      where: {
+        token: { in: dTokens },
+        isActive: true,
+        drawing: { deletedAt: null },
+      },
+      include: { drawing: { select: { id: true, tenantId: true } } },
+    });
+    for (const link of links) {
+      if (link.expiresAt && link.expiresAt.getTime() < Date.now()) continue;
+      if (link.drawing.tenantId === activeTenantId) continue;
+      await prisma.drawingCollaborator.upsert({
+        where: {
+          drawingId_userId: { drawingId: link.drawing.id, userId },
+        },
+        update: {},
+        create: {
+          drawingId: link.drawing.id,
+          userId,
+          role: "VIEWER_COMMENTER",
+        },
+      });
+      claimedDrawings++;
+    }
+  }
+
+  const mTokens = (tokens.modelTokens || []).filter(
+    (t) => typeof t === "string" && t.length >= 8 && t.length <= 128
+  );
+  if (mTokens.length > 0) {
+    const models = await prisma.modelSet.findMany({
+      where: {
+        shareToken: { in: mTokens },
+        shareActive: true,
+        deletedAt: null,
+      },
+      select: { id: true, tenantId: true, shareExpiresAt: true },
+    });
+    for (const ms of models) {
+      if (ms.shareExpiresAt && ms.shareExpiresAt.getTime() < Date.now()) continue;
+      if (ms.tenantId === activeTenantId) continue;
+      await prisma.modelSetCollaborator.upsert({
+        where: {
+          modelSetId_userId: { modelSetId: ms.id, userId },
+        },
+        update: {},
+        create: {
+          modelSetId: ms.id,
+          userId,
+          role: "VIEWER_COMMENTER",
+        },
+      });
+      claimedModels++;
+    }
+  }
+
+  return { claimedDrawings, claimedModels };
 }

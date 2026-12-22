@@ -1,6 +1,8 @@
 import { cookies, headers } from "next/headers";
 import type { NextRequest } from "next/server";
+import type { MembershipRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { mapMembershipRoleToTenantRole } from "@/lib/plans";
 import {
   DEVICE_COOKIE_NAME,
   SESSION_COOKIE_NAME,
@@ -110,6 +112,7 @@ export interface AuthenticatedContext {
   session: FitcadSessionPayload;
   user: NonNullable<Awaited<ReturnType<typeof prisma.user.findUnique>>>;
   tenant: NonNullable<Awaited<ReturnType<typeof prisma.tenant.findUnique>>>;
+  membershipRole: MembershipRole;
 }
 
 export async function getAuthenticatedContext(): Promise<AuthenticatedContext | null> {
@@ -120,17 +123,63 @@ export async function getAuthenticatedContext(): Promise<AuthenticatedContext | 
 
   const user = await prisma.user.findUnique({
     where: { id: session.userId },
-    include: { tenant: true },
+    include: {
+      tenant: true,
+      memberships: {
+        where: { tenantId: session.tenantId },
+        include: { tenant: true },
+        take: 1,
+      },
+    },
   });
 
-  if (!user || !user.isActive || !user.tenant || !user.tenant.isActive) {
+  if (!user || !user.isActive || user.isSuspended) {
     return null;
   }
 
+  const matchedMembership = user.memberships[0];
+  if (matchedMembership) {
+    if (
+      matchedMembership.status !== "ACTIVE" ||
+      !matchedMembership.tenant ||
+      !matchedMembership.tenant.isActive
+    ) {
+      return null;
+    }
+    const effectiveTenantRole = mapMembershipRoleToTenantRole(
+      matchedMembership.role
+    );
+    const { memberships: _m, tenant: _homeT, ...baseUser } = user;
+    void _m;
+    void _homeT;
+    return {
+      session,
+      user: {
+        ...baseUser,
+        tenantId: matchedMembership.tenant.id,
+        tenantRole: effectiveTenantRole,
+      },
+      tenant: matchedMembership.tenant,
+      membershipRole: matchedMembership.role,
+    };
+  }
+
+  // Fallback only if session points to user's home tenant AND no revoked membership exists
+  if (session.tenantId !== user.tenantId || !user.tenant || !user.tenant.isActive) {
+    return null;
+  }
+  const { memberships: _m, tenant: homeTenant, ...baseUser } = user;
+  void _m;
   return {
     session,
-    user,
-    tenant: user.tenant,
+    user: baseUser,
+    tenant: homeTenant,
+    membershipRole:
+      baseUser.tenantRole === "ADMIN_AND_USER"
+        ? "OWNER"
+        : baseUser.tenantRole === "ADMIN_ONLY"
+          ? "ADMIN"
+          : "MEMBER",
   };
 }
 

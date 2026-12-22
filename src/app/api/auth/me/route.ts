@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
+import { prisma } from "@/lib/prisma";
 import {
   computeEffectiveQuota,
   hasCadLicenseRole,
@@ -15,7 +16,30 @@ export async function GET() {
     return NextResponse.json({ authenticated: false }, { status: 200 });
   }
 
-  const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
+  const [quota, memberships] = await Promise.all([
+    computeEffectiveQuota(ctx.tenant, ctx.user),
+    prisma.membership.findMany({
+      where: {
+        userId: ctx.user.id,
+        status: "ACTIVE",
+        tenant: { isActive: true },
+      },
+      include: {
+        tenant: {
+          select: {
+            id: true,
+            name: true,
+            tenantCode: true,
+            tenantNumber: true,
+            tenantType: true,
+            planCode: true,
+            planType: true,
+          },
+        },
+      },
+      orderBy: { createdAt: "asc" },
+    }),
+  ]);
 
   return NextResponse.json({
     authenticated: true,
@@ -25,6 +49,7 @@ export async function GET() {
       email: ctx.user.email,
       displayName: ctx.user.displayName,
       tenantRole: ctx.user.tenantRole,
+      membershipRole: ctx.membershipRole,
       systemRole: ctx.user.systemRole,
       preferredLanguage: ctx.user.preferredLanguage,
       preferredTheme: ctx.user.preferredTheme,
@@ -34,7 +59,10 @@ export async function GET() {
         showCanvasGrid: ctx.user.showCanvasGrid,
       }),
       hasCadAccess: hasCadLicenseRole(ctx.user.tenantRole),
-      hasTenantAdminAccess: hasTenantAdminRole(ctx.user.tenantRole),
+      hasTenantAdminAccess:
+        ctx.membershipRole === "OWNER" ||
+        ctx.membershipRole === "ADMIN" ||
+        hasTenantAdminRole(ctx.user.tenantRole),
     },
     tenant: {
       id: ctx.tenant.id,
@@ -44,12 +72,36 @@ export async function GET() {
       name: ctx.tenant.name,
       tenantType: ctx.tenant.tenantType,
       planType: ctx.tenant.planType,
+      planCode: ctx.tenant.planCode,
+      isAdHidden: ctx.tenant.isAdHidden,
+      seatLimit: ctx.tenant.seatLimit,
+      storageLimitMb: ctx.tenant.storageLimitMb,
+      modelLimit: ctx.tenant.modelLimit,
+      clashCheckMonthlyLimit: ctx.tenant.clashCheckMonthlyLimit,
+      stripeStatus: ctx.tenant.stripeStatus,
+      currentPeriodEnd: ctx.tenant.currentPeriodEnd,
       defaultLanguage: ctx.tenant.defaultLanguage,
-      allowsDesktopExe: planAllowsDesktopExe(ctx.tenant.planType),
-      showsAds: planShowsAds(ctx.tenant.planType),
+      allowsDesktopExe: planAllowsDesktopExe(
+        ctx.tenant.planType,
+        ctx.tenant.planCode
+      ),
+      showsAds: planShowsAds(ctx.tenant.planType, {
+        isAdHidden: ctx.tenant.isAdHidden,
+        planCode: ctx.tenant.planCode,
+      }),
       featureFlags: ctx.tenant.featureFlags,
       brandSettings: ctx.tenant.brandSettings,
     },
+    workspaces: memberships.map((m) => ({
+      tenantId: m.tenant.id,
+      tenantName: m.tenant.name,
+      tenantCode: m.tenant.tenantCode,
+      tenantNumber: m.tenant.tenantNumber,
+      tenantType: m.tenant.tenantType,
+      planCode: m.tenant.planCode,
+      role: m.role,
+      isCurrent: m.tenant.id === ctx.tenant.id,
+    })),
     quota,
   });
 }

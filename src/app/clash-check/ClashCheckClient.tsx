@@ -24,7 +24,6 @@ import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
 import { ModelViewer3DCanvas } from "@/components/ModelViewer3DCanvas";
 import {
   build25DScene,
-  detectModelClashes,
   DISCIPLINE_OPTIONS,
   DRAWING_KIND_OPTIONS,
   getDisciplineMeta,
@@ -34,6 +33,7 @@ import {
   type ModelDrawingInput,
   type Vec3,
 } from "@/lib/cad/model-25d";
+import { runClashCheckInWorker } from "@/lib/cad/clash-worker-client";
 import {
   computeFitCamera3D,
   type Camera3D,
@@ -175,6 +175,16 @@ export function ClashCheckClient({
     targetZ: 1000,
   });
   const [showClashes, setShowClashes] = useState(true);
+  const [workerClashes, setWorkerClashes] = useState<ModelClashItem[]>([]);
+  const [clashQuota, setClashQuota] = useState<{
+    usedCount: number;
+    monthlyLimit: number | null;
+  }>({ usedCount: 0, monthlyLimit: null });
+  const [clashLimitBlocked, setClashLimitBlocked] = useState(false);
+  const clashes = useMemo(
+    () => (clashLimitBlocked ? [] : workerClashes),
+    [clashLimitBlocked, workerClashes]
+  );
   const [activeClashId, setActiveClashId] = useState<string | null>(null);
   const [rightTab, setRightTab] = useState<"clashes" | "comments">("clashes");
   const [commentDisplayMode, setCommentDisplayMode] = useState<CommentDisplayMode>("pins");
@@ -211,11 +221,21 @@ export function ClashCheckClient({
     const res = await fetch("/api/models");
     if (!res.ok) return;
     const json = (await res.json()) as {
+      clashQuota?: { usedCount: number; monthlyLimit: number | null };
       projects: typeof projects;
       folders: typeof folders;
       drawings: DrawingCatalogItem[];
       modelSets: ModelSetSummary[];
     };
+    if (json.clashQuota) {
+      setClashQuota(json.clashQuota);
+      if (
+        json.clashQuota.monthlyLimit !== null &&
+        json.clashQuota.usedCount >= json.clashQuota.monthlyLimit
+      ) {
+        setClashLimitBlocked(true);
+      }
+    }
     setProjects(json.projects || []);
     setFolders(json.folders || []);
     setCatalogDrawings(json.drawings || []);
@@ -282,7 +302,53 @@ export function ClashCheckClient({
     [loadedDrawings, visibleDisciplines, excludedIds]
   );
 
-  const clashes = useMemo(() => detectModelClashes(scene), [scene]);
+  // Client-side Web Worker Clash Check (zero server CPU/memory)
+  useEffect(() => {
+    if (clashLimitBlocked) return;
+    let active = true;
+    void runClashCheckInWorker(scene).then((detected) => {
+      if (active) setWorkerClashes(detected);
+    });
+    return () => {
+      active = false;
+    };
+  }, [scene, clashLimitBlocked]);
+
+  const handleMeteredClashCheckRun = async () => {
+    if (!activeModel) return;
+    const detected = await runClashCheckInWorker(scene);
+    const res = await fetch(`/api/models/${activeModel.id}/clash-run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clashSummary: detected }),
+    });
+    const out = (await res.json()) as {
+      ok?: boolean;
+      usedCount?: number;
+      monthlyLimit?: number | null;
+      limitReached?: boolean;
+      error?: string;
+    };
+    if (!res.ok) {
+      if (out.limitReached) {
+        setClashLimitBlocked(true);
+        setWorkerClashes([]);
+      }
+      setStatusNotice(out.error || "干渉チェック上限に達しました。");
+      return;
+    }
+    setClashLimitBlocked(false);
+    setWorkerClashes(detected);
+    setShowClashes(true);
+    setClashQuota({
+      usedCount: out.usedCount ?? clashQuota.usedCount + 1,
+      monthlyLimit:
+        out.monthlyLimit !== undefined ? out.monthlyLimit : clashQuota.monthlyLimit,
+    });
+    setStatusNotice(
+      `Web Worker で干渉チェックを実行し、結果サマリー（${detected.length}件）を保存しました。`
+    );
+  };
 
   const filteredComments = useMemo(
     () =>
@@ -695,6 +761,22 @@ export function ClashCheckClient({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              data-testid="btn-run-clash-check"
+              onClick={() => void handleMeteredClashCheckRun()}
+              className="inline-flex items-center gap-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white px-2.5 py-1 font-bold"
+              title="クライアントWeb Workerで干渉チェックを実行し結果を軽量保存します"
+            >
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span>
+                干渉チェック実行 (
+                {clashQuota.monthlyLimit === null
+                  ? "無制限"
+                  : `${clashQuota.usedCount}/${clashQuota.monthlyLimit}回`}
+                )
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowClashes((v) => !v)}
               className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-bold ${
                 showClashes
@@ -702,7 +784,6 @@ export function ClashCheckClient({
                   : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
               }`}
             >
-              <AlertTriangle className="h-3.5 w-3.5" />
               <span>干渉ハイライト ({clashes.length})</span>
             </button>
             <button

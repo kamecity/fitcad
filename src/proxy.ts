@@ -15,6 +15,9 @@ import {
 } from "@/lib/auth-guard";
 import { GUEST_COOKIE_NAME } from "@/lib/guest-device";
 import { resolveProjectAccess } from "@/lib/projects-access";
+import { validateActiveInvitation } from "@/lib/invitations";
+import { verifyExternalApiRequest } from "@/lib/external-api-guard";
+import { mapMembershipRoleToTenantRole } from "@/lib/plans";
 
 // 公開固定ルート（未ログインでもアクセス可能）
 const PUBLIC_EXACT_PATHS = new Set(["/", "/login"]);
@@ -27,6 +30,7 @@ const MEMBER_EXACT_PATHS = new Set([
   "/projects",
   "/tasks",
   "/clash-check",
+  "/tenant-admin",
   "/settings",
   "/device-settings",
   "/manual",
@@ -34,9 +38,12 @@ const MEMBER_EXACT_PATHS = new Set([
 const MEMBER_API_PATTERNS = [
   /^\/api\/projects(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/tasks$/,
+  /^\/api\/workspaces(\/(switch|claim-guest))?$/,
+  /^\/api\/tenant-admin\/(members|invitations)(\/[A-Za-z0-9_-]+)?$/,
+  /^\/api\/billing\/(checkout|portal|cancel|seats)$/,
   /^\/api\/models$/,
   /^\/api\/models\/[A-Za-z0-9_-]+$/,
-  /^\/api\/models\/[A-Za-z0-9_-]+\/(share|comments)$/,
+  /^\/api\/models\/[A-Za-z0-9_-]+\/(share|comments|clash-run)$/,
   /^\/api\/models\/[A-Za-z0-9_-]+\/comments\/[A-Za-z0-9_-]+$/,
   /^\/api\/folders(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/drawings$/,
@@ -57,8 +64,9 @@ const MEMBER_API_PATTERNS = [
 // システム管理者エリア（固定IP 43.244.58.126 または承認済み端末 のOR条件 ＋ SYSADMIN権限必須）
 const SYSADMIN_EXACT_PATHS = new Set(["/sysadmin"]);
 const SYSADMIN_API_PATTERNS = [
-  /^\/api\/sysadmin\/(overview|tenants|quotas|billing|ads|devices|impersonate|stop-impersonate)$/,
+  /^\/api\/sysadmin\/(overview|tenants|quotas|billing|ads|devices|impersonate|stop-impersonate|api-config)$/,
   /^\/api\/sysadmin\/tenants\/[A-Za-z0-9_-]+$/,
+  /^\/api\/sysadmin\/users\/[A-Za-z0-9_-]+$/,
   /^\/api\/sysadmin\/projects\/external-sync$/,
 ];
 
@@ -102,6 +110,49 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // 1b. Stripe Webhook (`/api/webhooks/stripe`): POST + Stripe-Signature 必須（未付与時は 0バイト 404）
+  if (path === "/api/webhooks/stripe") {
+    if (
+      request.method !== "POST" ||
+      !request.headers.get("stripe-signature")
+    ) {
+      return createStealth404Response();
+    }
+    return NextResponse.next();
+  }
+
+  // 1c. 外部連携 API ゲートウェイ (`/api/external/v1/(projects|share-links|sync)`):
+  // 全体スイッチON + テナントスイッチON + APIキー一致 + 許可IP一致 を満たさない場合は 0バイト 404
+  if (/^\/api\/external\/v1\/(projects|share-links|sync)$/.test(path)) {
+    const extTenant = await verifyExternalApiRequest(request);
+    if (!extTenant) {
+      return createStealth404Response();
+    }
+    return NextResponse.next();
+  }
+
+  // 1d. 法人招待リンク (`/invite/[token]`, `/api/public/invitations/[token]`):
+  // 有効・期限内・残り枠ありのトークンのみ許可。無効・期限切れ時は 0バイト 404
+  const invitePageMatch = path.match(/^\/invite\/([A-Za-z0-9_-]{12,128})$/);
+  const inviteApiMatch = path.match(
+    /^\/api\/public\/invitations\/([A-Za-z0-9_-]{12,128})$/
+  );
+  if (invitePageMatch || inviteApiMatch) {
+    if (
+      inviteApiMatch &&
+      request.method !== "GET" &&
+      request.method !== "POST"
+    ) {
+      return createStealth404Response();
+    }
+    const invToken = invitePageMatch ? invitePageMatch[1] : inviteApiMatch![1];
+    const inv = await validateActiveInvitation(invToken);
+    if (!inv) {
+      return createStealth404Response();
+    }
+    return NextResponse.next();
+  }
+
   // 2a. 2.5D モデル共有ビュー (`/v/model/[token]`) および公開モデルAPI (`/api/public/model-share/[token](/comments(/[id])?)?`)
   const modelPageMatch = path.match(/^\/v\/model\/([A-Za-z0-9_-]{8,128})$/);
   const modelApiMatch = path.match(
@@ -133,6 +184,7 @@ export async function proxy(request: NextRequest) {
       where: { shareToken: token },
       select: {
         shareActive: true,
+        shareExpiresAt: true,
         deletedAt: true,
         tenant: { select: { isActive: true } },
       },
@@ -141,7 +193,9 @@ export async function proxy(request: NextRequest) {
       !modelShare ||
       !modelShare.shareActive ||
       modelShare.deletedAt !== null ||
-      !modelShare.tenant.isActive
+      !modelShare.tenant.isActive ||
+      (modelShare.shareExpiresAt &&
+        modelShare.shareExpiresAt.getTime() < Date.now())
     ) {
       return createStealth404Response();
     }
@@ -291,9 +345,19 @@ export async function proxy(request: NextRequest) {
         select: {
           id: true,
           isActive: true,
+          isSuspended: true,
           tenantId: true,
           tenantRole: true,
           tenant: { select: { isActive: true } },
+          memberships: {
+            where: { tenantId: session.tenantId },
+            select: {
+              role: true,
+              status: true,
+              tenant: { select: { id: true, isActive: true } },
+            },
+            take: 1,
+          },
         },
       }),
       prisma.drawing.findUnique({
@@ -321,11 +385,25 @@ export async function proxy(request: NextRequest) {
       }),
     ]);
 
-    if (!user || !user.isActive || !user.tenant.isActive || !drawing) {
+    if (!user || !user.isActive || user.isSuspended || !drawing) {
       return createStealth404Response();
     }
 
-    if (drawing.tenantId !== user.tenantId) {
+    const activeMbr = user.memberships[0];
+    if (activeMbr) {
+      if (activeMbr.status !== "ACTIVE" || !activeMbr.tenant.isActive) {
+        return createStealth404Response();
+      }
+    } else if (session.tenantId !== user.tenantId || !user.tenant.isActive) {
+      return createStealth404Response();
+    }
+
+    const effectiveTenantId = activeMbr ? activeMbr.tenant.id : user.tenantId;
+    const effectiveTenantRole = activeMbr
+      ? mapMembershipRoleToTenantRole(activeMbr.role)
+      : user.tenantRole;
+
+    if (drawing.tenantId !== effectiveTenantId) {
       // Cross-tenant access: REFERENCE requires live source; SYNCED survives source deletion
       const collab = drawing.collaborators[0];
       if (!collab) {
@@ -342,7 +420,10 @@ export async function proxy(request: NextRequest) {
     }
 
     if (drawing.project && !drawing.project.deletedAt) {
-      const access = resolveProjectAccess(drawing.project, user);
+      const access = resolveProjectAccess(drawing.project, {
+        id: user.id,
+        tenantRole: effectiveTenantRole,
+      });
       if (!access.canView) {
         return createStealth404Response();
       }
@@ -351,7 +432,7 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 5. 会員エリアルート（`/projects`, `/settings`, `/manual`, 会員API）
+  // 5. 会員エリアルート（`/projects`, `/settings`, `/tenant-admin`, `/manual`, 会員API）
   if (isMemberPath(path)) {
     const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
     const session = verifySessionToken(token);
@@ -360,11 +441,51 @@ export async function proxy(request: NextRequest) {
     }
     const user = await prisma.user.findUnique({
       where: { id: session.userId },
-      select: { isActive: true, tenant: { select: { isActive: true } } },
+      select: {
+        isActive: true,
+        isSuspended: true,
+        tenantId: true,
+        tenant: { select: { isActive: true, tenantType: true } },
+        memberships: {
+          where: { tenantId: session.tenantId },
+          select: {
+            role: true,
+            status: true,
+            tenant: { select: { isActive: true, tenantType: true } },
+          },
+          take: 1,
+        },
+      },
     });
-    if (!user || !user.isActive || !user.tenant.isActive) {
+    if (!user || !user.isActive || user.isSuspended) {
       return createStealth404Response();
     }
+    const activeMbr = user.memberships[0];
+    let effectiveTenantType = user.tenant.tenantType;
+    let effectiveMbrRole: "OWNER" | "ADMIN" | "MEMBER" = "OWNER";
+    if (activeMbr) {
+      if (activeMbr.status !== "ACTIVE" || !activeMbr.tenant.isActive) {
+        return createStealth404Response();
+      }
+      effectiveTenantType = activeMbr.tenant.tenantType;
+      effectiveMbrRole = activeMbr.role;
+    } else if (session.tenantId !== user.tenantId || !user.tenant.isActive) {
+      return createStealth404Response();
+    }
+
+    // 法人管理画面（`/tenant-admin`, `/api/tenant-admin/*`）は 法人テナントの OWNER / ADMIN のみ許可（MEMBER や個人プランは 0バイト 404）
+    if (
+      path === "/tenant-admin" ||
+      path.startsWith("/api/tenant-admin/")
+    ) {
+      if (
+        effectiveTenantType !== "CORPORATE" ||
+        (effectiveMbrRole !== "OWNER" && effectiveMbrRole !== "ADMIN")
+      ) {
+        return createStealth404Response();
+      }
+    }
+
     return NextResponse.next();
   }
 

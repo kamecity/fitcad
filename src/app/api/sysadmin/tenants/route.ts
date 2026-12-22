@@ -58,6 +58,18 @@ export async function POST(request: NextRequest) {
   }
 
   const created = await prisma.$transaction(async (tx) => {
+    const seats =
+      tenantType === "PERSONAL" ? 1 : Math.max(1, body.maxBillableSeats || 5);
+    const planCode =
+      planType === "CORPORATE_PAID"
+        ? "CORP_STANDARD"
+        : planType === "CORPORATE_FREE"
+          ? "CORP_FREE"
+          : planType === "PERSONAL_PAID"
+            ? "PERSONAL_PRO"
+            : "PERSONAL_FREE";
+    const isPaid = planType === "CORPORATE_PAID" || planType === "PERSONAL_PAID";
+
     const tenant = await tx.tenant.create({
       data: {
         appCode: codePair.appCode,
@@ -66,8 +78,11 @@ export async function POST(request: NextRequest) {
         name,
         tenantType,
         planType,
-        maxBillableSeats:
-          tenantType === "PERSONAL" ? 1 : Math.max(1, body.maxBillableSeats || 5),
+        planCode,
+        isAdHidden: isPaid,
+        seatLimit: seats,
+        maxBillableSeats: seats,
+        clashCheckMonthlyLimit: isPaid ? null : 5,
         quotaMaxDrawings:
           typeof body.quotaMaxDrawings === "number" && body.quotaMaxDrawings > 0
             ? body.quotaMaxDrawings
@@ -79,12 +94,37 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    await tx.user.create({
+    await tx.project.create({
       data: {
         tenantId: tenant.id,
-        email: adminEmail,
-        displayName: adminName,
-        tenantRole: "ADMIN_AND_USER",
+        name: "作業用",
+        isDefaultWork: true,
+        sortOrder: -100,
+      },
+    });
+
+    const existingUser = await tx.user.findFirst({
+      where: { email: adminEmail },
+      orderBy: { createdAt: "asc" },
+    });
+
+    const targetUser =
+      existingUser ||
+      (await tx.user.create({
+        data: {
+          tenantId: tenant.id,
+          email: adminEmail,
+          displayName: adminName,
+          tenantRole: "ADMIN_AND_USER",
+        },
+      }));
+
+    await tx.membership.create({
+      data: {
+        userId: targetUser.id,
+        tenantId: tenant.id,
+        role: "OWNER",
+        status: "ACTIVE",
       },
     });
 

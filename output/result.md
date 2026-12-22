@@ -1524,3 +1524,116 @@
 - `scripts/generate-manual.ts`
 - `src/generated/manual-data.json`
 - `output/result.md`
+
+
+## 30. 本番公開向け SaaS 基盤（個人Google認証×多対多マルチテナント・Stripe課金・Web Worker干渉計算・システム管理4分類検索・外部連携API窓口）
+
+### 実施内容
+1. **低コスト・低負荷アーキテクチャの徹底**
+   - `src/lib/cad/clash-worker-client.ts`：2.5D モデル干渉チェック（OBB / 円柱 SAT 交差・高さ重複クラスタリング）をブラウザ内 **Web Worker** で非同期実行し、サーバー側の CPU・メモリ消費ゼロを実現。サーバーには軽量 JSON サマリー（`ModelSet.clashSummaryJson`）・コメント・ピンのみ保存。
+   - `src/lib/client-image-compress.ts`：将来の画像添付・Cloudflare R2 直送を見据えたクライアント側画像リサイズ・圧縮ヘルパー（長辺 `1600px`、WebP/JPEG 変換）および `Tenant.storageLimitMb` クォータ連動を実装。
+   - プラン選択画面（`/settings`・`/tenant-admin`）にセルフサービス方針（「個別サポートは大手法人契約を除き非対応（FAQおよび自動操作マニュアル・AIガイド対応のみ）」）を明記。
+2. **個人Google認証 × 法人契約マルチテナント（`Membership` 多対多・招待・即時遮断・ワークスペース切替）**
+   - `prisma/schema.prisma` および Migration 13（`prisma/migrations/20261222140000_saas_multitenant_stripe_external_api/migration.sql`）：
+     - `User`（`googleSub`, `avatarUrl`, `isSuspended`）、`Tenant`（6桁 `tenantNumber`, 6種 `planCode`, `isAdHidden`, `seatLimit`, `storageLimitMb`, `modelLimit`, `clashCheckMonthlyLimit`, Stripe 管理カラム, 外部 API カラム）、`Membership`（`OWNER` / `ADMIN` / `MEMBER`, `ACTIVE` / `INVITED` / `REVOKED`）、`Invitation`（有効期限・最大人数・対象メール任意指定）、`ClashCheckRun`、`SystemConfig`、`StripeWebhookEvent` を追加し既存データを非破壊バックフィル。
+   - `src/lib/auth-guard.ts`・`src/proxy.ts`：全保護ルートで `Membership(userId, tenantId, status="ACTIVE")` と `User.isSuspended` / `Tenant.status` を検証し、`REVOKED` 変更時に個人アカウントを残したまま法人データアクセスを即座に遮断（0バイト HTTP 404）。
+   - `src/components/MemberHeader.tsx`・`src/app/api/workspaces/*`：ヘッダーにワークスペース切替ドロップダウン（個人ワークスペース ⇄ 複数法人ワークスペース）を常設。個人契約では `/settings`（`契約設定`）へ集約し、法人 `OWNER` / `ADMIN` のみ上部メニューに `管理画面`（`/tenant-admin`）を表示（法人 `MEMBER` には非表示かつ直アクセス時は0バイト HTTP 404）。
+   - `src/app/tenant-admin/*`・`src/app/invite/[token]/*`：法人管理者による招待リンク発行・失効、個人の `@gmail.com` アカウントでの参加、シート上限チェック、メンバーロール変更、退職・外注終了時の即時切り離し（`REVOKED`）を実装。
+3. **非会員からのタスク連携と会員・法人昇格フロー（`非会員 → 個人 → 法人`）**
+   - `/v/[token]`・`/v/model/[token]` および `src/lib/guest-promotion-client.ts`：閲覧・コメントした共有トークンと表示名を `localStorage`（`fitcad_guest_promotion_v1`）および端末 Cookie に保持し、ログイン済みアクセス時はアカウント名・所属を自動セット。
+   - `/login?promote=1` および `POST /api/workspaces/claim-guest`：Google ログイン完了直後に過去閲覧した共有図面・モデルを個人ワークスペースの「共有された図面」へ自動紐付け。
+   - 個人アカウントから新規法人作成時（`POST /api/workspaces`）に「個人データを法人へ移行（`migrate`）」または「個人ワークスペースに残す（`keep`）」を選択可能。
+4. **6プラン体系・月間2.5D干渉チェック上限・Stripe サブスクリプション基盤**
+   - `src/lib/plans.ts`：`PERSONAL_FREE`（広告あり・干渉月5回）、`PERSONAL_ADFREE`（月額110円税込・広告なし・無料枠同一クォータ・干渉月5回）、`PERSONAL_PRO`（広告なし・干渉無制限・中クォータ）、`PERSONAL_MAX`（広告なし・干渉無制限・大クォータ）、`CORP_FREE`（広告あり・干渉月5回・最大3名）、`CORP_STANDARD`（広告なし・干渉無制限・シート数自動日割り計算・月額カード＋年額 `jp_bank_transfer` バーチャル口座銀行振込対応）。
+   - `POST /api/models/[modelId]/clash-run`：当月（JST基準）の干渉チェック実行回数を計測し、無料枠・Ad-Free の月5回超過時は `429` とアップグレード導線を返却。
+   - `src/lib/stripe.ts`・`src/app/api/billing/(checkout|portal|cancel|seats)`・`src/app/api/webhooks/stripe/route.ts`：
+     - 外部 SDK 非依存の軽量 Stripe REST v1 クライアント＋`crypto.timingSafeEqual` による HMAC-SHA256 Webhook 署名検証＋`StripeWebhookEvent` 冪等テーブルを実装。
+     - `checkout.session.completed`、`customer.subscription.updated`、`customer.subscription.deleted`、`invoice.payment_failed`、`invoice.paid` を処理し、期間末解約予約（`CANCEL_AT_PERIOD_END`）では `currentPeriodEnd` まで有料機能・広告非表示を維持し、期間満了時に自動で無料枠（`PERSONAL_FREE` / `CORP_FREE`）へ降格（データ非削除・閲覧維持）。
+5. **システム最高管理者コンソール（`/sysadmin`）4分類横断検索・外部連携 API / `ooicp` 窓口**
+   - `src/app/sysadmin/SysadminClient.tsx`・`src/app/api/sysadmin/*`：`個人無料` / `個人有料` / `法人無料` / `法人有料` の複数選択フィルタ、表示名・メール・法人名・6桁テナント番号での横断検索、個別クォータ／干渉回数上限オーバーライド、アカウント／テナントの一時停止・再開を実装。
+   - `src/lib/external-api-guard.ts`・`src/app/api/external/v1/(projects|share-links|sync)`：全体マスタースイッチ `外部 API 公開（ON / OFF）`（既定 `OFF`）＋テナント個別スイッチ＋SHA-256 ハッシュ保存 API キー（`fcad_live_...`）＋許可 IP ホワイトリスト（`43.244.58.126` 等）を実装し、OFF または未認可時はボディ完全空（0バイト）の HTTP 404 で秘匿。
+
+### Stripe CLI ローカル検証手順
+1. `.env` に Stripe サンドボックスキー（`STRIPE_SECRET_KEY=sk_test_...`、`NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_test_...`、`STRIPE_WEBHOOK_SECRET=whsec_...`、および各 `STRIPE_PRICE_*`）を設定する。
+2. 別ターミナルで Webhook フォワーディングを開始する：
+   - `stripe listen --forward-to localhost:3020/api/webhooks/stripe`
+3. イベント発火・決済テスト（テストカード `4242 4242 4242 4242` / Test Clock 対応）：
+   - 新規契約完了：`stripe trigger checkout.session.completed`
+   - シート数変更・期間末解約予約：`stripe trigger customer.subscription.updated`
+   - 決済失敗（`PAST_DUE` 遷移）：`stripe trigger invoice.payment_failed`
+   - 期間満了による無料プラン自動降格：`stripe trigger customer.subscription.deleted`
+
+### 検証結果
+- `npx prisma migrate deploy && npx prisma generate`：13 マイグレーション適用完了・Prisma Client 再生成 OK
+- `npm run generate:manual` / `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build`：すべて PASS（0エラー・0警告・全57ルート正常ビルド・マニュアル `sig=a68a4ef125d7`）
+- Headless Chrome CDP + API E2E（`verify-saas-platform.mjs`）：全7フェーズ PASS
+  - `[1/7]` ステルス 0 バイト HTTP 404（未認証 `/tenant-admin`、無効招待トークン、GET `/api/webhooks/stripe`、不正署名 POST `/api/webhooks/stripe`、マスター OFF 時の `/api/external/v1/projects`）および知財クリーンルーム商標スキャン（0件）：PASS
+  - `[2/7]` 個人アカウントからの新規法人テナント作成（個人データ維持モード）＋招待リンク発行：PASS
+  - `[3/7]` 別個人 Gmail ユーザーの招待リンク参加（`MEMBER` での `/tenant-admin` 0バイト 404 遮断確認）→ `REVOKED` 変更による法人 `/projects` 即時 0バイト 404 遮断確認：PASS
+  - `[4/7]` HMAC-SHA256 署名付き Stripe Webhook 一連検証（`checkout.session.completed` で `CORP_STANDARD` 有効化 → シート数更新＆`CANCEL_AT_PERIOD_END` 期間末解約予約 → `invoice.payment_failed` で `PAST_DUE` → `customer.subscription.deleted` で `CORP_FREE` 自動降格・広告再表示・月5回上限復帰）：PASS
+  - `[5/7]` 無料プランでの月間 2.5D 干渉チェック 5 回上限検証（1〜5 回目 HTTP 200、6 回目 HTTP 429 ブロック）：PASS
+  - `[6/7]` `/sysadmin` 外部 API マスタースイッチ OFF/ON・SHA-256 API キー発行・IP ホワイトリスト（未許可 IP `203.0.113.50` は 0バイト 404、許可 IP `43.244.58.126` は `/api/external/v1/projects` および `/api/external/v1/sync` HTTP 200）：PASS
+  - `[7/7]` 画面スクリーンショット取得（`verify-saas-personal-settings.png`、`verify-saas-tenant-admin.png`、`verify-saas-sysadmin-directory.png`、`verify-saas-sysadmin-api-gateway.png`）および検証用一時データの完全削除・マスタースイッチ既定 `OFF` 復元：PASS
+- 開発サーバー状態：`http://localhost:3020` 常駐稼働中
+
+### 変更・新規作成ファイル一覧
+- `..\common\ENVIRONMENT.md`
+- `.env.example`
+- `prisma/schema.prisma`
+- `prisma/migrations/20261222140000_saas_multitenant_stripe_external_api/migration.sql`
+- `src/lib/plans.ts`
+- `src/lib/invitations.ts`
+- `src/lib/guest-promotion-client.ts`
+- `src/lib/stripe.ts`
+- `src/lib/external-api-guard.ts`
+- `src/lib/client-image-compress.ts`
+- `src/lib/cad/clash-worker-client.ts`
+- `src/lib/auth-guard.ts`
+- `src/lib/quota.ts`
+- `src/lib/guest-device.ts`
+- `src/proxy.ts`
+- `src/components/AdSlot.tsx`
+- `src/components/MemberHeader.tsx`
+- `src/app/login/LoginClient.tsx`
+- `src/app/settings/page.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/tenant-admin/page.tsx`
+- `src/app/tenant-admin/TenantAdminClient.tsx`
+- `src/app/invite/[token]/page.tsx`
+- `src/app/invite/[token]/InviteAcceptClient.tsx`
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `src/app/v/model/[token]/PublicModelViewerClient.tsx`
+- `src/app/sysadmin/SysadminClient.tsx`
+- `src/app/api/auth/google/route.ts`
+- `src/app/api/auth/dev-login/route.ts`
+- `src/app/api/auth/me/route.ts`
+- `src/app/api/workspaces/route.ts`
+- `src/app/api/workspaces/switch/route.ts`
+- `src/app/api/workspaces/claim-guest/route.ts`
+- `src/app/api/tenant-admin/members/route.ts`
+- `src/app/api/tenant-admin/members/[membershipId]/route.ts`
+- `src/app/api/tenant-admin/invitations/route.ts`
+- `src/app/api/tenant-admin/invitations/[invitationId]/route.ts`
+- `src/app/api/public/invitations/[token]/route.ts`
+- `src/app/api/models/route.ts`
+- `src/app/api/models/[modelId]/share/route.ts`
+- `src/app/api/models/[modelId]/clash-run/route.ts`
+- `src/app/api/public/model-share/[token]/route.ts`
+- `src/app/api/public/model-share/[token]/comments/route.ts`
+- `src/app/api/billing/checkout/route.ts`
+- `src/app/api/billing/portal/route.ts`
+- `src/app/api/billing/cancel/route.ts`
+- `src/app/api/billing/seats/route.ts`
+- `src/app/api/webhooks/stripe/route.ts`
+- `src/app/api/sysadmin/overview/route.ts`
+- `src/app/api/sysadmin/tenants/route.ts`
+- `src/app/api/sysadmin/tenants/[tenantId]/route.ts`
+- `src/app/api/sysadmin/users/[userId]/route.ts`
+- `src/app/api/sysadmin/api-config/route.ts`
+- `src/app/api/external/v1/projects/route.ts`
+- `src/app/api/external/v1/share-links/route.ts`
+- `src/app/api/external/v1/sync/route.ts`
+- `scripts/generate-manual.ts`
+- `src/generated/manual-data.json`
+- `output/result.md`

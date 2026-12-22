@@ -1,0 +1,198 @@
+import type {
+  MembershipRole,
+  PlanCode,
+  PlanType,
+  TenantRole,
+  TenantType,
+} from "@prisma/client";
+
+export type FourPlanCategory =
+  | "PERSONAL_FREE"
+  | "PERSONAL_PAID"
+  | "CORP_FREE"
+  | "CORP_PAID";
+
+export const FOUR_CATEGORY_LABELS: Record<FourPlanCategory, string> = {
+  PERSONAL_FREE: "個人無料",
+  PERSONAL_PAID: "個人有料",
+  CORP_FREE: "法人無料",
+  CORP_PAID: "法人有料",
+};
+
+export const SELF_SERVICE_SUPPORT_POLICY_TEXT =
+  "個別サポートは大手法人契約を除き非対応となっております（FAQおよび自動操作マニュアル・AIガイド対応のみ）。";
+
+export interface PlanDefinition {
+  code: PlanCode;
+  tenantType: TenantType;
+  legacyPlanType: PlanType;
+  category: FourPlanCategory;
+  name: string;
+  priceLabel: string;
+  monthlyPriceYen: number;
+  annualPriceYen?: number;
+  isPaid: boolean;
+  isAdHidden: boolean;
+  clashCheckMonthlyLimit: number | null; // null = 無制限
+  defaultMaxDrawings: number;
+  defaultStorageLimitMb: number;
+  defaultModelLimit: number;
+  defaultSeatLimit: number;
+  allowsBankTransferAnnual: boolean;
+  stripePriceEnvKey?: string;
+  stripeAnnualPriceEnvKey?: string;
+  summary: string;
+}
+
+export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
+  PERSONAL_FREE: {
+    code: "PERSONAL_FREE",
+    tenantType: "PERSONAL",
+    legacyPlanType: "PERSONAL_FREE",
+    category: "PERSONAL_FREE",
+    name: "個人無料（Free）",
+    priceLabel: "月額 0円",
+    monthlyPriceYen: 0,
+    isPaid: false,
+    isAdHidden: false,
+    clashCheckMonthlyLimit: 5,
+    defaultMaxDrawings: 30,
+    defaultStorageLimitMb: 100,
+    defaultModelLimit: 3,
+    defaultSeatLimit: 1,
+    allowsBankTransferAnnual: false,
+    summary: "広告あり / 干渉チェック月5回 / 図面30枚・100MB上限",
+  },
+  PERSONAL_ADFREE: {
+    code: "PERSONAL_ADFREE",
+    tenantType: "PERSONAL",
+    legacyPlanType: "PERSONAL_FREE",
+    category: "PERSONAL_PAID",
+    name: "個人広告非表示（Ad-Free）",
+    priceLabel: "月額 110円（税込）",
+    monthlyPriceYen: 110,
+    isPaid: true,
+    isAdHidden: true,
+    clashCheckMonthlyLimit: 5,
+    defaultMaxDrawings: 30,
+    defaultStorageLimitMb: 100,
+    defaultModelLimit: 3,
+    defaultSeatLimit: 1,
+    allowsBankTransferAnnual: false,
+    stripePriceEnvKey: "STRIPE_PRICE_PERSONAL_ADFREE",
+    summary: "広告なし / クォータ・干渉チェック月5回は無料枠と同一",
+  },
+  PERSONAL_PRO: {
+    code: "PERSONAL_PRO",
+    tenantType: "PERSONAL",
+    legacyPlanType: "PERSONAL_PAID",
+    category: "PERSONAL_PAID",
+    name: "個人スタンダード（Pro）",
+    priceLabel: "月額 1,480円（税込）",
+    monthlyPriceYen: 1480,
+    isPaid: true,
+    isAdHidden: true,
+    clashCheckMonthlyLimit: null,
+    defaultMaxDrawings: 1000,
+    defaultStorageLimitMb: 5120,
+    defaultModelLimit: 50,
+    defaultSeatLimit: 1,
+    allowsBankTransferAnnual: false,
+    stripePriceEnvKey: "STRIPE_PRICE_PERSONAL_PRO",
+    summary: "広告なし / 干渉チェック無制限 / 中クォータ（1,000枚・5GB）・QR共有フル利用",
+  },
+  PERSONAL_MAX: {
+    code: "PERSONAL_MAX",
+    tenantType: "PERSONAL",
+    legacyPlanType: "PERSONAL_PAID",
+    category: "PERSONAL_PAID",
+    name: "個人上位（Max）",
+    priceLabel: "月額 3,980円（税込）",
+    monthlyPriceYen: 3980,
+    isPaid: true,
+    isAdHidden: true,
+    clashCheckMonthlyLimit: null,
+    defaultMaxDrawings: 5000,
+    defaultStorageLimitMb: 20480,
+    defaultModelLimit: 200,
+    defaultSeatLimit: 1,
+    allowsBankTransferAnnual: false,
+    stripePriceEnvKey: "STRIPE_PRICE_PERSONAL_MAX",
+    summary: "広告なし / 干渉チェック無制限 / 大クォータ（5,000枚・20GB）・大量図面向け",
+  },
+  CORP_FREE: {
+    code: "CORP_FREE",
+    tenantType: "CORPORATE",
+    legacyPlanType: "CORPORATE_FREE",
+    category: "CORP_FREE",
+    name: "法人無料トライアル（Corp Free）",
+    priceLabel: "月額 0円（最大3名）",
+    monthlyPriceYen: 0,
+    isPaid: false,
+    isAdHidden: false,
+    clashCheckMonthlyLimit: 5,
+    defaultMaxDrawings: 100,
+    defaultStorageLimitMb: 500,
+    defaultModelLimit: 5,
+    defaultSeatLimit: 3,
+    allowsBankTransferAnnual: false,
+    summary: "広告あり / 干渉チェック月5回 / 最大3名・極小クォータ（100枚・500MB）",
+  },
+  CORP_STANDARD: {
+    code: "CORP_STANDARD",
+    tenantType: "CORPORATE",
+    legacyPlanType: "CORPORATE_PAID",
+    category: "CORP_PAID",
+    name: "法人スタンダード（シート課金）",
+    priceLabel: "1シート 月額 2,200円（税込）",
+    monthlyPriceYen: 2200,
+    annualPriceYen: 24000,
+    isPaid: true,
+    isAdHidden: true,
+    clashCheckMonthlyLimit: null,
+    defaultMaxDrawings: 50000,
+    defaultStorageLimitMb: 102400,
+    defaultModelLimit: 500,
+    defaultSeatLimit: 5,
+    allowsBankTransferAnnual: true,
+    stripePriceEnvKey: "STRIPE_PRICE_CORP_STANDARD_MONTHLY",
+    stripeAnnualPriceEnvKey: "STRIPE_PRICE_CORP_STANDARD_ANNUAL",
+    summary: "広告なし / 干渉チェック無制限 / シート増減で自動日割り・年額銀行振込対応",
+  },
+};
+
+export function getPlanDefinition(planCode?: PlanCode | string | null): PlanDefinition {
+  if (planCode && planCode in PLAN_DEFINITIONS) {
+    return PLAN_DEFINITIONS[planCode as PlanCode];
+  }
+  return PLAN_DEFINITIONS.PERSONAL_FREE;
+}
+
+export function resolveFourCategory(
+  tenantType: TenantType | string,
+  planCode: PlanCode | string
+): FourPlanCategory {
+  const def = getPlanDefinition(planCode);
+  if (tenantType === "CORPORATE") {
+    return def.isPaid ? "CORP_PAID" : "CORP_FREE";
+  }
+  return def.isPaid ? "PERSONAL_PAID" : "PERSONAL_FREE";
+}
+
+export function mapMembershipRoleToTenantRole(role: MembershipRole): TenantRole {
+  if (role === "OWNER" || role === "ADMIN") return "ADMIN_AND_USER";
+  return "CAD_USER";
+}
+
+export function mapTenantRoleToMembershipRole(role: TenantRole): MembershipRole {
+  if (role === "ADMIN_AND_USER") return "OWNER";
+  if (role === "ADMIN_ONLY") return "ADMIN";
+  return "MEMBER";
+}
+
+export function getCurrentJstMonthKey(now = new Date()): string {
+  const jst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+  const y = jst.getUTCFullYear();
+  const m = String(jst.getUTCMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+}

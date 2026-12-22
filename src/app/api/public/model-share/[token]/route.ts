@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createStealth404Response } from "@/lib/stealth-404";
+import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { findGuestDeviceByToken, GUEST_COOKIE_NAME } from "@/lib/guest-device";
 import {
   loadModelDrawingsForSet,
@@ -29,14 +30,21 @@ export async function GET(
     !modelSet ||
     !modelSet.shareActive ||
     modelSet.deletedAt !== null ||
-    !modelSet.tenant.isActive
+    !modelSet.tenant.isActive ||
+    (modelSet.shareExpiresAt && modelSet.shareExpiresAt.getTime() < Date.now())
   ) {
     return createStealth404Response();
   }
 
   const drawings = await loadModelDrawingsForSet(modelSet.tenantId, modelSet);
+  const ctx = await getAuthenticatedContext();
   const guestToken = request.cookies.get(GUEST_COOKIE_NAME)?.value;
   const guest = await findGuestDeviceByToken(guestToken);
+  const authLabel = ctx
+    ? ctx.tenant.tenantType === "CORPORATE"
+      ? `${ctx.user.displayName}（${ctx.tenant.name}）`
+      : ctx.user.displayName
+    : "";
 
   return NextResponse.json({
     modelSet: {
@@ -46,10 +54,12 @@ export async function GET(
       excludedDrawingIds: normalizeStringArray(modelSet.excludedDrawingIdsJson),
       isProtected: modelSet.isProtected,
       allowComments: modelSet.allowComments,
+      shareExpiresAt: modelSet.shareExpiresAt,
       updatedAt: modelSet.updatedAt,
     },
     drawings,
     comments: modelSet.comments.map(serializeModelComment),
-    guestDisplayName: guest?.displayName || "",
+    isAuthenticated: Boolean(ctx),
+    guestDisplayName: authLabel || guest?.displayName || "",
   });
 }

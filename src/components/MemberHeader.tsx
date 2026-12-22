@@ -1,9 +1,16 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookOpen, Box, CheckSquare, MonitorSmartphone } from "lucide-react";
+import {
+  BookOpen,
+  Box,
+  Building2,
+  CheckSquare,
+  MonitorSmartphone,
+  ShieldCheck,
+} from "lucide-react";
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
 
 export interface NavUserSummary {
@@ -16,6 +23,17 @@ export interface NavUserSummary {
   impersonatedByUserId?: string | null;
 }
 
+interface WorkspaceOption {
+  tenantId: string;
+  tenantName: string;
+  tenantCode: string;
+  tenantNumber: string;
+  tenantType: "PERSONAL" | "CORPORATE";
+  planCode: string;
+  role: "OWNER" | "ADMIN" | "MEMBER";
+  isCurrent: boolean;
+}
+
 export function MemberHeader({
   user,
   activeRoute,
@@ -25,6 +43,7 @@ export function MemberHeader({
     | "projects"
     | "tasks"
     | "clash-check"
+    | "tenant-admin"
     | "settings"
     | "device-settings"
     | "manual"
@@ -32,6 +51,52 @@ export function MemberHeader({
 }) {
   const { t } = useAppPreferences();
   const router = useRouter();
+  const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
+  const [currentRole, setCurrentRole] = useState<"OWNER" | "ADMIN" | "MEMBER">(
+    "OWNER"
+  );
+  const [switching, setSwitching] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/workspaces")
+      .then(async (res) => {
+        if (!active || !res.ok) return;
+        const data = (await res.json()) as {
+          currentRole?: "OWNER" | "ADMIN" | "MEMBER";
+          workspaces?: WorkspaceOption[];
+        };
+        if (data.currentRole) setCurrentRole(data.currentRole);
+        if (Array.isArray(data.workspaces)) setWorkspaces(data.workspaces);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user.tenantCode]);
+
+  const currentWs = workspaces.find((w) => w.isCurrent);
+  const isCorpAdmin =
+    currentWs?.tenantType === "CORPORATE" &&
+    (currentRole === "OWNER" || currentRole === "ADMIN");
+
+  const handleSwitchWorkspace = async (nextTenantId: string) => {
+    if (!nextTenantId || switching) return;
+    setSwitching(true);
+    try {
+      const res = await fetch("/api/workspaces/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenantId: nextTenantId }),
+      });
+      if (res.ok) {
+        router.push("/projects");
+        router.refresh();
+      }
+    } finally {
+      setSwitching(false);
+    }
+  };
 
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -67,7 +132,7 @@ export function MemberHeader({
         </div>
       )}
       <div className="mx-auto max-w-7xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-5">
+        <div className="flex flex-wrap items-center gap-4">
           <Link href="/projects" className="flex items-center gap-2">
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white font-bold text-sm">
               FC
@@ -77,12 +142,13 @@ export function MemberHeader({
                 {t("app.title")}
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                ID: {user.tenantCode} ({user.planType})
+                ID: {currentWs ? currentWs.tenantNumber : user.tenantCode} (
+                {currentWs ? currentWs.planCode : user.planType})
               </div>
             </div>
           </Link>
 
-          <nav className="flex items-center gap-1 text-sm">
+          <nav className="flex flex-wrap items-center gap-1 text-sm">
             <Link
               href="/projects"
               className={`rounded-md px-3 py-1.5 font-medium transition ${
@@ -116,6 +182,20 @@ export function MemberHeader({
               <Box className="h-3.5 w-3.5" />
               <span>2.5D干渉チェック</span>
             </Link>
+            {isCorpAdmin && (
+              <Link
+                href="/tenant-admin"
+                data-testid="nav-tenant-admin"
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-bold transition ${
+                  activeRoute === "tenant-admin"
+                    ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
+                    : "text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50/70 dark:hover:bg-slate-800"
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>管理画面</span>
+              </Link>
+            )}
             <Link
               href="/settings"
               data-testid="nav-settings"
@@ -165,7 +245,28 @@ export function MemberHeader({
           </nav>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
+          {workspaces.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <Building2 className="h-3.5 w-3.5 text-slate-400 hidden sm:block" />
+              <select
+                aria-label="ワークスペース切替"
+                data-testid="workspace-switcher-select"
+                disabled={switching}
+                value={currentWs?.tenantId || ""}
+                onChange={(e) => void handleSwitchWorkspace(e.target.value)}
+                className="max-w-[220px] rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-xs font-semibold text-slate-800 dark:text-slate-100"
+              >
+                {workspaces.map((ws) => (
+                  <option key={ws.tenantId} value={ws.tenantId}>
+                    [{ws.tenantType === "CORPORATE" ? "法人" : "個人"}]{" "}
+                    {ws.tenantName} ({ws.tenantNumber})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="hidden sm:block text-right text-xs">
             <div className="font-semibold text-slate-800 dark:text-slate-100">
               {user.displayName}

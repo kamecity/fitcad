@@ -8,37 +8,68 @@ import {
   MB_BYTES,
   resolveLayer1PlanDefaults,
 } from "@/lib/quota";
+import {
+  FOUR_CATEGORY_LABELS,
+  getCurrentJstMonthKey,
+  getPlanDefinition,
+  resolveFourCategory,
+} from "@/lib/plans";
 
 export async function GET() {
   const ctx = await getSysadminAuthenticatedContext();
   if (!ctx) return createStealth404Response();
 
-  const [sysConfig, tenants, billingRecords, ads, devices] = await Promise.all([
-    getOrCreateSystemConfig(),
-    prisma.tenant.findMany({
-      include: {
-        users: {
-          orderBy: { createdAt: "asc" },
+  const currentMonth = getCurrentJstMonthKey();
+
+  const [sysConfig, tenants, memberships, billingRecords, ads, devices] =
+    await Promise.all([
+      getOrCreateSystemConfig(),
+      prisma.tenant.findMany({
+        include: {
+          users: {
+            orderBy: { createdAt: "asc" },
+          },
+          memberships: {
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  email: true,
+                  displayName: true,
+                  lastLoginAt: true,
+                  isSuspended: true,
+                  isActive: true,
+                },
+              },
+            },
+          },
         },
-      },
-      orderBy: { createdAt: "desc" },
-    }),
-    prisma.corporateBillingRecord.findMany({
-      include: { tenant: { select: { tenantCode: true, name: true } } },
-      orderBy: [{ billingMonth: "desc" }, { updatedAt: "desc" }],
-      take: 50,
-    }),
-    prisma.adCampaign.findMany({
-      orderBy: [{ priority: "desc" }, { updatedAt: "desc" }],
-    }),
-    prisma.adminApprovedDevice.findMany({
-      orderBy: { createdAt: "desc" },
-    }),
-  ]);
+        orderBy: { createdAt: "desc" },
+      }),
+      prisma.membership.findMany({
+        include: {
+          user: true,
+          tenant: true,
+        },
+        orderBy: { updatedAt: "desc" },
+      }),
+      prisma.corporateBillingRecord.findMany({
+        include: { tenant: { select: { tenantCode: true, name: true } } },
+        orderBy: [{ billingMonth: "desc" }, { updatedAt: "desc" }],
+        take: 50,
+      }),
+      prisma.adCampaign.findMany({
+        orderBy: [{ priority: "desc" }, { updatedAt: "desc" }],
+      }),
+      prisma.adminApprovedDevice.findMany({
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
 
   return NextResponse.json({
     systemConfig: {
       appCode: sysConfig.appCode,
+      externalApiEnabled: sysConfig.externalApiEnabled,
       personalFreeMaxDrawings: sysConfig.personalFreeMaxDrawings,
       personalFreeMaxDbMb: Math.round(
         Number(sysConfig.personalFreeMaxDbBytes) / MB_BYTES
@@ -59,9 +90,19 @@ export async function GET() {
     },
     tenants: tenants.map((t) => {
       const layer1 = resolveLayer1PlanDefaults(sysConfig, t.planType);
-      const billableSeats = t.users.filter(
-        (u) => u.isActive && hasCadLicenseRole(u.tenantRole)
+      const planDef = getPlanDefinition(t.planCode);
+      const category = resolveFourCategory(t.tenantType, t.planCode);
+      const activeMbrSeats = t.memberships.filter(
+        (m) => m.status === "ACTIVE" && m.user.isActive && !m.user.isSuspended
       ).length;
+      const legacySeats = t.users.filter(
+        (u) => u.isActive && !u.isSuspended && hasCadLicenseRole(u.tenantRole)
+      ).length;
+      const billableSeats = activeMbrSeats > 0 ? activeMbrSeats : legacySeats;
+      const seatLimit = Math.max(1, t.seatLimit || t.maxBillableSeats || 1);
+      const clashUsedCount =
+        t.clashCheckUsedMonth === currentMonth ? t.clashCheckUsedCount : 0;
+
       return {
         id: t.id,
         tenantCode: t.tenantCode,
@@ -70,12 +111,30 @@ export async function GET() {
         name: t.name,
         tenantType: t.tenantType,
         planType: t.planType,
+        planCode: t.planCode,
+        planName: planDef.name,
+        fourCategory: category,
+        fourCategoryLabel: FOUR_CATEGORY_LABELS[category],
+        isAdHidden: t.isAdHidden,
         isActive: t.isActive,
         billingStatus: t.billingStatus,
+        stripeStatus: t.stripeStatus,
+        stripeCustomerId: t.stripeCustomerId,
+        stripeSubscriptionId: t.stripeSubscriptionId,
+        currentPeriodEnd: t.currentPeriodEnd,
         lastPaymentConfirmedAt: t.lastPaymentConfirmedAt,
         billableSeats,
-        maxBillableSeats: t.maxBillableSeats,
-        totalUsers: t.users.length,
+        seatLimit,
+        maxBillableSeats: seatLimit,
+        storageLimitMb: t.storageLimitMb,
+        modelLimit: t.modelLimit,
+        clashCheckMonthlyLimit: t.clashCheckMonthlyLimit,
+        clashCheckUsedCount: clashUsedCount,
+        apiEnabled: t.apiEnabled,
+        apiKeyPrefix: t.apiKeyPrefix,
+        hasApiKey: Boolean(t.apiKeyHash),
+        apiAllowedIps: t.apiAllowedIps,
+        totalUsers: Math.max(t.memberships.length, t.users.length),
         usedDrawingCount: t.usedDrawingCount,
         usedDbBytes: Number(t.usedDbBytes),
         quotaOverrideDrawings: t.quotaMaxDrawings,
@@ -84,9 +143,10 @@ export async function GET() {
             ? Math.round(Number(t.quotaMaxDbBytes) / MB_BYTES)
             : null,
         effectiveMaxDrawings: t.quotaMaxDrawings ?? layer1.maxDrawings,
-        effectiveMaxDbMb: Math.round(
-          Number(t.quotaMaxDbBytes ?? layer1.maxDbBytes) / MB_BYTES
-        ),
+        effectiveMaxDbMb:
+          t.quotaMaxDbBytes !== null
+            ? Math.round(Number(t.quotaMaxDbBytes) / MB_BYTES)
+            : t.storageLimitMb || Math.round(Number(layer1.maxDbBytes) / MB_BYTES),
         brandProductTitle: String(
           ((t.brandSettings as Record<string, unknown> | null) || {})
             .productTitle || "FitCAD"
@@ -101,8 +161,49 @@ export async function GET() {
           displayName: u.displayName,
           tenantRole: u.tenantRole,
           isActive: u.isActive,
-          isBillable: u.isActive && hasCadLicenseRole(u.tenantRole),
+          isSuspended: u.isSuspended,
+          lastLoginAt: u.lastLoginAt,
+          isBillable:
+            u.isActive && !u.isSuspended && hasCadLicenseRole(u.tenantRole),
         })),
+      };
+    }),
+    directoryRows: memberships.map((m) => {
+      const category = resolveFourCategory(m.tenant.tenantType, m.tenant.planCode);
+      const planDef = getPlanDefinition(m.tenant.planCode);
+      const clashUsed =
+        m.tenant.clashCheckUsedMonth === currentMonth
+          ? m.tenant.clashCheckUsedCount
+          : 0;
+      return {
+        membershipId: m.id,
+        userId: m.user.id,
+        userName: m.user.displayName,
+        email: m.user.email,
+        isSuspended: m.user.isSuspended || !m.user.isActive,
+        lastLoginAt: m.user.lastLoginAt,
+        role: m.role,
+        membershipStatus: m.status,
+        tenantId: m.tenant.id,
+        tenantName: m.tenant.name,
+        tenantNumber: m.tenant.tenantNumber,
+        tenantCode: m.tenant.tenantCode,
+        tenantType: m.tenant.tenantType,
+        tenantActive: m.tenant.isActive,
+        fourCategory: category,
+        fourCategoryLabel: FOUR_CATEGORY_LABELS[category],
+        planCode: m.tenant.planCode,
+        planName: planDef.name,
+        seatLimit: m.tenant.seatLimit,
+        usedDrawingCount: m.tenant.usedDrawingCount,
+        maxDrawings:
+          m.tenant.quotaMaxDrawings ?? planDef.defaultMaxDrawings,
+        usedDbMb: Number((Number(m.tenant.usedDbBytes) / MB_BYTES).toFixed(2)),
+        storageLimitMb: m.tenant.storageLimitMb,
+        clashCheckUsedCount: clashUsed,
+        clashCheckMonthlyLimit: m.tenant.clashCheckMonthlyLimit,
+        stripeStatus: m.tenant.stripeStatus,
+        currentPeriodEnd: m.tenant.currentPeriodEnd,
       };
     }),
     billingRecords: billingRecords.map((b) => ({
