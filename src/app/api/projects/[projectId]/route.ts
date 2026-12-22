@@ -28,7 +28,7 @@ export async function PATCH(
 
   if (project.isDefaultWork) {
     return NextResponse.json(
-      { error: "既定の「work」プロジェクトは名称変更および共有制限できません。" },
+      { error: "既定の「work」プロジェクトは名称変更・外部コード紐付け・共有制限できません。" },
       { status: 400 }
     );
   }
@@ -46,6 +46,7 @@ export async function PATCH(
 
   const body = (await request.json().catch(() => ({}))) as {
     name?: string;
+    externalCode?: string | null;
     members?: { userId?: string; role?: ProjectMemberRole }[] | null;
   };
 
@@ -62,6 +63,44 @@ export async function PATCH(
         { error: "「work」は既定プロジェクト専用名のため使用できません。" },
         { status: 400 }
       );
+    }
+  }
+
+  let nextExternalCode: string | null | undefined = undefined;
+  let nextExternalProjectId: string | null | undefined = undefined;
+  if (body.externalCode !== undefined) {
+    const ext = typeof body.externalCode === "string" ? body.externalCode.trim() : "";
+    if (ext) {
+      const duplicateActive = await prisma.project.findFirst({
+        where: {
+          tenantId: ctx.tenant.id,
+          id: { not: project.id },
+          deletedAt: null,
+          OR: [{ externalProjectId: ext }, { externalSiteCode: ext }],
+        },
+        select: { id: true },
+      });
+      if (duplicateActive) {
+        return NextResponse.json(
+          { error: "指定された外部コードは既に別のプロジェクトに登録されています。" },
+          { status: 400 }
+        );
+      }
+      const existingUnique = await prisma.project.findUnique({
+        where: {
+          tenantId_externalProjectId: {
+            tenantId: ctx.tenant.id,
+            externalProjectId: ext,
+          },
+        },
+        select: { id: true },
+      });
+      nextExternalCode = ext;
+      nextExternalProjectId =
+        !existingUnique || existingUnique.id === project.id ? ext : undefined;
+    } else {
+      nextExternalCode = null;
+      nextExternalProjectId = null;
     }
   }
 
@@ -105,10 +144,18 @@ export async function PATCH(
   }
 
   await prisma.$transaction(async (tx) => {
-    if (body.name !== undefined) {
+    if (body.name !== undefined || nextExternalCode !== undefined) {
       await tx.project.update({
         where: { id: project.id },
-        data: { name: body.name.trim() },
+        data: {
+          ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+          ...(nextExternalCode !== undefined
+            ? { externalSiteCode: nextExternalCode }
+            : {}),
+          ...(nextExternalProjectId !== undefined
+            ? { externalProjectId: nextExternalProjectId }
+            : {}),
+        },
       });
     }
     if (normalizedMembers !== null) {

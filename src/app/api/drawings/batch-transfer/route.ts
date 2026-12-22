@@ -208,6 +208,7 @@ export async function POST(request: NextRequest) {
           folderId: targetFolderId,
           createdByUserId: ctx.user.id,
           title: copiedTitle,
+          drawingTitle: src.drawingTitle || "",
           drawingNumber: src.drawingNumber,
           scale: src.scale,
           paperSize: src.paperSize,

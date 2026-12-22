@@ -176,7 +176,7 @@ export function ManualClient({
                 A系（横長 √2:1）下端帯状フレームと動的データ連動
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                図面枠はB系を排除して<b>A系（横長 √2:1）</b>の縦横比に統一され、エディタ上でワンクリックで表示/非表示を切り替えられます。下端1行帯状の表題欄は図形として固定焼き込みされず、後から設定画面や一覧で会社名・工事名・表示名・図面名称を変更すると、表示・印刷・PDF・JWW形式/DXF形式出力すべてに最新値が自動反映されます。
+                図面枠はB系を排除して<b>A系（横長 √2:1）</b>の縦横比に統一され、エディタ上でワンクリックで表示/非表示を切り替えられます。下端1行帯状の表題欄は図形として固定焼き込みされず、表題欄の<b>工事名は常に所属プロジェクト名を直接参照</b>します。また管理用の<b>ファイル名</b>と表題欄用の<b>図面名称</b>を分離管理でき（図面名称が空欄の場合はファイル名を自動表示）、会社名・プロジェクト名・表示名を変更すると表示・印刷・PDF・JWW形式/DXF形式出力すべてに最新値が自動反映されます。
               </p>
               <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px] text-slate-600 dark:text-slate-300 pt-1">
                 {manual.dynamicFrameFields.map((item) => (
@@ -204,23 +204,19 @@ export function ManualClient({
           <div className="grid md:grid-cols-3 gap-4">
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5">
               <div className="font-bold text-sm">
-                プロジェクト ＞ フォルダ ＞ 図面の3階層と work
+                左ツリー操作集約・パンくず・プロジェクト直下配置
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                左ツリーは「プロジェクト → フォルダ → 図面」の3階層で構成され、既定の作業用プロジェクト<code>work</code>（削除不可）が常備されます。図面（複数チェック選択も可）をドラッグ＆ドロップで別フォルダ・別プロジェクトへ移動でき、<code>Ctrl</code>（または<code>Alt</code>）併用D&amp;Dで複製できます。外部連携済みプロジェクトは社内ポータル側を正本として同期管理されます。
+                左ペイン見出しの<code>+ プロジェクト</code>から案件作成（外部コード任意入力可）を行い、各プロジェクト行でフォルダ追加・編集・削除、各フォルダ行で名称変更・削除（配下図面は削除せず親プロジェクト直下へ安全退避）を行えます。一覧上部のパンくずで現在地を確認・ワンクリック復帰でき、プロジェクト行やフォルダ行へのドラッグ＆ドロップで移動（<code>Ctrl</code>/<code>Alt</code>併用で複製）できます。
               </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5">
               <div className="font-bold text-sm">
-                1:1実寸新規作成・名称変更・個別削除・一括削除
+                「共有」「編集」モーダル集約と日本時間更新日表示
               </div>
               <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                新規作成時は用紙サイズや縮尺の事前指定が不要で、1:1実寸座標キャンバス（初期{" "}
-                <b>
-                  {manual.initialLayers.length}レイヤー <code>{manual.initialLayers[0]?.name || "0"}</code>
-                </b>
-                ）で即座に描き始められます。図面一覧からの名称変更・個別削除・複数選択一括削除に対応し、削除後はクォータ表示が即時再計算されます。
+                一覧の操作列は<code>開く</code>・<code>共有</code>（QRコード発行、版固定PDF作成、共有URLコピー）・<code>編集</code>（ファイル名、表題欄用の図面名称、図面番号の編集、複製、削除）・<code>JWW</code>・<code>DXF</code>に集約されています（複数チェック選択時は上部バーから一括削除可能）。更新日は日本時間基準で当日<code>HH:mm</code>、当年<code>MM/DD HH:mm</code>、昨年以前<code>YYYY/MM/DD</code>で表示され、ホバー時にフル日時を確認できます。
               </p>
             </div>
 

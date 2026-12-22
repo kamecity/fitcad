@@ -30,8 +30,9 @@ export default async function PublicShareViewerPage(context: {
       drawing: {
         include: {
           createdBy: { select: { displayName: true } },
+          project: { select: { name: true } },
           tenant: {
-            select: { isActive: true, name: true, brandSettings: true },
+            select: { isActive: true, name: true },
           },
         },
       },
@@ -71,15 +72,14 @@ export default async function PublicShareViewerPage(context: {
     }
   }
 
-  const brand =
-    (share.drawing.tenant.brandSettings as Record<string, unknown>) || {};
   const targetCadData = applyDynamicFrameMetadata(rawCadData, {
-    drawingTitle: share.drawing.title,
+    fileName: share.drawing.title,
+    drawingTitle: share.drawing.drawingTitle,
     drawingNumber: share.drawing.drawingNumber,
     scale: share.drawing.scale,
     paperSize: (share.drawing.paperSize as PaperSize) || "A3",
     companyName: share.drawing.tenant.name,
-    defaultProjectName: String(brand.defaultProjectName || "").trim(),
+    projectName: share.drawing.project?.name || "work",
     authorName: effectiveAuthor,
     updatedAt: effectiveDate,
   }) as unknown as Record<string, unknown>;

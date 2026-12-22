@@ -257,7 +257,8 @@ model Drawing {
   projectId         String?
   folderId          String?
   createdByUserId   String
-  title             String
+  title             String    // ファイル名（一覧表示・検索・ダウンロード時の管理名）
+  drawingTitle      String    @default("") // 図面名称（表題欄・印刷・PDF用タイトル。空欄時は title をフォールバック表示）
   drawingNumber     String    @default("-")
   scale             String    @default("1:100")
   paperSize         String    @default("A3")

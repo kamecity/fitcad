@@ -235,14 +235,24 @@ export function getPaperSheetMm(
 }
 
 export interface DynamicFrameMetadataInput {
+  fileName?: string | null;
   drawingTitle?: string | null;
   drawingNumber?: string | null;
   scale?: string | null;
   paperSize?: PaperSize | null;
   companyName?: string | null;
-  defaultProjectName?: string | null;
+  projectName?: string | null;
   authorName?: string | null;
   updatedAt?: Date | string | null;
+}
+
+export function resolveEffectiveDrawingTitle(
+  fileName?: string | null,
+  drawingTitle?: string | null
+): string {
+  const explicit = (drawingTitle ?? "").trim();
+  if (explicit) return explicit;
+  return (fileName ?? "").trim();
 }
 
 export function formatCadDateYmd(input?: Date | string | null): string {
@@ -260,24 +270,32 @@ export function formatCadDateYmd(input?: Date | string | null): string {
 }
 
 /**
- * テナント設定（/settings）および図面メタデータの最新値を、図面枠（下端帯状表題欄）へ動的反映する。
- * 図形要素（entities）として固定焼き込みせず、表示・印刷・PDF・JWW/DXF出力時に常に最新値を解決する。
+ * テナント設定（/settings）、所属プロジェクト（Project.name）、および図面メタデータの最新値を、
+ * 図面枠（下端帯状表題欄）へ動的反映する。
+ * - 工事名（projectName）は常に所属する Project.name を直接参照する（プロジェクト名変更・移動時に自動反映）。
+ * - 図面名称（drawingTitle）が空欄の場合はファイル名（fileName）をフォールバック表示する。
  */
 export function applyDynamicFrameMetadata(
   doc: CadDocument,
   meta: DynamicFrameMetadataInput
 ): CadDocument {
   const tb = doc.titleBlock || ({} as TitleBlockFrame);
-  const resolvedProjectName = tb.projectName?.trim()
-    ? tb.projectName
-    : (meta.defaultProjectName || "").trim();
+  const resolvedProjectName =
+    meta.projectName !== undefined && meta.projectName !== null
+      ? meta.projectName.trim()
+      : (tb.projectName || "").trim();
+
+  const resolvedDrawingTitle =
+    meta.drawingTitle !== undefined || meta.fileName !== undefined
+      ? resolveEffectiveDrawingTitle(meta.fileName, meta.drawingTitle)
+      : (tb.drawingTitle ?? "").trim();
 
   return {
     ...doc,
     titleBlock: {
       ...tb,
       projectName: resolvedProjectName,
-      drawingTitle: (meta.drawingTitle ?? tb.drawingTitle ?? "").trim(),
+      drawingTitle: resolvedDrawingTitle,
       drawingNumber: (meta.drawingNumber ?? tb.drawingNumber ?? "").trim(),
       scale: meta.scale || tb.scale || "1:50",
       paperSize: meta.paperSize || tb.paperSize || "A3",

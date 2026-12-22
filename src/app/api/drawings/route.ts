@@ -10,6 +10,7 @@ import {
 } from "@/lib/quota";
 import {
   createInitialCadDocument,
+  resolveEffectiveDrawingTitle,
   type NewDrawingInitialState,
   type PaperOrientation,
   type PaperSize,
@@ -47,6 +48,7 @@ export async function POST(request: NextRequest) {
 
   const body = (await request.json().catch(() => ({}))) as {
     title?: string;
+    drawingTitle?: string;
     drawingNumber?: string;
     scale?: string;
     paperSize?: PaperSize;
@@ -123,6 +125,8 @@ export async function POST(request: NextRequest) {
     !rawTitle || (rawTitle === "新規図面" && usedTitles.has("新規図面"))
       ? allocateNextDefaultTitle()
       : rawTitle;
+  const drawingTitle =
+    typeof body.drawingTitle === "string" ? body.drawingTitle.trim() : "";
 
   const drawingNumber =
     body.drawingNumber === undefined
@@ -138,13 +142,8 @@ export async function POST(request: NextRequest) {
   const initialState: NewDrawingInitialState =
     body.initialState || (body.emptyTemplate ? "blank" : "framed");
 
-  const brand = (ctx.tenant.brandSettings as Record<string, unknown>) || {};
-  const defaultProjectName = !targetProj.project.isDefaultWork
-    ? targetProj.project.name
-    : String(brand.defaultProjectName || "").trim();
-
   const cadDoc = createInitialCadDocument({
-    title,
+    title: resolveEffectiveDrawingTitle(title, drawingTitle),
     drawingNumber,
     paperSize,
     orientation,
@@ -152,7 +151,7 @@ export async function POST(request: NextRequest) {
     initialState,
     companyName: ctx.tenant.name,
     authorName: ctx.user.displayName,
-    projectName: defaultProjectName,
+    projectName: targetProj.project.name,
   });
 
   const dataSizeBytes = Buffer.byteLength(JSON.stringify(cadDoc), "utf8");
@@ -186,6 +185,7 @@ export async function POST(request: NextRequest) {
         folderId: resolvedFolderId,
         createdByUserId: ctx.user.id,
         title,
+        drawingTitle,
         drawingNumber,
         scale,
         paperSize,
@@ -229,6 +229,7 @@ export async function POST(request: NextRequest) {
       projectId: created.projectId,
       folderId: created.folderId,
       title: created.title,
+      drawingTitle: created.drawingTitle,
       drawingNumber: created.drawingNumber,
     },
   });

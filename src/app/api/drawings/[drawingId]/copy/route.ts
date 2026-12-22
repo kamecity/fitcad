@@ -50,6 +50,7 @@ export async function POST(
     targetProjectId?: string | null;
     targetFolderId?: string | null;
     newTitle?: string;
+    newDrawingTitle?: string;
   };
 
   let targetFolderId =
@@ -88,6 +89,10 @@ export async function POST(
   }
 
   const newTitle = (body.newTitle || `${source.title} (コピー)`).trim();
+  const newDrawingTitle =
+    body.newDrawingTitle !== undefined
+      ? body.newDrawingTitle.trim()
+      : source.drawingTitle || "";
 
   const dataSizeBytes = source.dataSizeBytes;
   const contentHash =
@@ -105,6 +110,7 @@ export async function POST(
         folderId: targetFolderId,
         createdByUserId: ctx.user.id,
         title: newTitle,
+        drawingTitle: newDrawingTitle,
         drawingNumber: source.drawingNumber,
         scale: source.scale,
         paperSize: source.paperSize,

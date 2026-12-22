@@ -84,10 +84,10 @@ export async function GET() {
       projectAccessMap.set(p.id, access);
       if (!access.canView) return null;
       accessibleProjectIds.add(p.id);
-      // 注意: externalProjectId / externalSiteCode / externalMemberId は一般UIへ露出させない
       return {
         id: p.id,
         name: p.name,
+        externalCode: p.externalSiteCode || p.externalProjectId || "",
         isDefaultWork: p.isDefaultWork,
         isExternallyManaged: access.isExternallyManaged,
         externalSyncedAt: p.externalSyncedAt,
@@ -129,6 +129,7 @@ export async function GET() {
         projectId: pid,
         folderId: d.folderId,
         title: d.title,
+        drawingTitle: d.drawingTitle || "",
         drawingNumber: d.drawingNumber,
         scale: d.scale,
         paperSize: d.paperSize,
@@ -168,10 +169,14 @@ export async function POST(request: NextRequest) {
 
   const body = (await request.json().catch(() => ({}))) as {
     name?: string;
+    externalCode?: string | null;
     members?: { userId?: string; role?: ProjectMemberRole }[];
   };
 
   const name = (body.name || "").trim();
+  const externalCode =
+    typeof body.externalCode === "string" ? body.externalCode.trim() : "";
+
   if (!name) {
     return NextResponse.json(
       { error: "プロジェクト名を入力してください。" },
@@ -183,6 +188,39 @@ export async function POST(request: NextRequest) {
       { error: "「work」は既定の作業用プロジェクト名のため新規作成できません。" },
       { status: 400 }
     );
+  }
+
+  let externalProjectIdToSet: string | null = null;
+  if (externalCode) {
+    const duplicateActive = await prisma.project.findFirst({
+      where: {
+        tenantId: ctx.tenant.id,
+        deletedAt: null,
+        OR: [
+          { externalProjectId: externalCode },
+          { externalSiteCode: externalCode },
+        ],
+      },
+      select: { id: true },
+    });
+    if (duplicateActive) {
+      return NextResponse.json(
+        { error: "指定された外部コードは既に別のプロジェクトに登録されています。" },
+        { status: 400 }
+      );
+    }
+    const existingAny = await prisma.project.findUnique({
+      where: {
+        tenantId_externalProjectId: {
+          tenantId: ctx.tenant.id,
+          externalProjectId: externalCode,
+        },
+      },
+      select: { id: true },
+    });
+    if (!existingAny) {
+      externalProjectIdToSet = externalCode;
+    }
   }
 
   const validMemberInputs: { userId: string; role: ProjectMemberRole }[] = [];
@@ -226,6 +264,14 @@ export async function POST(request: NextRequest) {
       tenantId: ctx.tenant.id,
       name,
       isDefaultWork: false,
+      ...(externalCode
+        ? {
+            externalSiteCode: externalCode,
+            ...(externalProjectIdToSet
+              ? { externalProjectId: externalProjectIdToSet }
+              : {}),
+          }
+        : {}),
       ...(validMemberInputs.length > 0
         ? {
             members: {
@@ -253,8 +299,9 @@ export async function POST(request: NextRequest) {
     project: {
       id: created.id,
       name: created.name,
+      externalCode: created.externalSiteCode || created.externalProjectId || "",
       isDefaultWork: created.isDefaultWork,
-      isExternallyManaged: false,
+      isExternallyManaged: Boolean(externalCode),
       members: created.members.map((m) => ({
         userId: m.userId,
         role: m.role,

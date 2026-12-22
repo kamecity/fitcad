@@ -68,20 +68,16 @@ export async function GET(
     drawing.scale ||
     "1:100";
 
-  const brand = (ctx.tenant.brandSettings as Record<string, unknown>) || {};
-  const defaultProjectName = !projInfo.project.isDefaultWork
-    ? projInfo.project.name
-    : String(brand.defaultProjectName || "").trim();
-
   const doc = applyDynamicFrameMetadata(
     drawing.cadData as unknown as CadDocument,
     {
-      drawingTitle: drawing.title,
+      fileName: drawing.title,
+      drawingTitle: drawing.drawingTitle,
       drawingNumber: drawing.drawingNumber,
       scale: effectiveScale,
       paperSize: effectivePaperSize,
       companyName: ctx.tenant.name,
-      defaultProjectName,
+      projectName: projInfo.project.name,
       authorName: drawing.createdBy?.displayName || ctx.user.displayName,
       updatedAt: drawing.updatedAt,
     }

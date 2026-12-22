@@ -78,9 +78,7 @@ export async function POST(request: NextRequest) {
   const cadDoc = parseImportedCadBuffer(file.name, buffer);
   cadDoc.titleBlock.companyName = ctx.tenant.name;
   cadDoc.titleBlock.authorName = ctx.user.displayName;
-  if (!targetProj.project.isDefaultWork && !cadDoc.titleBlock.projectName) {
-    cadDoc.titleBlock.projectName = targetProj.project.name;
-  }
+  cadDoc.titleBlock.projectName = targetProj.project.name;
 
   const dataSizeBytes = Buffer.byteLength(JSON.stringify(cadDoc), "utf8");
   const contentHash = crypto
@@ -96,6 +94,7 @@ export async function POST(request: NextRequest) {
         folderId,
         createdByUserId: ctx.user.id,
         title: cadDoc.titleBlock.drawingTitle,
+        drawingTitle: "",
         drawingNumber: cadDoc.titleBlock.drawingNumber,
         scale: cadDoc.titleBlock.scale,
         paperSize: cadDoc.titleBlock.paperSize,

@@ -102,9 +102,6 @@ export function SettingsClient({
 
   const [tenantName, setTenantName] = useState(tenant.name);
   const [tenantLang, setTenantLang] = useState(tenant.defaultLanguage);
-  const [defaultProjectName, setDefaultProjectName] = useState(
-    String(tenant.brandSettings.defaultProjectName || "")
-  );
 
   const [corpUsers, setCorpUsers] = useState<CorpUserRow[]>(initialCorpUsers);
   const [inviteEmail, setInviteEmail] = useState("");
@@ -147,7 +144,6 @@ export function SettingsClient({
       body: JSON.stringify({
         name: tenantName,
         defaultLanguage: tenantLang,
-        defaultProjectName: defaultProjectName.trim(),
       }),
     });
     if (res.ok) {
@@ -438,10 +434,10 @@ export function SettingsClient({
                 ワークスペース基本設定・図面枠連動
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                会社名および規定工事名を変更すると、既存図面の下端表題欄（キャンバス・印刷・PDF・JWW形式/DXF形式出力）へ自動的に最新反映されます。
+                会社名を変更すると、既存図面の下端表題欄（キャンバス・印刷・PDF・JWW形式/DXF形式出力）へ自動的に最新反映されます（表題欄の工事名は所属プロジェクト名が直接参照されます）。
               </p>
             </div>
-            <div className="grid sm:grid-cols-3 gap-4">
+            <div className="grid sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium mb-1">
                   会社名 / テナント名称（図面枠連動）
@@ -450,18 +446,6 @@ export function SettingsClient({
                   type="text"
                   value={tenantName}
                   onChange={(e) => setTenantName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">
-                  規定工事名（図面枠の工事名規定値）
-                </label>
-                <input
-                  type="text"
-                  placeholder="例: 大井町ビル新築工事"
-                  value={defaultProjectName}
-                  onChange={(e) => setDefaultProjectName(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
                 />
               </div>

@@ -10,6 +10,7 @@ import {
 } from "@/lib/quota";
 import {
   applyDynamicFrameMetadata,
+  resolveEffectiveDrawingTitle,
   type CadDocument,
   type PaperSize,
 } from "@/lib/cad/types";
@@ -48,20 +49,16 @@ export async function GET(
     return createStealth404Response();
   }
 
-  const brand = (ctx.tenant.brandSettings as Record<string, unknown>) || {};
-  const fallbackProjectName = !projInfo.project.isDefaultWork
-    ? projInfo.project.name
-    : String(brand.defaultProjectName || "").trim();
-
   const hydratedCadData = applyDynamicFrameMetadata(
     drawing.cadData as unknown as CadDocument,
     {
-      drawingTitle: drawing.title,
+      fileName: drawing.title,
+      drawingTitle: drawing.drawingTitle,
       drawingNumber: drawing.drawingNumber,
       scale: drawing.scale,
       paperSize: (drawing.paperSize as PaperSize) || "A3",
       companyName: ctx.tenant.name,
-      defaultProjectName: fallbackProjectName,
+      projectName: projInfo.project.name,
       authorName: drawing.createdBy?.displayName || ctx.user.displayName,
       updatedAt: drawing.updatedAt,
     }
@@ -74,6 +71,7 @@ export async function GET(
       projectName: projInfo.project.name,
       folderId: drawing.folderId,
       title: drawing.title,
+      drawingTitle: drawing.drawingTitle || "",
       drawingNumber: drawing.drawingNumber,
       scale: drawing.scale,
       paperSize: drawing.paperSize,
@@ -131,6 +129,7 @@ export async function PATCH(
 
   const body = (await request.json().catch(() => ({}))) as {
     title?: string;
+    drawingTitle?: string;
     drawingNumber?: string;
     projectId?: string | null;
     folderId?: string | null;
@@ -141,12 +140,13 @@ export async function PATCH(
 
   if (body.title !== undefined && !body.title.trim()) {
     return NextResponse.json(
-      { error: "図面名称を入力してください。" },
+      { error: "ファイル名を入力してください。" },
       { status: 400 }
     );
   }
 
   let nextProjectId = srcProj.project.id;
+  let nextProjectName = srcProj.project.name;
   let nextFolderId =
     body.folderId !== undefined ? body.folderId : drawing.folderId;
 
@@ -179,6 +179,7 @@ export async function PATCH(
       );
     }
     nextProjectId = dstProj.project.id;
+    nextProjectName = dstProj.project.name;
     if (body.folderId === undefined && drawing.projectId !== nextProjectId) {
       nextFolderId = null;
     }
@@ -196,10 +197,15 @@ export async function PATCH(
         { status: 403 }
       );
     }
+    nextProjectName = dstProj.project.name;
   }
 
   const nextTitle =
     body.title !== undefined ? body.title.trim() : drawing.title;
+  const nextDrawingTitle =
+    body.drawingTitle !== undefined
+      ? body.drawingTitle.trim()
+      : drawing.drawingTitle || "";
   const nextDrawingNumber =
     body.drawingNumber !== undefined
       ? body.drawingNumber.trim() || "-"
@@ -211,7 +217,11 @@ export async function PATCH(
     titleBlock: baseCad.titleBlock
       ? {
           ...baseCad.titleBlock,
-          drawingTitle: nextTitle,
+          projectName: nextProjectName,
+          drawingTitle: resolveEffectiveDrawingTitle(
+            nextTitle,
+            nextDrawingTitle
+          ),
           drawingNumber: nextDrawingNumber,
         }
       : baseCad.titleBlock,
@@ -247,6 +257,7 @@ export async function PATCH(
       where: { id: drawing.id },
       data: {
         title: nextTitle,
+        drawingTitle: nextDrawingTitle,
         drawingNumber: nextDrawingNumber,
         projectId: nextProjectId,
         folderId: nextFolderId,

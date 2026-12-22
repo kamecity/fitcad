@@ -136,10 +136,6 @@ export default async function EditorPage(context: {
       currentRevisionNo: d.currentRevisionNo,
     }));
 
-  const brand = (ctx.tenant.brandSettings as Record<string, unknown>) || {};
-  const defaultProjectName = !projInfo.project.isDefaultWork
-    ? projInfo.project.name
-    : String(brand.defaultProjectName || "").trim();
   const liveCompanyName = ctx.tenant.name;
   const liveAuthorName =
     drawing.createdBy?.displayName || ctx.user.displayName;
@@ -171,6 +167,7 @@ export default async function EditorPage(context: {
         scale: ctx.user.defaultOutputScale || "1:100",
       }}
       initialTitle={drawing.title}
+      initialDrawingTitle={drawing.drawingTitle || ""}
       initialDrawingNumber={drawing.drawingNumber}
       initialRevisionNo={drawing.currentRevisionNo}
       initialDocument={rawDoc}
@@ -202,7 +199,7 @@ export default async function EditorPage(context: {
       liveDynamicMeta={{
         companyName: liveCompanyName,
         authorName: liveAuthorName,
-        defaultProjectName,
+        projectName: projInfo.project.name,
         updatedDate: liveUpdatedDate,
       }}
     />

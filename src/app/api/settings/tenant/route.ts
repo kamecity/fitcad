@@ -14,33 +14,21 @@ export async function PATCH(request: NextRequest) {
   const body = (await request.json()) as {
     name?: string;
     defaultLanguage?: string;
-    defaultProjectName?: string;
-    brandSettings?: Record<string, unknown>;
   };
 
-  // Preserve OEM productTitle & externalIntegration (ooicp) managed exclusively via /sysadmin
-  const currentBrand =
-    (ctx.tenant.brandSettings as Record<string, unknown> | null) || {};
-  const nextDefaultProjectName =
-    body.defaultProjectName !== undefined
-      ? body.defaultProjectName.trim()
-      : body.brandSettings?.defaultProjectName !== undefined
-        ? String(body.brandSettings.defaultProjectName || "").trim()
-        : undefined;
+  // OEM productTitle および externalIntegration (ooicp) は /sysadmin 専用管理。
+  // 「既定工事名」データは廃止し、図面枠の工事名は所属 Project.name を直接参照する。
+  const currentBrand = {
+    ...((ctx.tenant.brandSettings as Record<string, unknown> | null) || {}),
+  };
+  delete currentBrand.defaultProjectName;
 
   const updated = await prisma.tenant.update({
     where: { id: ctx.tenant.id },
     data: {
       ...(body.name ? { name: body.name.trim() } : {}),
       ...(body.defaultLanguage ? { defaultLanguage: body.defaultLanguage } : {}),
-      ...(nextDefaultProjectName !== undefined
-        ? {
-            brandSettings: {
-              ...currentBrand,
-              defaultProjectName: nextDefaultProjectName,
-            } as object,
-          }
-        : {}),
+      brandSettings: currentBrand as object,
     },
   });
 

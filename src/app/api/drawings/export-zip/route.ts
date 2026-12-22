@@ -123,24 +123,22 @@ export async function POST(request: NextRequest) {
     body.scale?.trim() || ctx.user.defaultOutputScale || null;
 
   const zip = new JSZip();
-  const brand = (ctx.tenant.brandSettings as Record<string, unknown>) || {};
-  const tenantDefaultProjName = String(brand.defaultProjectName || "").trim();
 
   for (const d of drawings) {
     const pMeta = viewableProjects.get(d.projectId || workProject.id);
-    const defaultProjectName =
-      pMeta && !pMeta.isDefaultWork ? pMeta.name : tenantDefaultProjName;
+    const projectName = pMeta ? pMeta.name : workProject.name;
     const paperSize =
       overridePaper || ((d.paperSize as PaperSize) || "A3");
     const scale = overrideScale || d.scale || "1:100";
 
     const doc = applyDynamicFrameMetadata(d.cadData as unknown as CadDocument, {
-      drawingTitle: d.title,
+      fileName: d.title,
+      drawingTitle: d.drawingTitle,
       drawingNumber: d.drawingNumber,
       scale,
       paperSize,
       companyName: ctx.tenant.name,
-      defaultProjectName,
+      projectName,
       authorName: d.createdBy?.displayName || ctx.user.displayName,
       updatedAt: d.updatedAt,
     });

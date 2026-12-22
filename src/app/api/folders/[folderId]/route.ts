@@ -152,15 +152,21 @@ export async function DELETE(
   }
 
   await prisma.$transaction([
+    // フォルダ削除時は配下の図面を削除せず親プロジェクト直下（folderId = null）へ安全に移動する
     prisma.drawing.updateMany({
-      where: { tenantId: ctx.tenant.id, folderId: folder.id },
+      where: {
+        tenantId: ctx.tenant.id,
+        folderId: folder.id,
+        deletedAt: null,
+      },
       data: {
-        folderId: folder.parentId,
+        folderId: null,
         projectId: srcProj.project.id,
+        syncVersion: { increment: 1 },
       },
     }),
     prisma.folder.updateMany({
-      where: { tenantId: ctx.tenant.id, parentId: folder.id },
+      where: { tenantId: ctx.tenant.id, parentId: folder.id, deletedAt: null },
       data: { parentId: folder.parentId },
     }),
     prisma.folder.update({

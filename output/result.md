@@ -720,3 +720,76 @@
 - `src/lib/cad/renderer.ts`
 - `scripts/verify-jww-dxf.ts`
 - `output/result.md`
+
+
+---
+
+## 16. 左ツリー操作集約・パンくず・操作列整理・名称設計の正規化・日本時間更新日表示ルール
+
+### 16.1 実施内容
+1. **左ペイン（プロジェクト / フォルダツリー）への操作集約とアイコン分離（`/projects`）**
+   - 右ペイン上部バーから `+ プロジェクト` および `+ 新規フォルダ` ボタンを撤去し、`? マニュアル`・`JWW/DXF読込`・`選択図面をZIP出力 (JWW+DXF)`・`+ 新規図面作成`（および複数チェック選択時の `選択図面を削除（N件）`）に整理。
+   - 左ペイン見出し（`プロジェクト / フォルダ`）右端に `+ プロジェクト` ボタンを集約。
+   - プロジェクト行には案件・現場を示す専用アイコン（`Building2`、既定 `work` は `Briefcase`）を割り当て、フォルダ行の `Folder` / `FolderOpen` アイコンと明確に分離。
+   - 各プロジェクト行右端に `+`（新規フォルダ）・`編集`・`削除` を配置。プロジェクト作成・編集モーダルに `プロジェクト名` と `外部コード（任意）` 入力欄を追加し、外部コード登録済みプロジェクトは手動変更・削除をロック、既定 `work` は名称変更・削除・外部コード紐付けを不可とした（削除時は配下フォルダ・図面の存在警告および `work` 直下退避案内を表示）。
+   - 各フォルダ行右端に `名称変更`・`削除` を配置。フォルダ削除時は確認ダイアログを表示し、配下図面は削除せず親プロジェクト直下（`folderId = null`）へ安全に移動する仕様へ変更（`DELETE /api/folders/[folderId]`）。
+
+2. **一覧上部のパンくず表示とプロジェクト直下（`folderId = null`）への図面配置・D&D対応**
+   - 図面一覧テーブル直上にアイコン付き現在地パンくずバー（`すべての図面` / `[プロジェクトアイコン] プロジェクト名` / `[プロジェクトアイコン] プロジェクト名 ＞ [フォルダアイコン] フォルダ名`）を新設し、パンくずのプロジェクト名クリックでワンクリック直下復帰を実現。
+   - 各フォルダ行に加え、各プロジェクト行もドラッグ＆ドロップのドロップ先として開放（ドロップで直下 `folderId = null` へ移動、`Ctrl` または `Alt` 併用 D&D で直下へ複製）。
+   - 新規図面作成および JWW/DXF 読込時の初期格納先を、現在開いているパンくずのプロジェクト／フォルダ（全体表示時は `work` 直下）へ自動連動。
+
+3. **図面一覧の操作列整理（「共有」「編集」モーダルへの集約）**
+   - 各行の操作ボタンを `開く` / `共有` / `編集` / `JWW` / `DXF` に最小化し、従来の行内 `名称変更`・`コピー`・`QR`・`版固定PDF`・`削除` ボタンを撤去（複数選択時の上部 `選択図面を削除（N件）` は維持）。
+   - `共有` モーダルに **QRコード発行・表示**、**版固定PDFの作成・ダウンロード**、**共有URLのコピー** を集約。
+   - `編集` モーダルに **ファイル名**・**図面名称（表題欄用）**・**図面番号** の編集保存フォーム、**コピー（複製）**、および下部区切り線下の **この図面を削除**（確認ダイアログ付き）を集約。
+
+4. **「既定工事名」データの廃止（プロジェクト名直接参照へ一本化）と名称の2項目分離**
+   - 契約設定画面（`/settings`）およびテナント設定 API（`/api/settings/tenant`）・DB `brandSettings` から `既定工事名（defaultProjectName）` を廃止。
+   - 表題欄・印刷・PDF・JWW/DXF 出力・QR閲覧ビューの **工事名** は、常に図面が所属する `Project.name`（プロジェクト名）を直接参照するよう統一（プロジェクト名変更や別プロジェクトへの移動時も即時自動反映）。
+   - `Drawing` テーブルに `drawingTitle` カラムを追加（マイグレーション `20261222035500_separate_filename_and_drawing_title_remove_default_project_name` 適用済み）し、一覧・検索・ダウンロード管理用の **ファイル名（`title`）** と表題欄・印刷用の **図面名称（`drawingTitle`、空欄時はファイル名をフォールバック表示）** に分離。
+
+5. **更新日の表示ルール変更（日本時間 `Asia/Tokyo` 基準）とマニュアル自動同期**
+   - `src/lib/format-jst-date.ts` を新設し、日本時間基準で **当日：`HH:mm`**、**当年（当日以外）：`MM/DD HH:mm`**、**昨年以前：`YYYY/MM/DD`** にフォーマットし、`title` 属性ツールチップでフル日時（`YYYY/MM/DD HH:mm`）を表示。
+   - `npm run generate:manual` により `/manual`（`src/generated/manual-data.json` および `ManualClient.tsx`）へ最新仕様を同期。
+
+### 16.2 DBスキーマ変更・環境変数追加の有無
+- **DBスキーマ変更**：あり（`Drawing.drawingTitle String @default("")` 追加、および既存 `Tenant.brandSettings` JSON からの `defaultProjectName` キー除去マイグレーション適用済み）。
+- **環境変数追加**：なし（既存ポート `3020` 維持）。
+
+### 16.3 検証結果
+- `npm run generate:manual` / `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build`：**すべてエラー 0 件で PASS**
+- 実機ブラウザ検証（`http://localhost:3020` Headless Chrome CDP + JST 境界単体テスト）：
+  - 左ツリー見出し右の `+ プロジェクト` 配置、右上部バーからの重複ボタン撤去、プロジェクト/フォルダの別アイコン描画、外部コード登録時の編集/削除ロック、フォルダ削除時の親プロジェクト直下（`folderId = null`）安全退避を確認。
+  - 現在地パンくず表示とプロジェクト名クリック直下復帰、プロジェクト行への直下移動・複製を確認。
+  - 一覧操作列の `開く` / `共有` / `編集` / `JWW` / `DXF` 集約と各モーダル動作を確認。
+  - `/settings` からの既定工事名撤去、表題欄工事名の `Project.name` 直接連動（プロジェクト改称時の自動追従含む）、`drawingTitle` 空欄時の `title` フォールバック表示を確認。
+  - 日本時間 `Asia/Tokyo` での当日 `HH:mm`・当年 `MM/DD HH:mm`・昨年以前 `YYYY/MM/DD` 表示および `title="YYYY/MM/DD HH:mm"` ツールチップを確認。
+  - 未定義パスおよび未認証保護ルートのステルス 0 バイト HTTP 404 応答、および他社登録商標混入ゼロを確認。
+
+### 16.4 変更・新規作成ファイル一覧
+- `prisma/schema.prisma`
+- `prisma/migrations/20261222035500_separate_filename_and_drawing_title_remove_default_project_name/migration.sql`（新規）
+- `src/lib/format-jst-date.ts`（新規）
+- `src/lib/cad/types.ts`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/editor/[drawingId]/page.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/v/[token]/page.tsx`
+- `src/app/api/projects/route.ts`
+- `src/app/api/projects/[projectId]/route.ts`
+- `src/app/api/folders/[folderId]/route.ts`
+- `src/app/api/drawings/route.ts`
+- `src/app/api/drawings/[drawingId]/route.ts`
+- `src/app/api/drawings/[drawingId]/copy/route.ts`
+- `src/app/api/drawings/[drawingId]/export/route.ts`
+- `src/app/api/drawings/import/route.ts`
+- `src/app/api/drawings/export-zip/route.ts`
+- `src/app/api/drawings/batch-transfer/route.ts`
+- `src/app/api/public/share/[token]/route.ts`
+- `src/app/api/settings/tenant/route.ts`
+- `scripts/generate-manual.ts`
+- `src/app/manual/ManualClient.tsx`
+- `src/generated/manual-data.json`（自動生成更新）
+- `output/result.md`

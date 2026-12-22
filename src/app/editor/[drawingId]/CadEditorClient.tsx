@@ -54,6 +54,7 @@ import {
 import {
   applyDynamicFrameMetadata,
   formatCadDateYmd,
+  resolveEffectiveDrawingTitle,
   type CadDocument,
   type CadEntity,
   type CadLayer,
@@ -114,6 +115,7 @@ export function CadEditorClient({
   currentUserId = "",
   userOutputDefaults = { paperSize: "A3", scale: "1:100" },
   initialTitle,
+  initialDrawingTitle = "",
   initialDrawingNumber,
   initialRevisionNo,
   initialDocument,
@@ -136,6 +138,7 @@ export function CadEditorClient({
     scale: string;
   };
   initialTitle: string;
+  initialDrawingTitle?: string;
   initialDrawingNumber: string;
   initialRevisionNo: number;
   initialDocument: CadDocument;
@@ -144,7 +147,7 @@ export function CadEditorClient({
   liveDynamicMeta: {
     companyName: string;
     authorName: string;
-    defaultProjectName: string;
+    projectName: string;
     updatedDate: string;
   };
 }) {
@@ -162,8 +165,11 @@ export function CadEditorClient({
   const [undoStack, setUndoStack] = useState<CadDocument[]>([]);
   const [redoStack, setRedoStack] = useState<CadDocument[]>([]);
   const [title, setTitle] = useState(initialTitle);
+  const [drawingTitle, setDrawingTitle] = useState(initialDrawingTitle);
   const [drawingNumber, setDrawingNumber] = useState(initialDrawingNumber);
   const [savedTitle, setSavedTitle] = useState(initialTitle);
+  const [savedDrawingTitle, setSavedDrawingTitle] =
+    useState(initialDrawingTitle);
   const [savedDrawingNumber, setSavedDrawingNumber] =
     useState(initialDrawingNumber);
   const [editingMetaInline, setEditingMetaInline] = useState(false);
@@ -206,8 +212,18 @@ export function CadEditorClient({
       canEditCad &&
       (undoStack.length > 0 ||
         title.trim() !== savedTitle.trim() ||
+        drawingTitle.trim() !== savedDrawingTitle.trim() ||
         drawingNumber.trim() !== savedDrawingNumber.trim()),
-    [canEditCad, undoStack.length, title, savedTitle, drawingNumber, savedDrawingNumber]
+    [
+      canEditCad,
+      undoStack.length,
+      title,
+      savedTitle,
+      drawingTitle,
+      savedDrawingTitle,
+      drawingNumber,
+      savedDrawingNumber,
+    ]
   );
 
   // Right Panel is COLLAPSED by default to maximize drawing area; opens on demand as slide-in drawer
@@ -611,23 +627,26 @@ export function CadEditorClient({
     });
   }, []);
 
-  // Dynamically resolve live Tenant/User/Drawing metadata into TitleBlockFrame (never baked into entities)
+  // Dynamically resolve live Tenant/User/Project/Drawing metadata into TitleBlockFrame (never baked into entities)
+  const resolvedProjectName = currentProject?.name || liveDynamicMeta.projectName;
   const effectiveDoc = useMemo(
     () =>
       applyDynamicFrameMetadata(doc, {
-        drawingTitle: title,
+        fileName: title,
+        drawingTitle,
         drawingNumber,
         companyName: liveDynamicMeta.companyName,
-        defaultProjectName: liveDynamicMeta.defaultProjectName,
+        projectName: resolvedProjectName,
         authorName: liveDynamicMeta.authorName,
         updatedAt: currentUpdatedDate,
       }),
     [
       doc,
       title,
+      drawingTitle,
       drawingNumber,
       liveDynamicMeta.companyName,
-      liveDynamicMeta.defaultProjectName,
+      resolvedProjectName,
       liveDynamicMeta.authorName,
       currentUpdatedDate,
     ]
@@ -2419,7 +2438,8 @@ export function CadEditorClient({
       titleBlock: {
         ...doc.titleBlock,
         orientation: "landscape",
-        drawingTitle: title,
+        projectName: resolvedProjectName,
+        drawingTitle: resolveEffectiveDrawingTitle(title, drawingTitle),
         drawingNumber,
       },
     };
@@ -2429,6 +2449,7 @@ export function CadEditorClient({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         title,
+        drawingTitle,
         drawingNumber,
         cadData: syncedDoc,
         saveAsNewRevision: asNewRevision,
@@ -2450,6 +2471,7 @@ export function CadEditorClient({
       setRevisionNo(out.currentRevisionNo);
     }
     setSavedTitle(title);
+    setSavedDrawingTitle(drawingTitle);
     setSavedDrawingNumber(drawingNumber);
     setUndoStack([]);
     setRedoStack([]);
@@ -2795,7 +2817,7 @@ export function CadEditorClient({
             onRequestSwitch={handleRequestDrawingSwitch}
           />
 
-          {/* Inline Drawing Number & Title Editor in Edit Mode */}
+          {/* Inline Drawing Number, File Name & Title Block Drawing Name Editor in Edit Mode */}
           {!isViewMode && (
             <>
               <button
@@ -2806,7 +2828,7 @@ export function CadEditorClient({
                     ? "border-blue-600 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300"
                     : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                 }`}
-                title="図面番号と図面名称を編集"
+                title="図面番号・ファイル名・図面名称（表題欄用）を編集"
               >
                 <Pencil className="h-3.5 w-3.5" />
               </button>
@@ -2817,14 +2839,24 @@ export function CadEditorClient({
                     value={drawingNumber}
                     onChange={(e) => setDrawingNumber(e.target.value)}
                     placeholder="図面番号"
+                    title="図面番号"
                     className="w-20 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 font-mono font-bold"
                   />
                   <input
                     type="text"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="図面名称"
-                    className="w-44 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 font-bold"
+                    placeholder="ファイル名"
+                    title="ファイル名（一覧・検索・ダウンロード用）"
+                    className="w-36 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 font-bold"
+                  />
+                  <input
+                    type="text"
+                    value={drawingTitle}
+                    onChange={(e) => setDrawingTitle(e.target.value)}
+                    placeholder={`図面名称（空欄時は ${title}）`}
+                    title="図面名称（表題欄・印刷用 / 空欄時はファイル名を表示）"
+                    className="w-40 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1"
                   />
                 </div>
               )}
@@ -4768,6 +4800,10 @@ export function CadEditorClient({
                     </Link>
                   </div>
                   <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-slate-600 dark:text-slate-300">
+                    <div className="truncate col-span-2">
+                      工事名（プロジェクト名直接参照）:{" "}
+                      <b>{resolvedProjectName || "-"}</b>
+                    </div>
                     <div className="truncate">
                       会社名: <b>{liveDynamicMeta.companyName || "-"}</b>
                     </div>
@@ -4775,7 +4811,11 @@ export function CadEditorClient({
                       作成者: <b>{liveDynamicMeta.authorName || "-"}</b>
                     </div>
                     <div className="truncate">
-                      図番/図名: <b>{drawingNumber} / {title}</b>
+                      図番/表題:{" "}
+                      <b>
+                        {drawingNumber} /{" "}
+                        {resolveEffectiveDrawingTitle(title, drawingTitle)}
+                      </b>
                     </div>
                     <div className="truncate">
                       更新日: <b>{currentUpdatedDate}</b>
@@ -4785,25 +4825,13 @@ export function CadEditorClient({
 
                 <div>
                   <label className="block mb-0.5 text-slate-500">
-                    工事名（空欄時は設定画面の規定工事名を自動適用）
+                    図面名称（表題欄用 / 空欄時はファイル名「{title}」を表示）
                   </label>
                   <input
                     type="text"
-                    placeholder={
-                      liveDynamicMeta.defaultProjectName
-                        ? `規定値: ${liveDynamicMeta.defaultProjectName}`
-                        : "工事名称を入力"
-                    }
-                    value={doc.titleBlock.projectName}
-                    onChange={(e) =>
-                      commitDocUpdate((prev) => ({
-                        ...prev,
-                        titleBlock: {
-                          ...prev.titleBlock,
-                          projectName: e.target.value,
-                        },
-                      }))
-                    }
+                    placeholder={`空欄時は「${title}」を表示`}
+                    value={drawingTitle}
+                    onChange={(e) => setDrawingTitle(e.target.value)}
                     className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
                   />
                 </div>
