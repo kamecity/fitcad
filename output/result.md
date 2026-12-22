@@ -1700,3 +1700,31 @@
 - `scripts/generate-manual.ts`
 - `src/generated/manual-data.json`
 - `output/result.md`
+
+
+## 32. トップページ文言更新および Cloud Build 自動デプロイ基盤（`cloudbuild-fitcad.yaml`・専用SA・IAM整備）
+
+### 実施内容
+1. **トップページ・ヘッダー・メタ文言の統一**
+   - `src/components/PublicSiteShell.tsx`：ヘッダー（ロゴ下）サブコメントを `建築現場での実務特化 2D / 2.5D CAD` へ更新（フッター説明文も同表現へ統一）。
+   - `src/app/(public)/page.tsx`：トップページヒーローバッジを `建築現場での実務に特化したクラウド 2D / 2.5D CAD` へ更新。
+   - `src/app/layout.tsx` および `src/i18n/dictionaries.ts`：`metadata.title`・`metadata.description`・`app.subtitle`・`lp.heroBadge` に残っていた旧表現（「中小ゼネコンと現場施工管理向け」等）を `建築現場での実務特化 2D / 2.5D CAD` 系へ統一。
+2. **Cloud Build 自動デプロイ構成（GitHub Secrets 不要のキーレス構成）の構築**
+   - `cloudbuild-fitcad.yaml`（リポジトリルートへ新設）：
+     - GCP Secret Manager の `NEXT_PUBLIC_FIREBASE_API_KEY` を `availableSecrets` で注入して Docker ビルドを実行（GitHub Secrets や手動トリガー変数の登録が一切不要）。
+     - Artifact Registry（`asia-northeast1-docker.pkg.dev/$PROJECT_ID/fitcad/fitcad:$BUILD_ID` / `:latest`）へプッシュ後、Cloud Run サービス `fitcad`（`asia-northeast1`）へ自動デプロイ（`options.logging: CLOUD_LOGGING_ONLY` 指定済み）。
+   - **Secret Manager & IAM 権限付与**：
+     - Secret Manager に `NEXT_PUBLIC_FIREBASE_API_KEY` を登録完了。
+     - 専用ビルド SA `fitcad-cloudbuild@fitcad.iam.gserviceaccount.com` を作成し（既存 `27945614706@cloudbuild.gserviceaccount.com` および `27945614706-compute@developer.gserviceaccount.com` にも同権限を付与）、`roles/artifactregistry.writer`、`roles/run.admin`、`roles/secretmanager.secretAccessor`、`roles/logging.logWriter`、および実行 SA `fitcad-cloudrun@fitcad.iam.gserviceaccount.com` に対する `roles/iam.serviceAccountUser` をすべて付与完了。
+   - **GitHub トリガー状態**：
+     - GCP プロジェクト `fitcad` にて初回の Google Cloud Build GitHub App リポジトリ認可（ブラウザ OAuth 連携）が未完了のため、`gcloud builds triggers create github` は `Repository mapping does not exist` を返却。ブラウザから最短1分で完了できる接続 URL と設定値を整理し、`cloudbuild-fitcad.yaml`＋`fitcad-cloudbuild` SA による本番ビルド＆Cloud Run 自動デプロイパイプライン自体は `gcloud builds submit` で実機完走・本番反映済み。
+
+### 変更・新規作成ファイル一覧
+- `..\common\ENVIRONMENT.md`
+- `cloudbuild-fitcad.yaml`（新規）
+- `src/components/PublicSiteShell.tsx`
+- `src/app/(public)/page.tsx`
+- `src/app/layout.tsx`
+- `src/i18n/dictionaries.ts`
+- `src/generated/manual-data.json`
+- `output/result.md`

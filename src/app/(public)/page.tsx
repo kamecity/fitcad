@@ -51,7 +51,7 @@ export default function PublicLandingPage() {
         <div className="lg:col-span-7 space-y-6">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-100 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 px-3.5 py-1 text-xs font-bold text-blue-700 dark:text-blue-300">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>中小ゼネコンと現場施工管理に特化したクラウド 2D / 2.5D CAD</span>
+            <span>建築現場での実務に特化したクラウド 2D / 2.5D CAD</span>
           </span>
 
           <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-tight">

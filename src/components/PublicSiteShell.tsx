@@ -28,7 +28,7 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
               <div>
                 <div className="font-bold text-lg leading-tight">FitCAD</div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  中小ゼネコンと現場施工管理向け 2D / 2.5D CAD
+                  建築現場での実務特化 2D / 2.5D CAD
                 </div>
               </div>
             </Link>
@@ -103,7 +103,7 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
                 <span>FitCAD（fitcad.app）</span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl">
-                ブラウザ完結の 2D 作図、Web Worker による 2.5D 空間干渉チェック、座標ピン連携、QR 図面共有を備えた建設施工管理向けクラウド CAD サービスです。
+                ブラウザ完結の 2D 作図、Web Worker による 2.5D 空間干渉チェック、座標ピン連携、QR 図面共有を備えた建築現場での実務特化クラウド CAD サービスです。
               </p>
             </div>
 
