@@ -2051,3 +2051,50 @@
 - `src/generated/manual-data.json`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+---
+
+## 39. 内部非公開プラン「Mini（月額300円・税別）」の追加（2026-12-23）
+
+### 実施概要
+- `src/lib/plans.ts` に表示制御フラグ（`isPublic: boolean`、`hiddenFromTenantAdmin: boolean`、`sysadminLabel?: string`）および `getTenantFacingPlanDisplay()` ヘルパーを追加。
+- `PERSONAL_MINI` / `CORP_MINI` を以下の内部設定へ更新（DBスキーマ変更なし、Migration 16 で `enum PlanCode` 追加済み）：
+  - 月額参考価格（内部値）：`300` 円（税別）
+  - 広告表示：非表示（`isAdHidden: true`）
+  - 初期ユーザー数：`2` ユーザー（`defaultSeatLimit: 2`、`/sysadmin` から上限変更可能）
+  - 公開制御：`isPublic: false` / `hiddenFromTenantAdmin: true`
+  - システム管理用ラベル：`法人Mini（月額300円 / 非公開）` / `個人Mini（月額300円 / 非公開）`
+- 非表示範囲・広告判定の徹底：
+  - `/pricing`（`src/app/(public)/pricing/page.tsx`）：`isPublic && !hiddenFromTenantAdmin` フィルタで Mini カード・価格・申込ボタンを完全除外。
+  - `/admin`（`src/app/admin/AdminClient.tsx`）・`/settings`（`src/app/settings/SettingsClient.tsx`）：非公開プラン割当済みテナントには「契約中プラン」のみ表示し、名称「Mini」・価格「300円」・変更用ボタンを非露出。
+  - `POST /api/billing/checkout`：非公開プランコード指定時は HTTP 403 で拒否。
+  - `GET /api/ads`・`/projects`（`src/app/projects/page.tsx` / `ProjectsClient.tsx`）：`planShowsAds` に `isAdHidden` および `planCode` を渡し、`AdSlot` 側でも確実に非表示化。
+  - `src/lib/stripe.ts`・`POST /api/sysadmin/tenants`・`SysadminClient.tsx`：`PERSONAL_MINI` / `CORP_MINI` ともに初期 2ユーザーで発行し、`/sysadmin` から上限調整可能に統一。
+
+### 検証・本番デプロイ結果
+- 静的検証：`npx next typegen` / `npm run generate:manual`（`sig=3ff85c995978`） / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（エラー0・警告0） / `npm run verify:jww`（公式サンプル15件含む全通過） / `npm run build`（全66ルート）すべて PASS。
+- ローカル E2E（`verify-mini-hidden-plan.mjs`、`npx tsx` 実行）：全6ステップ PASS
+  1. `CORP_MINI` / `PERSONAL_MINI` 単体検証（`300`円・`isAdHidden: true`・`defaultSeatLimit: 2`・`isPublic: false`・`hiddenFromTenantAdmin: true`・`isAdPlanEligible: false`）
+  2. `/pricing` に Mini 名称・コード・`300円` が一切含まれないことを確認
+  3. `/sysadmin` でテスト用 `CORP_MINI` / `PERSONAL_MINI` テナント発行（`seatLimit: 2`、`/api/sysadmin/overview` の専用ラベル表示確認）
+  4. `CORP_MINI` 代理ログイン → `/api/auth/me` `showsAds: false`、`/api/ads` `showAds: false`、`/admin` は「契約中プラン」表示で `Mini`/`300円` 非露出
+  5. `PERSONAL_MINI` 代理ログイン → `/api/auth/me` `showsAds: false`、`/api/ads` `showAds: false`、`/settings` は「契約中プラン」＋「広告表示: 非表示」表示で `Mini`/`300円` 非露出
+  6. テスト用テナント・ユーザーを全件削除完了
+- GitHub `origin/main` プッシュ（コミット `575de4a`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `319613d3-14a1-4ef3-9f58-9abba23647bc`）`SUCCESS`（`2026-12-23T09:04:12Z`）
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00009-mbw`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+
+### 変更ファイル一覧
+- `src/lib/plans.ts`
+- `src/lib/stripe.ts`
+- `src/app/(public)/pricing/page.tsx`
+- `src/app/admin/AdminClient.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/projects/page.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/api/ads/route.ts`
+- `src/app/api/billing/checkout/route.ts`
+- `src/app/api/sysadmin/overview/route.ts`
+- `src/app/api/sysadmin/tenants/route.ts`
+- `src/app/sysadmin/SysadminClient.tsx`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
