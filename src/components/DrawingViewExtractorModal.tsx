@@ -447,16 +447,17 @@ export function DrawingViewExtractorModal({
   }, [hoverPreviewTarget, drawing.cadData, cropEntityIdSet, layerMap]);
 
   // Unified display CAD document (IMPORTANT: use rgba(...) so darkCanvas never inverts dimmed colors to white!)
+  const sourceCadData = drawing.cadData;
   const displayCadData = useMemo(() => {
-    if (!drawing.cadData) return drawing.cadData;
+    if (!sourceCadData) return sourceCadData;
     const cropBounds = cleanupMode && selectedView ? selectedView.cropBounds : null;
     const cMinX = cropBounds ? Math.min(cropBounds.x, cropBounds.x + cropBounds.width) : -Infinity;
     const cMaxX = cropBounds ? Math.max(cropBounds.x, cropBounds.x + cropBounds.width) : Infinity;
     const cMinY = cropBounds ? Math.min(cropBounds.y, cropBounds.y + cropBounds.height) : -Infinity;
     const cMaxY = cropBounds ? Math.max(cropBounds.y, cropBounds.y + cropBounds.height) : Infinity;
 
-    const entities: typeof drawing.cadData.entities = [];
-    for (const ent of drawing.cadData.entities) {
+    const entities: typeof sourceCadData.entities = [];
+    for (const ent of sourceCadData.entities) {
       if (ent.type === "text" || ent.type === "leader") {
         if (textDisplayMode === "hide") continue;
         if (cropBounds && ent.type === "text") {
@@ -514,9 +515,9 @@ export function DrawingViewExtractorModal({
       entities.push({ ...ent, lineWidth: Math.max(1.8, ent.lineWidth || 1.8) });
     }
 
-    return { ...drawing.cadData, entities };
+    return { ...sourceCadData, entities };
   }, [
-    drawing.cadData,
+    sourceCadData,
     cleanupMode,
     selectedView,
     cropEntityIdSet,

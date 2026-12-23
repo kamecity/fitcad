@@ -6,6 +6,8 @@ import { createStealth404Response } from "@/lib/stealth-404";
 import {
   loadModelDrawingsForSet,
   normalizeStringArray,
+  reconcileExcludedDrawingIds,
+  resolveLinkedDrawingIds,
   serializeModelComment,
 } from "@/lib/model-set-helper";
 
@@ -38,6 +40,10 @@ export async function GET(
       folderId: modelSet.folderId,
       drawingIds: normalizeStringArray(modelSet.drawingIdsJson),
       excludedDrawingIds: normalizeStringArray(modelSet.excludedDrawingIdsJson),
+      clashCount: Array.isArray(modelSet.clashSummaryJson)
+        ? modelSet.clashSummaryJson.length
+        : 0,
+      lastClashCheckedAt: modelSet.lastClashCheckedAt,
       isProtected: modelSet.isProtected,
       shareToken: modelSet.shareToken,
       shareActive: modelSet.shareActive,
@@ -96,13 +102,26 @@ export async function PATCH(
   }
   if (Array.isArray(body.drawingIds)) {
     const raw = normalizeStringArray(body.drawingIds);
-    const valid = await prisma.drawing.findMany({
-      where: { tenantId: ctx.tenant.id, deletedAt: null, id: { in: raw } },
-      select: { id: true },
-    });
-    nextData.drawingIdsJson = valid.map((d) => d.id);
-  }
-  if (Array.isArray(body.excludedDrawingIds)) {
+    const valid =
+      raw.length > 0
+        ? await prisma.drawing.findMany({
+            where: { tenantId: ctx.tenant.id, deletedAt: null, id: { in: raw } },
+            select: { id: true },
+          })
+        : [];
+    const linkedIds = resolveLinkedDrawingIds(
+      raw,
+      new Set(valid.map((d) => d.id))
+    );
+    nextData.drawingIdsJson = linkedIds;
+    const baseExcluded = Array.isArray(body.excludedDrawingIds)
+      ? body.excludedDrawingIds
+      : modelSet.excludedDrawingIdsJson;
+    nextData.excludedDrawingIdsJson = reconcileExcludedDrawingIds(
+      baseExcluded,
+      linkedIds
+    );
+  } else if (Array.isArray(body.excludedDrawingIds)) {
     nextData.excludedDrawingIdsJson = normalizeStringArray(
       body.excludedDrawingIds
     );
@@ -128,6 +147,10 @@ export async function PATCH(
       folderId: updated.folderId,
       drawingIds: normalizeStringArray(updated.drawingIdsJson),
       excludedDrawingIds: normalizeStringArray(updated.excludedDrawingIdsJson),
+      clashCount: Array.isArray(updated.clashSummaryJson)
+        ? updated.clashSummaryJson.length
+        : 0,
+      lastClashCheckedAt: updated.lastClashCheckedAt,
       isProtected: updated.isProtected,
       shareToken: updated.shareToken,
       shareActive: updated.shareActive,

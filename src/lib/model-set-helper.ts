@@ -34,6 +34,97 @@ export function normalizeStringArray(json: unknown): string[] {
   return json.filter((v): v is string => typeof v === "string" && v.length > 0);
 }
 
+export function resolveLinkedDrawingIds(
+  rawIds: unknown,
+  validDrawingIds: Set<string>
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of normalizeStringArray(rawIds)) {
+    if (!validDrawingIds.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+export function reconcileExcludedDrawingIds(
+  excludedIds: unknown,
+  linkedIds: string[]
+): string[] {
+  const linkedSet = new Set(linkedIds);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of normalizeStringArray(excludedIds)) {
+    if (!linkedSet.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+export function computeModelSetMetrics(
+  modelSet: {
+    projectId: string | null;
+    folderId: string | null;
+    drawingIdsJson: unknown;
+    clashSummaryJson?: unknown;
+    lastClashCheckedAt?: Date | null;
+  },
+  catalogDrawings: {
+    id: string;
+    projectId: string | null;
+    folderId: string | null;
+    partCount: number;
+  }[]
+): {
+  effectiveDrawingIds: string[];
+  drawingCount: number;
+  partCount: number;
+  clashCount: number;
+} {
+  const byId = new Map(catalogDrawings.map((d) => [d.id, d] as const));
+  const explicitIds = normalizeStringArray(modelSet.drawingIdsJson);
+  let matched: { id: string; partCount: number }[];
+  if (explicitIds.length > 0) {
+    const seen = new Set<string>();
+    matched = [];
+    for (const id of explicitIds) {
+      if (seen.has(id)) continue;
+      const found = byId.get(id);
+      if (found) {
+        seen.add(id);
+        matched.push(found);
+      }
+    }
+  } else {
+    matched = catalogDrawings
+      .filter((d) =>
+        modelSet.folderId
+          ? d.folderId === modelSet.folderId
+          : modelSet.projectId
+            ? d.projectId === modelSet.projectId
+            : true
+      )
+      .slice(0, 80);
+  }
+
+  let partCount = 0;
+  for (const d of matched) {
+    partCount += Number.isFinite(d.partCount) ? d.partCount : 0;
+  }
+  const clashCount = Array.isArray(modelSet.clashSummaryJson)
+    ? modelSet.clashSummaryJson.length
+    : 0;
+
+  return {
+    effectiveDrawingIds: matched.map((d) => d.id),
+    drawingCount: matched.length,
+    partCount,
+    clashCount,
+  };
+}
+
 export async function loadModelDrawingsForSet(
   tenantId: string,
   modelSet: {

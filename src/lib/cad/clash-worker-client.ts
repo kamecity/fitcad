@@ -84,6 +84,7 @@ self.onmessage = function(ev) {
     const a = boxes[i];
     for (let j = i + 1; j < boxes.length; j++) {
       const b = boxes[j];
+      if (a.isInterpolated || b.isInterpolated) continue;
       if (a.discipline === b.discipline || a.drawingId === b.drawingId) continue;
       const overlapZMin = Math.max(a.zMin, b.zMin);
       const overlapZMax = Math.min(a.zMax, b.zMax);

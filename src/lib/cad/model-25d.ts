@@ -118,6 +118,38 @@ export interface Bounds3D {
   maxZ: number;
 }
 
+export type PrimitiveGeometrySource = "drawing" | "inferred";
+
+export interface Segment2DInput {
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface InterpolatedSegment2D extends Segment2DInput {
+  isInterpolated: true;
+  source: "inferred";
+  interpolationReason: "collinear_gap" | "corner_gap";
+}
+
+export interface NonOrthoAnnotation3D {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  angleDeg: number;
+  deviationDeg: number;
+  label: string;
+  drawingId: string;
+  drawingTitle: string;
+  discipline: DrawingDiscipline;
+}
+
+export const INTERPOLATED_LINE_COLOR = "#2563eb";
+export const DEFAULT_ORTHO_TOLERANCE_DEG = 0.75;
+
 export interface Box3DPrimitive {
   id: string;
   drawingId: string;
@@ -135,6 +167,9 @@ export interface Box3DPrimitive {
   zMax: number;
   isCylinder?: boolean;
   radius?: number;
+  isInterpolated?: boolean;
+  source?: PrimitiveGeometrySource;
+  interpolationReason?: "collinear_gap" | "corner_gap";
   aabb2D: {
     minX: number;
     maxX: number;
@@ -146,6 +181,8 @@ export interface Box3DPrimitive {
 export interface VerticalPlaneSegment3D {
   a: Vec3;
   b: Vec3;
+  isInterpolated?: boolean;
+  source?: PrimitiveGeometrySource;
 }
 
 export interface VerticalPlanePrimitive {
@@ -173,11 +210,14 @@ export interface VerticalPlanePrimitive {
 export interface Scene25D {
   boxes: Box3DPrimitive[];
   verticalPlanes: VerticalPlanePrimitive[];
+  nonOrthoAnnotations: NonOrthoAnnotation3D[];
   bounds: Bounds3D;
   stats: {
     drawingCount: number;
     primitiveCount: number;
     hasUnderground: boolean;
+    interpolatedCount: number;
+    nonOrthoCount: number;
   };
 }
 
@@ -243,7 +283,12 @@ function makeSegmentBox(
   by: number,
   width: number,
   zMin: number,
-  zMax: number
+  zMax: number,
+  meta?: {
+    isInterpolated?: boolean;
+    source?: PrimitiveGeometrySource;
+    interpolationReason?: "collinear_gap" | "corner_gap";
+  }
 ): Box3DPrimitive | null {
   const dx = bx - ax;
   const dy = by - ay;
@@ -271,6 +316,9 @@ function makeSegmentBox(
     angleRad,
     zMin,
     zMax,
+    isInterpolated: meta?.isInterpolated ?? false,
+    source: meta?.source ?? "drawing",
+    interpolationReason: meta?.interpolationReason,
     aabb2D: {
       minX: cx - halfX,
       maxX: cx + halfX,
@@ -278,6 +326,385 @@ function makeSegmentBox(
       maxY: cy + halfY,
     },
   };
+}
+
+function pointToSegDist2D(
+  px: number,
+  py: number,
+  s: Segment2DInput
+): { dist: number; t: number } {
+  const dx = s.x2 - s.x1;
+  const dy = s.y2 - s.y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) {
+    return { dist: Math.hypot(px - s.x1, py - s.y1), t: 0 };
+  }
+  const t = Math.max(0, Math.min(1, ((px - s.x1) * dx + (py - s.y1) * dy) / lenSq));
+  return { dist: Math.hypot(px - (s.x1 + t * dx), py - (s.y1 + t * dy)), t };
+}
+
+/**
+ * 元図面で途切れている・抜けている箇所を自動補完して繋ぐ線分（青色表示用）を生成
+ */
+export function generateInterpolatedSegments2D(
+  segments: Segment2DInput[],
+  options?: {
+    snapTolMm?: number;
+    minGapMm?: number;
+    maxCollinearGapMm?: number;
+    maxCornerGapMm?: number;
+    maxInterpolated?: number;
+  }
+): InterpolatedSegment2D[] {
+  const snapTolMm = options?.snapTolMm ?? 25;
+  const minGapMm = options?.minGapMm ?? 15;
+  const maxCollinearGapMm = options?.maxCollinearGapMm ?? 1500;
+  const maxCornerGapMm = options?.maxCornerGapMm ?? 600;
+  const maxInterpolated = options?.maxInterpolated ?? 80;
+
+  const usable = segments
+    .filter((s) => Math.hypot(s.x2 - s.x1, s.y2 - s.y1) >= 80)
+    .sort(
+      (a, b) =>
+        Math.hypot(b.x2 - b.x1, b.y2 - b.y1) -
+        Math.hypot(a.x2 - a.x1, a.y2 - a.y1)
+    )
+    .slice(0, 160);
+
+  if (usable.length < 2) return [];
+
+  interface OpenEnd {
+    endId: string;
+    segIdx: number;
+    x: number;
+    y: number;
+    outX: number; // unit vector pointing outward past this endpoint
+    outY: number;
+    dirX: number;
+    dirY: number;
+  }
+
+  const openEnds: OpenEnd[] = [];
+  for (let i = 0; i < usable.length; i++) {
+    const s = usable[i];
+    const len = Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
+    const ux = (s.x2 - s.x1) / len;
+    const uy = (s.y2 - s.y1) / len;
+
+    const endpoints: { x: number; y: number; outX: number; outY: number; tag: string }[] = [
+      { x: s.x1, y: s.y1, outX: -ux, outY: -uy, tag: "s" },
+      { x: s.x2, y: s.y2, outX: ux, outY: uy, tag: "e" },
+    ];
+    for (const ep of endpoints) {
+      let touchesOther = false;
+      for (let j = 0; j < usable.length; j++) {
+        if (i === j) continue;
+        if (pointToSegDist2D(ep.x, ep.y, usable[j]).dist <= snapTolMm) {
+          touchesOther = true;
+          break;
+        }
+      }
+      if (!touchesOther) {
+        openEnds.push({
+          endId: `${i}:${ep.tag}`,
+          segIdx: i,
+          x: ep.x,
+          y: ep.y,
+          outX: ep.outX,
+          outY: ep.outY,
+          dirX: ux,
+          dirY: uy,
+        });
+      }
+    }
+  }
+
+  if (openEnds.length < 2) return [];
+
+  type Candidate = {
+    aIdx: number;
+    bIdx: number;
+    cost: number;
+    reason: "collinear_gap" | "corner_gap";
+    segs: { x1: number; y1: number; x2: number; y2: number }[];
+  };
+
+  const cos3Deg = Math.cos((3 * Math.PI) / 180);
+  const cos20Deg = Math.cos((20 * Math.PI) / 180);
+  const candidates: Candidate[] = [];
+
+  for (let i = 0; i < openEnds.length; i++) {
+    const a = openEnds[i];
+    for (let j = i + 1; j < openEnds.length; j++) {
+      const b = openEnds[j];
+      if (a.segIdx === b.segIdx) continue;
+      const gx = b.x - a.x;
+      const gy = b.y - a.y;
+      const gap = Math.hypot(gx, gy);
+      const absDot = Math.abs(a.dirX * b.dirX + a.dirY * b.dirY);
+
+      if (absDot >= cos3Deg) {
+        // Collinear gap bridging
+        if (gap < minGapMm || gap > maxCollinearGapMm) continue;
+        const perp = Math.abs(gx * -a.dirY + gy * a.dirX);
+        if (perp > 80) continue;
+        const dotOutA = (a.outX * gx + a.outY * gy) / gap;
+        const dotOutB = (b.outX * -gx + b.outY * -gy) / gap;
+        if (dotOutA > 0.9 && dotOutB > 0.9) {
+          candidates.push({
+            aIdx: i,
+            bIdx: j,
+            cost: gap,
+            reason: "collinear_gap",
+            segs: [{ x1: a.x, y1: a.y, x2: b.x, y2: b.y }],
+          });
+        }
+      } else if (absDot <= cos20Deg) {
+        // Corner gap ray-ray intersection
+        const denom = a.outX * b.outY - a.outY * b.outX;
+        if (Math.abs(denom) < 1e-4) continue;
+        const tA = (gx * b.outY - gy * b.outX) / denom;
+        const tB = (gx * a.outY - gy * a.outX) / denom;
+        if (
+          tA < -1 ||
+          tB < -1 ||
+          tA > maxCornerGapMm ||
+          tB > maxCornerGapMm ||
+          Math.max(tA, tB) < minGapMm
+        ) {
+          continue;
+        }
+        const safeA = Math.max(0, tA);
+        const safeB = Math.max(0, tB);
+        const px = a.x + a.outX * safeA;
+        const py = a.y + a.outY * safeA;
+        const outSegs: { x1: number; y1: number; x2: number; y2: number }[] = [];
+        if (safeA >= minGapMm) {
+          outSegs.push({ x1: a.x, y1: a.y, x2: px, y2: py });
+        }
+        if (safeB >= minGapMm) {
+          outSegs.push({ x1: b.x, y1: b.y, x2: px, y2: py });
+        }
+        if (outSegs.length > 0) {
+          candidates.push({
+            aIdx: i,
+            bIdx: j,
+            cost: safeA + safeB,
+            reason: "corner_gap",
+            segs: outSegs,
+          });
+        }
+      }
+    }
+  }
+
+  candidates.sort((c1, c2) => c1.cost - c2.cost);
+  const used = new Set<number>();
+  const result: InterpolatedSegment2D[] = [];
+
+  for (const cand of candidates) {
+    if (result.length >= maxInterpolated) break;
+    if (used.has(cand.aIdx) || used.has(cand.bIdx)) continue;
+    used.add(cand.aIdx);
+    used.add(cand.bIdx);
+    for (let k = 0; k < cand.segs.length; k++) {
+      if (result.length >= maxInterpolated) break;
+      const sg = cand.segs[k];
+      result.push({
+        id: `inferred-${usable[openEnds[cand.aIdx].segIdx].id}-${usable[openEnds[cand.bIdx].segIdx].id}-${k}`,
+        x1: sg.x1,
+        y1: sg.y1,
+        x2: sg.x2,
+        y2: sg.y2,
+        isInterpolated: true,
+        source: "inferred",
+        interpolationReason: cand.reason,
+      });
+    }
+  }
+
+  return result;
+}
+
+/**
+ * 隣接線分・部材の接合角度が 90度 / 180度（許容誤差外）の非直交箇所を検出
+ */
+export function detectNonOrthogonalJunctions2D(
+  segments: Segment2DInput[],
+  meta: {
+    drawingId: string;
+    drawingTitle: string;
+    discipline: DrawingDiscipline;
+    z: number;
+  },
+  options?: {
+    toleranceDeg?: number;
+    junctionTolMm?: number;
+    minSegmentLenMm?: number;
+    clusterRadiusMm?: number;
+    maxAnnotations?: number;
+  }
+): NonOrthoAnnotation3D[] {
+  const toleranceDeg = options?.toleranceDeg ?? DEFAULT_ORTHO_TOLERANCE_DEG;
+  const junctionTolMm = options?.junctionTolMm ?? 80;
+  const minSegmentLenMm = options?.minSegmentLenMm ?? 120;
+  const clusterRadiusMm = options?.clusterRadiusMm ?? 350;
+  const maxAnnotations = options?.maxAnnotations ?? 24;
+
+  const usable = segments
+    .filter((s) => Math.hypot(s.x2 - s.x1, s.y2 - s.y1) >= minSegmentLenMm)
+    .sort(
+      (a, b) =>
+        Math.hypot(b.x2 - b.x1, b.y2 - b.y1) -
+        Math.hypot(a.x2 - a.x1, a.y2 - a.y1)
+    )
+    .slice(0, 160);
+
+  if (usable.length < 2) return [];
+
+  const evalAngle = (
+    ux1: number,
+    uy1: number,
+    ux2: number,
+    uy2: number
+  ): { angleDeg: number; deviationDeg: number } => {
+    const dot = Math.max(-1, Math.min(1, ux1 * ux2 + uy1 * uy2));
+    const angleDeg = (Math.acos(dot) * 180) / Math.PI;
+    const deviationDeg = Math.min(
+      Math.abs(angleDeg),
+      Math.abs(angleDeg - 90),
+      Math.abs(angleDeg - 180)
+    );
+    return { angleDeg, deviationDeg };
+  };
+
+  type RawHit = {
+    key: string;
+    x: number;
+    y: number;
+    angleDeg: number;
+    deviationDeg: number;
+  };
+  const rawHits: RawHit[] = [];
+
+  for (let i = 0; i < usable.length; i++) {
+    const s1 = usable[i];
+    const len1 = Math.hypot(s1.x2 - s1.x1, s1.y2 - s1.y1);
+    const u1x = (s1.x2 - s1.x1) / len1;
+    const u1y = (s1.y2 - s1.y1) / len1;
+    const ends1 = [
+      { x: s1.x1, y: s1.y1, outX: u1x, outY: u1y },
+      { x: s1.x2, y: s1.y2, outX: -u1x, outY: -u1y },
+    ];
+
+    for (let j = i + 1; j < usable.length; j++) {
+      const s2 = usable[j];
+      const len2 = Math.hypot(s2.x2 - s2.x1, s2.y2 - s2.y1);
+      const u2x = (s2.x2 - s2.x1) / len2;
+      const u2y = (s2.y2 - s2.y1) / len2;
+      const ends2 = [
+        { x: s2.x1, y: s2.y1, outX: u2x, outY: u2y },
+        { x: s2.x2, y: s2.y2, outX: -u2x, outY: -u2y },
+      ];
+
+      // 1) Endpoint-to-endpoint junction
+      let matchedEnd = false;
+      for (const e1 of ends1) {
+        for (const e2 of ends2) {
+          const d = Math.hypot(e1.x - e2.x, e1.y - e2.y);
+          if (d <= junctionTolMm) {
+            const { angleDeg, deviationDeg } = evalAngle(
+              e1.outX,
+              e1.outY,
+              e2.outX,
+              e2.outY
+            );
+            if (deviationDeg > toleranceDeg) {
+              rawHits.push({
+                key: `${s1.id}-${s2.id}`,
+                x: (e1.x + e2.x) / 2,
+                y: (e1.y + e2.y) / 2,
+                angleDeg,
+                deviationDeg,
+              });
+            }
+            matchedEnd = true;
+            break;
+          }
+        }
+        if (matchedEnd) break;
+      }
+      if (matchedEnd) continue;
+
+      // 2) Endpoint-to-interior T-junction
+      for (const e1 of ends1) {
+        const res = pointToSegDist2D(e1.x, e1.y, s2);
+        if (res.dist <= 40 && res.t >= 0.05 && res.t <= 0.95) {
+          const { angleDeg, deviationDeg } = evalAngle(
+            e1.outX,
+            e1.outY,
+            u2x,
+            u2y
+          );
+          if (deviationDeg > toleranceDeg) {
+            rawHits.push({
+              key: `${s1.id}-t-${s2.id}`,
+              x: e1.x,
+              y: e1.y,
+              angleDeg,
+              deviationDeg,
+            });
+          }
+          break;
+        }
+      }
+      for (const e2 of ends2) {
+        const res = pointToSegDist2D(e2.x, e2.y, s1);
+        if (res.dist <= 40 && res.t >= 0.05 && res.t <= 0.95) {
+          const { angleDeg, deviationDeg } = evalAngle(
+            e2.outX,
+            e2.outY,
+            u1x,
+            u1y
+          );
+          if (deviationDeg > toleranceDeg) {
+            rawHits.push({
+              key: `${s2.id}-t-${s1.id}`,
+              x: e2.x,
+              y: e2.y,
+              angleDeg,
+              deviationDeg,
+            });
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  rawHits.sort((a, b) => b.deviationDeg - a.deviationDeg);
+  const clustered: NonOrthoAnnotation3D[] = [];
+  for (const h of rawHits) {
+    if (clustered.length >= maxAnnotations) break;
+    const tooClose = clustered.some(
+      (ex) => Math.hypot(ex.x - h.x, ex.y - h.y) < clusterRadiusMm
+    );
+    if (tooClose) continue;
+    const roundedAngle = Math.round(h.angleDeg * 10) / 10;
+    clustered.push({
+      id: `angle-${meta.drawingId}-${h.key}-${clustered.length}`,
+      x: Math.round(h.x),
+      y: Math.round(h.y),
+      z: Math.round(meta.z),
+      angleDeg: roundedAngle,
+      deviationDeg: Math.round(h.deviationDeg * 10) / 10,
+      label: `角度確認 ${roundedAngle.toFixed(1)}°`,
+      drawingId: meta.drawingId,
+      drawingTitle: meta.drawingTitle,
+      discipline: meta.discipline,
+    });
+  }
+  return clustered;
 }
 
 function makeCylinderBox(
@@ -327,6 +754,8 @@ export function build25DScene(
 ): Scene25D {
   const boxes: Box3DPrimitive[] = [];
   const verticalPlanes: VerticalPlanePrimitive[] = [];
+  const nonOrthoAnnotations: NonOrthoAnnotation3D[] = [];
+  let interpolatedCount = 0;
   let minX = Infinity;
   let maxX = -Infinity;
   let minY = Infinity;
@@ -334,6 +763,13 @@ export function build25DScene(
   let minZ = Infinity;
   let maxZ = -Infinity;
   let activeDrawings = 0;
+
+  const pushAnnotations = (items: NonOrthoAnnotation3D[]) => {
+    for (const item of items) {
+      if (nonOrthoAnnotations.length >= 40) break;
+      nonOrthoAnnotations.push(item);
+    }
+  };
 
   const expandBounds = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
     if (x0 < minX) minX = x0;
@@ -398,19 +834,26 @@ export function build25DScene(
             floorLabel: `${view.planAnchor?.gridLabelX || "X1"}-${view.planAnchor?.gridLabelY || "Y1"}`,
           };
           const lineW = Math.max(120, Math.min(360, vDiscMeta.defaultWidthMm));
+          const planSegs2D: Segment2DInput[] = [];
 
           for (const seg of cropped.segments) {
+            const wx1 = (seg.x1 - ax) * factor;
+            const wy1 = (seg.y1 - ay) * factor;
+            const wx2 = (seg.x2 - ax) * factor;
+            const wy2 = (seg.y2 - ay) * factor;
+            planSegs2D.push({ id: seg.id, x1: wx1, y1: wy1, x2: wx2, y2: wy2 });
             const box = makeSegmentBox(
               `${d.id}:${view.id}:${seg.id}`,
               viewInput,
               vDiscMeta.color,
-              (seg.x1 - ax) * factor,
-              (seg.y1 - ay) * factor,
-              (seg.x2 - ax) * factor,
-              (seg.y2 - ay) * factor,
+              wx1,
+              wy1,
+              wx2,
+              wy2,
               lineW,
               zMin,
-              zMax
+              zMax,
+              { source: "drawing", isInterpolated: false }
             );
             if (box) {
               boxes.push(box);
@@ -424,6 +867,46 @@ export function build25DScene(
               );
             }
           }
+          const inferredSegs = generateInterpolatedSegments2D(planSegs2D);
+          for (const inf of inferredSegs) {
+            const box = makeSegmentBox(
+              `${d.id}:${view.id}:${inf.id}`,
+              viewInput,
+              INTERPOLATED_LINE_COLOR,
+              inf.x1,
+              inf.y1,
+              inf.x2,
+              inf.y2,
+              Math.max(110, lineW * 0.8),
+              zMin,
+              zMax,
+              {
+                source: "inferred",
+                isInterpolated: true,
+                interpolationReason: inf.interpolationReason,
+              }
+            );
+            if (box) {
+              boxes.push(box);
+              interpolatedCount += 1;
+              expandBounds(
+                box.aabb2D.minX,
+                box.aabb2D.maxX,
+                box.aabb2D.minY,
+                box.aabb2D.maxY,
+                zMin,
+                zMax
+              );
+            }
+          }
+          pushAnnotations(
+            detectNonOrthogonalJunctions2D([...planSegs2D, ...inferredSegs], {
+              drawingId: d.id,
+              drawingTitle: viewInput.title,
+              discipline: view.discipline,
+              z: zMax,
+            })
+          );
           for (const c of cropped.circles) {
             const cyl = makeCylinderBox(
               `${d.id}:${view.id}:${c.id}`,
@@ -458,6 +941,7 @@ export function build25DScene(
             : 0;
 
           const segments: VerticalPlaneSegment3D[] = [];
+          const sectionSegs2D: Segment2DInput[] = [];
           let pMinX = Infinity;
           let pMaxX = -Infinity;
           let pMinY = Infinity;
@@ -474,6 +958,7 @@ export function build25DScene(
             const u2 = (seg.x2 - sx) * factor;
             const v2 = elevZ + (seg.y2 - sy) * factor;
             if (Math.hypot(u2 - u1, v2 - v1) < 1) continue;
+            sectionSegs2D.push({ id: seg.id, x1: u1, y1: v1, x2: u2, y2: v2 });
 
             const a: Vec3 =
               axis === "Y"
@@ -483,7 +968,27 @@ export function build25DScene(
               axis === "Y"
                 ? { x: offset, y: u2, z: v2 }
                 : { x: u2, y: offset, z: v2 };
-            segments.push({ a, b });
+            segments.push({ a, b, source: "drawing", isInterpolated: false });
+            pMinX = Math.min(pMinX, a.x, b.x);
+            pMaxX = Math.max(pMaxX, a.x, b.x);
+            pMinY = Math.min(pMinY, a.y, b.y);
+            pMaxY = Math.max(pMaxY, a.y, b.y);
+            pMinZ = Math.min(pMinZ, a.z, b.z);
+            pMaxZ = Math.max(pMaxZ, a.z, b.z);
+          }
+
+          const inferredVert = generateInterpolatedSegments2D(sectionSegs2D);
+          for (const inf of inferredVert) {
+            const a: Vec3 =
+              axis === "Y"
+                ? { x: offset, y: inf.x1, z: inf.y1 }
+                : { x: inf.x1, y: offset, z: inf.y1 };
+            const b: Vec3 =
+              axis === "Y"
+                ? { x: offset, y: inf.x2, z: inf.y2 }
+                : { x: inf.x2, y: offset, z: inf.y2 };
+            segments.push({ a, b, source: "inferred", isInterpolated: true });
+            interpolatedCount += 1;
             pMinX = Math.min(pMinX, a.x, b.x);
             pMaxX = Math.max(pMaxX, a.x, b.x);
             pMinY = Math.min(pMinY, a.y, b.y);
@@ -591,6 +1096,8 @@ export function build25DScene(
         segments.push({
           a: { x: wx1, y: planeY, z: wz1 },
           b: { x: wx2, y: planeY, z: wz2 },
+          source: "drawing",
+          isInterpolated: false,
         });
         pMinX = Math.min(pMinX, wx1, wx2);
         pMaxX = Math.max(pMaxX, wx1, wx2);
@@ -658,6 +1165,7 @@ export function build25DScene(
     const zMax = Math.max(baseZ, baseZ + extH);
     const defaultWidth = discMeta.defaultWidthMm;
     let addedForDrawing = 0;
+    const legacySegs2D: Segment2DInput[] = [];
 
     for (const ent of sorted) {
       if (addedForDrawing >= MAX_PRIMITIVES_PER_DRAWING) break;
@@ -668,17 +1176,23 @@ export function build25DScene(
             : d.drawingKind === "RETAINING"
               ? Math.max(220, defaultWidth)
               : defaultWidth;
+        const wx1 = ent.p1.x - ox;
+        const wy1 = ent.p1.y - oy;
+        const wx2 = ent.p2.x - ox;
+        const wy2 = ent.p2.y - oy;
+        legacySegs2D.push({ id: ent.id, x1: wx1, y1: wy1, x2: wx2, y2: wy2 });
         const box = makeSegmentBox(
           `${d.id}:${ent.id}`,
           d,
           discMeta.color,
-          ent.p1.x - ox,
-          ent.p1.y - oy,
-          ent.p2.x - ox,
-          ent.p2.y - oy,
+          wx1,
+          wy1,
+          wx2,
+          wy2,
           w,
           zMin,
-          zMax
+          zMax,
+          { source: "drawing", isInterpolated: false }
         );
         if (box) {
           boxes.push(box);
@@ -696,6 +1210,12 @@ export function build25DScene(
         const rMaxY = Math.max(y0, y1);
         const w = Math.max(60, rMaxX - rMinX);
         const h = Math.max(60, rMaxY - rMinY);
+        legacySegs2D.push(
+          { id: `${ent.id}-b`, x1: rMinX, y1: rMinY, x2: rMaxX, y2: rMinY },
+          { id: `${ent.id}-r`, x1: rMaxX, y1: rMinY, x2: rMaxX, y2: rMaxY },
+          { id: `${ent.id}-t`, x1: rMaxX, y1: rMaxY, x2: rMinX, y2: rMaxY },
+          { id: `${ent.id}-l`, x1: rMinX, y1: rMaxY, x2: rMinX, y2: rMinY }
+        );
         const box: Box3DPrimitive = {
           id: `${d.id}:${ent.id}`,
           drawingId: d.id,
@@ -711,6 +1231,8 @@ export function build25DScene(
           angleRad: 0,
           zMin,
           zMax,
+          source: "drawing",
+          isInterpolated: false,
           aabb2D: { minX: rMinX, maxX: rMaxX, minY: rMinY, maxY: rMaxY },
         };
         boxes.push(box);
@@ -736,17 +1258,23 @@ export function build25DScene(
           if (addedForDrawing >= MAX_PRIMITIVES_PER_DRAWING) break;
           const p0 = ent.points[i];
           const p1 = ent.points[i + 1];
+          const wx1 = p0.x - ox;
+          const wy1 = p0.y - oy;
+          const wx2 = p1.x - ox;
+          const wy2 = p1.y - oy;
+          legacySegs2D.push({ id: `${ent.id}-${i}`, x1: wx1, y1: wy1, x2: wx2, y2: wy2 });
           const box = makeSegmentBox(
             `${d.id}:${ent.id}:${i}`,
             d,
             discMeta.color,
-            p0.x - ox,
-            p0.y - oy,
-            p1.x - ox,
-            p1.y - oy,
+            wx1,
+            wy1,
+            wx2,
+            wy2,
             defaultWidth,
             zMin,
-            zMax
+            zMax,
+            { source: "drawing", isInterpolated: false }
           );
           if (box) {
             boxes.push(box);
@@ -756,25 +1284,69 @@ export function build25DScene(
         }
       }
     }
+
+    const legacyInferred = generateInterpolatedSegments2D(legacySegs2D);
+    for (const inf of legacyInferred) {
+      const box = makeSegmentBox(
+        `${d.id}:${inf.id}`,
+        d,
+        INTERPOLATED_LINE_COLOR,
+        inf.x1,
+        inf.y1,
+        inf.x2,
+        inf.y2,
+        Math.max(110, defaultWidth * 0.8),
+        zMin,
+        zMax,
+        {
+          source: "inferred",
+          isInterpolated: true,
+          interpolationReason: inf.interpolationReason,
+        }
+      );
+      if (box) {
+        boxes.push(box);
+        interpolatedCount += 1;
+        expandBounds(box.aabb2D.minX, box.aabb2D.maxX, box.aabb2D.minY, box.aabb2D.maxY, zMin, zMax);
+      }
+    }
+    pushAnnotations(
+      detectNonOrthogonalJunctions2D([...legacySegs2D, ...legacyInferred], {
+        drawingId: d.id,
+        drawingTitle: d.title,
+        discipline: d.discipline,
+        z: zMax,
+      })
+    );
   }
 
   if (!Number.isFinite(minX)) {
     return {
       boxes: [],
       verticalPlanes: [],
+      nonOrthoAnnotations: [],
       bounds: { minX: -2000, maxX: 2000, minY: -2000, maxY: 2000, minZ: 0, maxZ: 3000 },
-      stats: { drawingCount: activeDrawings, primitiveCount: 0, hasUnderground: false },
+      stats: {
+        drawingCount: activeDrawings,
+        primitiveCount: 0,
+        hasUnderground: false,
+        interpolatedCount: 0,
+        nonOrthoCount: 0,
+      },
     };
   }
 
   return {
     boxes,
     verticalPlanes,
+    nonOrthoAnnotations,
     bounds: { minX, maxX, minY, maxY, minZ, maxZ },
     stats: {
       drawingCount: activeDrawings,
       primitiveCount: boxes.length + verticalPlanes.length,
       hasUnderground: minZ < -10,
+      interpolatedCount,
+      nonOrthoCount: nonOrthoAnnotations.length,
     },
   };
 }
@@ -856,6 +1428,7 @@ export function detectModelClashes(scene: Scene25D): ModelClashItem[] {
     const a = boxes[i];
     for (let j = i + 1; j < boxes.length; j++) {
       const b = boxes[j];
+      if (a.isInterpolated || b.isInterpolated) continue;
       if (a.discipline === b.discipline) continue;
       if (a.drawingId === b.drawingId) continue;
 

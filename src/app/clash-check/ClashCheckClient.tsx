@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  ArrowLeft,
   Box,
   Check,
   ChevronDown,
@@ -11,10 +12,13 @@ import {
   Copy,
   Crop,
   ExternalLink,
+  FilePlus2,
   LayoutGrid,
+  List,
   Lock,
   MapPin,
   MessageSquare,
+  Pencil,
   Plus,
   QrCode,
   Send,
@@ -36,6 +40,7 @@ import {
   type DrawingKind,
   type ModelClashItem,
   type ModelDrawingInput,
+  type NonOrthoAnnotation3D,
   type Vec3,
 } from "@/lib/cad/model-25d";
 import { runClashCheckInWorker } from "@/lib/cad/clash-worker-client";
@@ -55,6 +60,10 @@ interface ModelSetSummary {
   folderId: string | null;
   drawingIds: string[];
   excludedDrawingIds: string[];
+  drawingCount?: number;
+  partCount?: number;
+  clashCount?: number;
+  lastClashCheckedAt?: string | null;
   isProtected: boolean;
   shareToken: string | null;
   shareActive: boolean;
@@ -77,6 +86,7 @@ interface DrawingCatalogItem {
   originX: number;
   originY: number;
   isProtected: boolean;
+  partCount?: number;
   updatedAt: string;
 }
 
@@ -155,7 +165,9 @@ export function ClashCheckClient({
     () => new Set(DISCIPLINE_OPTIONS.map((d) => d.value))
   );
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
-  const [viewportMode, setViewportMode] = useState<"3d" | "premodel">("3d");
+  // 3-tier navigation: "models" = Tier 1 (model list + 3D clash check), "builder" = Tier 2 (free-placement canvas), Tier 3 = DrawingViewExtractorModal
+  const [activeTier, setActiveTier] = useState<"models" | "builder">("models");
+  const [modelListViewMode, setModelListViewMode] = useState<"card" | "list">("card");
   const [savingPreModel, setSavingPreModel] = useState(false);
   const [expandedDrawingId, setExpandedDrawingId] = useState<string | null>(null);
   const [metaDrafts, setMetaDrafts] = useState<
@@ -182,6 +194,8 @@ export function ClashCheckClient({
     targetZ: 1000,
   });
   const [showClashes, setShowClashes] = useState(true);
+  const [showNonOrthoAnnotations, setShowNonOrthoAnnotations] = useState(true);
+  const [activeNonOrthoId, setActiveNonOrthoId] = useState<string | null>(null);
   const [workerClashes, setWorkerClashes] = useState<ModelClashItem[]>([]);
   const [clashQuota, setClashQuota] = useState<{
     usedCount: number;
@@ -206,12 +220,21 @@ export function ClashCheckClient({
   const [pendingBody, setPendingBody] = useState("");
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
 
-  // Create Model Set modal
+  // Create Model modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newSetName, setNewSetName] = useState("");
   const [newSetProjectId, setNewSetProjectId] = useState(initialProjectId || "");
   const [newSetFolderId, setNewSetFolderId] = useState(initialFolderId || "");
   const [newSetDrawingIds, setNewSetDrawingIds] = useState<Set<string>>(new Set());
+  const [createDrawingSearch, setCreateDrawingSearch] = useState("");
+
+  // Edit Linked Drawings modal
+  const [showEditDrawingsModal, setShowEditDrawingsModal] = useState(false);
+  const [editModelName, setEditModelName] = useState("");
+  const [editDrawingIds, setEditDrawingIds] = useState<Set<string>>(new Set());
+  const [editDrawingFilterProject, setEditDrawingFilterProject] = useState("");
+  const [editDrawingSearch, setEditDrawingSearch] = useState("");
+  const [savingEditDrawings, setSavingEditDrawings] = useState(false);
 
   // Share QR Modal
   const [showShareModal, setShowShareModal] = useState(false);
@@ -471,16 +494,107 @@ export function ClashCheckClient({
       error?: string;
     };
     if (!res.ok || !out.modelSet) {
-      setStatusNotice(out.error || "モデルセットの作成に失敗しました。");
+      setStatusNotice(out.error || "モデルの作成に失敗しました。");
       return;
     }
     setShowCreateModal(false);
     setNewSetName("");
     setNewSetDrawingIds(new Set());
+    setCreateDrawingSearch("");
     await loadCatalog();
     setSelectedModelId(out.modelSet.id);
-    setStatusNotice(`モデルセット「${out.modelSet.name}」を作成しました。`);
+    setActiveTier("models");
+    setStatusNotice(`モデル「${out.modelSet.name}」を作成しました。`);
   };
+
+  const openEditDrawingsModal = () => {
+    if (!activeModel) return;
+    setEditModelName(activeModel.name);
+    const currentIds =
+      activeModel.drawingIds.length > 0
+        ? activeModel.drawingIds
+        : loadedDrawings.map((d) => d.id);
+    setEditDrawingIds(new Set(currentIds));
+    setEditDrawingFilterProject("");
+    setEditDrawingSearch("");
+    setExpandedDrawingId(null);
+    setShowEditDrawingsModal(true);
+  };
+
+  const handleSaveEditDrawings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeModel || activeModel.isProtected) return;
+    const trimmedName = editModelName.trim();
+    if (!trimmedName) {
+      setStatusNotice("モデル名を入力してください。");
+      return;
+    }
+    setSavingEditDrawings(true);
+    try {
+      const res = await fetch(`/api/models/${activeModel.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: trimmedName,
+          drawingIds: Array.from(editDrawingIds),
+        }),
+      });
+      const out = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setStatusNotice(out.error || "紐づけ図面の保存に失敗しました。");
+        return;
+      }
+      setShowEditDrawingsModal(false);
+      await Promise.all([loadModelDetail(activeModel.id), loadCatalog()]);
+      setStatusNotice(
+        `モデル「${trimmedName}」の紐づけ図面（${editDrawingIds.size}件）を更新しました。`
+      );
+    } finally {
+      setSavingEditDrawings(false);
+    }
+  };
+
+  const focusNonOrtho = (ann: NonOrthoAnnotation3D) => {
+    setActiveNonOrthoId(ann.id);
+    setActiveClashId(null);
+    setCamera((prev) => ({
+      ...prev,
+      targetX: ann.x,
+      targetY: ann.y,
+      targetZ: ann.z,
+      dist: Math.max(3000, Math.min(8500, prev.dist * 0.7)),
+    }));
+  };
+
+  const totalPartsCount = useMemo(
+    () => loadedDrawings.reduce((acc, d) => acc + (d.drawingViews?.length || 0), 0),
+    [loadedDrawings]
+  );
+
+  const filteredCreateDrawings = useMemo(() => {
+    const q = createDrawingSearch.trim().toLowerCase();
+    return catalogDrawings.filter((d) => {
+      if (newSetFolderId && d.folderId !== newSetFolderId) return false;
+      if (!newSetFolderId && newSetProjectId && d.projectId !== newSetProjectId) return false;
+      if (q) {
+        const hay = `${d.title} ${d.drawingNumber} ${d.floorLabel}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [catalogDrawings, newSetProjectId, newSetFolderId, createDrawingSearch]);
+
+  const filteredEditDrawings = useMemo(() => {
+    const q = editDrawingSearch.trim().toLowerCase();
+    return catalogDrawings.filter((d) => {
+      if (editDrawingFilterProject && d.projectId !== editDrawingFilterProject) return false;
+      if (q) {
+        const hay = `${d.title} ${d.drawingNumber} ${d.floorLabel}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [catalogDrawings, editDrawingFilterProject, editDrawingSearch]);
 
   const handleToggleProtect = async () => {
     if (!activeModel) return;
@@ -730,161 +844,189 @@ export function ClashCheckClient({
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <MemberHeader user={user} activeRoute="clash-check" />
 
-      {/* Action Toolbar */}
-      <div className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1.5 font-bold text-sm text-slate-900 dark:text-white">
-            <Box className="h-4 w-4 text-amber-600" />
-            <span>干渉チェック</span>
-          </div>
-          <select
-            value={selectedModelId || ""}
-            onChange={(e) => setSelectedModelId(e.target.value || null)}
-            data-testid="model-set-select"
-            className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-semibold"
-          >
-            {modelSets.length === 0 && <option value="">モデルセット未作成</option>}
-            {modelSets.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.isProtected ? "🔒 " : ""}
-                {m.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            data-testid="btn-open-create-model"
-            onClick={() => {
-              setNewSetName("");
-              setNewSetProjectId(initialProjectId || "");
-              setNewSetFolderId(initialFolderId || "");
-              setShowCreateModal(true);
-            }}
-            className="inline-flex items-center gap-1 rounded-md bg-blue-600 hover:bg-blue-700 px-2.5 py-1 font-bold text-white"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>新規モデルセット</span>
-          </button>
-        </div>
-
-        {activeModel && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className="inline-flex items-center rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5">
-              <button
-                type="button"
-                data-testid="clash-mode-premodel"
-                aria-pressed={viewportMode === "premodel"}
-                onClick={() => setViewportMode("premodel")}
-                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-bold transition ${
-                  viewportMode === "premodel"
-                    ? "bg-cyan-600 text-white"
-                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-                }`}
-              >
-                <LayoutGrid className="h-3 w-3" />
-                <span>モデル前配置</span>
-              </button>
-              <button
-                type="button"
-                data-testid="clash-mode-3d"
-                aria-pressed={viewportMode === "3d"}
-                onClick={() => setViewportMode("3d")}
-                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-bold transition ${
-                  viewportMode === "3d"
-                    ? "bg-amber-600 text-white"
-                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-                }`}
-              >
-                <Box className="h-3 w-3" />
-                <span>3Dモデル</span>
-              </button>
+      {/* Tier-specific Header Toolbar */}
+      {activeTier === "models" ? (
+        <div className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1.5 font-bold text-sm text-slate-900 dark:text-white">
+              <Box className="h-4 w-4 text-amber-600" />
+              <span>干渉チェック</span>
             </div>
-            <button
-              type="button"
-              data-testid="btn-run-clash-check"
-              onClick={() => void handleMeteredClashCheckRun()}
-              className="inline-flex items-center gap-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white px-2.5 py-1 font-bold"
-              title="ブラウザ内で干渉チェックを実行し結果を保存します"
-            >
-              <AlertTriangle className="h-3.5 w-3.5" />
-              <span>
-                干渉チェック実行 (
-                {clashQuota.monthlyLimit === null
-                  ? "無制限"
-                  : `${clashQuota.usedCount}/${clashQuota.monthlyLimit}回`}
-                )
+            {activeModel && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-0.5 text-[11px] font-bold">
+                {activeModel.isProtected && <Lock className="h-3 w-3 text-amber-500" />}
+                <span className="max-w-[220px] truncate">{activeModel.name}</span>
               </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowClashes((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-bold ${
-                showClashes
-                  ? "border-red-400 bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300"
-                  : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
-              }`}
-            >
-              <span>干渉ハイライト ({clashes.length})</span>
-            </button>
-            <button
-              type="button"
-              data-testid="model-btn-toggle-protect"
-              onClick={() => void handleToggleProtect()}
-              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-bold ${
-                activeModel.isProtected
-                  ? "border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
-                  : "border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
-              }`}
-            >
-              {activeModel.isProtected ? (
-                <>
-                  <Lock className="h-3.5 w-3.5" />
-                  <span>保護中</span>
-                </>
-              ) : (
-                <>
-                  <Unlock className="h-3.5 w-3.5" />
-                  <span>保護</span>
-                </>
+            )}
+          </div>
+
+          {activeModel && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="btn-enter-model-builder"
+                onClick={() => setActiveTier("builder")}
+                className="inline-flex items-center gap-1 rounded-md bg-cyan-600 hover:bg-cyan-700 text-white px-2.5 py-1 font-bold"
+                title="モデルパーツの配置や通り芯接続を行います"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span>モデル編集（配置と組立）</span>
+              </button>
+              <button
+                type="button"
+                data-testid="btn-open-edit-drawings"
+                disabled={Boolean(activeModel.isProtected)}
+                onClick={openEditDrawingsModal}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-2.5 py-1 font-bold disabled:opacity-40"
+                title="モデルに紐づく図面を追加または解除します"
+              >
+                <FilePlus2 className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                <span>紐づけ図面を編集</span>
+              </button>
+              <button
+                type="button"
+                data-testid="btn-run-clash-check"
+                onClick={() => void handleMeteredClashCheckRun()}
+                className="inline-flex items-center gap-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white px-2.5 py-1 font-bold"
+                title="ブラウザ内で干渉チェックを実行し結果を保存します"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>
+                  干渉チェック実行 (
+                  {clashQuota.monthlyLimit === null
+                    ? "無制限"
+                    : `${clashQuota.usedCount}/${clashQuota.monthlyLimit}回`}
+                  )
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowClashes((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-bold ${
+                  showClashes
+                    ? "border-red-400 bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300"
+                    : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                <span>干渉ハイライト ({clashes.length})</span>
+              </button>
+              <button
+                type="button"
+                data-testid="toggle-non-ortho-annotations"
+                aria-pressed={showNonOrthoAnnotations}
+                onClick={() => setShowNonOrthoAnnotations((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-bold ${
+                  showNonOrthoAnnotations
+                    ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                    : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                }`}
+                title="90度や180度以外の接合角度の注記バッジを表示します"
+              >
+                <span>非直交注記 ({scene.nonOrthoAnnotations.length})</span>
+              </button>
+              <button
+                type="button"
+                data-testid="model-btn-toggle-protect"
+                onClick={() => void handleToggleProtect()}
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-bold ${
+                  activeModel.isProtected
+                    ? "border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                    : "border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                }`}
+              >
+                {activeModel.isProtected ? (
+                  <>
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>保護中</span>
+                  </>
+                ) : (
+                  <>
+                    <Unlock className="h-3.5 w-3.5" />
+                    <span>保護</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                data-testid="model-btn-share-qr"
+                onClick={() => void openShareModal()}
+                className="inline-flex items-center gap-1 rounded-md border border-blue-400 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-2.5 py-1 font-bold hover:bg-blue-100"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                <span>QR共有</span>
+              </button>
+              {!activeModel.isProtected && (
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteModelSet()}
+                  className="rounded-md border border-slate-300 dark:border-slate-700 p-1 text-slate-500 hover:text-red-600"
+                  title="モデル削除"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
               )}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div
+          data-testid="model-builder-header"
+          className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="btn-back-to-model-list"
+              onClick={() => {
+                setActiveTier("models");
+                void loadCatalog();
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-2.5 py-1 font-bold"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>モデル一覧へ戻る</span>
+            </button>
+            <div className="inline-flex items-center gap-1.5 font-bold text-sm text-slate-900 dark:text-white">
+              <LayoutGrid className="h-4 w-4 text-cyan-600" />
+              <span className="max-w-[260px] truncate">{activeModel?.name || "モデル作成"}</span>
+            </div>
+            <span className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              図面 {loadedDrawings.length}件
+            </span>
+            <span className="rounded bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-800 px-2 py-0.5 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300">
+              パーツ {totalPartsCount}件
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="builder-btn-edit-drawings"
+              disabled={!activeModel || Boolean(activeModel.isProtected)}
+              onClick={openEditDrawingsModal}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-2.5 py-1 font-bold disabled:opacity-40"
+            >
+              <FilePlus2 className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+              <span>紐づけ図面を編集</span>
             </button>
             <button
               type="button"
-              data-testid="btn-open-view-extractor"
+              data-testid="builder-btn-open-extractor"
               disabled={loadedDrawings.length === 0}
               onClick={() => {
                 setExtractorDrawingId(loadedDrawings[0]?.id || null);
                 setExtractorInitViewId(null);
                 setExtractorInitCleanup(false);
               }}
-              className="inline-flex items-center gap-1 rounded-md border border-sky-400 bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 px-2.5 py-1 font-bold hover:bg-sky-100 disabled:opacity-40"
-              title="図面から範囲を切り出して拡大クリーンアップし、モデルパーツを作成"
+              className="inline-flex items-center gap-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white px-2.5 py-1 font-bold disabled:opacity-40"
+              title="紐づけ図面からモデルパーツを切り出して設計実線と通り芯を選別します"
             >
               <Crop className="h-3.5 w-3.5" />
-              <span>パーツを切り出す</span>
+              <span>パーツを作成 / 編集</span>
             </button>
-            <button
-              type="button"
-              data-testid="model-btn-share-qr"
-              onClick={() => void openShareModal()}
-              className="inline-flex items-center gap-1 rounded-md border border-blue-400 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-2.5 py-1 font-bold hover:bg-blue-100"
-            >
-              <QrCode className="h-3.5 w-3.5" />
-              <span>QR共有</span>
-            </button>
-            {!activeModel.isProtected && (
-              <button
-                type="button"
-                onClick={() => void handleDeleteModelSet()}
-                className="rounded-md border border-slate-300 dark:border-slate-700 p-1 text-slate-500 hover:text-red-600"
-                title="モデルセット削除"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {statusNotice && (
         <div className="bg-emerald-50 dark:bg-emerald-950/60 border-b border-emerald-200 dark:border-emerald-800 px-4 py-1 text-xs text-emerald-800 dark:text-emerald-200 flex items-center justify-between">
@@ -895,496 +1037,555 @@ export function ClashCheckClient({
         </div>
       )}
 
-      {/* Main Layout: Full-Width Free-Placement Canvas (premodel) OR 3-Column 3D Clash Check */}
-      {viewportMode === "premodel" && activeModel && !loading ? (
-        <div className="flex-1 flex flex-col h-[calc(100vh-116px)] min-h-[540px]">
-          <PreModelLayoutCanvas
-            sources={loadedDrawings.map((d) => ({
-              drawingId: d.id,
-              drawingTitle: d.title,
-              cadData: d.cadData,
-              views: d.drawingViews || [],
-            }))}
-            onChangeSources={(updates) => {
-              const map = new Map(updates.map((u) => [u.drawingId, u.views]));
-              setLoadedDrawings((prev) =>
-                prev.map((item) =>
-                  map.has(item.id)
-                    ? { ...item, drawingViews: map.get(item.id)! }
-                    : item
-                )
-              );
-            }}
-            onEditPart={(drawingId, viewId) => {
-              setExtractorDrawingId(drawingId);
-              setExtractorInitViewId(viewId);
-              setExtractorInitCleanup(true);
-            }}
-            onCreatePart={(drawingId) => {
-              setExtractorDrawingId(drawingId || loadedDrawings[0]?.id || null);
-              setExtractorInitViewId(null);
-              setExtractorInitCleanup(false);
-            }}
-            onSaveAll={() => {
-              void (async () => {
-                setSavingPreModel(true);
-                try {
-                  const results = await Promise.all(
-                    loadedDrawings.map((d) =>
-                      fetch(`/api/drawings/${d.id}`, {
-                        method: "PATCH",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                          drawingViews: d.drawingViews || [],
-                        }),
-                      })
-                    )
-                  );
-                  if (results.some((r) => !r.ok)) {
-                    setStatusNotice("一部のモデルパーツ保存に失敗しました。");
-                    return;
-                  }
-                  setStatusNotice(
-                    "モデルパーツの配置と通り芯接続を保存し、3Dモデルへ反映しました。"
-                  );
-                } finally {
-                  setSavingPreModel(false);
-                }
-              })();
-            }}
-            saving={savingPreModel}
-            readOnly={Boolean(activeModel.isProtected)}
-            onSwitchTo3D={() => setViewportMode("3d")}
-          />
-        </div>
-      ) : (
-      <div className="flex-1 grid lg:grid-cols-12 min-h-[calc(100vh-116px)]">
-        {/* Left: Discipline Toggles & Drawing Metadata Editor */}
-        <aside className="lg:col-span-3 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col max-h-[calc(100vh-116px)] overflow-y-auto p-3 space-y-3 text-xs">
-          <div>
-            <div className="text-[11px] font-bold text-slate-500 mb-1.5">
-              区分表示切替（ON/OFF）
+      {/* Main Layout: Tier 2 (Free-Placement Model Builder) OR Tier 1 (Model List + 3D Clash Check) */}
+      {activeTier === "builder" && activeModel && !loading ? (
+        loadedDrawings.length === 0 ? (
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 text-center min-h-[540px] bg-slate-950 text-slate-300">
+            <FilePlus2 className="h-10 w-10 text-sky-400" />
+            <div className="font-bold text-base text-white">
+              紐づけ図面がまだありません
             </div>
-            <div className="flex flex-wrap gap-1">
-              {DISCIPLINE_OPTIONS.map((opt) => {
-                const active = visibleDisciplines.has(opt.value);
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    data-testid={`discipline-toggle-${opt.value}`}
-                    aria-pressed={active}
-                    onClick={() => toggleDiscipline(opt.value)}
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition ${
-                      active
-                        ? "border-slate-400 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white"
-                        : "border-slate-200 dark:border-slate-800 opacity-40"
-                    }`}
-                  >
-                    <span
-                      className="h-2.5 w-2.5 rounded-full"
-                      style={{ backgroundColor: opt.color }}
-                    />
-                    <span>{opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <p className="text-xs text-slate-400 max-w-md">
+              まずはモデルに紐づける図面を追加し、パーツを作成して配置してください。
+            </p>
+            <button
+              type="button"
+              onClick={openEditDrawingsModal}
+              disabled={Boolean(activeModel.isProtected)}
+              className="rounded-lg bg-sky-600 hover:bg-sky-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-40"
+            >
+              紐づけ図面を編集
+            </button>
           </div>
-
-          <div className="border-t border-slate-200 dark:border-slate-800 pt-2">
-            <div className="text-[11px] font-bold text-slate-500 mb-1.5">
-              構成図面と高さ基準設定 ({loadedDrawings.length}件)
+        ) : (
+          <div className="flex-1 flex flex-col h-[calc(100vh-116px)] min-h-[540px]">
+            <PreModelLayoutCanvas
+              sources={loadedDrawings.map((d) => ({
+                drawingId: d.id,
+                drawingTitle: d.title,
+                cadData: d.cadData,
+                views: d.drawingViews || [],
+              }))}
+              onChangeSources={(updates) => {
+                const map = new Map(updates.map((u) => [u.drawingId, u.views]));
+                setLoadedDrawings((prev) =>
+                  prev.map((item) =>
+                    map.has(item.id)
+                      ? { ...item, drawingViews: map.get(item.id)! }
+                      : item
+                  )
+                );
+              }}
+              onEditPart={(drawingId, viewId) => {
+                setExtractorDrawingId(drawingId);
+                setExtractorInitViewId(viewId);
+                setExtractorInitCleanup(true);
+              }}
+              onCreatePart={(drawingId) => {
+                setExtractorDrawingId(drawingId || loadedDrawings[0]?.id || null);
+                setExtractorInitViewId(null);
+                setExtractorInitCleanup(false);
+              }}
+              onSaveAll={() => {
+                void (async () => {
+                  setSavingPreModel(true);
+                  try {
+                    const results = await Promise.all(
+                      loadedDrawings.map((d) =>
+                        fetch(`/api/drawings/${d.id}`, {
+                          method: "PATCH",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            drawingViews: d.drawingViews || [],
+                          }),
+                        })
+                      )
+                    );
+                    if (results.some((r) => !r.ok)) {
+                      setStatusNotice("一部のモデルパーツ保存に失敗しました。");
+                      return;
+                    }
+                    void loadCatalog();
+                    setStatusNotice(
+                      "モデルパーツの配置と通り芯接続を保存し、3Dモデルへ反映しました。"
+                    );
+                  } finally {
+                    setSavingPreModel(false);
+                  }
+                })();
+              }}
+              saving={savingPreModel}
+              readOnly={Boolean(activeModel.isProtected)}
+              onSwitchTo3D={() => {
+                setActiveTier("models");
+                void loadCatalog();
+              }}
+            />
+          </div>
+        )
+      ) : (
+        <div className="flex-1 grid lg:grid-cols-12 min-h-[calc(100vh-116px)]">
+          {/* Left: Persistent Model List (Card / List Toggle) */}
+          <aside
+            data-testid="model-list-pane"
+            className="lg:col-span-3 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col max-h-[calc(100vh-116px)] text-xs"
+          >
+            <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-bold text-slate-800 dark:text-slate-100">
+                  モデル一覧 ({modelSets.length})
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-open-create-model"
+                  onClick={() => {
+                    setNewSetName("");
+                    setNewSetProjectId(initialProjectId || "");
+                    setNewSetFolderId(initialFolderId || "");
+                    setNewSetDrawingIds(new Set());
+                    setCreateDrawingSearch("");
+                    setShowCreateModal(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md bg-blue-600 hover:bg-blue-700 px-2.5 py-1 text-[11px] font-bold text-white shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>新規モデル作成</span>
+                </button>
+              </div>
+              <div className="inline-flex rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-[10px] font-bold">
+                <button
+                  type="button"
+                  data-testid="model-view-mode-card"
+                  aria-pressed={modelListViewMode === "card"}
+                  onClick={() => setModelListViewMode("card")}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
+                    modelListViewMode === "card"
+                      ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
+                      : "text-slate-500 dark:text-slate-400"
+                  }`}
+                >
+                  <LayoutGrid className="h-3 w-3" />
+                  <span>カード表示</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="model-view-mode-list"
+                  aria-pressed={modelListViewMode === "list"}
+                  onClick={() => setModelListViewMode("list")}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
+                    modelListViewMode === "list"
+                      ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
+                      : "text-slate-500 dark:text-slate-400"
+                  }`}
+                >
+                  <List className="h-3 w-3" />
+                  <span>一覧表示</span>
+                </button>
+              </div>
             </div>
-            {loadedDrawings.length === 0 ? (
-              <p className="text-[11px] text-slate-400">
-                モデルセットを作成または選択してください。
-              </p>
-            ) : (
-              <div className="space-y-1.5">
-                {loadedDrawings.map((d) => {
-                  const discMeta = getDisciplineMeta(d.discipline);
-                  const isExcluded = excludedIds.has(d.id);
-                  const isOpen = expandedDrawingId === d.id;
-                  const draft = metaDrafts[d.id];
 
+            <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+              {loading ? (
+                <div className="py-8 text-center text-slate-400 text-[11px]">読み込み中...</div>
+              ) : modelSets.length === 0 ? (
+                <div className="py-10 px-3 text-center text-slate-400 text-[11px] space-y-2">
+                  <p>モデルがまだ作成されていません。</p>
+                  <p>右上の「新規モデル作成」から対象図面を選んで作成してください。</p>
+                </div>
+              ) : modelListViewMode === "card" ? (
+                modelSets.map((m) => {
+                  const isSelected = m.id === selectedModelId;
+                  const dCount = isSelected && activeModel?.id === m.id ? loadedDrawings.length : (m.drawingCount ?? m.drawingIds.length);
+                  const pCount = isSelected && activeModel?.id === m.id ? totalPartsCount : (m.partCount ?? 0);
+                  const cCount = isSelected && activeModel?.id === m.id ? clashes.length : (m.clashCount ?? 0);
                   return (
                     <div
-                      key={d.id}
-                      className={`rounded-lg border ${
-                        isExcluded
-                          ? "border-slate-200 dark:border-slate-800 opacity-55"
-                          : "border-slate-300 dark:border-slate-700"
-                      } bg-slate-50/70 dark:bg-slate-950/40`}
+                      key={m.id}
+                      data-testid={`model-item-${m.id}`}
+                      onClick={() => {
+                        setSelectedModelId(m.id);
+                        setActiveClashId(null);
+                        setActiveNonOrthoId(null);
+                      }}
+                      className={`rounded-lg border p-2.5 cursor-pointer transition space-y-2 ${
+                        isSelected
+                          ? "border-blue-500 bg-blue-50/70 dark:bg-blue-950/40"
+                          : "border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 hover:border-blue-300 dark:hover:border-blue-700"
+                      }`}
                     >
-                      <div className="flex items-center gap-1.5 px-2 py-1.5">
-                        <input
-                          type="checkbox"
-                          checked={!isExcluded}
-                          disabled={Boolean(activeModel?.isProtected)}
-                          onChange={() => void toggleExcludeDrawing(d.id)}
-                          title="モデルに含める"
-                        />
-                        <span
-                          className="h-2.5 w-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: discMeta.color }}
-                        />
-                        <button
-                          type="button"
-                          data-testid={`drawing-meta-expand-${d.id}`}
-                          onClick={() => setExpandedDrawingId(isOpen ? null : d.id)}
-                          className="flex-1 min-w-0 text-left flex items-center justify-between gap-1"
-                        >
-                          <div className="truncate">
-                            <div className="font-bold truncate">{d.title}</div>
-                            <div className="text-[10px] text-slate-500 truncate">
-                              {discMeta.label} | {d.floorLabel} | Z:{d.baseElevationMm}〜
-                              {d.baseElevationMm + d.extrusionHeightMm}mm
-                            </div>
-                          </div>
-                          {isOpen ? (
-                            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                          ) : (
-                            <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-                          )}
-                        </button>
+                      <div className="flex items-start justify-between gap-1.5">
+                        <div className="min-w-0 font-bold text-slate-900 dark:text-white flex items-center gap-1">
+                          {m.isProtected && <Lock className="h-3 w-3 text-amber-500 shrink-0" />}
+                          <span className="truncate">{m.name}</span>
+                        </div>
+                        <span className="text-[10px] text-slate-400 shrink-0">
+                          {new Date(m.updatedAt).toLocaleDateString("ja-JP")}
+                        </span>
                       </div>
-
-                      {isOpen && draft && (
-                        <div className="border-t border-slate-200 dark:border-slate-800 p-2 space-y-1.5 bg-white dark:bg-slate-900 rounded-b-lg">
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <label className="space-y-0.5">
-                              <span className="text-[10px] text-slate-500">図面種別</span>
-                              <select
-                                value={draft.drawingKind}
-                                onChange={(e) =>
-                                  setMetaDrafts((prev) => ({
-                                    ...prev,
-                                    [d.id]: {
-                                      ...draft,
-                                      drawingKind: e.target.value as DrawingKind,
-                                    },
-                                  }))
-                                }
-                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
-                              >
-                                {DRAWING_KIND_OPTIONS.map((k) => (
-                                  <option key={k.value} value={k.value}>
-                                    {k.label}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className="space-y-0.5">
-                              <span className="text-[10px] text-slate-500">分野区分</span>
-                              <select
-                                value={draft.discipline}
-                                onChange={(e) =>
-                                  setMetaDrafts((prev) => ({
-                                    ...prev,
-                                    [d.id]: {
-                                      ...draft,
-                                      discipline: e.target.value as DrawingDiscipline,
-                                    },
-                                  }))
-                                }
-                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
-                              >
-                                {DISCIPLINE_OPTIONS.map((k) => (
-                                  <option key={k.value} value={k.value}>
-                                    {k.label}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                          </div>
-                          <div className="grid grid-cols-3 gap-1.5">
-                            <label className="space-y-0.5">
-                              <span className="text-[10px] text-slate-500">階ラベル</span>
-                              <input
-                                value={draft.floorLabel}
-                                onChange={(e) =>
-                                  setMetaDrafts((prev) => ({
-                                    ...prev,
-                                    [d.id]: { ...draft, floorLabel: e.target.value },
-                                  }))
-                                }
-                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
-                              />
-                            </label>
-                            <label className="space-y-0.5">
-                              <span className="text-[10px] text-slate-500">基準高さmm</span>
-                              <input
-                                type="number"
-                                value={draft.baseElevationMm}
-                                onChange={(e) =>
-                                  setMetaDrafts((prev) => ({
-                                    ...prev,
-                                    [d.id]: { ...draft, baseElevationMm: e.target.value },
-                                  }))
-                                }
-                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
-                              />
-                            </label>
-                            <label className="space-y-0.5">
-                              <span className="text-[10px] text-slate-500">押出しmm</span>
-                              <input
-                                type="number"
-                                value={draft.extrusionHeightMm}
-                                onChange={(e) =>
-                                  setMetaDrafts((prev) => ({
-                                    ...prev,
-                                    [d.id]: { ...draft, extrusionHeightMm: e.target.value },
-                                  }))
-                                }
-                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
-                              />
-                            </label>
-                          </div>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <label className="space-y-0.5">
-                              <span className="text-[10px] text-slate-500">基準点X(mm)</span>
-                              <input
-                                type="number"
-                                value={draft.originX}
-                                onChange={(e) =>
-                                  setMetaDrafts((prev) => ({
-                                    ...prev,
-                                    [d.id]: { ...draft, originX: e.target.value },
-                                  }))
-                                }
-                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
-                              />
-                            </label>
-                            <label className="space-y-0.5">
-                              <span className="text-[10px] text-slate-500">基準点Y(mm)</span>
-                              <input
-                                type="number"
-                                value={draft.originY}
-                                onChange={(e) =>
-                                  setMetaDrafts((prev) => ({
-                                    ...prev,
-                                    [d.id]: { ...draft, originY: e.target.value },
-                                  }))
-                                }
-                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
-                              />
-                            </label>
-                          </div>
-                          <div className="flex items-center justify-between gap-2 pt-1">
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                data-testid={`drawing-open-extractor-${d.id}`}
-                                onClick={() => {
-                                  setExtractorDrawingId(d.id);
-                                  setExtractorInitViewId(null);
-                                  setExtractorInitCleanup(false);
-                                }}
-                                className="inline-flex items-center gap-1 rounded bg-sky-100 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 px-1.5 py-0.5 text-[10px] font-bold hover:bg-sky-200"
-                              >
-                                <Crop className="h-3 w-3" />
-                                <span>モデルパーツ ({d.drawingViews?.length || 0})</span>
-                              </button>
-                              <Link
-                                href={`/editor/${d.id}`}
-                                className="text-[10px] text-blue-600 hover:underline"
-                              >
-                                2D図面を開く
-                              </Link>
-                            </div>
-                            <button
-                              type="button"
-                              data-testid={`drawing-meta-save-${d.id}`}
-                              onClick={() => void handleSaveDrawingMeta(d.id)}
-                              className="rounded bg-blue-600 hover:bg-blue-700 px-2.5 py-0.5 text-[11px] font-bold text-white"
-                            >
-                              設定保存
-                            </button>
-                          </div>
+                      <div className="flex flex-wrap items-center gap-1 text-[10px] font-bold">
+                        <span className="rounded bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 px-1.5 py-0.5">
+                          図面 {dCount}件
+                        </span>
+                        <span className="rounded bg-cyan-100 dark:bg-cyan-950/70 text-cyan-800 dark:text-cyan-300 px-1.5 py-0.5">
+                          パーツ {pCount}件
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 ${
+                            cCount > 0
+                              ? "bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300"
+                              : "bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300"
+                          }`}
+                        >
+                          干渉 {cCount}件
+                        </span>
+                      </div>
+                      {isSelected && (
+                        <div className="flex items-center gap-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveTier("builder");
+                            }}
+                            className="inline-flex items-center gap-1 rounded bg-cyan-600 hover:bg-cyan-700 text-white px-2 py-0.5 text-[10px] font-bold"
+                          >
+                            <LayoutGrid className="h-3 w-3" />
+                            <span>モデル編集</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(m.isProtected)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditDrawingsModal();
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 px-2 py-0.5 text-[10px] font-bold disabled:opacity-40"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            <span>紐づけ図面</span>
+                          </button>
                         </div>
                       )}
                     </div>
                   );
-                })}
-              </div>
-            )}
-          </div>
-        </aside>
-
-        {/* Center: Interactive 2.5D/3D Viewport */}
-        <main className="lg:col-span-6 relative min-h-[460px] bg-slate-900">
-          {loading ? (
-            <div className="flex h-full items-center justify-center text-sm text-slate-300">
-              読み込み中...
-            </div>
-          ) : !activeModel ? (
-            <div className="flex flex-col h-full items-center justify-center gap-3 text-slate-300 p-6 text-center">
-              <Box className="h-10 w-10 text-amber-500" />
-              <div className="font-bold text-base text-white">
-                モデルセットを作成して干渉チェックを開始
-              </div>
-              <p className="text-xs text-slate-400 max-w-md">
-                フォルダ単位または複数図面を選択すると、意匠 / 構造 / 設備 / 地盤などの基準高さ（FL/GL）と通り芯基準点を合わせた立体モデルを自動生成します。
-              </p>
-              <button
-                type="button"
-                onClick={() => setShowCreateModal(true)}
-                className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 text-xs font-bold text-white"
-              >
-                + 新規モデルセット作成
-              </button>
-            </div>
-          ) : (
-            <ModelViewer3DCanvas
-              scene={scene}
-              clashes={clashes}
-              comments={overlayComments}
-              camera={camera}
-              onChangeCamera={setCamera}
-              darkCanvas
-              showClashes={showClashes}
-              activeClashId={activeClashId}
-              commentDisplayMode={commentDisplayMode}
-              activeCommentId={activeCommentId}
-              commentAddMode={commentAddMode}
-              canDragPins={!activeModel.isProtected && commentDisplayMode !== "none"}
-              onSelectClash={(cl) => {
-                focusClash(cl);
-                setRightTab("clashes");
-              }}
-              onSelectComment={(c) => {
-                restoreCommentCamera(c);
-                setRightTab("comments");
-              }}
-              onPickCommentPoint={(pt, cam) => {
-                setPendingComment({ point: pt, camera: cam, defaultBody: "" });
-                setPendingBody("");
-              }}
-              onMoveCommentPin={(id, x, y, z) => void handleMoveCommentPin(id, x, y, z)}
-            />
-          )}
-        </main>
-
-        {/* Right: Clash List & Spatial Comments Drawer */}
-        <aside className="lg:col-span-3 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col max-h-[calc(100vh-116px)] text-xs">
-          <div className="grid grid-cols-2 border-b border-slate-200 dark:border-slate-800 font-bold">
-            <button
-              type="button"
-              data-testid="tab-clashes"
-              onClick={() => setRightTab("clashes")}
-              className={`py-2 text-center border-b-2 transition ${
-                rightTab === "clashes"
-                  ? "border-red-600 text-red-700 dark:text-red-400"
-                  : "border-transparent text-slate-500"
-              }`}
-            >
-              干渉候補 ({clashes.length})
-            </button>
-            <button
-              type="button"
-              data-testid="tab-spatial-comments"
-              onClick={() => setRightTab("comments")}
-              className={`py-2 text-center border-b-2 transition ${
-                rightTab === "comments"
-                  ? "border-rose-600 text-rose-700 dark:text-rose-400"
-                  : "border-transparent text-slate-500"
-              }`}
-            >
-              空間コメント ({comments.length})
-            </button>
-          </div>
-
-          {rightTab === "clashes" ? (
-            <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
-              {clashes.length === 0 ? (
-                <div className="py-10 text-center text-slate-400 text-[11px]">
-                  現在の表示条件で検出された異区分間の干渉候補はありません。
-                </div>
-              ) : (
-                clashes.map((cl) => {
-                  const isActive = activeClashId === cl.id;
-                  const metaA = getDisciplineMeta(cl.disciplineA);
-                  const metaB = getDisciplineMeta(cl.disciplineB);
-                  return (
-                    <div
-                      key={cl.id}
-                      data-testid={`clash-item-${cl.index}`}
-                      className={`rounded-lg border p-2 space-y-1.5 cursor-pointer transition ${
-                        isActive
-                          ? "border-red-500 bg-red-50 dark:bg-red-950/40"
-                          : "border-slate-200 dark:border-slate-800 hover:border-red-300"
-                      }`}
-                      onClick={() => focusClash(cl)}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${
-                            cl.severity === "HIGH" ? "bg-red-600" : "bg-orange-500"
-                          }`}
-                        >
-                          干渉 {cl.index}
-                        </span>
-                        <span className="font-mono text-[10px] text-slate-500">
-                          Z重複 {cl.overlapZMm}mm
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1 flex-wrap text-[10px]">
-                        <span
-                          className="rounded px-1.5 py-0.5 font-bold text-white"
-                          style={{ backgroundColor: metaA.color }}
-                        >
-                          {metaA.label}
-                        </span>
-                        <span>×</span>
-                        <span
-                          className="rounded px-1.5 py-0.5 font-bold text-white"
-                          style={{ backgroundColor: metaB.color }}
-                        >
-                          {metaB.label}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-700 dark:text-slate-200">
-                        {cl.drawingTitleA} ({cl.floorLabelA}) / {cl.drawingTitleB} ({cl.floorLabelB})
-                      </div>
-                      <div className="flex items-center justify-between gap-1 pt-0.5">
-                        <span className="font-mono text-[10px] text-slate-500">
-                          X:{cl.x} Y:{cl.y} Z:{cl.z}
-                        </span>
-                        <button
-                          type="button"
-                          data-testid={`clash-comment-btn-${cl.index}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            focusClash(cl);
-                            const nextCam: Camera3D = {
-                              ...camera,
-                              targetX: cl.x,
-                              targetY: cl.y,
-                              targetZ: cl.z,
-                              dist: Math.max(3200, Math.min(9000, camera.dist * 0.68)),
-                            };
-                            setPendingComment({
-                              point: { x: cl.x, y: cl.y, z: cl.z },
-                              camera: nextCam,
-                              defaultBody: `干渉${cl.index}（${metaA.label}×${metaB.label}）の納まりを確認してください`,
-                            });
-                            setPendingBody(
-                              `干渉${cl.index}（${metaA.label}×${metaB.label}）の納まりを確認してください`
-                            );
-                          }}
-                          className="inline-flex items-center gap-0.5 rounded bg-rose-600 hover:bg-rose-700 px-2 py-0.5 text-[10px] font-bold text-white"
-                        >
-                          <MessageSquare className="h-3 w-3" />
-                          <span>コメント</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
                 })
+              ) : (
+                <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+                  {modelSets.map((m) => {
+                    const isSelected = m.id === selectedModelId;
+                    const dCount = isSelected && activeModel?.id === m.id ? loadedDrawings.length : (m.drawingCount ?? m.drawingIds.length);
+                    const pCount = isSelected && activeModel?.id === m.id ? totalPartsCount : (m.partCount ?? 0);
+                    const cCount = isSelected && activeModel?.id === m.id ? clashes.length : (m.clashCount ?? 0);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        data-testid={`model-item-${m.id}`}
+                        onClick={() => {
+                          setSelectedModelId(m.id);
+                          setActiveClashId(null);
+                          setActiveNonOrthoId(null);
+                        }}
+                        className={`w-full text-left px-2.5 py-2 flex items-center justify-between gap-2 transition ${
+                          isSelected
+                            ? "bg-blue-50 dark:bg-blue-950/50 text-blue-900 dark:text-blue-100"
+                            : "bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                        }`}
+                      >
+                        <div className="min-w-0 flex items-center gap-1 font-bold">
+                          {m.isProtected && <Lock className="h-3 w-3 text-amber-500 shrink-0" />}
+                          <span className="truncate">{m.name}</span>
+                        </div>
+                        <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                          図{dCount} / パ{pCount} / 干渉{cCount}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
-          ) : (
+          </aside>
+
+          {/* Center: Compact Visual Legend + Discipline Strip + Interactive 3D Viewport */}
+          <main className="lg:col-span-6 flex flex-col min-h-[460px] bg-slate-900">
+            {activeModel && (
+              <div className="shrink-0 border-b border-slate-800 bg-slate-950/95 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                <div className="flex flex-wrap items-center gap-1">
+                  {DISCIPLINE_OPTIONS.map((opt) => {
+                    const active = visibleDisciplines.has(opt.value);
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        data-testid={`discipline-toggle-${opt.value}`}
+                        aria-pressed={active}
+                        onClick={() => toggleDiscipline(opt.value)}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-bold transition ${
+                          active
+                            ? "border-slate-600 bg-slate-800 text-slate-100"
+                            : "border-slate-800 text-slate-500 opacity-45"
+                        }`}
+                      >
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: opt.color }}
+                        />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5 text-slate-300 font-semibold">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="inline-block h-2.5 w-2.5 rounded-sm bg-red-500 border border-red-300" />
+                    <span>赤: 干渉箇所</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="inline-block h-2.5 w-2.5 rounded-sm bg-blue-600 border border-blue-300" />
+                    <span>青: 図面補完線 ({scene.stats.interpolatedCount})</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="inline-block h-2.5 w-2.5 rounded-sm bg-amber-500 border border-amber-200" />
+                    <span>黄: 非直交注記 ({scene.nonOrthoAnnotations.length})</span>
+                  </span>
+                </div>
+              </div>
+            )}
+            <div className="relative flex-1 min-h-[420px]">
+              {loading ? (
+                <div className="flex h-full items-center justify-center text-sm text-slate-300">
+                  読み込み中...
+                </div>
+              ) : !activeModel ? (
+                <div className="flex flex-col h-full items-center justify-center gap-3 text-slate-300 p-6 text-center">
+                  <Box className="h-10 w-10 text-amber-500" />
+                  <div className="font-bold text-base text-white">
+                    モデルを作成して干渉チェックを開始
+                  </div>
+                  <p className="text-xs text-slate-400 max-w-md">
+                    左ペインの「新規モデル作成」から対象図面を選ぶと、モデル配置や立体表示と干渉チェックを行えます。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewSetName("");
+                      setNewSetProjectId(initialProjectId || "");
+                      setNewSetFolderId(initialFolderId || "");
+                      setNewSetDrawingIds(new Set());
+                      setCreateDrawingSearch("");
+                      setShowCreateModal(true);
+                    }}
+                    className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 text-xs font-bold text-white"
+                  >
+                    + 新規モデル作成
+                  </button>
+                </div>
+              ) : (
+                <ModelViewer3DCanvas
+                  scene={scene}
+                  clashes={clashes}
+                  comments={overlayComments}
+                  camera={camera}
+                  onChangeCamera={setCamera}
+                  darkCanvas
+                  showClashes={showClashes}
+                  showNonOrthoAnnotations={showNonOrthoAnnotations}
+                  activeClashId={activeClashId}
+                  activeNonOrthoId={activeNonOrthoId}
+                  commentDisplayMode={commentDisplayMode}
+                  activeCommentId={activeCommentId}
+                  commentAddMode={commentAddMode}
+                  canDragPins={!activeModel.isProtected && commentDisplayMode !== "none"}
+                  onSelectClash={(cl) => {
+                    setActiveNonOrthoId(null);
+                    focusClash(cl);
+                    setRightTab("clashes");
+                  }}
+                  onSelectNonOrtho={(ann) => {
+                    focusNonOrtho(ann);
+                    setRightTab("clashes");
+                  }}
+                  onSelectComment={(c) => {
+                    restoreCommentCamera(c);
+                    setRightTab("comments");
+                  }}
+                  onPickCommentPoint={(pt, cam) => {
+                    setPendingComment({ point: pt, camera: cam, defaultBody: "" });
+                    setPendingBody("");
+                  }}
+                  onMoveCommentPin={(id, x, y, z) => void handleMoveCommentPin(id, x, y, z)}
+                />
+              )}
+            </div>
+          </main>
+
+          {/* Right: Clash List (+ Angle Check List) & Spatial Comments Drawer */}
+          <aside className="lg:col-span-3 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col max-h-[calc(100vh-116px)] text-xs">
+            <div className="grid grid-cols-2 border-b border-slate-200 dark:border-slate-800 font-bold">
+              <button
+                type="button"
+                data-testid="tab-clashes"
+                onClick={() => setRightTab("clashes")}
+                className={`py-2 text-center border-b-2 transition ${
+                  rightTab === "clashes"
+                    ? "border-red-600 text-red-700 dark:text-red-400"
+                    : "border-transparent text-slate-500"
+                }`}
+              >
+                干渉候補 ({clashes.length})
+              </button>
+              <button
+                type="button"
+                data-testid="tab-spatial-comments"
+                onClick={() => setRightTab("comments")}
+                className={`py-2 text-center border-b-2 transition ${
+                  rightTab === "comments"
+                    ? "border-rose-600 text-rose-700 dark:text-rose-400"
+                    : "border-transparent text-slate-500"
+                }`}
+              >
+                空間コメント ({comments.length})
+              </button>
+            </div>
+
+            {rightTab === "clashes" ? (
+              <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+                {clashes.length === 0 ? (
+                  <div className="py-6 text-center text-slate-400 text-[11px]">
+                    現在の表示条件で検出された異区分間の干渉候補はありません。
+                  </div>
+                ) : (
+                  clashes.map((cl) => {
+                    const isActive = activeClashId === cl.id;
+                    const metaA = getDisciplineMeta(cl.disciplineA);
+                    const metaB = getDisciplineMeta(cl.disciplineB);
+                    return (
+                      <div
+                        key={cl.id}
+                        data-testid={`clash-item-${cl.index}`}
+                        className={`rounded-lg border p-2 space-y-1.5 cursor-pointer transition ${
+                          isActive
+                            ? "border-red-500 bg-red-50 dark:bg-red-950/40"
+                            : "border-slate-200 dark:border-slate-800 hover:border-red-300"
+                        }`}
+                        onClick={() => {
+                          setActiveNonOrthoId(null);
+                          focusClash(cl);
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${
+                              cl.severity === "HIGH" ? "bg-red-600" : "bg-orange-500"
+                            }`}
+                          >
+                            干渉 {cl.index}
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-500">
+                            Z重複 {cl.overlapZMm}mm
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 flex-wrap text-[10px]">
+                          <span
+                            className="rounded px-1.5 py-0.5 font-bold text-white"
+                            style={{ backgroundColor: metaA.color }}
+                          >
+                            {metaA.label}
+                          </span>
+                          <span>×</span>
+                          <span
+                            className="rounded px-1.5 py-0.5 font-bold text-white"
+                            style={{ backgroundColor: metaB.color }}
+                          >
+                            {metaB.label}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-700 dark:text-slate-200">
+                          {cl.drawingTitleA} ({cl.floorLabelA}) / {cl.drawingTitleB} ({cl.floorLabelB})
+                        </div>
+                        <div className="flex items-center justify-between gap-1 pt-0.5">
+                          <span className="font-mono text-[10px] text-slate-500">
+                            X:{cl.x} Y:{cl.y} Z:{cl.z}
+                          </span>
+                          <button
+                            type="button"
+                            data-testid={`clash-comment-btn-${cl.index}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              focusClash(cl);
+                              const nextCam: Camera3D = {
+                                ...camera,
+                                targetX: cl.x,
+                                targetY: cl.y,
+                                targetZ: cl.z,
+                                dist: Math.max(3200, Math.min(9000, camera.dist * 0.68)),
+                              };
+                              setPendingComment({
+                                point: { x: cl.x, y: cl.y, z: cl.z },
+                                camera: nextCam,
+                                defaultBody: `干渉${cl.index}（${metaA.label}×${metaB.label}）の納まりを確認してください`,
+                              });
+                              setPendingBody(
+                                `干渉${cl.index}（${metaA.label}×${metaB.label}）の納まりを確認してください`
+                              );
+                            }}
+                            className="inline-flex items-center gap-0.5 rounded bg-rose-600 hover:bg-rose-700 px-2 py-0.5 text-[10px] font-bold text-white"
+                          >
+                            <MessageSquare className="h-3 w-3" />
+                            <span>コメント</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+
+                {scene.nonOrthoAnnotations.length > 0 && (
+                  <div className="border-t border-slate-200 dark:border-slate-800 pt-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                      <span>角度確認（非直交 {scene.nonOrthoAnnotations.length}件）</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowNonOrthoAnnotations((v) => !v)}
+                        className="text-[10px] underline"
+                      >
+                        {showNonOrthoAnnotations ? "バッジ非表示" : "バッジ表示"}
+                      </button>
+                    </div>
+                    <div className="space-y-1">
+                      {scene.nonOrthoAnnotations.map((ann) => {
+                        const isActive = activeNonOrthoId === ann.id;
+                        return (
+                          <button
+                            key={ann.id}
+                            type="button"
+                            onClick={() => focusNonOrtho(ann)}
+                            className={`w-full text-left rounded-md border px-2 py-1.5 transition ${
+                              isActive
+                                ? "border-amber-500 bg-amber-50 dark:bg-amber-950/50"
+                                : "border-slate-200 dark:border-slate-800 hover:border-amber-300"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-bold text-amber-800 dark:text-amber-200 text-[11px]">
+                                {ann.label}
+                              </span>
+                              <span className="font-mono text-[10px] text-slate-500">
+                                ずれ {ann.deviationDeg.toFixed(1)}°
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-slate-500 truncate">
+                              {ann.drawingTitle} | X:{ann.x} Y:{ann.y}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
             <div className="flex-1 flex flex-col min-h-0">
               {/* Sub-header: Add Comment + 3-stage display */}
               <div className="p-2 border-b border-slate-200 dark:border-slate-800 space-y-1.5">
@@ -1564,21 +1765,24 @@ export function ClashCheckClient({
       </div>
       )}
 
-      {/* Create Model Set Modal */}
+      {/* Create Model Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div
+          data-testid="create-model-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
           <form
             onSubmit={handleCreateModelSet}
             className="w-full max-w-lg rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4 space-y-3 text-xs shadow-2xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="font-bold text-sm">新規モデルセット作成</h2>
+              <h2 className="font-bold text-sm">新規モデル作成</h2>
               <button type="button" onClick={() => setShowCreateModal(false)}>
                 <X className="h-4 w-4" />
               </button>
             </div>
             <label className="block space-y-1">
-              <span className="font-bold">モデルセット名</span>
+              <span className="font-bold">モデル名</span>
               <input
                 required
                 data-testid="create-model-name-input"
@@ -1590,7 +1794,7 @@ export function ClashCheckClient({
             </label>
             <div className="grid grid-cols-2 gap-2">
               <label className="block space-y-1">
-                <span className="font-bold">プロジェクト（任意）</span>
+                <span className="font-bold">プロジェクト（絞込）</span>
                 <select
                   value={newSetProjectId}
                   onChange={(e) => {
@@ -1599,7 +1803,7 @@ export function ClashCheckClient({
                   }}
                   className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
                 >
-                  <option value="">指定なし</option>
+                  <option value="">すべて表示</option>
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
@@ -1608,13 +1812,13 @@ export function ClashCheckClient({
                 </select>
               </label>
               <label className="block space-y-1">
-                <span className="font-bold">フォルダ（任意）</span>
+                <span className="font-bold">フォルダ（絞込）</span>
                 <select
                   value={newSetFolderId}
                   onChange={(e) => setNewSetFolderId(e.target.value)}
                   className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
                 >
-                  <option value="">指定なし</option>
+                  <option value="">すべて表示</option>
                   {folders
                     .filter((f) => !newSetProjectId || f.projectId === newSetProjectId)
                     .map((f) => (
@@ -1625,29 +1829,47 @@ export function ClashCheckClient({
                 </select>
               </label>
             </div>
-            <div className="space-y-1">
-              <span className="font-bold">対象図面を個別選択（未選択時はフォルダ/プロジェクト全体）</span>
-              <div className="max-h-44 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded p-2 space-y-1">
-                {catalogDrawings.map((d) => (
-                  <label key={d.id} className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={newSetDrawingIds.has(d.id)}
-                      onChange={() =>
-                        setNewSetDrawingIds((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(d.id)) next.delete(d.id);
-                          else next.add(d.id);
-                          return next;
-                        })
-                      }
-                    />
-                    <span className="truncate font-medium">{d.title}</span>
-                    <span className="text-[10px] text-slate-400">
-                      [{getDisciplineMeta(d.discipline).label} / {d.floorLabel}]
-                    </span>
-                  </label>
-                ))}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold">
+                  紐づける図面（複数選択可 / 選択中 {newSetDrawingIds.size}件）
+                </span>
+                <input
+                  value={createDrawingSearch}
+                  onChange={(e) => setCreateDrawingSearch(e.target.value)}
+                  placeholder="図面名で検索"
+                  className="w-40 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 text-[11px]"
+                />
+              </div>
+              <div className="max-h-48 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded p-2 space-y-1">
+                {filteredCreateDrawings.length === 0 ? (
+                  <div className="py-4 text-center text-slate-400 text-[11px]">
+                    該当する図面がありません。
+                  </div>
+                ) : (
+                  filteredCreateDrawings.map((d) => (
+                    <label key={d.id} className="flex items-center justify-between gap-2 cursor-pointer py-0.5 hover:bg-slate-50 dark:hover:bg-slate-800/50 rounded px-1">
+                      <span className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={newSetDrawingIds.has(d.id)}
+                          onChange={() =>
+                            setNewSetDrawingIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(d.id)) next.delete(d.id);
+                              else next.add(d.id);
+                              return next;
+                            })
+                          }
+                        />
+                        <span className="truncate font-medium">{d.title}</span>
+                      </span>
+                      <span className="text-[10px] text-slate-400 shrink-0">
+                        {getDisciplineMeta(d.discipline).label} / {d.floorLabel} / パーツ{d.partCount ?? 0}
+                      </span>
+                    </label>
+                  ))
+                )}
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-1">
@@ -1664,6 +1886,299 @@ export function ClashCheckClient({
                 className="rounded bg-blue-600 hover:bg-blue-700 px-4 py-1.5 font-bold text-white"
               >
                 作成
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Linked Drawings Modal */}
+      {showEditDrawingsModal && activeModel && (
+        <div
+          data-testid="edit-drawings-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <form
+            onSubmit={handleSaveEditDrawings}
+            className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4 space-y-3 text-xs shadow-2xl"
+          >
+            <div className="flex items-center justify-between shrink-0">
+              <h2 className="font-bold text-sm flex items-center gap-1.5">
+                <FilePlus2 className="h-4 w-4 text-sky-600" />
+                <span>紐づけ図面を編集</span>
+              </h2>
+              <button type="button" onClick={() => setShowEditDrawingsModal(false)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 shrink-0">
+              <label className="sm:col-span-2 block space-y-1">
+                <span className="font-bold">モデル名</span>
+                <input
+                  required
+                  value={editModelName}
+                  onChange={(e) => setEditModelName(e.target.value)}
+                  className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-bold">プロジェクト（絞込）</span>
+                <select
+                  value={editDrawingFilterProject}
+                  onChange={(e) => setEditDrawingFilterProject(e.target.value)}
+                  className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
+                >
+                  <option value="">すべて表示</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 shrink-0">
+              <span className="font-bold">
+                対象図面（選択中 {editDrawingIds.size}件）
+              </span>
+              <input
+                value={editDrawingSearch}
+                onChange={(e) => setEditDrawingSearch(e.target.value)}
+                placeholder="図面名で検索"
+                className="w-48 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[11px]"
+              />
+            </div>
+
+            <div className="flex-1 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg p-2 space-y-1.5">
+              {filteredEditDrawings.length === 0 ? (
+                <div className="py-6 text-center text-slate-400 text-[11px]">
+                  該当する図面がありません。
+                </div>
+              ) : (
+                filteredEditDrawings.map((d) => {
+                  const checked = editDrawingIds.has(d.id);
+                  const isExcluded = excludedIds.has(d.id);
+                  const isOpen = expandedDrawingId === d.id;
+                  const draft = metaDrafts[d.id];
+                  const discMeta = getDisciplineMeta(d.discipline);
+                  return (
+                    <div
+                      key={d.id}
+                      className={`rounded-lg border ${
+                        checked
+                          ? "border-sky-400 bg-sky-50/40 dark:bg-sky-950/30"
+                          : "border-slate-200 dark:border-slate-800"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                        <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setEditDrawingIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(d.id)) next.delete(d.id);
+                                else next.add(d.id);
+                                return next;
+                              })
+                            }
+                          />
+                          <span
+                            className="h-2.5 w-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: discMeta.color }}
+                          />
+                          <span className="font-bold truncate">{d.title}</span>
+                          <span className="text-[10px] text-slate-500 shrink-0">
+                            {discMeta.label} / {d.floorLabel} / パーツ{d.partCount ?? 0}
+                          </span>
+                        </label>
+                        {checked && (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {draft && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void toggleExcludeDrawing(d.id)}
+                                  className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                                    isExcluded
+                                      ? "border-amber-400 text-amber-700 dark:text-amber-300"
+                                      : "border-emerald-400 text-emerald-700 dark:text-emerald-300"
+                                  }`}
+                                >
+                                  {isExcluded ? "3D非表示中" : "3D表示中"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedDrawingId(isOpen ? null : d.id)}
+                                  className="inline-flex items-center gap-0.5 rounded border border-slate-300 dark:border-slate-700 px-1.5 py-0.5 text-[10px] font-bold"
+                                >
+                                  <span>高さと基準点</span>
+                                  {isOpen ? (
+                                    <ChevronDown className="h-3 w-3" />
+                                  ) : (
+                                    <ChevronRight className="h-3 w-3" />
+                                  )}
+                                </button>
+                              </>
+                            )}
+                            <Link
+                              href={`/editor/${d.id}`}
+                              className="text-[10px] text-blue-600 hover:underline"
+                            >
+                              2D図面
+                            </Link>
+                          </div>
+                        )}
+                      </div>
+
+                      {checked && isOpen && draft && (
+                        <div className="border-t border-slate-200 dark:border-slate-800 p-2 space-y-1.5 bg-white dark:bg-slate-900 rounded-b-lg">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                            <label className="space-y-0.5">
+                              <span className="text-[10px] text-slate-500">図面種別</span>
+                              <select
+                                value={draft.drawingKind}
+                                onChange={(e) =>
+                                  setMetaDrafts((prev) => ({
+                                    ...prev,
+                                    [d.id]: { ...draft, drawingKind: e.target.value as DrawingKind },
+                                  }))
+                                }
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                              >
+                                {DRAWING_KIND_OPTIONS.map((k) => (
+                                  <option key={k.value} value={k.value}>
+                                    {k.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="text-[10px] text-slate-500">分野区分</span>
+                              <select
+                                value={draft.discipline}
+                                onChange={(e) =>
+                                  setMetaDrafts((prev) => ({
+                                    ...prev,
+                                    [d.id]: { ...draft, discipline: e.target.value as DrawingDiscipline },
+                                  }))
+                                }
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                              >
+                                {DISCIPLINE_OPTIONS.map((k) => (
+                                  <option key={k.value} value={k.value}>
+                                    {k.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="text-[10px] text-slate-500">基準高さmm</span>
+                              <input
+                                type="number"
+                                value={draft.baseElevationMm}
+                                onChange={(e) =>
+                                  setMetaDrafts((prev) => ({
+                                    ...prev,
+                                    [d.id]: { ...draft, baseElevationMm: e.target.value },
+                                  }))
+                                }
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                              />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="text-[10px] text-slate-500">押出しmm</span>
+                              <input
+                                type="number"
+                                value={draft.extrusionHeightMm}
+                                onChange={(e) =>
+                                  setMetaDrafts((prev) => ({
+                                    ...prev,
+                                    [d.id]: { ...draft, extrusionHeightMm: e.target.value },
+                                  }))
+                                }
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                              />
+                            </label>
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5 items-end">
+                            <label className="space-y-0.5">
+                              <span className="text-[10px] text-slate-500">階ラベル</span>
+                              <input
+                                value={draft.floorLabel}
+                                onChange={(e) =>
+                                  setMetaDrafts((prev) => ({
+                                    ...prev,
+                                    [d.id]: { ...draft, floorLabel: e.target.value },
+                                  }))
+                                }
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                              />
+                            </label>
+                            <label className="space-y-0.5">
+                              <span className="text-[10px] text-slate-500">基準点X(mm)</span>
+                              <input
+                                type="number"
+                                value={draft.originX}
+                                onChange={(e) =>
+                                  setMetaDrafts((prev) => ({
+                                    ...prev,
+                                    [d.id]: { ...draft, originX: e.target.value },
+                                  }))
+                                }
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                              />
+                            </label>
+                            <div className="flex items-end gap-1.5">
+                              <label className="space-y-0.5 flex-1">
+                                <span className="text-[10px] text-slate-500">基準点Y(mm)</span>
+                                <input
+                                  type="number"
+                                  value={draft.originY}
+                                  onChange={(e) =>
+                                    setMetaDrafts((prev) => ({
+                                      ...prev,
+                                      [d.id]: { ...draft, originY: e.target.value },
+                                    }))
+                                  }
+                                  className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveDrawingMeta(d.id)}
+                                className="rounded bg-slate-700 hover:bg-slate-800 px-2 py-1 text-[10px] font-bold text-white shrink-0"
+                              >
+                                属性保存
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowEditDrawingsModal(false)}
+                className="rounded border border-slate-300 dark:border-slate-700 px-3 py-1.5"
+              >
+                キャンセル
+              </button>
+              <button
+                type="submit"
+                data-testid="edit-drawings-submit-btn"
+                disabled={savingEditDrawings}
+                className="rounded bg-sky-600 hover:bg-sky-700 disabled:opacity-50 px-4 py-1.5 font-bold text-white"
+              >
+                {savingEditDrawings ? "保存中..." : "紐づけ図面を保存"}
               </button>
             </div>
           </form>
@@ -1813,13 +2328,26 @@ export function ClashCheckClient({
             }}
             readOnly={Boolean(activeModel?.isProtected)}
             onSaved={(drawingId, savedViews: DrawingViewDefinition[]) => {
-              setLoadedDrawings((prev) =>
-                prev.map((item) =>
+              setLoadedDrawings((prev) => {
+                const next = prev.map((item) =>
                   item.id === drawingId ? { ...item, drawingViews: savedViews } : item
-                )
-              );
+                );
+                const nextParts = next.reduce(
+                  (acc, item) => acc + (item.drawingViews?.length || 0),
+                  0
+                );
+                if (activeModel) {
+                  setModelSets((ms) =>
+                    ms.map((m) =>
+                      m.id === activeModel.id ? { ...m, partCount: nextParts } : m
+                    )
+                  );
+                }
+                return next;
+              });
+              void loadCatalog();
               setStatusNotice(
-                `モデルパーツ（${savedViews.length}件）を保存し、3Dモデルを再合成しました。`
+                `モデルパーツ（${savedViews.length}件）を保存し、モデルへ反映しました。`
               );
             }}
             onClose={() => {

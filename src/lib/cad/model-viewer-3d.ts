@@ -7,6 +7,7 @@ import type {
   Box3DPrimitive,
   Bounds3D,
   ModelClashItem,
+  NonOrthoAnnotation3D,
   Scene25D,
   Vec3,
   VerticalPlanePrimitive,
@@ -260,7 +261,9 @@ export interface Render3DOptions {
   darkCanvas: boolean;
   showClashes: boolean;
   showViewLabels?: boolean;
+  showNonOrthoAnnotations?: boolean;
   activeClashId: string | null;
+  activeNonOrthoId?: string | null;
   commentDisplayMode: CommentDisplayMode;
   activeCommentId: string | null;
   hoveredCommentId: string | null;
@@ -270,6 +273,35 @@ export interface Render3DOptions {
     worldY: number;
     worldZ: number;
   } | null;
+}
+
+export function hitTestNonOrtho3D(
+  sx: number,
+  sy: number,
+  annotations: NonOrthoAnnotation3D[],
+  cam: Camera3D,
+  width: number,
+  height: number
+): NonOrthoAnnotation3D | null {
+  const b = getCameraBasis(cam, width, height);
+  let best: NonOrthoAnnotation3D | null = null;
+  let bestDist = 20;
+  for (const ann of annotations) {
+    const p = projectPoint3D(
+      { x: ann.x, y: ann.y, z: ann.z + 180 },
+      cam,
+      width,
+      height,
+      b
+    );
+    if (!p.visible) continue;
+    const d = Math.hypot(sx - p.sx, sy - p.sy);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = ann;
+    }
+  }
+  return best;
 }
 
 export function hitTestClash3D(
@@ -383,12 +415,13 @@ function drawVerticalPlane(
     ctx.restore();
   }
 
-  // Projected vertical linework
+  // Projected vertical linework (separate drawing vs blue interpolated segments)
   ctx.save();
   ctx.strokeStyle = hexToRgba(vp.color, 0.9);
   ctx.lineWidth = 1.1;
   ctx.beginPath();
   for (const seg of vp.segments) {
+    if (seg.isInterpolated) continue;
     const p1 = projectPoint3D(seg.a, cam, width, height, basis);
     const p2 = projectPoint3D(seg.b, cam, width, height, basis);
     if (!p1.visible || !p2.visible) continue;
@@ -396,6 +429,25 @@ function drawVerticalPlane(
     ctx.lineTo(p2.sx, p2.sy);
   }
   ctx.stroke();
+
+  // Blue interpolated / inferred segments on vertical planes
+  const hasInferredSegs = vp.segments.some((s) => s.isInterpolated);
+  if (hasInferredSegs) {
+    ctx.strokeStyle = "#3b82f6";
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([6, 3]);
+    ctx.beginPath();
+    for (const seg of vp.segments) {
+      if (!seg.isInterpolated) continue;
+      const p1 = projectPoint3D(seg.a, cam, width, height, basis);
+      const p2 = projectPoint3D(seg.b, cam, width, height, basis);
+      if (!p1.visible || !p2.visible) continue;
+      ctx.moveTo(p1.sx, p1.sy);
+      ctx.lineTo(p2.sx, p2.sy);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
   // Anchor crosshair marker (通り芯・レベル基準点)
   if (vp.anchorPoint) {
@@ -545,7 +597,8 @@ export function renderScene3D(
     const projected = corners3D.map((c) => projectPoint3D(c, cam, width, height, basis));
     if (projected.some((p) => !p.visible)) continue;
     const isUnderground = box.zMin < -10;
-    const alpha = box.isCylinder ? 0.85 : isUnderground ? 0.68 : 0.78;
+    const isInferred = Boolean(box.isInterpolated);
+    const alpha = isInferred ? 0.36 : box.isCylinder ? 0.85 : isUnderground ? 0.68 : 0.78;
     for (const f of BOX_FACES) {
       const p0 = projected[f.indices[0]];
       const p1 = projected[f.indices[1]];
@@ -555,9 +608,11 @@ export function renderScene3D(
       faces.push({
         depth: avgDepth,
         pts: [p0, p1, p2, p3],
-        fill: shadeHex(box.color, f.shade, alpha),
-        stroke: shadeHex(box.color, 0.45, 0.85),
-        lineWidth: 0.9,
+        fill: isInferred
+          ? "rgba(37, 99, 235, 0.36)"
+          : shadeHex(box.color, f.shade, alpha),
+        stroke: isInferred ? "#3b82f6" : shadeHex(box.color, 0.45, 0.85),
+        lineWidth: isInferred ? 1.8 : 0.9,
       });
     }
   }
@@ -625,6 +680,44 @@ export function renderScene3D(
     ctx.stroke();
   }
   ctx.restore();
+
+  // 3b. Crisp blue dashed wireframe overlay for interpolated / inferred lines
+  const inferredBoxes = scene.boxes.filter((bx) => bx.isInterpolated);
+  if (inferredBoxes.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = "#3b82f6";
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([6, 3]);
+    ctx.beginPath();
+    for (const bx of inferredBoxes) {
+      const c = getBoxCorners3D(bx).map((pt) =>
+        projectPoint3D(pt, cam, width, height, basis)
+      );
+      if (c.some((p) => !p.visible)) continue;
+      // Top loop + bottom loop + verticals
+      const edges: [number, number][] = [
+        [4, 5],
+        [5, 6],
+        [6, 7],
+        [7, 4],
+        [0, 1],
+        [1, 2],
+        [2, 3],
+        [3, 0],
+        [0, 4],
+        [1, 5],
+        [2, 6],
+        [3, 7],
+      ];
+      for (const [e0, e1] of edges) {
+        ctx.moveTo(c[e0].sx, c[e0].sy);
+        ctx.lineTo(c[e1].sx, c[e1].sy);
+      }
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
 
   // 4. Upright vertical reference planes (Elevations, Sections, Boring logs)
   const labelCandidates: ScreenLabelCandidate[] = [];
@@ -753,6 +846,88 @@ export function renderScene3D(
       ctx.fillText(label, p.sx, p.sy + 0.5);
       ctx.restore();
     }
+  }
+
+  // 5b. Non-orthogonal angle check annotations (90° / 180° outside tolerance)
+  if (
+    opts.showNonOrthoAnnotations !== false &&
+    scene.nonOrthoAnnotations &&
+    scene.nonOrthoAnnotations.length > 0
+  ) {
+    const placedAngleRects: { x: number; y: number; w: number; h: number }[] = [];
+    const angleSteps = [0, -1, 1, -2, 2, -3, 3];
+    ctx.save();
+    for (const ann of scene.nonOrthoAnnotations) {
+      const p = projectPoint3D(
+        { x: ann.x, y: ann.y, z: ann.z + 180 },
+        cam,
+        width,
+        height,
+        basis
+      );
+      if (!p.visible) continue;
+      const isActive = opts.activeNonOrthoId === ann.id;
+
+      // Anchor dot at junction
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, isActive ? 5 : 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#f59e0b";
+      ctx.fill();
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+
+      ctx.font = `bold ${isActive ? 10.5 : 9.5}px sans-serif`;
+      const tw = ctx.measureText(ann.label).width;
+      const bw = tw + 10;
+      const bh = 16;
+      const bx = Math.max(4, Math.min(width - bw - 4, p.sx - bw / 2));
+      let by = Math.max(4, Math.min(height - bh - 4, p.sy - bh - 6));
+      let shifted = false;
+      for (const step of angleSteps) {
+        const tryY = Math.max(
+          4,
+          Math.min(height - bh - 4, p.sy - bh - 6 + step * (bh + 3))
+        );
+        const overlaps = placedAngleRects.some(
+          (r) =>
+            bx < r.x + r.w + 3 &&
+            bx + bw + 3 > r.x &&
+            tryY < r.y + r.h + 3 &&
+            tryY + bh + 3 > r.y
+        );
+        if (!overlaps) {
+          by = tryY;
+          shifted = step !== 0;
+          break;
+        }
+      }
+      placedAngleRects.push({ x: bx, y: by, w: bw, h: bh });
+
+      if (shifted || Math.abs(by + bh - p.sy) > 8) {
+        ctx.strokeStyle = "#fbbf24";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(p.sx, p.sy);
+        ctx.lineTo(bx + bw / 2, by + bh / 2);
+        ctx.stroke();
+      }
+
+      drawRoundedBox(ctx, bx, by, bw, bh, 4);
+      ctx.fillStyle = isActive
+        ? "rgba(180, 83, 9, 0.96)"
+        : "rgba(120, 53, 15, 0.92)";
+      ctx.fill();
+      ctx.lineWidth = isActive ? 2 : 1.1;
+      ctx.strokeStyle = "#fbbf24";
+      ctx.stroke();
+
+      ctx.fillStyle = "#fef3c7";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(ann.label, bx + bw / 2, by + bh / 2 + 0.5);
+    }
+    ctx.restore();
   }
 
   // 6. 3D Spatial Comment Teardrop Pins (strictly tip-anchored at projected X, Y, Z)

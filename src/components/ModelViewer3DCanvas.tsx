@@ -2,11 +2,17 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Compass, RotateCcw } from "lucide-react";
-import type { ModelClashItem, Scene25D, Vec3 } from "@/lib/cad/model-25d";
+import type {
+  ModelClashItem,
+  NonOrthoAnnotation3D,
+  Scene25D,
+  Vec3,
+} from "@/lib/cad/model-25d";
 import type { CommentDisplayMode } from "@/lib/cad/renderer";
 import {
   computeFitCamera3D,
   hitTestClash3D,
+  hitTestNonOrtho3D,
   hitTestSpatialCommentPin3D,
   panCameraByScreenDelta,
   renderScene3D,
@@ -24,12 +30,15 @@ export function ModelViewer3DCanvas({
   darkCanvas = true,
   showClashes = true,
   showViewLabels = true,
+  showNonOrthoAnnotations = true,
   activeClashId = null,
+  activeNonOrthoId = null,
   commentDisplayMode = "pins",
   activeCommentId = null,
   commentAddMode = false,
   canDragPins = true,
   onSelectClash,
+  onSelectNonOrtho,
   onSelectComment,
   onPickCommentPoint,
   onMoveCommentPin,
@@ -42,12 +51,15 @@ export function ModelViewer3DCanvas({
   darkCanvas?: boolean;
   showClashes?: boolean;
   showViewLabels?: boolean;
+  showNonOrthoAnnotations?: boolean;
   activeClashId?: string | null;
+  activeNonOrthoId?: string | null;
   commentDisplayMode?: CommentDisplayMode;
   activeCommentId?: string | null;
   commentAddMode?: boolean;
   canDragPins?: boolean;
   onSelectClash?: (clash: ModelClashItem) => void;
+  onSelectNonOrtho?: (ann: NonOrthoAnnotation3D) => void;
   onSelectComment?: (comment: SpatialCommentOverlayItem) => void;
   onPickCommentPoint?: (point: Vec3, cam: Camera3D) => void;
   onMoveCommentPin?: (id: string, x: number, y: number, z: number) => void;
@@ -128,7 +140,9 @@ export function ModelViewer3DCanvas({
       darkCanvas,
       showClashes,
       showViewLabels,
+      showNonOrthoAnnotations,
       activeClashId,
+      activeNonOrthoId,
       commentDisplayMode,
       activeCommentId,
       hoveredCommentId: hoveredCommentIdRef.current,
@@ -149,7 +163,9 @@ export function ModelViewer3DCanvas({
     darkCanvas,
     showClashes,
     showViewLabels,
+    showNonOrthoAnnotations,
     activeClashId,
+    activeNonOrthoId,
     commentDisplayMode,
     activeCommentId,
   ]);
@@ -350,6 +366,20 @@ export function ModelViewer3DCanvas({
               return;
             }
           }
+          if (showNonOrthoAnnotations && !commentAddMode && scene.nonOrthoAnnotations.length > 0) {
+            const hitAnn = hitTestNonOrtho3D(
+              sx,
+              sy,
+              scene.nonOrthoAnnotations,
+              camRef.current,
+              w,
+              h
+            );
+            if (hitAnn) {
+              onSelectNonOrtho?.(hitAnn);
+              return;
+            }
+          }
           if (commentAddMode) {
             const picked =
               unprojectScreenToHorizontalPlane(
@@ -420,6 +450,8 @@ export function ModelViewer3DCanvas({
         data-dist={Math.round(camera.dist)}
         data-clash-count={clashes.length}
         data-primitive-count={scene.stats.primitiveCount}
+        data-interpolated-count={scene.stats.interpolatedCount}
+        data-non-ortho-count={scene.nonOrthoAnnotations.length}
         className="block w-full h-full"
       />
 
@@ -471,7 +503,10 @@ export function ModelViewer3DCanvas({
             : "左ドラッグ: 回転 / 右ドラッグ / Shift+ドラッグ: パン / ホイール: ズーム / ピンドラッグ: 移動"}
         </span>
         <span className="rounded bg-slate-900/75 text-slate-200 px-2 py-0.5 font-mono backdrop-blur hidden sm:inline">
-          要素:{scene.stats.primitiveCount} | 干渉:{clashes.length} | 距離:
+          要素:{scene.stats.primitiveCount} | 干渉:{clashes.length}
+          {scene.stats.interpolatedCount > 0 ? ` | 補完線:${scene.stats.interpolatedCount}` : ""}
+          {scene.nonOrthoAnnotations.length > 0 ? ` | 非直交:${scene.nonOrthoAnnotations.length}` : ""}
+          {" | 距離:"}
           {Math.round(camera.dist)}mm
         </span>
       </div>
