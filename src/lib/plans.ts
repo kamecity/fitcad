@@ -66,8 +66,13 @@ export function getPublicPlanPriceDisplay(plan: PlanDefinition): string {
   if (plan.code === "PERSONAL_FREE") {
     return PAID_PLANS_COMING_SOON ? "無料" : plan.priceLabel;
   }
-  if (PAID_PLANS_COMING_SOON || !plan.isPublic || plan.hiddenFromTenantAdmin) {
-    return "準備中（近日公開）";
+  if (
+    plan.hidePriceOnPublic ||
+    PAID_PLANS_COMING_SOON ||
+    !plan.isPublic ||
+    plan.hiddenFromTenantAdmin
+  ) {
+    return "準備中";
   }
   return plan.priceLabel;
 }
@@ -78,8 +83,8 @@ export interface PlanDefinition {
   legacyPlanType: PlanType;
   category: FourPlanCategory;
   name: string;
-  sysadminLabel?: string;
   isPublic: boolean;
+  hidePriceOnPublic: boolean;
   hiddenFromTenantAdmin: boolean;
   priceLabel: string;
   monthlyPriceYen: number;
@@ -97,6 +102,72 @@ export interface PlanDefinition {
   summary: string;
 }
 
+export interface PublicShowcasePlan {
+  id: string;
+  code: PlanCode;
+  name: string;
+  priceDisplay: string;
+  availableNow: boolean;
+  initialUsersLabel: string;
+  adsLabel: string;
+  useCase: string;
+  supportsMultiSiteReview: boolean;
+  supportsAdminOnlyUser: boolean;
+}
+
+export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
+  {
+    id: "trial",
+    code: "PERSONAL_FREE",
+    name: "無料トライアル",
+    priceDisplay: "無料",
+    availableNow: true,
+    initialUsersLabel: "2ユーザー",
+    adsLabel: "あり",
+    useCase: "機能確認や1対1の図面共有とコメント体験",
+    supportsMultiSiteReview: false,
+    supportsAdminOnlyUser: false,
+  },
+  {
+    id: "mini",
+    code: "CORP_MINI",
+    name: "Mini",
+    priceDisplay: "準備中",
+    availableNow: false,
+    initialUsersLabel: "2ユーザー",
+    adsLabel: "なし",
+    useCase: "広告なしで実務を回し完了後にダウンロードして削除する使い切り運用",
+    supportsMultiSiteReview: false,
+    supportsAdminOnlyUser: false,
+  },
+  {
+    id: "basic",
+    code: "CORP_BASIC",
+    name: "Basic",
+    priceDisplay: "準備中",
+    availableNow: false,
+    initialUsersLabel: "2ユーザー（追加可）",
+    adsLabel: "なし",
+    useCase:
+      "複数現場や複数人のレビュー管理（横断フィルタ、担当者指定、期限設定、リビジョン履歴保持）",
+    supportsMultiSiteReview: true,
+    supportsAdminOnlyUser: false,
+  },
+  {
+    id: "pro",
+    code: "CORP_PRO",
+    name: "Pro",
+    priceDisplay: "準備中",
+    availableNow: false,
+    initialUsersLabel: "2ユーザー（追加可）",
+    adsLabel: "なし",
+    useCase:
+      "組織や管理向けの運用（Basicの全機能に加えて経理や総務などの管理専用ユーザーを許容）",
+    supportsMultiSiteReview: true,
+    supportsAdminOnlyUser: true,
+  },
+];
+
 export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
   PERSONAL_FREE: {
     code: "PERSONAL_FREE",
@@ -105,6 +176,7 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     category: "PERSONAL_FREE",
     name: "個人無料",
     isPublic: true,
+    hidePriceOnPublic: false,
     hiddenFromTenantAdmin: false,
     priceLabel: "月額 0円",
     monthlyPriceYen: 0,
@@ -124,10 +196,10 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     legacyPlanType: "PERSONAL_PAID",
     category: "PERSONAL_PAID",
     name: "個人Mini",
-    sysadminLabel: "個人Mini（月額300円 / 非公開）",
-    isPublic: false,
+    isPublic: true,
+    hidePriceOnPublic: true,
     hiddenFromTenantAdmin: true,
-    priceLabel: "月額 300円（税別 / 非公開）",
+    priceLabel: "準備中",
     monthlyPriceYen: 300,
     isPaid: true,
     isAdHidden: true,
@@ -137,7 +209,7 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     defaultModelLimit: 10,
     defaultSeatLimit: 2,
     allowsBankTransferAnnual: false,
-    summary: "広告非表示 / 2ユーザースタート / 非公開プラン",
+    summary: "広告非表示 / 2ユーザースタート",
   },
   PERSONAL_BASIC: {
     code: "PERSONAL_BASIC",
@@ -146,8 +218,9 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     category: "PERSONAL_PAID",
     name: "個人Basic",
     isPublic: true,
+    hidePriceOnPublic: true,
     hiddenFromTenantAdmin: false,
-    priceLabel: "準備中（近日公開）",
+    priceLabel: "準備中",
     monthlyPriceYen: 0,
     isPaid: true,
     isAdHidden: true,
@@ -166,6 +239,7 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     category: "PERSONAL_PAID",
     name: "個人広告非表示（Ad-Free）",
     isPublic: true,
+    hidePriceOnPublic: false,
     hiddenFromTenantAdmin: false,
     priceLabel: "月額 110円（税込）",
     monthlyPriceYen: 110,
@@ -187,6 +261,7 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     category: "PERSONAL_PAID",
     name: "個人Pro",
     isPublic: true,
+    hidePriceOnPublic: false,
     hiddenFromTenantAdmin: false,
     priceLabel: "月額 1,480円（税込）",
     monthlyPriceYen: 1480,
@@ -208,6 +283,7 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     category: "PERSONAL_PAID",
     name: "個人上位（Max）",
     isPublic: true,
+    hidePriceOnPublic: false,
     hiddenFromTenantAdmin: false,
     priceLabel: "月額 3,980円（税込）",
     monthlyPriceYen: 3980,
@@ -229,6 +305,7 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     category: "CORP_FREE",
     name: "法人無料トライアル",
     isPublic: true,
+    hidePriceOnPublic: false,
     hiddenFromTenantAdmin: false,
     priceLabel: "月額 0円（最大3名）",
     monthlyPriceYen: 0,
@@ -248,10 +325,10 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     legacyPlanType: "CORPORATE_PAID",
     category: "CORP_PAID",
     name: "法人Mini",
-    sysadminLabel: "法人Mini（月額300円 / 非公開）",
-    isPublic: false,
+    isPublic: true,
+    hidePriceOnPublic: true,
     hiddenFromTenantAdmin: true,
-    priceLabel: "月額 300円（税別 / 非公開）",
+    priceLabel: "準備中",
     monthlyPriceYen: 300,
     isPaid: true,
     isAdHidden: true,
@@ -261,7 +338,7 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     defaultModelLimit: 50,
     defaultSeatLimit: 2,
     allowsBankTransferAnnual: true,
-    summary: "広告非表示 / 2ユーザースタート / 非公開プラン",
+    summary: "広告非表示 / 2ユーザースタート",
   },
   CORP_BASIC: {
     code: "CORP_BASIC",
@@ -270,8 +347,9 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     category: "CORP_PAID",
     name: "法人Basic",
     isPublic: true,
+    hidePriceOnPublic: true,
     hiddenFromTenantAdmin: false,
-    priceLabel: "準備中（近日公開）",
+    priceLabel: "準備中",
     monthlyPriceYen: 0,
     isPaid: true,
     isAdHidden: true,
@@ -290,8 +368,9 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     category: "CORP_PAID",
     name: "法人Pro",
     isPublic: true,
+    hidePriceOnPublic: true,
     hiddenFromTenantAdmin: false,
-    priceLabel: "準備中（近日公開）",
+    priceLabel: "準備中",
     monthlyPriceYen: 0,
     isPaid: true,
     isAdHidden: true,
@@ -310,6 +389,7 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     category: "CORP_PAID",
     name: "法人スタンダード（ユーザー数課金）",
     isPublic: true,
+    hidePriceOnPublic: false,
     hiddenFromTenantAdmin: false,
     priceLabel: "1ユーザー 月額 2,200円（税込）",
     monthlyPriceYen: 2200,
@@ -326,27 +406,6 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     stripeAnnualPriceEnvKey: "STRIPE_PRICE_CORP_STANDARD_ANNUAL",
     summary: "広告なし / 干渉チェック無制限 / ユーザー数増減で自動日割り・年額銀行振込対応",
   },
-};
-
-export interface SysadminPlanOption {
-  code: PlanCode;
-  label: string;
-  tenantType: TenantType;
-}
-
-export const SYSADMIN_PLAN_OPTIONS: Record<TenantType, SysadminPlanOption[]> = {
-  CORPORATE: [
-    { code: "CORP_FREE", label: "法人無料トライアル", tenantType: "CORPORATE" },
-    { code: "CORP_MINI", label: "法人Mini（月額300円 / 非公開）", tenantType: "CORPORATE" },
-    { code: "CORP_BASIC", label: "法人Basic", tenantType: "CORPORATE" },
-    { code: "CORP_PRO", label: "法人Pro", tenantType: "CORPORATE" },
-  ],
-  PERSONAL: [
-    { code: "PERSONAL_FREE", label: "個人無料", tenantType: "PERSONAL" },
-    { code: "PERSONAL_MINI", label: "個人Mini（月額300円 / 非公開）", tenantType: "PERSONAL" },
-    { code: "PERSONAL_BASIC", label: "個人Basic", tenantType: "PERSONAL" },
-    { code: "PERSONAL_PRO", label: "個人Pro", tenantType: "PERSONAL" },
-  ],
 };
 
 export function getPlanDefinition(planCode?: PlanCode | string | null): PlanDefinition {

@@ -14,6 +14,7 @@ import {
   getPlanDefinition,
   resolveFourCategory,
 } from "@/lib/plans";
+import { getSysadminPlanLabel } from "@/lib/sysadmin-plans";
 import { normalizeLegalNoticeConfig } from "@/lib/legal";
 
 export async function GET() {
@@ -92,7 +93,6 @@ export async function GET() {
     legalNotice: normalizeLegalNoticeConfig(sysConfig.legalNoticeJson),
     tenants: tenants.map((t) => {
       const layer1 = resolveLayer1PlanDefaults(sysConfig, t.planType);
-      const planDef = getPlanDefinition(t.planCode);
       const category = resolveFourCategory(t.tenantType, t.planCode);
       const activeMbrSeats = t.memberships.filter(
         (m) => m.status === "ACTIVE" && m.user.isActive && !m.user.isSuspended
@@ -146,7 +146,7 @@ export async function GET() {
         tenantType: t.tenantType,
         planType: t.planType,
         planCode: t.planCode,
-        planName: planDef.sysadminLabel || planDef.name,
+        planName: getSysadminPlanLabel(t.planCode),
         fourCategory: category,
         fourCategoryLabel: FOUR_CATEGORY_LABELS[category],
         isAdHidden: t.isAdHidden,

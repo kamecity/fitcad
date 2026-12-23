@@ -17,9 +17,9 @@ import {
 import {
   FOUR_CATEGORY_LABELS,
   PLAN_DEFINITIONS,
-  SYSADMIN_PLAN_OPTIONS,
   type FourPlanCategory,
 } from "@/lib/plans";
+import { SYSADMIN_PLAN_OPTIONS } from "@/lib/sysadmin-plans";
 import { DEFAULT_LEGAL_NOTICE, type LegalNoticeConfig } from "@/lib/legal";
 
 interface SysTenantMember {
