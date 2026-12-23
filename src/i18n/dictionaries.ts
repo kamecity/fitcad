@@ -26,7 +26,7 @@ export const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
 
 const jaDict = {
   "app.title": "FitCAD",
-  "app.subtitle": "建築現場での実務特化 2D / 2.5D CAD",
+  "app.subtitle": "建築現場での実務特化 2D CAD",
   "nav.login": "ログイン",
   "nav.logout": "ログアウト",
   "nav.projects": "図面管理",
@@ -36,7 +36,7 @@ const jaDict = {
   "theme.light": "ライト",
   "theme.dark": "ダーク",
   "theme.system": "自動",
-  "lp.heroBadge": "建築現場での実務に特化したクラウド 2D / 2.5D CAD",
+  "lp.heroBadge": "建築現場での実務に特化したクラウド 2D CAD",
   "lp.heroTitle": "現場実測から納まり検討、QR図面共有までをひとつに",
   "lp.heroDesc":
     "プラン図・施工図・納まり図の作成から、通り芯基準調整、設備干渉確認、DXF/JWW入出力、現場タブレット閲覧まで直感的に完結します。",

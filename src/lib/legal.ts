@@ -79,7 +79,7 @@ export const DEFAULT_LEGAL_NOTICE: LegalNoticeConfig = {
   supportPolicy:
     "個別サポートは大手法人契約を除き非対応となっております（FAQおよび自動操作マニュアル、AIガイド対応のみ）。",
   operatingEnvironment:
-    "最新版の Google Chrome、Microsoft Edge、Safari（Windows / macOS / iPadOS / Android / iOS、Canvas 2D および Web Worker が有効なブラウザ環境、ならびに Google アカウント認証が利用可能なネットワーク環境）",
+    "最新版の Google Chrome、Microsoft Edge、Safari（Windows / macOS / iPadOS / Android / iOS、最新の標準Web機能が有効なブラウザ環境、ならびに Google アカウント認証が利用可能なネットワーク環境）",
   effectiveDate: LEGAL_INFO.effectiveDate,
 };
 

@@ -350,7 +350,7 @@ export function ClashCheckClient({
         out.monthlyLimit !== undefined ? out.monthlyLimit : clashQuota.monthlyLimit,
     });
     setStatusNotice(
-      `Web Worker で干渉チェックを実行し、結果サマリー（${detected.length}件）を保存しました。`
+      `干渉チェックを実行し、結果サマリー（${detected.length}件）を保存しました。`
     );
   };
 
@@ -443,7 +443,7 @@ export function ClashCheckClient({
     setLoadedDrawings((prev) =>
       prev.map((d) => (d.id === drawingId ? { ...d, ...payload } : d))
     );
-    setStatusNotice("図面の種別 / 区分 / 高さ / 基準点を保存し、2.5Dモデルを更新しました。");
+    setStatusNotice("図面の種別、区分、高さ、基準点を保存し、干渉チェックモデルを更新しました。");
   };
 
   const handleCreateModelSet = async (e: React.FormEvent) => {
@@ -729,7 +729,7 @@ export function ClashCheckClient({
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center gap-1.5 font-bold text-sm text-slate-900 dark:text-white">
             <Box className="h-4 w-4 text-amber-600" />
-            <span>2.5Dモデル干渉チェック</span>
+            <span>干渉チェック</span>
           </div>
           <select
             value={selectedModelId || ""}
@@ -768,7 +768,7 @@ export function ClashCheckClient({
               data-testid="btn-run-clash-check"
               onClick={() => void handleMeteredClashCheckRun()}
               className="inline-flex items-center gap-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white px-2.5 py-1 font-bold"
-              title="クライアントWeb Workerで干渉チェックを実行し結果を軽量保存します"
+              title="ブラウザ内で干渉チェックを実行し結果を保存します"
             >
               <AlertTriangle className="h-3.5 w-3.5" />
               <span>
@@ -1116,10 +1116,10 @@ export function ClashCheckClient({
             <div className="flex flex-col h-full items-center justify-center gap-3 text-slate-300 p-6 text-center">
               <Box className="h-10 w-10 text-amber-500" />
               <div className="font-bold text-base text-white">
-                モデルセットを作成して 2.5D 干渉チェックを開始
+                モデルセットを作成して干渉チェックを開始
               </div>
               <p className="text-xs text-slate-400 max-w-md">
-                フォルダ単位または複数図面を選択すると、意匠 / 構造 / 設備 / 地盤などの基準高さ（FL/GL）と通り芯基準点を合わせた2.5D空間モデルを自動生成します。
+                フォルダ単位または複数図面を選択すると、意匠 / 構造 / 設備 / 地盤などの基準高さ（FL/GL）と通り芯基準点を合わせた立体モデルを自動生成します。
               </p>
               <button
                 type="button"
@@ -1619,7 +1619,7 @@ export function ClashCheckClient({
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-sm flex items-center gap-1.5">
                 <QrCode className="h-4 w-4 text-blue-600" />
-                <span>2.5DモデルのQR共有</span>
+                <span>干渉チェックモデルのQR共有</span>
               </h2>
               <button type="button" onClick={() => setShowShareModal(false)}>
                 <X className="h-4 w-4" />
@@ -1651,7 +1651,7 @@ export function ClashCheckClient({
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={shareState.qrDataUrl}
-                    alt="2.5Dモデル共有QRコード"
+                    alt="干渉チェックモデル共有QRコード"
                     data-testid="model-share-qr-img"
                     className="h-48 w-48"
                   />

@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
   if (nextSeats < activeSeatCount) {
     return NextResponse.json(
       {
-        error: `現在 ${activeSeatCount} 名の有効メンバーが所属しています。シート数を減らす前に不要なメンバーのアクセスを解除（REVOKED）してください。`,
+        error: `現在 ${activeSeatCount} 名の有効メンバーが所属しています。シート数を減らす前に不要なメンバーのアクセスを停止してください。`,
       },
       { status: 400 }
     );

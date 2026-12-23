@@ -218,7 +218,7 @@ export function MemberHeader({
             </Link>
             <Link
               href="/clash-check"
-              title="2.5D干渉チェック"
+              title="干渉チェック"
               data-testid="nav-clash-check"
               className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
                 activeRoute === "clash-check"

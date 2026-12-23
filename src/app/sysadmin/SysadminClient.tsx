@@ -501,7 +501,7 @@ export function SysadminClient({
       setMsg(
         nextEnabled
           ? "外部API全体スイッチを ON（公開）にしました。"
-          : "外部API全体スイッチを OFF（全外部リクエストを0バイト404遮断）にしました。"
+          : "外部API全体スイッチを OFF（外部リクエストを受け付けない設定）にしました。"
       );
       await loadOverview();
     }
@@ -1380,7 +1380,7 @@ export function SysadminClient({
                       <span>外部 API 公開（全体マスタースイッチ）</span>
                     </div>
                     <p className="text-slate-500">
-                      OFF（既定）のとき、外部連携窓口（/api/external/v1/*）への全アクセスに対してボディ完全空（0バイト）の HTTP 404 を返します。
+                      OFF（既定）のとき、外部連携窓口への全アクセスを受け付けない設定になります。
                     </p>
                   </div>
                   <button
@@ -1398,7 +1398,7 @@ export function SysadminClient({
                     }`}
                   >
                     外部 API 公開:{" "}
-                    {data.systemConfig.externalApiEnabled ? "ON（有効）" : "OFF（遮断中）"}
+                    {data.systemConfig.externalApiEnabled ? "ON（有効）" : "OFF（停止中）"}
                   </button>
                 </div>
 
@@ -1451,7 +1451,7 @@ export function SysadminClient({
                         POST /api/external/v1/share-links
                       </div>
                       <div className="font-sans text-slate-500 mt-0.5">
-                        図面 / 2.5DモデルのQR共有リンク発行
+                        図面と干渉チェックモデルのQR共有リンク発行
                       </div>
                     </div>
                     <div className="rounded bg-slate-50 dark:bg-slate-800 p-2.5">
@@ -1459,7 +1459,7 @@ export function SysadminClient({
                         GET / POST /api/external/v1/sync
                       </div>
                       <div className="font-sans text-slate-500 mt-0.5">
-                        コメント・軽量2.5D干渉チェック結果の非同期同期
+                        コメントと干渉チェック結果の非同期同期
                       </div>
                     </div>
                   </div>
@@ -1584,7 +1584,7 @@ export function SysadminClient({
                                 }
                                 className="rounded border border-rose-300 text-rose-700 px-2 py-1 font-semibold"
                               >
-                                失効
+                                無効化
                               </button>
                             )}
                           </td>

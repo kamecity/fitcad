@@ -282,7 +282,7 @@ export function AdminClient({
     }
     setMsg(
       patch.status === "REVOKED"
-        ? "メンバーのアクセス権を即時遮断（REVOKED）しました。作成済みの図面とコメントは法人テナント内に保持されます。"
+        ? "メンバーのアクセス権を停止しました。作成済みの図面とコメントは法人ワークスペース内に保持されます。"
         : "メンバー権限を更新しました。"
     );
     await loadData();
@@ -354,7 +354,7 @@ export function AdminClient({
               </div>
             </div>
             <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-3">
-              <div className="text-slate-500">今月の2.5D干渉チェック</div>
+              <div className="text-slate-500">今月の干渉チェック</div>
               <div className="text-lg font-bold mt-1">
                 {quota.clashCheckUsedCount} /{" "}
                 {quota.clashCheckMonthlyLimit === null
@@ -640,12 +640,12 @@ export function AdminClient({
                               className="inline-flex items-center gap-1 rounded border border-rose-300 text-rose-600 px-2 py-1 hover:bg-rose-50"
                             >
                               <Trash2 className="h-3 w-3" />
-                              <span>失効</span>
+                              <span>無効化</span>
                             </button>
                           </>
                         )}
                         {!inv.isActive && (
-                          <span className="text-slate-400">失効済</span>
+                          <span className="text-slate-400">無効済</span>
                         )}
                       </td>
                     </tr>
@@ -664,7 +664,7 @@ export function AdminClient({
               <span>所属メンバー管理と退職や外注終了時の切り離し</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              「アクセス遮断（REVOKED）」を実行すると、相手の個人アカウントを削除せずに当法人データへのアクセスのみ即座に遮断します（図面とコメント履歴は法人側に残ります）。
+              「アクセス停止」を実行すると、相手の個人アカウントを削除せずに当法人データへのアクセスのみ即座に制限します（図面とコメント履歴は法人側に残ります）。
             </p>
           </div>
 
@@ -716,7 +716,11 @@ export function AdminClient({
                             : "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300"
                         }`}
                       >
-                        {m.status}
+                        {m.status === "ACTIVE"
+                          ? "有効"
+                          : m.status === "INVITED"
+                          ? "招待中"
+                          : "利用停止"}
                       </span>
                     </td>
                     <td className="py-2.5 pr-3 text-slate-500">
@@ -737,7 +741,7 @@ export function AdminClient({
                           className="inline-flex items-center gap-1 rounded border border-rose-300 text-rose-700 dark:text-rose-300 px-2.5 py-1 font-semibold hover:bg-rose-50 dark:hover:bg-rose-950"
                         >
                           <UserMinus className="h-3 w-3" />
-                          <span>アクセス遮断</span>
+                          <span>アクセス停止</span>
                         </button>
                       ) : (
                         <button

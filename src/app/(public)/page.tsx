@@ -21,8 +21,8 @@ const FEATURE_CARDS = [
   },
   {
     icon: Box,
-    title: "Web Worker による高速 2.5D モデル生成と干渉チェック",
-    desc: "意匠・構造・電気・機械・地盤基礎の2D図面から階高や基準高さ（FL/GL）をもとに2.5Dモデルをブラウザ内で即座に構築。梁とダクト、杭と地下埋設物などの空間干渉を自動抽出します。",
+    title: "ブラウザ完結の高速干渉チェック機能",
+    desc: "意匠、構造、電気、機械、地盤基礎の2D図面から階高や基準高さ（FL/GL）をもとに立体モデルをブラウザ内で即座に構築。梁とダクト、杭と地下埋設物などの空間干渉を自動抽出します。",
   },
   {
     icon: MapPin,
@@ -32,7 +32,7 @@ const FEATURE_CARDS = [
   {
     icon: QrCode,
     title: "非会員の現場職人とも即座につながる QR 図面共有",
-    desc: "図面枠の右下やタブレット画面にQRコードを表示し、協力会社や現場職人がアカウント登録なしで最新図面や2.5Dモデルを閲覧・ピン返信できます。有効期限やコメント可否も柔軟に制御可能です。",
+    desc: "図面枠の右下やタブレット画面にQRコードを表示し、協力会社や現場職人がアカウント登録なしで最新図面や立体プレビューを閲覧してピン返信できます。有効期限やコメント可否も柔軟に制御可能です。",
   },
 ];
 
@@ -44,15 +44,15 @@ export default function PublicLandingPage() {
         <div className="lg:col-span-7 space-y-6">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-100 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 px-3.5 py-1 text-xs font-bold text-blue-700 dark:text-blue-300">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>建築現場での実務に特化したクラウド 2D / 2.5D CAD</span>
+            <span>建築現場での実務に特化したクラウド 2D CAD</span>
           </span>
 
           <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-tight">
-            現場の納まり検討、2.5D干渉チェック、QR図面共有をブラウザひとつに集約
+            現場の納まり検討、干渉チェック、QR図面共有をブラウザひとつに集約
           </h1>
 
           <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed">
-            FitCAD は、プラン図や施工図の作成から通り芯基準の2.5D空間干渉チェック、ピン留め質疑応答、協力会社へのQRコード図面共有までをシームレスにつなぐ建設実務向けクラウド CAD です。個人の Google アカウントですぐに無料プラン（10図面 / 10MB）から始められます。
+            FitCAD は、プラン図や施工図の作成から通り芯基準の干渉チェック機能、ピン留め質疑応答、協力会社へのQRコード図面共有までをシームレスにつなぐ建設実務向けクラウド CAD です。個人の Google アカウントですぐに無料プラン（10図面 / 10MB）から始められます。
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -71,11 +71,11 @@ export default function PublicLandingPage() {
           </div>
 
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            クレジットカード登録不要で個人無料プラン（図面10枚・10MB / 月5回 2.5D干渉チェック）をご利用いただけます（有料プランは現在準備中です）。
+            クレジットカード登録不要で無料プラン（図面10枚 / 10MB / 月5回の干渉チェック）をご利用いただけます（有料プランは現在準備中です）。
           </div>
         </div>
 
-        {/* Schematic CAD + 2.5D Clash Illustration */}
+        {/* Schematic CAD + Clash Illustration */}
         <div className="lg:col-span-5">
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-900 p-4 shadow-xl text-slate-100">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 mb-3 text-xs">
@@ -83,7 +83,7 @@ export default function PublicLandingPage() {
                 S-101 | 1階 躯体納まり施工図 (1:50)
               </span>
               <span className="rounded bg-emerald-500/20 text-emerald-300 px-2 py-0.5 font-semibold">
-                Web Worker 干渉検出
+                自動干渉検出
               </span>
             </div>
             <svg
@@ -283,10 +283,10 @@ export default function PublicLandingPage() {
               <span>個人Google認証 × 法人マルチテナント設計</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-bold">
-              個人の Google アカウントのまま法人現場へ招待参加、退職や外注終了時はワンクリックで即時遮断
+              個人の Google アカウントのまま法人現場へ招待参加、退職や外注終了時はワンクリックでアクセス停止
             </h2>
             <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-              社員や協力会社パートナーの個人 Google アカウント（@gmail.com 等）で招待リンクから法人ワークスペースへ参加でき、上部ヘッダーから個人用と複数法人用のワークスペースを切り替えられます。契約終了時は法人管理画面からアクセス権のみを即座に遮断（REVOKED）でき、作成済みの図面とコメント履歴は法人側に安全に保全されます。
+              社員や協力会社パートナーの個人 Google アカウント（@gmail.com 等）で招待リンクから法人ワークスペースへ参加でき、上部ヘッダーから個人用と複数法人用のワークスペースを切り替えられます。契約終了時は管理画面からアクセス権のみを即座に無効化でき、作成済みの図面とコメント履歴は法人側に安全に保全されます。
             </p>
           </div>
           <Link
@@ -304,7 +304,7 @@ export default function PublicLandingPage() {
           <div>
             <h2 className="text-2xl sm:text-3xl font-bold">プラン概要</h2>
             <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
-              現在は無料トライアルのみ受け付けております。Mini、Basic、Pro は準備中です。
+              現在は Trial（トライアル）のみ受け付けております。Mini、Basic、Pro は準備中です。
             </p>
           </div>
           <Link

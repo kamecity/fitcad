@@ -294,7 +294,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
           <div>
             <div className="font-bold text-sm flex items-center gap-1.5">
               <Box className="h-3.5 w-3.5 text-amber-400" />
-              <span>{modelName || "2.5D共有モデル"}</span>
+              <span>{modelName || "干渉チェック共有モデル"}</span>
               {isProtected && (
                 <span className="inline-flex items-center gap-0.5 rounded bg-amber-900/70 text-amber-300 px-1.5 py-0.5 text-[10px]">
                   <Lock className="h-2.5 w-2.5" />

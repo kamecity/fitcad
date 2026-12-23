@@ -168,14 +168,14 @@ export function ManualClient({
                   href="/settings"
                   className="text-blue-600 dark:text-blue-400 font-bold underline"
                 >
-                  契約設定（/settings）
+                  契約設定
                 </Link>
                 、端末別の表示・操作設定（カラーテーマ・<b>線の表示太さ</b>・<b>背景グリッド表示</b>・<b>キーボードショートカット</b>・<b>Undo / Redo ボタン表示</b>・CAD入力モード）は{" "}
                 <Link
                   href="/device-settings"
                   className="text-blue-600 dark:text-blue-400 font-bold underline"
                 >
-                  端末設定（/device-settings）
+                  端末設定
                 </Link>{" "}
                 に分離されています。<code>PC / タブレット / スマホ</code> の3列マトリクスでどの端末からでも全端末分を編集してDB保存でき、項目別の<b>「全端末連動」</b>チェックをONにすると1か所の変更が3端末すべてに即時反映されます。新規作図は<b>ByLayer（レイヤー色参照）</b>を基本とし、選択要素は個別色で上書き可能です。
               </p>

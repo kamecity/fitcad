@@ -512,7 +512,7 @@ export function SettingsClient({
               </div>
             </div>
             <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
-              <div className="text-slate-500">今月の2.5D干渉チェック</div>
+              <div className="text-slate-500">今月の干渉チェック</div>
               <div className="font-bold text-sm mt-1">
                 {quota.clashCheckUsedCount} /{" "}
                 {quota.clashCheckMonthlyLimit === null
@@ -1194,7 +1194,7 @@ export function SettingsClient({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <div className="font-medium">既存の個人図面・2.5Dモデルの扱い</div>
+                  <div className="font-medium">既存の個人図面と干渉チェックモデルの扱い</div>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="radio"
@@ -1211,7 +1211,7 @@ export function SettingsClient({
                       checked={migrateMode === "migrate"}
                       onChange={() => setMigrateMode("migrate")}
                     />
-                    <span>既存の個人図面・フォルダ・2.5Dモデルをすべて新法人へ移行する</span>
+                    <span>既存の個人図面、フォルダ、干渉チェックモデルをすべて新法人へ移行する</span>
                   </label>
                 </div>
                 <div>
