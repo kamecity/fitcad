@@ -2703,3 +2703,47 @@
 - `src/app/clash-check/ClashCheckClient.tsx`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+## 52. モデルパーツ編集画面の3ペイン再構成（実線・通り芯2タブ／ハッチング自動除外／寸法・基準点廃止）（2026-12-24）
+
+### 実施概要
+1. **ハッチング自動除外・通り芯編集メタデータ拡張（DBマイグレーション不要）**
+   - **`src/lib/cad/drawing-views.ts`**：
+     - `ExtractedEntityCategory` に `"hatching"`、`DrawingViewEntityFilter` に `includeHatching`（既定 `false`）、`ExtractionCategoryCounts` に `hatching`、`ModelPartStatus`（`"cropping" | "selecting" | "done"`）を追加。
+     - `DrawingViewDefinition` に `gridLabels?: Record<string, string>` / `gridExcludedIds?: string[]` / `promotedGridEntityIds?: string[]` / `partStatus?: ModelPartStatus` を追加し、`normalizeDrawingViews` で検証・往復保持。
+     - `classifyEntityForExtraction` にハッチングレイヤー判定（`/ハッチ|斜線|網掛|塗り|hatch|pattern|shade|fill/i`）を追加し、`analyzeNonStructuralEntities` に Rule 6（等間隔に並ぶ4本以上の平行斜線群を幾何検出して `hatchingIds` へ登録）を実装。
+     - `extractCroppedSegmentsAndCircles` でハッチングを既定除外（`includeHatching: true` で手動復元可）し、`promotedGridEntityIds` で通り芯に昇格した線を設計実線から分離。
+   - **`src/lib/cad/model-25d.ts`**：`build25DScene` の非ビューフォールバック経路でも `hatching` を除外し、ビュー経路へ `promotedGridEntityIds` を伝播。
+   - **`src/lib/cad/premodel-layout.ts`**：
+     - `extractPreModelViewGeometry` で `hatching` を設計実線・通り芯の両方から除外し、`promotedGridEntityIds` / `gridExcludedIds` / `gridLabels` を反映。
+     - `ViewPairAlignment` に `inconsistentDrawing: boolean` を追加。3本以上の通り芯接続で内部スパン比率が合わない場合は **`図面不整合（通り芯スパン不一致）`** を返し、2本以上の均一縮尺差は通り芯スパン比から自動算出（`calibrationMode: "scale"`）。
+2. **モデルパーツ編集画面の3ペイン再構成（`src/components/DrawingViewExtractorModal.tsx`）**
+   - **左ペイン（`extractor-left-parts-pane`, `w-[268px]`）**：`モデルパーツ` 一覧を常設カード形式へ移動（パーツ名、元図面名、種別、区分、作業ステータス `範囲指定中` / `選別中` / `完了`、配置状態、有効な設計実線本数、通り芯本数とラベル概要）。インライン編集を廃止し、**`編集`** ボタンから中央モーダル（`part-meta-edit-modal`）を開いて編集可能に。上部に **`+ パーツを追加`**（`extractor-add-part-btn`）を配置。
+   - **中央ペイン（`extractor-center-canvas-pane`）**：**`2点計測`・`基準点指定`・`ステップ1/2/3`・`寸法線フィルタ` を完全撤去**。右ペインのタブ選択に連動し、`設計実線` タブでは設計線のみ鮮明表示、`通り芯` タブでは通り芯とラベルのみシアン鮮明表示し他要素は薄グレー減光表示。1クリック選択／範囲囲み除外（`Delete` / `Backspace`）・`Ctrl+Z` Undo・`除外一覧から復元` ドロワーを完備。
+   - **右ペイン（`extractor-right-ops-pane`, `w-[264px]`）**：幅を縮小し **`設計実線`** / **`通り芯`** の2タブに集約。
+     - `設計実線` タブ：実線・破線・ハッチング（既定除外）・図面枠・符号枠・対角線の切替、属性除外チップ、レイヤー切替。
+     - `通り芯` タブ：候補一覧（縦/横/斜バッジ、ラベル入力、除外ボタン、復元）、キャンバスクリックによる通り芯の採用／除外、`通り芯を確定（パーツ完了）` ボタン。
+3. **通り芯スパン自動縮尺＆図面不整合警告（`src/components/PreModelLayoutCanvas.tsx`）**
+   - 2本目以降の通り芯接続時に、スパン比が均一な縮尺差であれば自動で `applyRecommendedAlignmentToViews` を適用し、3本目以降で比率不一致が残る場合は赤色警告バナー **`図面不整合（通り芯スパン不一致）`** を明示。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`verify-3pane-hatching-grid.ts`）：`ALL_3PANE_HATCHING_GRID_TESTS_PASSED`（平行斜線6本＋ハッチレイヤー1本＝計7本の自動除外と復元、手動昇格通り芯の分離と `X1A` カスタムラベル適用、`normalizeDrawingViews` 往復保持、2本スパン比による `1/50` 自動算出、3本スパン不一致時の `inconsistentDrawing: true` と `図面不整合（通り芯スパン不一致 最大 +10000mm）` 検出すべて PASS）。
+- 静的検証・ビルド：`npx next typegen` / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（エラー0・警告0） / `npm run verify:jww`（公式サンプル15件 22,564図形含む全通過） / `npm run build`（全67ルート）すべて PASS。
+- ビルド成果物 JS チャンク確認（`11ex24hd9k3mt.js`）：`extractor-left-parts-pane` / `extractor-center-canvas-pane` / `extractor-right-ops-pane` / `extractor-tab-design` / `extractor-tab-grid` / `extractor-add-part-btn` / `part-meta-edit-modal` / `filter-toggle-hatching` / `図面不整合（通り芯スパン不一致）` 全9トークン含有確認、`2点計測`・`基準点指定` は抽出モーダルチャンクから完全除去済み。
+- 中黒・クリーンルームチェック：UI ラベル・見出し・ボタンで不要な `・` および他社登録商標 **0件**。
+- GitHub `origin/main` プッシュ（コミット `88e11a0`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `8effcf71-71fc-43f9-8876-75c1531da6fe`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00023-65l`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`, `55432 bytes`)・`/pricing` (`200`, `57416 bytes`)・`/faq` (`200`, `30639 bytes`)・`/login` (`200`, `9140 bytes`)
+  - 未認証 0バイト HTTP 404：`/clash-check`・`/projects`・`/nonexistent-check-t52` すべて `status=404`, `bytes=0`, `Content-Length: 0`, `cache-control: no-store`, `x-robots-tag: noindex, nofollow, noarchive`（`set-cookie` / `x-powered-by` 非付与）
+- ※認証後画面での3ペイン操作・タブ連動ハイライト・メタ編集モーダル・通り芯スパン自動縮尺／不整合警告の目視確認は Google OAuth ログインが必要なため、本番 `https://fitcad.app` での確認対象。
+
+### 変更ファイル一覧
+- `src/lib/cad/drawing-views.ts`
+- `src/lib/cad/model-25d.ts`
+- `src/lib/cad/premodel-layout.ts`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/components/PreModelLayoutCanvas.tsx`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
