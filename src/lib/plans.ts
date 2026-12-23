@@ -110,6 +110,7 @@ export interface PublicShowcasePlan {
   availableNow: boolean;
   initialUsersLabel: string;
   adsLabel: string;
+  adminOnlyUserLabel: "あり" | "なし";
   useCase: string;
   supportsMultiSiteReview: boolean;
   supportsAdminOnlyUser: boolean;
@@ -124,6 +125,7 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     availableNow: true,
     initialUsersLabel: "2ユーザー",
     adsLabel: "あり",
+    adminOnlyUserLabel: "なし",
     useCase: "機能確認や1対1の図面共有とコメント体験",
     supportsMultiSiteReview: false,
     supportsAdminOnlyUser: false,
@@ -136,6 +138,7 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     availableNow: false,
     initialUsersLabel: "2ユーザー",
     adsLabel: "なし",
+    adminOnlyUserLabel: "なし",
     useCase: "広告なしで実務を回し完了後にダウンロードして削除する使い切り運用",
     supportsMultiSiteReview: false,
     supportsAdminOnlyUser: false,
@@ -148,6 +151,7 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     availableNow: false,
     initialUsersLabel: "2ユーザー（追加可）",
     adsLabel: "なし",
+    adminOnlyUserLabel: "なし",
     useCase:
       "複数現場や複数人のレビュー管理（横断フィルタ、担当者指定、期限設定、リビジョン履歴保持）",
     supportsMultiSiteReview: true,
@@ -161,8 +165,9 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     availableNow: false,
     initialUsersLabel: "2ユーザー（追加可）",
     adsLabel: "なし",
+    adminOnlyUserLabel: "あり",
     useCase:
-      "組織や管理向けの運用（Basicの全機能に加えて経理や総務などの管理専用ユーザーを許容）",
+      "組織や管理向けの運用（Basicの全機能に加えて経理や総務などの管理専用ユーザーあり）",
     supportsMultiSiteReview: true,
     supportsAdminOnlyUser: true,
   },
@@ -312,12 +317,12 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     isPaid: false,
     isAdHidden: false,
     clashCheckMonthlyLimit: 5,
-    defaultMaxDrawings: 100,
-    defaultStorageLimitMb: 500,
-    defaultModelLimit: 5,
+    defaultMaxDrawings: 10,
+    defaultStorageLimitMb: 10,
+    defaultModelLimit: 3,
     defaultSeatLimit: 2,
     allowsBankTransferAnnual: false,
-    summary: "広告あり / 干渉チェック月5回 / 最大2名・極小クォータ（100枚・500MB）",
+    summary: "広告あり / 干渉チェック月5回 / 最大2名・図面10枚・10MB上限",
   },
   CORP_MINI: {
     code: "CORP_MINI",

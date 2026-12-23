@@ -3,7 +3,9 @@ import { prisma } from "@/lib/prisma";
 import { getSysadminAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 import {
+  buildUnifiedPlanDefaultsFromConfigs,
   getOrCreateSystemConfig,
+  getPlanMaxUsersConfig,
   hasCadLicenseRole,
   MB_BYTES,
   resolveLayer1PlanDefaults,
@@ -15,6 +17,10 @@ import {
   resolveFourCategory,
 } from "@/lib/plans";
 import { getSysadminPlanLabel } from "@/lib/sysadmin-plans";
+import {
+  readTenantContractConfig,
+  resolveEffectiveMonthlyYen,
+} from "@/lib/tenant-contract";
 import { normalizeLegalNoticeConfig } from "@/lib/legal";
 
 export async function GET() {
@@ -23,9 +29,10 @@ export async function GET() {
 
   const currentMonth = getCurrentJstMonthKey();
 
-  const [sysConfig, tenants, memberships, billingRecords, ads, devices] =
+  const [sysConfig, planMaxUsers, tenants, memberships, billingRecords, ads, devices] =
     await Promise.all([
       getOrCreateSystemConfig(),
+      getPlanMaxUsersConfig(),
       prisma.tenant.findMany({
         include: {
           users: {
@@ -89,10 +96,16 @@ export async function GET() {
         Number(sysConfig.corporatePaidMaxDbBytes) / MB_BYTES
       ),
       defaultLanguage: sysConfig.defaultLanguage,
+      planDefaults: buildUnifiedPlanDefaultsFromConfigs(sysConfig, planMaxUsers),
     },
     legalNotice: normalizeLegalNoticeConfig(sysConfig.legalNoticeJson),
     tenants: tenants.map((t) => {
-      const layer1 = resolveLayer1PlanDefaults(sysConfig, t.planType);
+      const layer1 = resolveLayer1PlanDefaults(sysConfig, t.planType, t.planCode);
+      const contractBilling = readTenantContractConfig(t.featureFlags);
+      const effectiveMonthlyYen = resolveEffectiveMonthlyYen(
+        t.planCode,
+        contractBilling.customMonthlyPriceYen
+      );
       const category = resolveFourCategory(t.tenantType, t.planCode);
       const activeMbrSeats = t.memberships.filter(
         (m) => m.status === "ACTIVE" && m.user.isActive && !m.user.isSuspended
@@ -181,6 +194,8 @@ export async function GET() {
           t.quotaMaxDbBytes !== null
             ? Math.round(Number(t.quotaMaxDbBytes) / MB_BYTES)
             : t.storageLimitMb || Math.round(Number(layer1.maxDbBytes) / MB_BYTES),
+        contractBilling,
+        effectiveMonthlyYen,
         brandProductTitle: String(
           ((t.brandSettings as Record<string, unknown> | null) || {})
             .productTitle || "FitCAD"

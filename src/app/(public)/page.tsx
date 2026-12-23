@@ -360,6 +360,12 @@ export default function PublicLandingPage() {
                     </span>{" "}
                     {plan.adsLabel}
                   </div>
+                  <div>
+                    <span className="font-bold text-slate-800 dark:text-slate-200">
+                      管理専用ユーザー:
+                    </span>{" "}
+                    {plan.adminOnlyUserLabel}
+                  </div>
                   <p className="leading-relaxed pt-0.5">{plan.useCase}</p>
                 </div>
               </div>

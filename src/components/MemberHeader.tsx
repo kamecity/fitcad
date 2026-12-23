@@ -54,7 +54,7 @@ export function MemberHeader({
   const router = useRouter();
   const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
   const [currentRole, setCurrentRole] = useState<"OWNER" | "ADMIN" | "MEMBER">(
-    "OWNER"
+    "MEMBER"
   );
   const [switching, setSwitching] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -81,9 +81,10 @@ export function MemberHeader({
   }, [user.tenantCode]);
 
   const currentWs = workspaces.find((w) => w.isCurrent);
+  const canManageContract =
+    currentRole === "OWNER" || currentRole === "ADMIN";
   const isCorpAdmin =
-    currentWs?.tenantType === "CORPORATE" &&
-    (currentRole === "OWNER" || currentRole === "ADMIN");
+    currentWs?.tenantType === "CORPORATE" && canManageContract;
 
   const handleSwitchWorkspace = async (nextTenantId: string) => {
     if (nextTenantId === "__CREATE_NEW__") {
@@ -251,7 +252,7 @@ export function MemberHeader({
                   : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               }`}
             >
-              {t("nav.settings")}
+              {canManageContract ? t("nav.settings") : "個人設定"}
             </Link>
             <Link
               href="/device-settings"

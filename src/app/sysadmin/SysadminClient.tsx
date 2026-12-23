@@ -19,9 +19,27 @@ import {
   type FourPlanCategory,
 } from "@/lib/plans";
 import {
+  DEFAULT_UNIFIED_PLAN_QUOTAS,
+  getSysadminPlanLabel,
   normalizeSysadminPlanCode,
   SYSADMIN_PLAN_OPTIONS,
+  type UnifiedPlanCode,
+  type UnifiedPlanQuotaDefault,
 } from "@/lib/sysadmin-plans";
+import {
+  CONTRACT_APPLY_TIMING_LABELS,
+  CONTRACT_BILLING_CYCLE_LABELS,
+  CONTRACT_PAYMENT_LABELS,
+  CONTRACT_PAYMENT_SHORT_LABELS,
+  formatYen,
+  isContractPriceIncrease,
+  resolveEffectiveMonthlyYen,
+  resolveStandardMonthlyYen,
+  type ContractApplyTiming,
+  type ContractBillingCycle,
+  type ContractPaymentMethod,
+  type TenantContractConfig,
+} from "@/lib/tenant-contract";
 import { DEFAULT_LEGAL_NOTICE, type LegalNoticeConfig } from "@/lib/legal";
 
 interface SysTenantMember {
@@ -97,6 +115,8 @@ interface SysTenantRow {
   quotaOverrideDbMb: number | null;
   effectiveMaxDrawings: number;
   effectiveMaxDbMb: number;
+  contractBilling?: TenantContractConfig;
+  effectiveMonthlyYen?: number;
   brandProductTitle: string;
   ooicpTenantRef: string;
   users: Array<{
@@ -124,6 +144,7 @@ interface SysOverview {
     personalPaidMaxDbMb: number;
     corporatePaidMaxDrawings: number;
     corporatePaidMaxDbMb: number;
+    planDefaults?: Record<UnifiedPlanCode, UnifiedPlanQuotaDefault>;
   };
   legalNotice: LegalNoticeConfig;
   tenants: SysTenantRow[];
@@ -196,6 +217,30 @@ export function SysadminClient({
     () => new Set()
   );
   const [editingTenantId, setEditingTenantId] = useState<string | null>(null);
+  const [editingPlanCode, setEditingPlanCode] =
+    useState<UnifiedPlanCode>("CORP_FREE");
+
+  // Contract & Pricing Change Modal state
+  const [contractModalTenantId, setContractModalTenantId] = useState<
+    string | null
+  >(null);
+  const [contractPlanCode, setContractPlanCode] =
+    useState<UnifiedPlanCode>("CORP_FREE");
+  const [contractPriceMode, setContractPriceMode] = useState<
+    "standard" | "custom"
+  >("standard");
+  const [contractCustomYen, setContractCustomYen] = useState<string>("0");
+  const [contractPaymentMethod, setContractPaymentMethod] =
+    useState<ContractPaymentMethod>("card");
+  const [contractBillingCycle, setContractBillingCycle] =
+    useState<ContractBillingCycle>("month_end");
+  const [contractApplyTiming, setContractApplyTiming] =
+    useState<ContractApplyTiming>("immediate");
+  const [contractNotifiedConfirmed, setContractNotifiedConfirmed] =
+    useState(false);
+  const [contractMemo, setContractMemo] = useState("");
+  const [savingContract, setSavingContract] = useState(false);
+  const [contractError, setContractError] = useState<string | null>(null);
 
   // Newly issued API key banner (shown once!)
   const [newlyIssuedKey, setNewlyIssuedKey] = useState<{
@@ -216,7 +261,7 @@ export function SysadminClient({
   const [savingLegal, setSavingLegal] = useState(false);
 
   // Bulk quota state
-  const [bulkPlan, setBulkPlan] = useState("PERSONAL_FREE");
+  const [bulkPlan, setBulkPlan] = useState<UnifiedPlanCode>("CORP_FREE");
   const [bulkDrawings, setBulkDrawings] = useState("");
   const [bulkDbMb, setBulkDbMb] = useState("");
 
@@ -458,12 +503,13 @@ export function SysadminClient({
 
   const handleSaveSystemDefaults = async () => {
     if (!data) return;
+    const planDefaults = data.systemConfig.planDefaults ?? DEFAULT_UNIFIED_PLAN_QUOTAS;
     const res = await fetch("/api/sysadmin/quotas", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         mode: "system_defaults",
-        ...data.systemConfig,
+        planDefaults,
       }),
     });
     if (res.ok) {
@@ -478,14 +524,92 @@ export function SysadminClient({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         mode: "bulk_plan_override",
-        targetPlan: bulkPlan,
+        targetPlanCode: bulkPlan,
         bulkMaxDrawings: bulkDrawings ? Number(bulkDrawings) : null,
         bulkMaxDbMb: bulkDbMb ? Number(bulkDbMb) : null,
       }),
     });
     if (res.ok) {
-      setMsg(`${bulkPlan} テナントへ第2層クォータ一括変更を適用しました。`);
+      setMsg(
+        `${getSysadminPlanLabel(bulkPlan)} テナントへ第2層クォータ一括変更を適用しました。`
+      );
       await loadOverview();
+    }
+  };
+
+  const openEditTenantPanel = (tenant: SysTenantRow) => {
+    setEditingTenantId(tenant.id);
+    setEditingPlanCode(normalizeSysadminPlanCode(tenant.planCode));
+  };
+
+  const openContractModal = (tenant: SysTenantRow) => {
+    const normalizedPlan = normalizeSysadminPlanCode(tenant.planCode);
+    const cb = tenant.contractBilling;
+    const hasCustom =
+      typeof cb?.customMonthlyPriceYen === "number" &&
+      cb.customMonthlyPriceYen >= 0;
+    setContractModalTenantId(tenant.id);
+    setContractPlanCode(normalizedPlan);
+    setContractPriceMode(hasCustom ? "custom" : "standard");
+    setContractCustomYen(
+      String(
+        hasCustom
+          ? cb!.customMonthlyPriceYen
+          : resolveStandardMonthlyYen(normalizedPlan)
+      )
+    );
+    setContractPaymentMethod(cb?.paymentMethod ?? "card");
+    setContractBillingCycle(cb?.billingCycle ?? "month_end");
+    setContractApplyTiming("immediate");
+    setContractNotifiedConfirmed(false);
+    setContractMemo("");
+    setContractError(null);
+  };
+
+  const handleSaveContractChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contractModalTenantId) return;
+    setSavingContract(true);
+    setContractError(null);
+    setMsg(null);
+    try {
+      const res = await fetch(
+        `/api/sysadmin/tenants/${contractModalTenantId}/contract`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            planCode: contractPlanCode,
+            priceMode: contractPriceMode,
+            customMonthlyPriceYen:
+              contractPriceMode === "custom" ? Number(contractCustomYen) : null,
+            paymentMethod: contractPaymentMethod,
+            billingCycle: contractBillingCycle,
+            applyTiming: contractApplyTiming,
+            customerNotifiedConfirmed: contractNotifiedConfirmed,
+            memo: contractMemo,
+          }),
+        }
+      );
+      const out = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        stripeSynced?: boolean;
+        stripeNote?: string | null;
+      };
+      if (!res.ok || !out.ok) {
+        setContractError(out.error || "契約変更の保存に失敗しました。");
+        return;
+      }
+      setContractModalTenantId(null);
+      setMsg(
+        out.stripeSynced
+          ? "契約と料金を更新し、Stripe カスタム価格へ同期しました。"
+          : `契約と料金を更新しました。${out.stripeNote ? `（${out.stripeNote}）` : ""}`
+      );
+      await loadOverview();
+    } finally {
+      setSavingContract(false);
     }
   };
 
@@ -700,29 +824,49 @@ export function SysadminClient({
                 </div>
 
                 {/* Selected Tenant Detail Override Modal / Panel */}
-                {editingTenant && (
+                {editingTenant && (() => {
+                  const planDefaultsMap =
+                    data.systemConfig.planDefaults ?? DEFAULT_UNIFIED_PLAN_QUOTAS;
+                  const selectedDefaults =
+                    planDefaultsMap[editingPlanCode] ??
+                    DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_FREE;
+                  const clashDefaultLabel =
+                    selectedDefaults.clashCheckMonthlyLimit === null
+                      ? "無制限"
+                      : String(selectedDefaults.clashCheckMonthlyLimit);
+                  return (
                   <div className="rounded-xl border-2 border-purple-500 bg-white dark:bg-slate-900 p-5 space-y-4 text-xs">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="font-bold text-sm">
                         個別クォータと干渉チェック上限設定: {editingTenant.name} (6桁番号:{" "}
                         {editingTenant.tenantNumber})
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setEditingTenantId(null)}
-                        className="text-slate-500 hover:text-slate-800 font-bold"
-                      >
-                        閉じる ✕
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => openContractModal(editingTenant)}
+                          className="rounded border border-indigo-400 bg-indigo-50 dark:bg-indigo-950/60 px-2.5 py-1 font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100"
+                        >
+                          契約・料金変更
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingTenantId(null)}
+                          className="text-slate-500 hover:text-slate-800 font-bold"
+                        >
+                          閉じる ✕
+                        </button>
+                      </div>
                     </div>
                     <div className="grid sm:grid-cols-5 gap-3 items-end">
                       <div>
                         <label className="block mb-1 font-medium">プラン</label>
                         <select
                           key={editingTenant.id}
-                          defaultValue={normalizeSysadminPlanCode(
-                            editingTenant.planCode
-                          )}
+                          value={editingPlanCode}
+                          onChange={(e) =>
+                            setEditingPlanCode(e.target.value as UnifiedPlanCode)
+                          }
                           id={`plan-select-${editingTenant.id}`}
                           className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
                         >
@@ -734,7 +878,9 @@ export function SysadminClient({
                         </select>
                       </div>
                       <div>
-                        <label className="block mb-1 font-medium">最大ユーザー数</label>
+                        <label className="block mb-1 font-medium">
+                          最大ユーザー数（既定: {selectedDefaults.maxUsers}）
+                        </label>
                         <input
                           type="number"
                           min={1}
@@ -744,27 +890,32 @@ export function SysadminClient({
                         />
                       </div>
                       <div>
-                        <label className="block mb-1 font-medium">図面枚数上限(空=規定)</label>
+                        <label className="block mb-1 font-medium">
+                          図面枚数上限（空=既定: {selectedDefaults.maxDrawings}）
+                        </label>
                         <input
                           type="number"
-                          placeholder={String(editingTenant.effectiveMaxDrawings)}
+                          placeholder={String(selectedDefaults.maxDrawings)}
                           defaultValue={editingTenant.quotaOverrideDrawings ?? ""}
                           id={`drw-override-${editingTenant.id}`}
                           className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
                         />
                       </div>
                       <div>
-                        <label className="block mb-1 font-medium">容量上限MB</label>
+                        <label className="block mb-1 font-medium">
+                          容量上限MB（空=既定: {selectedDefaults.maxDbMb}）
+                        </label>
                         <input
                           type="number"
-                          defaultValue={editingTenant.storageLimitMb}
+                          placeholder={String(selectedDefaults.maxDbMb)}
+                          defaultValue={editingTenant.quotaOverrideDbMb ?? ""}
                           id={`mb-override-${editingTenant.id}`}
                           className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
                         />
                       </div>
                       <div>
                         <label className="block mb-1 font-medium">
-                          月間干渉回数(空=無制限)
+                          月間干渉回数（空=無制限 / 既定: {clashDefaultLabel}）
                         </label>
                         <input
                           type="number"
@@ -798,11 +949,6 @@ export function SysadminClient({
                         type="button"
                         data-testid="sysadmin-save-tenant-override-btn"
                         onClick={() => {
-                          const planVal = (
-                            document.getElementById(
-                              `plan-select-${editingTenant.id}`
-                            ) as HTMLSelectElement
-                          )?.value;
                           const seatVal = Number(
                             (
                               document.getElementById(
@@ -815,13 +961,11 @@ export function SysadminClient({
                               `drw-override-${editingTenant.id}`
                             ) as HTMLInputElement
                           )?.value;
-                          const mbVal = Number(
-                            (
-                              document.getElementById(
-                                `mb-override-${editingTenant.id}`
-                              ) as HTMLInputElement
-                            )?.value
-                          );
+                          const mbRaw = (
+                            document.getElementById(
+                              `mb-override-${editingTenant.id}`
+                            ) as HTMLInputElement
+                          )?.value;
                           const clashRaw = (
                             document.getElementById(
                               `clash-override-${editingTenant.id}`
@@ -829,11 +973,13 @@ export function SysadminClient({
                           )?.value;
 
                           void handlePatchTenant(editingTenant.id, {
-                            planCode: planVal,
-                            seatLimit: seatVal || editingTenant.seatLimit,
+                            planCode: editingPlanCode,
+                            seatLimit: seatVal || selectedDefaults.maxUsers,
                             quotaMaxDrawings: drwRaw ? Number(drwRaw) : null,
-                            storageLimitMb: mbVal || editingTenant.storageLimitMb,
-                            quotaMaxDbMb: mbVal || null,
+                            storageLimitMb: mbRaw
+                              ? Number(mbRaw)
+                              : selectedDefaults.maxDbMb,
+                            quotaMaxDbMb: mbRaw ? Number(mbRaw) : null,
                             clashCheckMonthlyLimit:
                               clashRaw === "" ? null : Number(clashRaw),
                           });
@@ -844,7 +990,8 @@ export function SysadminClient({
                       </button>
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                 {/* Tenant-Centric Accordion Table */}
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
@@ -949,13 +1096,21 @@ export function SysadminClient({
                                   </span>
                                 </td>
                                 <td
-                                  className="p-3 whitespace-nowrap text-right"
+                                  className="p-3 whitespace-nowrap text-right space-x-1.5"
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   <button
                                     type="button"
+                                    data-testid={`sysadmin-contract-btn-${tenant.tenantNumber}`}
+                                    onClick={() => openContractModal(tenant)}
+                                    className="rounded border border-indigo-300 dark:border-indigo-700 px-2.5 py-1 font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950"
+                                  >
+                                    契約・料金変更
+                                  </button>
+                                  <button
+                                    type="button"
                                     data-testid={`sysadmin-edit-tenant-${tenant.tenantNumber}`}
-                                    onClick={() => setEditingTenantId(tenant.id)}
+                                    onClick={() => openEditTenantPanel(tenant)}
                                     className="rounded border border-purple-300 dark:border-purple-700 px-2.5 py-1 font-semibold text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950"
                                   >
                                     上限変更
@@ -1383,84 +1538,111 @@ export function SysadminClient({
             )}
 
             {/* TAB 3: Quotas */}
-            {activeTab === "quotas" && (
+            {activeTab === "quotas" && (() => {
+              const planDefaultsMap =
+                data.systemConfig.planDefaults ?? DEFAULT_UNIFIED_PLAN_QUOTAS;
+              const updatePlanDefaultField = (
+                code: UnifiedPlanCode,
+                field: "maxDrawings" | "maxDbMb" | "maxUsers",
+                value: number
+              ) => {
+                setData({
+                  ...data,
+                  systemConfig: {
+                    ...data.systemConfig,
+                    planDefaults: {
+                      ...planDefaultsMap,
+                      [code]: {
+                        ...planDefaultsMap[code],
+                        [field]: Math.max(1, value || 1),
+                      },
+                    },
+                  },
+                });
+              };
+              return (
               <div className="space-y-6 text-xs">
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
                   <div className="font-bold text-sm">
                     第1層：システム全体デフォルトクォータ
                   </div>
-                  <div className="grid sm:grid-cols-4 gap-3">
-                    <div>
-                      <label className="block mb-1">個人無料 最大図面枚数</label>
-                      <input
-                        type="number"
-                        value={data.systemConfig.personalFreeMaxDrawings}
-                        onChange={(e) =>
-                          setData({
-                            ...data,
-                            systemConfig: {
-                              ...data.systemConfig,
-                              personalFreeMaxDrawings: Number(e.target.value),
-                            },
-                          })
-                        }
-                        className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
-                      />
-                    </div>
-                    <div>
-                      <label className="block mb-1">個人無料 容量(MB)</label>
-                      <input
-                        type="number"
-                        value={data.systemConfig.personalFreeMaxDbMb}
-                        onChange={(e) =>
-                          setData({
-                            ...data,
-                            systemConfig: {
-                              ...data.systemConfig,
-                              personalFreeMaxDbMb: Number(e.target.value),
-                            },
-                          })
-                        }
-                        className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
-                      />
-                    </div>
-                    <div>
-                      <label className="block mb-1">法人無料 最大図面枚数</label>
-                      <input
-                        type="number"
-                        value={data.systemConfig.corporateFreeMaxDrawings}
-                        onChange={(e) =>
-                          setData({
-                            ...data,
-                            systemConfig: {
-                              ...data.systemConfig,
-                              corporateFreeMaxDrawings: Number(e.target.value),
-                            },
-                          })
-                        }
-                        className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
-                      />
-                    </div>
-                    <div>
-                      <label className="block mb-1">法人無料 容量(MB)</label>
-                      <input
-                        type="number"
-                        value={data.systemConfig.corporateFreeMaxDbMb}
-                        onChange={(e) =>
-                          setData({
-                            ...data,
-                            systemConfig: {
-                              ...data.systemConfig,
-                              corporateFreeMaxDbMb: Number(e.target.value),
-                            },
-                          })
-                        }
-                        className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
-                      />
-                    </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                          <th className="py-2 pr-3 w-40">プラン</th>
+                          <th className="py-2 px-3">最大図面枚数</th>
+                          <th className="py-2 px-3">容量(MB)</th>
+                          <th className="py-2 pl-3">最大ユーザー数</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {SYSADMIN_PLAN_OPTIONS.map((opt) => {
+                          const row =
+                            planDefaultsMap[opt.code] ??
+                            DEFAULT_UNIFIED_PLAN_QUOTAS[opt.code];
+                          return (
+                            <tr key={opt.code}>
+                              <td className="py-2.5 pr-3 font-bold">
+                                {opt.label}
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  data-testid={`quota-default-drawings-${opt.code}`}
+                                  value={row.maxDrawings}
+                                  onChange={(e) =>
+                                    updatePlanDefaultField(
+                                      opt.code,
+                                      "maxDrawings",
+                                      Number(e.target.value)
+                                    )
+                                  }
+                                  className="w-full max-w-[160px] rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                                />
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  data-testid={`quota-default-mb-${opt.code}`}
+                                  value={row.maxDbMb}
+                                  onChange={(e) =>
+                                    updatePlanDefaultField(
+                                      opt.code,
+                                      "maxDbMb",
+                                      Number(e.target.value)
+                                    )
+                                  }
+                                  className="w-full max-w-[160px] rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                                />
+                              </td>
+                              <td className="py-2.5 pl-3">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  data-testid={`quota-default-users-${opt.code}`}
+                                  value={row.maxUsers}
+                                  onChange={(e) =>
+                                    updatePlanDefaultField(
+                                      opt.code,
+                                      "maxUsers",
+                                      Number(e.target.value)
+                                    )
+                                  }
+                                  className="w-full max-w-[160px] rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                   <button
                     type="button"
+                    data-testid="sysadmin-save-system-defaults-btn"
                     onClick={handleSaveSystemDefaults}
                     className="rounded-lg bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 font-bold"
                   >
@@ -1474,14 +1656,18 @@ export function SysadminClient({
                   </div>
                   <div className="grid sm:grid-cols-4 gap-3 items-end">
                     <select
+                      data-testid="sysadmin-bulk-plan-select"
                       value={bulkPlan}
-                      onChange={(e) => setBulkPlan(e.target.value)}
+                      onChange={(e) =>
+                        setBulkPlan(e.target.value as UnifiedPlanCode)
+                      }
                       className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
                     >
-                      <option value="PERSONAL_FREE">PERSONAL_FREE</option>
-                      <option value="PERSONAL_PAID">PERSONAL_PAID</option>
-                      <option value="CORPORATE_FREE">CORPORATE_FREE</option>
-                      <option value="CORPORATE_PAID">CORPORATE_PAID</option>
+                      {SYSADMIN_PLAN_OPTIONS.map((opt) => (
+                        <option key={opt.code} value={opt.code}>
+                          {opt.label}
+                        </option>
+                      ))}
                     </select>
                     <input
                       type="number"
@@ -1499,6 +1685,7 @@ export function SysadminClient({
                     />
                     <button
                       type="button"
+                      data-testid="sysadmin-bulk-apply-btn"
                       onClick={handleBulkPlanOverride}
                       className="rounded-lg bg-slate-800 text-white px-4 py-2 font-bold"
                     >
@@ -1507,7 +1694,8 @@ export function SysadminClient({
                   </div>
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* TAB 4: Manual Corporate Billing Records */}
             {activeTab === "billing" && (
@@ -2060,6 +2248,357 @@ export function SysadminClient({
           </>
         )}
       </main>
+
+      {/* Contract & Pricing Change Modal */}
+      {contractModalTenantId && data && (() => {
+        const target = data.tenants.find((t) => t.id === contractModalTenantId);
+        if (!target) return null;
+        const beforePlanCode = normalizeSysadminPlanCode(target.planCode);
+        const beforePayment: ContractPaymentMethod =
+          target.contractBilling?.paymentMethod ?? "card";
+        const beforeCycle: ContractBillingCycle =
+          target.contractBilling?.billingCycle ?? "month_end";
+        const beforeMonthlyYen =
+          target.effectiveMonthlyYen ??
+          resolveEffectiveMonthlyYen(
+            beforePlanCode,
+            target.contractBilling?.customMonthlyPriceYen
+          );
+        const afterMonthlyYen = resolveEffectiveMonthlyYen(
+          contractPlanCode,
+          contractPriceMode === "custom" ? Number(contractCustomYen) : null
+        );
+        const priceIncrease = isContractPriceIncrease(
+          beforeMonthlyYen,
+          afterMonthlyYen
+        );
+        const auditLogs = target.contractBilling?.auditLogs ?? [];
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sysadmin-contract-modal-title"
+            onClick={() => {
+              if (!savingContract) setContractModalTenantId(null);
+            }}
+          >
+            <div
+              className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-5 text-xs my-8"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2
+                    id="sysadmin-contract-modal-title"
+                    className="text-base font-bold text-slate-900 dark:text-slate-100"
+                  >
+                    契約・料金変更
+                  </h2>
+                  <p className="text-slate-500 mt-0.5">
+                    対象テナント: {target.name}（#{target.tenantNumber}）
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingContract}
+                  onClick={() => setContractModalTenantId(null)}
+                  className="text-slate-500 hover:text-slate-800 font-bold"
+                >
+                  閉じる ✕
+                </button>
+              </div>
+
+              {contractError && (
+                <div className="rounded-lg border border-rose-300 bg-rose-50 dark:bg-rose-950/60 dark:border-rose-800 px-3 py-2 text-rose-700 dark:text-rose-300 font-medium">
+                  {contractError}
+                </div>
+              )}
+
+              <form
+                onSubmit={(e) => void handleSaveContractChange(e)}
+                className="space-y-4"
+              >
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block mb-1 font-semibold">プラン変更</label>
+                    <select
+                      data-testid="contract-modal-plan-select"
+                      value={contractPlanCode}
+                      onChange={(e) => {
+                        const next = e.target.value as UnifiedPlanCode;
+                        setContractPlanCode(next);
+                        if (contractPriceMode === "standard") {
+                          setContractCustomYen(
+                            String(resolveStandardMonthlyYen(next))
+                          );
+                        }
+                      }}
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                    >
+                      {SYSADMIN_PLAN_OPTIONS.map((opt) => (
+                        <option key={opt.code} value={opt.code}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block mb-1 font-semibold">
+                      支払方法の切替
+                    </label>
+                    <select
+                      data-testid="contract-modal-payment-select"
+                      value={contractPaymentMethod}
+                      onChange={(e) =>
+                        setContractPaymentMethod(
+                          e.target.value as ContractPaymentMethod
+                        )
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                    >
+                      <option value="card">
+                        {CONTRACT_PAYMENT_LABELS.card}
+                      </option>
+                      <option value="invoice">
+                        {CONTRACT_PAYMENT_LABELS.invoice}
+                      </option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block mb-1 font-semibold">
+                      月額料金設定
+                    </label>
+                    <div className="flex items-center gap-3 mb-1.5">
+                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="contractPriceMode"
+                          checked={contractPriceMode === "standard"}
+                          onChange={() => {
+                            setContractPriceMode("standard");
+                            setContractCustomYen(
+                              String(resolveStandardMonthlyYen(contractPlanCode))
+                            );
+                          }}
+                        />
+                        <span>標準料金のまま</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="contractPriceMode"
+                          checked={contractPriceMode === "custom"}
+                          onChange={() => setContractPriceMode("custom")}
+                        />
+                        <span>個別金額を指定</span>
+                      </label>
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={contractPriceMode === "standard"}
+                      data-testid="contract-modal-custom-price-input"
+                      value={
+                        contractPriceMode === "standard"
+                          ? resolveStandardMonthlyYen(contractPlanCode)
+                          : contractCustomYen
+                      }
+                      onChange={(e) => setContractCustomYen(e.target.value)}
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60 px-2.5 py-1.5"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block mb-1 font-semibold">
+                      締め日と請求サイクル
+                    </label>
+                    <select
+                      data-testid="contract-modal-cycle-select"
+                      value={contractBillingCycle}
+                      onChange={(e) =>
+                        setContractBillingCycle(
+                          e.target.value as ContractBillingCycle
+                        )
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                    >
+                      <option value="month_end">
+                        {CONTRACT_BILLING_CYCLE_LABELS.month_end}
+                      </option>
+                      <option value="day_20">
+                        {CONTRACT_BILLING_CYCLE_LABELS.day_20}
+                      </option>
+                      <option value="contract_date">
+                        {CONTRACT_BILLING_CYCLE_LABELS.contract_date}
+                      </option>
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block mb-1 font-semibold">
+                      適用タイミング
+                    </label>
+                    <div className="flex flex-wrap gap-4">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="contractApplyTiming"
+                          checked={contractApplyTiming === "immediate"}
+                          onChange={() => setContractApplyTiming("immediate")}
+                        />
+                        <span>{CONTRACT_APPLY_TIMING_LABELS.immediate}</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="contractApplyTiming"
+                          checked={contractApplyTiming === "next_cycle"}
+                          onChange={() => setContractApplyTiming("next_cycle")}
+                        />
+                        <span>{CONTRACT_APPLY_TIMING_LABELS.next_cycle}</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Before -> After Diff Summary */}
+                <div
+                  data-testid="contract-modal-diff-summary"
+                  className={`rounded-xl border p-4 space-y-1.5 ${
+                    priceIncrease
+                      ? "border-amber-400 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-800"
+                      : "border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60"
+                  }`}
+                >
+                  <div className="font-bold text-slate-800 dark:text-slate-100">
+                    変更前 → 変更後の差分確認
+                  </div>
+                  <div>
+                    プラン:{" "}
+                    <b>{getSysadminPlanLabel(beforePlanCode)}</b> →{" "}
+                    <b>{getSysadminPlanLabel(contractPlanCode)}</b>
+                  </div>
+                  <div>
+                    料金:{" "}
+                    <b>月額 {formatYen(beforeMonthlyYen)}</b> →{" "}
+                    <b className={priceIncrease ? "text-rose-600 dark:text-rose-400" : ""}>
+                      月額 {formatYen(afterMonthlyYen)}
+                    </b>
+                    {priceIncrease && (
+                      <span className="ml-2 rounded bg-rose-600 text-white px-1.5 py-0.5 text-[10px] font-bold">
+                        値上げ
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    支払方法:{" "}
+                    <b>{CONTRACT_PAYMENT_SHORT_LABELS[beforePayment]}</b> →{" "}
+                    <b>{CONTRACT_PAYMENT_SHORT_LABELS[contractPaymentMethod]}</b>
+                  </div>
+                  <div>
+                    締め日:{" "}
+                    <b>{CONTRACT_BILLING_CYCLE_LABELS[beforeCycle]}</b> →{" "}
+                    <b>{CONTRACT_BILLING_CYCLE_LABELS[contractBillingCycle]}</b>
+                  </div>
+                </div>
+
+                {priceIncrease && (
+                  <label className="flex items-start gap-2 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      data-testid="contract-modal-notified-checkbox"
+                      checked={contractNotifiedConfirmed}
+                      onChange={(e) =>
+                        setContractNotifiedConfirmed(e.target.checked)
+                      }
+                      className="mt-0.5"
+                    />
+                    <span className="font-bold text-rose-800 dark:text-rose-200">
+                      顧客への事前通知済み（新料金が現在より高いため、確認チェックが必須です）
+                    </span>
+                  </label>
+                )}
+
+                <div>
+                  <label className="block mb-1 font-semibold">
+                    変更メモ（監査ログ / 任意）
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    data-testid="contract-modal-memo-input"
+                    placeholder="価格改定理由や交渉メモを入力"
+                    value={contractMemo}
+                    onChange={(e) => setContractMemo(e.target.value)}
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={savingContract}
+                    onClick={() => setContractModalTenantId(null)}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="contract-modal-save-btn"
+                    disabled={
+                      savingContract ||
+                      (priceIncrease && !contractNotifiedConfirmed)
+                    }
+                    className="rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white px-5 py-2 font-bold"
+                  >
+                    {savingContract ? "保存中..." : "変更を保存"}
+                  </button>
+                </div>
+              </form>
+
+              {auditLogs.length > 0 && (
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-3 space-y-2">
+                  <div className="font-bold text-slate-600 dark:text-slate-300">
+                    直近の契約変更履歴（監査ログ）
+                  </div>
+                  <div className="max-h-36 overflow-y-auto space-y-1.5">
+                    {auditLogs.slice(0, 10).map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="rounded bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 px-2.5 py-1.5 text-[11px]"
+                      >
+                        <div className="flex justify-between text-slate-500">
+                          <span>{entry.changedBy}</span>
+                          <span>
+                            {new Date(entry.changedAt).toLocaleString("ja-JP")}
+                          </span>
+                        </div>
+                        <div>
+                          {getSysadminPlanLabel(entry.before.planCode)} →{" "}
+                          {getSysadminPlanLabel(entry.after.planCode)} / 月額{" "}
+                          {formatYen(entry.before.monthlyPriceYen)} →{" "}
+                          {formatYen(entry.after.monthlyPriceYen)} /{" "}
+                          {CONTRACT_PAYMENT_SHORT_LABELS[entry.before.paymentMethod]}{" "}
+                          →{" "}
+                          {CONTRACT_PAYMENT_SHORT_LABELS[entry.after.paymentMethod]}
+                        </div>
+                        {entry.memo && (
+                          <div className="text-slate-500">メモ: {entry.memo}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -8,6 +8,12 @@ import type {
 } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getCurrentJstMonthKey, getPlanDefinition } from "@/lib/plans";
+import {
+  DEFAULT_UNIFIED_PLAN_QUOTAS,
+  normalizeSysadminPlanCode,
+  type UnifiedPlanCode,
+  type UnifiedPlanQuotaDefault,
+} from "@/lib/sysadmin-plans";
 
 export const MB_BYTES = 1024 * 1024;
 
@@ -53,17 +59,123 @@ export async function getOrCreateSystemConfig(): Promise<SystemConfig> {
     data: {
       id: "default",
       appCode: (process.env.FITCAD_APP_CODE || "24").slice(0, 2).padStart(2, "0"),
-      personalFreeMaxDrawings: 10,
-      personalFreeMaxDbBytes: BigInt(10 * MB_BYTES),
-      corporateFreeMaxDrawings: 1000,
-      corporateFreeMaxDbBytes: BigInt(1000 * MB_BYTES),
-      personalPaidMaxDrawings: 5000,
-      personalPaidMaxDbBytes: BigInt(10 * 1024 * MB_BYTES),
-      corporatePaidMaxDrawings: 50000,
-      corporatePaidMaxDbBytes: BigInt(100 * 1024 * MB_BYTES),
+      personalFreeMaxDrawings: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_FREE.maxDrawings,
+      personalFreeMaxDbBytes: BigInt(
+        DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_FREE.maxDbMb * MB_BYTES
+      ),
+      corporateFreeMaxDrawings: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_MINI.maxDrawings,
+      corporateFreeMaxDbBytes: BigInt(
+        DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_MINI.maxDbMb * MB_BYTES
+      ),
+      personalPaidMaxDrawings: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_BASIC.maxDrawings,
+      personalPaidMaxDbBytes: BigInt(
+        DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_BASIC.maxDbMb * MB_BYTES
+      ),
+      corporatePaidMaxDrawings: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_PRO.maxDrawings,
+      corporatePaidMaxDbBytes: BigInt(
+        DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_PRO.maxDbMb * MB_BYTES
+      ),
       defaultLanguage: "ja",
     },
   });
+}
+
+export const PLAN_MAX_USERS_CONFIG_ID = "plan_max_users";
+
+export async function getPlanMaxUsersConfig(): Promise<
+  Record<UnifiedPlanCode, number>
+> {
+  const row = await prisma.systemConfig.findUnique({
+    where: { id: PLAN_MAX_USERS_CONFIG_ID },
+  });
+  if (!row) {
+    return {
+      CORP_FREE: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_FREE.maxUsers,
+      CORP_MINI: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_MINI.maxUsers,
+      CORP_BASIC: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_BASIC.maxUsers,
+      CORP_PRO: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_PRO.maxUsers,
+    };
+  }
+  return {
+    CORP_FREE: Math.max(1, row.personalFreeMaxDrawings || 2),
+    CORP_MINI: Math.max(1, row.corporateFreeMaxDrawings || 2),
+    CORP_BASIC: Math.max(1, row.personalPaidMaxDrawings || 2),
+    CORP_PRO: Math.max(1, row.corporatePaidMaxDrawings || 2),
+  };
+}
+
+export async function upsertPlanMaxUsersConfig(
+  maxUsers: Partial<Record<UnifiedPlanCode, number>>
+): Promise<void> {
+  const current = await getPlanMaxUsersConfig();
+  const next = {
+    CORP_FREE:
+      typeof maxUsers.CORP_FREE === "number" && maxUsers.CORP_FREE > 0
+        ? Math.floor(maxUsers.CORP_FREE)
+        : current.CORP_FREE,
+    CORP_MINI:
+      typeof maxUsers.CORP_MINI === "number" && maxUsers.CORP_MINI > 0
+        ? Math.floor(maxUsers.CORP_MINI)
+        : current.CORP_MINI,
+    CORP_BASIC:
+      typeof maxUsers.CORP_BASIC === "number" && maxUsers.CORP_BASIC > 0
+        ? Math.floor(maxUsers.CORP_BASIC)
+        : current.CORP_BASIC,
+    CORP_PRO:
+      typeof maxUsers.CORP_PRO === "number" && maxUsers.CORP_PRO > 0
+        ? Math.floor(maxUsers.CORP_PRO)
+        : current.CORP_PRO,
+  };
+  await prisma.systemConfig.upsert({
+    where: { id: PLAN_MAX_USERS_CONFIG_ID },
+    create: {
+      id: PLAN_MAX_USERS_CONFIG_ID,
+      appCode: (process.env.FITCAD_APP_CODE || "24").slice(0, 2).padStart(2, "0"),
+      personalFreeMaxDrawings: next.CORP_FREE,
+      corporateFreeMaxDrawings: next.CORP_MINI,
+      personalPaidMaxDrawings: next.CORP_BASIC,
+      corporatePaidMaxDrawings: next.CORP_PRO,
+      defaultLanguage: "ja",
+    },
+    update: {
+      personalFreeMaxDrawings: next.CORP_FREE,
+      corporateFreeMaxDrawings: next.CORP_MINI,
+      personalPaidMaxDrawings: next.CORP_BASIC,
+      corporatePaidMaxDrawings: next.CORP_PRO,
+    },
+  });
+}
+
+export function buildUnifiedPlanDefaultsFromConfigs(
+  sysConfig: SystemConfig,
+  maxUsersMap: Record<UnifiedPlanCode, number>
+): Record<UnifiedPlanCode, UnifiedPlanQuotaDefault> {
+  return {
+    CORP_FREE: {
+      maxDrawings: sysConfig.personalFreeMaxDrawings,
+      maxDbMb: Math.max(1, Math.round(Number(sysConfig.personalFreeMaxDbBytes) / MB_BYTES)),
+      maxUsers: maxUsersMap.CORP_FREE,
+      clashCheckMonthlyLimit: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_FREE.clashCheckMonthlyLimit,
+    },
+    CORP_MINI: {
+      maxDrawings: sysConfig.corporateFreeMaxDrawings,
+      maxDbMb: Math.max(1, Math.round(Number(sysConfig.corporateFreeMaxDbBytes) / MB_BYTES)),
+      maxUsers: maxUsersMap.CORP_MINI,
+      clashCheckMonthlyLimit: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_MINI.clashCheckMonthlyLimit,
+    },
+    CORP_BASIC: {
+      maxDrawings: sysConfig.personalPaidMaxDrawings,
+      maxDbMb: Math.max(1, Math.round(Number(sysConfig.personalPaidMaxDbBytes) / MB_BYTES)),
+      maxUsers: maxUsersMap.CORP_BASIC,
+      clashCheckMonthlyLimit: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_BASIC.clashCheckMonthlyLimit,
+    },
+    CORP_PRO: {
+      maxDrawings: sysConfig.corporatePaidMaxDrawings,
+      maxDbMb: Math.max(1, Math.round(Number(sysConfig.corporatePaidMaxDbBytes) / MB_BYTES)),
+      maxUsers: maxUsersMap.CORP_PRO,
+      clashCheckMonthlyLimit: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_PRO.clashCheckMonthlyLimit,
+    },
+  };
 }
 
 export function buildQuotaExceededMessage(
@@ -83,8 +195,34 @@ export function buildQuotaExceededMessage(
 
 export function resolveLayer1PlanDefaults(
   config: SystemConfig,
-  planType: PlanType
+  planType: PlanType,
+  planCode?: PlanCode | string | null
 ): { maxDrawings: number; maxDbBytes: bigint } {
+  if (planCode) {
+    const unified = normalizeSysadminPlanCode(planCode);
+    switch (unified) {
+      case "CORP_FREE":
+        return {
+          maxDrawings: config.personalFreeMaxDrawings,
+          maxDbBytes: config.personalFreeMaxDbBytes,
+        };
+      case "CORP_MINI":
+        return {
+          maxDrawings: config.corporateFreeMaxDrawings,
+          maxDbBytes: config.corporateFreeMaxDbBytes,
+        };
+      case "CORP_BASIC":
+        return {
+          maxDrawings: config.personalPaidMaxDrawings,
+          maxDbBytes: config.personalPaidMaxDbBytes,
+        };
+      case "CORP_PRO":
+        return {
+          maxDrawings: config.corporatePaidMaxDrawings,
+          maxDbBytes: config.corporatePaidMaxDbBytes,
+        };
+    }
+  }
   switch (planType) {
     case "PERSONAL_FREE":
       return {
@@ -143,7 +281,7 @@ export async function computeEffectiveQuota(
   user: User
 ): Promise<EffectiveQuotaSummary> {
   const sysConfig = await getOrCreateSystemConfig();
-  const layer1 = resolveLayer1PlanDefaults(sysConfig, tenant.planType);
+  const layer1 = resolveLayer1PlanDefaults(sysConfig, tenant.planType, tenant.planCode);
   const storageBytesFromMb =
     tenant.storageLimitMb > 0
       ? tenant.storageLimitMb * MB_BYTES

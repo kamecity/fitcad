@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowUpDown,
+  BookOpen,
   Box,
   Briefcase,
   ChevronRight,
   Copy,
+  Download,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -23,6 +25,7 @@ import {
   Share2,
   Trash2,
   Unlock,
+  Upload,
   Users,
 } from "lucide-react";
 import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
@@ -282,6 +285,7 @@ export function ProjectsClient({
     summary: string;
   } | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [importingFiles, setImportingFiles] = useState(false);
 
   // Unified "共有" Modal (QR issue & display + Pinned PDF download + Share URL copy)
   const [shareModalDrawing, setShareModalDrawing] = useState<DrawingRow | null>(
@@ -892,33 +896,68 @@ export function ProjectsClient({
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const selectedFiles = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (selectedFiles.length === 0) return;
+
     const fd = new FormData();
-    fd.append("file", file);
+    for (const f of selectedFiles) {
+      fd.append("files", f);
+    }
     const dest = resolveDefaultCreationDestination();
     if (dest.projectId) fd.append("projectId", dest.projectId);
     if (dest.folderId) fd.append("folderId", dest.folderId);
 
-    const res = await fetch("/api/drawings/import", {
-      method: "POST",
-      body: fd,
-    });
-    const out = (await res.json()) as {
-      ok?: boolean;
-      drawingId?: string;
-      importedEntities?: number;
-      error?: string;
-    };
-    e.target.value = "";
-    if (!res.ok) {
-      setStatusMsg(out.error || "インポートに失敗しました");
-      return;
+    setImportingFiles(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch("/api/drawings/import", {
+        method: "POST",
+        body: fd,
+      });
+      const out = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        drawingId?: string;
+        importedEntities?: number;
+        importedCount?: number;
+        skippedCount?: number;
+        createdFolders?: { id: string; name: string; projectId: string }[];
+        quotaStopped?: boolean;
+        warnings?: string[];
+        error?: string;
+      };
+      if (!res.ok) {
+        setStatusMsg(out.error || "図面取込に失敗しました");
+        return;
+      }
+
+      const importedCount = out.importedCount ?? (out.drawingId ? 1 : 0);
+      const skippedCount = out.skippedCount ?? 0;
+      const folderNames = (out.createdFolders || []).map((f) => f.name);
+      const parts: string[] = [`取込完了: ${importedCount}件`];
+      if (folderNames.length > 0) {
+        parts.push(`フォルダ: ${folderNames.join(", ")}`);
+      }
+      if (skippedCount > 0) {
+        parts.push(`スキップ: ${skippedCount}件`);
+      }
+      if (out.quotaStopped) {
+        parts.push("上限到達のため途中停止しました");
+      }
+      if (Array.isArray(out.warnings) && out.warnings.length > 0) {
+        parts.push(out.warnings[0]);
+      }
+      setStatusMsg(parts.join(" / "));
+
+      await loadProjects();
+      const firstFolder = out.createdFolders?.[0];
+      if (firstFolder) {
+        setSelectedProjectId(firstFolder.projectId);
+        setSelectedFolderId(firstFolder.id);
+      }
+    } finally {
+      setImportingFiles(false);
     }
-    setStatusMsg(
-      `「${file.name}」を読み込みました（要素数: ${out.importedEntities}件）。`
-    );
-    await loadProjects();
   };
 
   // ---- Unified "編集" Modal (File Name / Drawing Title / Number / Copy / Delete) ----
@@ -1429,40 +1468,47 @@ export function ProjectsClient({
                     : "/clash-check"
               }
               data-testid="projects-clash-check-link"
-              className="inline-flex items-center gap-1 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-3 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60"
+              className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-3 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60"
             >
               <Box className="h-3.5 w-3.5" />
-              <span>2.5D干渉チェック</span>
+              <span>干渉チェック</span>
             </Link>
             <Link
               href="/manual"
-              className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+              data-testid="projects-manual-link"
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
             >
-              ? {t("nav.manual")}
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>マニュアル</span>
             </Link>
             {hasCadAccess ? (
               <>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".dxf,.jww"
+                  accept=".zip,.dxf,.jww"
+                  multiple
                   className="hidden"
                   onChange={handleImportFile}
                 />
                 <button
                   type="button"
-                  disabled={!canCreateInCurrentContext}
+                  data-testid="projects-import-btn"
+                  disabled={!canCreateInCurrentContext || importingFiles}
                   onClick={() => fileInputRef.current?.click()}
-                  className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
                 >
-                  DXF/JWW読込
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{importingFiles ? "取込中..." : "図面取込"}</span>
                 </button>
                 <button
                   type="button"
+                  data-testid="projects-export-btn"
                   onClick={() => handleExportZip(false)}
-                  className="rounded-md border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100"
                 >
-                  {t("projects.exportZip")} (DXF+JWW)
+                  <Download className="h-3.5 w-3.5" />
+                  <span>図面出力</span>
                 </button>
                 {checkedDrawingIds.size > 0 && (
                   <button
@@ -1482,11 +1528,13 @@ export function ProjectsClient({
                 )}
                 <button
                   type="button"
+                  data-testid="projects-new-drawing-btn"
                   disabled={!canCreateInCurrentContext}
                   onClick={openNewDrawingModalWithAutoMeta}
-                  className="rounded-md bg-blue-600 hover:bg-blue-700 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 hover:bg-blue-700 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs disabled:opacity-40"
                 >
-                  + {t("projects.newDrawing")}
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>新規図面</span>
                 </button>
               </>
             ) : (
@@ -1987,8 +2035,8 @@ export function ProjectsClient({
               {visibleDrawings.length === 0 ? (
                 <div className="p-10 text-center text-xs text-slate-500">
                   {activeSelectedProject && !selectedFolderId
-                    ? `「${activeSelectedProject.name}」直下に図面はありません。「新規図面作成」・「DXF/JWW読込」または左ツリーのプロジェクト行へのドラッグ＆ドロップで直下に配置できます。`
-                    : "この場所には図面がありません。「新規図面作成」または「DXF/JWW読込」、あるいは左ツリーへのドラッグ＆ドロップで図面を配置できます。"}
+                    ? `「${activeSelectedProject.name}」直下に図面はありません。「新規図面」または「図面取込」、あるいは左ツリーのプロジェクト行へのドラッグ＆ドロップで直下に配置できます。`
+                    : "この場所には図面がありません。「新規図面」または「図面取込」、あるいは左ツリーへのドラッグ＆ドロップで図面を配置できます。"}
                 </div>
               ) : (
                 <div className="overflow-x-auto">

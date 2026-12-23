@@ -149,9 +149,10 @@ export function SettingsClient({
 
   const tenantPlanView = getTenantFacingPlanDisplay(tenant.planCode);
   const isPersonal = tenant.tenantType === "PERSONAL";
+  const canManageContract =
+    membershipRole === "OWNER" || membershipRole === "ADMIN";
   const isCorpAdmin =
-    tenant.tenantType === "CORPORATE" &&
-    (membershipRole === "OWNER" || membershipRole === "ADMIN");
+    tenant.tenantType === "CORPORATE" && canManageContract;
 
   const saveProfile = async () => {
     setStatusMsg(null);
@@ -290,7 +291,9 @@ export function SettingsClient({
       <main className="mx-auto max-w-6xl px-4 py-8 space-y-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold">{t("settings.title")}</h1>
+            <h1 className="text-2xl font-bold">
+              {canManageContract ? t("settings.title") : "個人設定"}
+            </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               6桁テナント番号:{" "}
               <span className="font-mono font-bold">{tenant.tenantNumber}</span>{" "}
@@ -326,7 +329,8 @@ export function SettingsClient({
           </section>
         )}
 
-        {/* Overview & Quota Status (shown for Personal & Corporate affiliation check) */}
+        {/* Overview & Quota Status (Contract/Billing info visible to OWNER / ADMIN only) */}
+        {canManageContract && (
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
           <h2 className="font-bold text-base">
             {isPersonal
@@ -376,9 +380,10 @@ export function SettingsClient({
             </div>
           </div>
         </section>
+        )}
 
         {/* Personal Plan Only: 4-Plan Selector, Stripe Checkout / Portal / Cancel */}
-        {isPersonal && (
+        {canManageContract && isPersonal && (
           <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
             {tenantPlanView.isHiddenPlan ? (
               <div
@@ -732,7 +737,7 @@ export function SettingsClient({
         </section>
 
         {/* Personal Workspace Basic Name */}
-        {isPersonal && (
+        {canManageContract && isPersonal && (
           <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
             <div>
               <h2 className="font-bold text-base">
@@ -784,7 +789,7 @@ export function SettingsClient({
         )}
 
         {/* Personal -> Corporate Workspace Creation (with data migration choice) */}
-        {isPersonal && (
+        {canManageContract && isPersonal && (
           <section className="rounded-xl border border-indigo-200 dark:border-indigo-900 bg-white dark:bg-slate-900 p-6 space-y-4">
             <div>
               <h2 className="font-bold text-base flex items-center gap-2">

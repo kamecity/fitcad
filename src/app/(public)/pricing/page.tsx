@@ -100,6 +100,15 @@ export default function PricingPage() {
                     <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
                     <div>
                       <dt className="font-bold text-slate-800 dark:text-slate-200">
+                        管理専用ユーザー
+                      </dt>
+                      <dd>{plan.adminOnlyUserLabel}</dd>
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-1.5">
+                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                    <div>
+                      <dt className="font-bold text-slate-800 dark:text-slate-200">
                         想定利用シーン
                       </dt>
                       <dd className="leading-relaxed">{plan.useCase}</dd>
@@ -217,10 +226,10 @@ export default function PricingPage() {
                 ))}
               </tr>
               <tr>
-                <td className="p-3.5 font-semibold">管理専用ユーザー許容</td>
+                <td className="p-3.5 font-semibold">管理専用ユーザー</td>
                 {PUBLIC_SHOWCASE_PLANS.map((p) => (
                   <td key={p.id} className="p-3.5">
-                    {p.supportsAdminOnlyUser ? "対応" : "対象外"}
+                    {p.adminOnlyUserLabel}
                   </td>
                 ))}
               </tr>

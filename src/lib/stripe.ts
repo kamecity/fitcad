@@ -221,3 +221,80 @@ export function buildTenantUpdateForPlan(
 
   return data;
 }
+
+/**
+ * 個別料金・プラン変更時に Stripe の非公開 Price を動的発行してサブスクリプションを差し替える。
+ * Stripe 未設定または未契約（ローカル/請求書払い/サンドボックス仮ID）の場合はスキップする。
+ */
+export async function syncCustomStripePriceForTenant(params: {
+  tenantId: string;
+  tenantName: string;
+  stripeSubscriptionId: string | null | undefined;
+  monthlyYen: number;
+  applyTiming: "immediate" | "next_cycle";
+  planCode: PlanCode;
+}): Promise<{ stripeSynced: boolean; stripePriceId: string | null; note?: string }> {
+  const subId = (params.stripeSubscriptionId || "").trim();
+  if (!subId || subId.startsWith("sub_sandbox_")) {
+    return {
+      stripeSynced: false,
+      stripePriceId: null,
+      note: "Stripe サブスクリプション未契約のためDB側のみ更新しました",
+    };
+  }
+  if (!isStripeConfigured()) {
+    return {
+      stripeSynced: false,
+      stripePriceId: null,
+      note: "STRIPE_SECRET_KEY 未設定のためDB側のみ更新しました",
+    };
+  }
+
+  const sub = await stripeApiRequest<{
+    id: string;
+    items?: { data?: Array<{ id?: string; price?: { product?: string } }> };
+  }>(`/subscriptions/${subId}`, "GET");
+  const firstItem = sub.items?.data?.[0];
+  const itemId = firstItem?.id;
+  if (!itemId) {
+    throw new Error("Stripe サブスクリプションの明細IDを取得できませんでした。");
+  }
+
+  const existingProductId =
+    typeof firstItem?.price?.product === "string"
+      ? firstItem.price.product
+      : undefined;
+
+  const priceParams: Record<string, string | number | boolean | undefined> = {
+    currency: "jpy",
+    unit_amount: Math.max(0, Math.round(params.monthlyYen)),
+    "recurring[interval]": "month",
+    "metadata[private_custom_price]": "true",
+    "metadata[tenant_id]": params.tenantId,
+    "metadata[plan_code]": params.planCode,
+    nickname: `FitCAD Custom (${params.tenantId.slice(0, 8)})`,
+  };
+  if (existingProductId) {
+    priceParams.product = existingProductId;
+  } else {
+    priceParams["product_data[name]"] = `FitCAD 個別契約 (${params.tenantName.slice(0, 40)})`;
+  }
+
+  const createdPrice = await stripeApiRequest<{ id: string }>(
+    "/prices",
+    "POST",
+    priceParams
+  );
+
+  await stripeApiRequest(`/subscriptions/${subId}`, "POST", {
+    "items[0][id]": itemId,
+    "items[0][price]": createdPrice.id,
+    proration_behavior:
+      params.applyTiming === "immediate" ? "create_prorations" : "none",
+  });
+
+  return {
+    stripeSynced: true,
+    stripePriceId: createdPrice.id,
+  };
+}

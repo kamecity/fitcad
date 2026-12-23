@@ -4,7 +4,29 @@ import type { PlanType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getSysadminAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
-import { getOrCreateSystemConfig, MB_BYTES } from "@/lib/quota";
+import {
+  getOrCreateSystemConfig,
+  MB_BYTES,
+  upsertPlanMaxUsersConfig,
+} from "@/lib/quota";
+import {
+  expandUnifiedPlanToPlanCodes,
+  type UnifiedPlanCode,
+} from "@/lib/sysadmin-plans";
+
+const UNIFIED_CODES: UnifiedPlanCode[] = [
+  "CORP_FREE",
+  "CORP_MINI",
+  "CORP_BASIC",
+  "CORP_PRO",
+];
+
+function isUnifiedPlanCode(value: unknown): value is UnifiedPlanCode {
+  return (
+    typeof value === "string" &&
+    (UNIFIED_CODES as string[]).includes(value)
+  );
+}
 
 export async function PATCH(request: NextRequest) {
   const ctx = await getSysadminAuthenticatedContext();
@@ -12,6 +34,12 @@ export async function PATCH(request: NextRequest) {
 
   const body = (await request.json()) as {
     mode?: "system_defaults" | "bulk_plan_override" | "reset_plan_overrides";
+    planDefaults?: Partial<
+      Record<
+        UnifiedPlanCode,
+        { maxDrawings?: number; maxDbMb?: number; maxUsers?: number }
+      >
+    >;
     personalFreeMaxDrawings?: number;
     personalFreeMaxDbMb?: number;
     corporateFreeMaxDrawings?: number;
@@ -20,40 +48,138 @@ export async function PATCH(request: NextRequest) {
     personalPaidMaxDbMb?: number;
     corporatePaidMaxDrawings?: number;
     corporatePaidMaxDbMb?: number;
-    targetPlan?: PlanType;
+    targetPlan?: PlanType | UnifiedPlanCode;
+    targetPlanCode?: UnifiedPlanCode;
     bulkMaxDrawings?: number | null;
     bulkMaxDbMb?: number | null;
   };
 
-  if (body.mode === "bulk_plan_override" && body.targetPlan) {
-    const res = await prisma.tenant.updateMany({
-      where: { planType: body.targetPlan },
-      data: {
-        quotaMaxDrawings:
-          typeof body.bulkMaxDrawings === "number" && body.bulkMaxDrawings > 0
-            ? body.bulkMaxDrawings
+  if (body.mode === "bulk_plan_override") {
+    const unifiedTarget = isUnifiedPlanCode(body.targetPlanCode)
+      ? body.targetPlanCode
+      : isUnifiedPlanCode(body.targetPlan)
+        ? body.targetPlan
+        : null;
+    if (unifiedTarget) {
+      const codes = expandUnifiedPlanToPlanCodes(unifiedTarget);
+      const hasDbMb =
+        typeof body.bulkMaxDbMb === "number" && body.bulkMaxDbMb > 0;
+      const res = await prisma.tenant.updateMany({
+        where: { planCode: { in: codes } },
+        data: {
+          quotaMaxDrawings:
+            typeof body.bulkMaxDrawings === "number" && body.bulkMaxDrawings > 0
+              ? Math.floor(body.bulkMaxDrawings)
+              : null,
+          quotaMaxDbBytes: hasDbMb
+            ? BigInt(Math.round(body.bulkMaxDbMb! * MB_BYTES))
             : null,
-        quotaMaxDbBytes:
-          typeof body.bulkMaxDbMb === "number" && body.bulkMaxDbMb > 0
-            ? BigInt(Math.round(body.bulkMaxDbMb * MB_BYTES))
-            : null,
-      },
-    });
-    return NextResponse.json({ ok: true, updatedTenants: res.count });
+          ...(hasDbMb
+            ? { storageLimitMb: Math.max(1, Math.round(body.bulkMaxDbMb!)) }
+            : {}),
+        },
+      });
+      return NextResponse.json({ ok: true, updatedTenants: res.count });
+    }
+    if (body.targetPlan) {
+      const res = await prisma.tenant.updateMany({
+        where: { planType: body.targetPlan as PlanType },
+        data: {
+          quotaMaxDrawings:
+            typeof body.bulkMaxDrawings === "number" && body.bulkMaxDrawings > 0
+              ? Math.floor(body.bulkMaxDrawings)
+              : null,
+          quotaMaxDbBytes:
+            typeof body.bulkMaxDbMb === "number" && body.bulkMaxDbMb > 0
+              ? BigInt(Math.round(body.bulkMaxDbMb * MB_BYTES))
+              : null,
+        },
+      });
+      return NextResponse.json({ ok: true, updatedTenants: res.count });
+    }
   }
 
-  if (body.mode === "reset_plan_overrides" && body.targetPlan) {
-    const res = await prisma.tenant.updateMany({
-      where: { planType: body.targetPlan },
-      data: {
-        quotaMaxDrawings: null,
-        quotaMaxDbBytes: null,
-      },
-    });
-    return NextResponse.json({ ok: true, resetTenants: res.count });
+  if (body.mode === "reset_plan_overrides") {
+    const unifiedTarget = isUnifiedPlanCode(body.targetPlanCode)
+      ? body.targetPlanCode
+      : isUnifiedPlanCode(body.targetPlan)
+        ? body.targetPlan
+        : null;
+    if (unifiedTarget) {
+      const codes = expandUnifiedPlanToPlanCodes(unifiedTarget);
+      const res = await prisma.tenant.updateMany({
+        where: { planCode: { in: codes } },
+        data: { quotaMaxDrawings: null, quotaMaxDbBytes: null },
+      });
+      return NextResponse.json({ ok: true, resetTenants: res.count });
+    }
+    if (body.targetPlan) {
+      const res = await prisma.tenant.updateMany({
+        where: { planType: body.targetPlan as PlanType },
+        data: { quotaMaxDrawings: null, quotaMaxDbBytes: null },
+      });
+      return NextResponse.json({ ok: true, resetTenants: res.count });
+    }
   }
 
   await getOrCreateSystemConfig();
+
+  if (body.planDefaults) {
+    const pd = body.planDefaults;
+    await prisma.systemConfig.update({
+      where: { id: "default" },
+      data: {
+        ...(typeof pd.CORP_FREE?.maxDrawings === "number" && pd.CORP_FREE.maxDrawings > 0
+          ? { personalFreeMaxDrawings: Math.floor(pd.CORP_FREE.maxDrawings) }
+          : {}),
+        ...(typeof pd.CORP_FREE?.maxDbMb === "number" && pd.CORP_FREE.maxDbMb > 0
+          ? {
+              personalFreeMaxDbBytes: BigInt(
+                Math.round(pd.CORP_FREE.maxDbMb * MB_BYTES)
+              ),
+            }
+          : {}),
+        ...(typeof pd.CORP_MINI?.maxDrawings === "number" && pd.CORP_MINI.maxDrawings > 0
+          ? { corporateFreeMaxDrawings: Math.floor(pd.CORP_MINI.maxDrawings) }
+          : {}),
+        ...(typeof pd.CORP_MINI?.maxDbMb === "number" && pd.CORP_MINI.maxDbMb > 0
+          ? {
+              corporateFreeMaxDbBytes: BigInt(
+                Math.round(pd.CORP_MINI.maxDbMb * MB_BYTES)
+              ),
+            }
+          : {}),
+        ...(typeof pd.CORP_BASIC?.maxDrawings === "number" && pd.CORP_BASIC.maxDrawings > 0
+          ? { personalPaidMaxDrawings: Math.floor(pd.CORP_BASIC.maxDrawings) }
+          : {}),
+        ...(typeof pd.CORP_BASIC?.maxDbMb === "number" && pd.CORP_BASIC.maxDbMb > 0
+          ? {
+              personalPaidMaxDbBytes: BigInt(
+                Math.round(pd.CORP_BASIC.maxDbMb * MB_BYTES)
+              ),
+            }
+          : {}),
+        ...(typeof pd.CORP_PRO?.maxDrawings === "number" && pd.CORP_PRO.maxDrawings > 0
+          ? { corporatePaidMaxDrawings: Math.floor(pd.CORP_PRO.maxDrawings) }
+          : {}),
+        ...(typeof pd.CORP_PRO?.maxDbMb === "number" && pd.CORP_PRO.maxDbMb > 0
+          ? {
+              corporatePaidMaxDbBytes: BigInt(
+                Math.round(pd.CORP_PRO.maxDbMb * MB_BYTES)
+              ),
+            }
+          : {}),
+      },
+    });
+    await upsertPlanMaxUsersConfig({
+      CORP_FREE: pd.CORP_FREE?.maxUsers,
+      CORP_MINI: pd.CORP_MINI?.maxUsers,
+      CORP_BASIC: pd.CORP_BASIC?.maxUsers,
+      CORP_PRO: pd.CORP_PRO?.maxUsers,
+    });
+    return NextResponse.json({ ok: true });
+  }
+
   await prisma.systemConfig.update({
     where: { id: "default" },
     data: {

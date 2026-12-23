@@ -7,7 +7,11 @@ import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function PATCH(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx || !hasTenantAdminRole(ctx.user.tenantRole)) {
+  if (
+    !ctx ||
+    !hasTenantAdminRole(ctx.user.tenantRole) ||
+    (ctx.membershipRole !== "OWNER" && ctx.membershipRole !== "ADMIN")
+  ) {
     return createStealth404Response();
   }
 
