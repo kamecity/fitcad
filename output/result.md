@@ -2098,3 +2098,41 @@
 - `src/app/sysadmin/SysadminClient.tsx`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+---
+
+## 40. 公開4プラン仕様更新（Mini公開・金額非表示／初期2ユーザー・広告・想定利用シーン掲載）（2026-12-23）
+
+### 実施概要
+- **非公開価格ラベルの完全分離**
+  - `src/lib/sysadmin-plans.ts` を新設し、`/sysadmin` 専用のラベル（`法人Mini（月額300円 / 非公開価格）`・`個人Mini（月額300円 / 非公開価格）`）を `src/lib/plans.ts` から分離。
+  - `src/lib/plans.ts` には `hidePriceOnPublic: boolean` と `PUBLIC_SHOWCASE_PLANS`（4プラン）を定義し、`300円` 文字列を除去（内部数値 `monthlyPriceYen: 300` と `hiddenFromTenantAdmin: true` は維持）。
+- **公開ページ更新（`/pricing`・`/`）**
+  - `src/app/(public)/pricing/page.tsx`：4プラン（無料トライアル / Mini / Basic / Pro）のカードおよび4プラン比較表へ刷新。
+    - 無料トライアル：`無料` / 初期ユーザー数 `2ユーザー` / 広告表示 `あり` / 想定利用シーン `機能確認や1対1の図面共有とコメント体験`
+    - Mini：`準備中` / 初期ユーザー数 `2ユーザー` / 広告表示 `なし` / 想定利用シーン `広告なしで実務を回し完了後にダウンロードして削除する使い切り運用`
+    - Basic：`準備中` / 初期ユーザー数 `2ユーザー（追加可）` / 広告表示 `なし` / 想定利用シーン `複数現場や複数人のレビュー管理（横断フィルタ、担当者指定、期限設定、リビジョン履歴保持）`
+    - Pro：`準備中` / 初期ユーザー数 `2ユーザー（追加可）` / 広告表示 `なし` / 想定利用シーン `組織や管理向けの運用（Basicの全機能に加えて経理や総務などの管理専用ユーザーを許容）`
+  - `src/app/(public)/page.tsx`：プラン概要セクションも同 4プラン構成へ統一。
+- **テナント管理画面・APIガード維持**
+  - `/admin`・`/settings`・`POST /api/billing/checkout` の `hiddenFromTenantAdmin` ガードは変更なし（セルフサービス変更および金額露出を継続ブロック）。
+  - `/sysadmin`（`SysadminClient.tsx` / `GET /api/sysadmin/overview`）は `src/lib/sysadmin-plans.ts` から専用ラベルを取得し、Mini / Basic / Pro の割り当て・ユーザー上限変更を継続可能。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い新規起動なし。
+- 静的検証：`npx next typegen` / `npm run generate:manual`（`sig=3ff85c995978`） / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（警告1件解消後エラー0・警告0） / `npm run verify:jww`（公式サンプル15件含む全通過） / `npm run build`（全66ルート）すべて PASS。
+- GitHub `origin/main` プッシュ（コミット `8d3845d`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `c4fa84c0-16fc-419f-b4fb-20c414808a84`）`SUCCESS`（`2026-12-23T09:30:53Z`）
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00010-dwp`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番実測（`verify-prod-pricing-4plans.mjs`）**：
+  - `https://fitcad.app/pricing`：`HTTP 200`、4プラン・初期ユーザー数・広告表示・全4想定利用シーン・`準備中` 表示を確認、HTML および読込 JS チャンク全10本に `300円` 非混入を確認。
+  - `https://fitcad.app/`：`HTTP 200`、同4プラン表示および読込 JS チャンク全10本に `300円` 非混入を確認。
+
+### 変更・新規作成ファイル一覧
+- `src/lib/sysadmin-plans.ts`（新規）
+- `src/lib/plans.ts`
+- `src/app/(public)/pricing/page.tsx`
+- `src/app/(public)/page.tsx`
+- `src/app/api/sysadmin/overview/route.ts`
+- `src/app/sysadmin/SysadminClient.tsx`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
