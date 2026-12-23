@@ -2568,3 +2568,46 @@
 - `src/components/DrawingViewExtractorModal.tsx`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+---
+
+## 49. 干渉チェック「モデル前配置（展開図UI）」と通り芯 D&D 接続・整合性チェックの実装（2026-12-23）
+
+### 実施概要
+1. **データ型拡張と非破壊永続化（`src/lib/cad/drawing-views.ts`・DBマイグレーション不要）**
+   - `PreModelSlotId`（`center` / `top` / `bottom` / `left` / `right` / `top_right`）および `PreModelGridConnection` を追加し、`DrawingViewDefinition` の `layoutSlot` / `gridConnections` を `normalizeDrawingViews` で安全に検証・往復保持。
+2. **通り芯分離抽出・自動スロット配置・スパン整合性エンジン（`src/lib/cad/premodel-layout.ts` 新規）**
+   - `extractPreModelViewGeometry`：寸法線（`dimension`）とテキスト・注記（`annotation`）を常に除外し、設計実線（白／オレンジ）と通り芯（一点鎖線シアン、同一直線フラグメント統合＋`GridAxisEntity.label` または `X1/Y1` 自動採番、明示通り芯0本時は長大基準線フォールバック）へ分離抽出。
+   - `autoAssignPreModelSlots`：未割り当てビューを `center`（平面図）→ `top_right`（第2平面／伏図）→ `top` / `bottom` / `left` / `right`（断面／立面図）へ自動配置。
+   - `evaluatePreModelAlignment`：同一ペアに2本以上の通り芯が接続された際、通り芯間隔比から **自動表示縮尺比（`autoDisplayScaleRatio`）** と **推奨縮尺分母（`recommendedScaleDenominator`）** を算出し、実寸スパン誤差（`±20mm` かつ `1.5%`）および3本以上接続時の内部比率誤差（`2%`）を判定して `ok`（緑）／`mismatch`（赤・ズレ量 `mm` または `比率不一致`）を返却。
+   - `applyRecommendedAlignmentToViews`：ワンクリックで推奨縮尺係数と基準点アンカーをビュー定義へ反映。
+3. **展開図 UI と通り芯 D&D / 2クリック接続キャンバス（`src/components/PreModelLayoutCanvas.tsx` 新規）**
+   - 6スロット展開レイアウト（中央：平面図、上下左右：断面／立面図、右上：伏図）と各スロットの割り当てドロップダウン、未割り当て時の破線枠＋プレースホルダー表示。
+   - **D&D 接続＋2クリック接続併用**：ドラッグ中は他ビューの通り芯候補をハイライト表示しドロップで確定、クリックのみでも始点→終点の2クリック接続が可能（`Esc` でキャンセル、接続線／中央ピルクリックまたは右クリックで個別解除、`接続全解除` 対応）。
+   - **自動縮尺補正と不一致可視化**：2本以上接続時は基準ビュー（`center`）との通り芯間隔比に応じて相手ビューの表示サイズを自動調整。整合 OK は緑、不一致は赤線＋ズレ量ピル表示、左上サマリーパネルから **`縮尺を自動補正`** をワンクリック実行可能。
+4. **モード切替統合（`DrawingViewExtractorModal.tsx`・`ClashCheckClient.tsx`）**
+   - `DrawingViewExtractorModal.tsx` 上部バーに **`切り出し`** / **`モデル前配置`** / **`3Dモデル`** 切替を追加し、編集パネルにも `モデル前配置スロット` 選択欄を追加。
+   - `ClashCheckClient.tsx` ツールバーにも **`モデル前配置`**（`clash-mode-premodel`）／ **`3Dモデル`**（`clash-mode-3d`）切替を追加し、対象図面の切替・保存・即座の3Dモデル再合成に対応。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`verify-premodel-layout.ts`）：`[premodel-unit-check] OK`（スロット自動配置・寸法/テキスト除外・1本時 `single`・2本縮尺ズレ `mismatch`（`+6000mm`, `autoDisplayScaleRatio=0.5`, 推奨 `1/50`）・`applyRecommendedAlignmentToViews` 後の `ok`・`normalizeDrawingViews` 往復保持・3本接続時の `比率不一致` 検出すべて PASS）。
+- 静的検証・ビルド：`npx next typegen` / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（エラー0・警告0） / `npm run verify:jww`（公式サンプル15件含む全通過） / `npm run build`（全67ルート）すべて PASS。
+- 中黒・クリーンルームチェック：`PreModelLayoutCanvas.tsx` / `DrawingViewExtractorModal.tsx` / `ClashCheckClient.tsx` で `・`・他社登録商標 **0件**。
+- ビルド成果物 JS チャンク確認：`extractor-mode-premodel` / `extractor-mode-3d` / `clash-mode-premodel` / `clash-mode-3d` / `premodel-auto-assign-btn` / `モデル前配置` / `3Dモデル` / `自動スロット配置` / `縮尺を自動補正` すべて含有確認。
+- GitHub `origin/main` プッシュ（コミット `43f91de`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `88852e18-b39d-46a1-a97a-991df685706b`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00020-q5f`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/`・`/pricing`・`/faq`・`/login`：`200`
+  - 未認証 0バイト HTTP 404：`/clash-check`・`/projects`・`/nonexistent-check-t49` すべて `404`（`0 bytes`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`）
+- ※認証後画面での `モデル前配置` / `3Dモデル` 切替・通り芯 D&D（および2クリック）接続・2本以上接続時の自動縮尺と赤色ズレ表示の目視操作は Google OAuth が必要かつ Chrome リモートデバッグ未有効のため、本番 `https://fitcad.app` での手動確認対象。
+
+### 変更・新規作成ファイル一覧
+- `src/lib/cad/drawing-views.ts`
+- `src/lib/cad/premodel-layout.ts`（新規）
+- `src/components/PreModelLayoutCanvas.tsx`（新規）
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
