@@ -6,6 +6,8 @@ import {
   Check,
   Crop,
   Eraser,
+  Eye,
+  EyeOff,
   Hand,
   LayoutGrid,
   MousePointer2,
@@ -15,6 +17,7 @@ import {
   Save,
   Tag,
   Trash2,
+  Type,
   Undo2,
   X,
   ZoomIn,
@@ -37,6 +40,7 @@ import {
   findEntitiesInWorldRect,
   findNearestEntityAtPoint,
   getDrawingViewKindMeta,
+  getEntityEffectiveAttributes,
   LINE_STYLE_LABELS,
   normalizeColorKey,
   normalizeEntityFilter,
@@ -66,6 +70,15 @@ import type { CadLayer } from "@/lib/cad/types";
 
 type RightTab = "design" | "grid";
 type CanvasToolMode = "pan" | "crop_new" | "crop_edit" | "cleanup_select";
+type TextDisplayMode = "clear" | "dim" | "hide";
+
+const TEXT_MODE_LABELS: Record<TextDisplayMode, string> = {
+  clear: "はっきり",
+  dim: "薄く",
+  hide: "消す",
+};
+
+const TEXT_MODE_ORDER: TextDisplayMode[] = ["dim", "hide", "clear"];
 
 const CATEGORY_LABELS: Record<ExtractedEntityCategory, string> = {
   design: "設計実線",
@@ -245,6 +258,12 @@ export function DrawingViewExtractorModal({
     sx: number;
     sy: number;
   } | null>(null);
+  const [showExcludedGhosted, setShowExcludedGhosted] = useState(false);
+  const [textDisplayMode, setTextDisplayMode] = useState<TextDisplayMode>("dim");
+  const [hoverPreviewTarget, setHoverPreviewTarget] = useState<{
+    kind: "color" | "layer" | "style" | "single";
+    value: string;
+  } | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -329,96 +348,188 @@ export function DrawingViewExtractorModal({
     });
   }, [drawing.cadData, selectedView]);
 
-  // Dimmed entities depend on active right-pane tab!
-  const dimEntityIds = useMemo(() => {
-    const out = new Set<string>();
-    if (!drawing.cadData) return out;
+  // Unified exclusion reason map for every non-annotation entity
+  const exclusionReasonMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!drawing.cadData) return map;
 
-    if (selectedView && rightTab === "grid") {
-      // Grid tab: ONLY active grid axes / promoted grid entities stay bright; everything else dimmed
-      for (const ent of drawing.cadData.entities) {
-        if (ent.type === "text" || ent.type === "leader" || ent.type === "cloud" || ent.type === "hatch") {
-          continue;
-        }
-        const cat = classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
-        const isGridCandidate =
-          (cat === "gridAxis" || promotedGridSet.has(ent.id)) &&
-          cat !== "hatching" &&
-          !gridExcludedSet.has(ent.id) &&
-          !manualExcludedSet.has(ent.id);
-        if (!isGridCandidate) {
-          out.add(ent.id);
-        }
+    const f = selectedViewFilter;
+    const exLayerSet = new Set(f.excludedLayerIds);
+    const exColorSet = new Set(f.excludedColors.map((c) => normalizeColorKey(c)));
+    const exStyleSet = new Set(f.excludedLineStyles.map((s) => s.toLowerCase()));
+
+    for (const ent of drawing.cadData.entities) {
+      if (ent.type === "text" || ent.type === "leader" || ent.type === "cloud" || ent.type === "hatch") {
+        continue;
       }
-      return out;
+      if (selectedView && manualExcludedSet.has(ent.id)) {
+        map.set(ent.id, "個別除外");
+        continue;
+      }
+      const attrs = getEntityEffectiveAttributes(ent, layerMap);
+      if (selectedView && exLayerSet.has(ent.layerId)) {
+        map.set(ent.id, `レイヤー「${attrs.layerName}」が除外設定`);
+        continue;
+      }
+      if (selectedView && exColorSet.has(attrs.color)) {
+        map.set(ent.id, `色 ${attrs.color} が除外設定`);
+        continue;
+      }
+      if (selectedView && exStyleSet.has(attrs.lineStyle)) {
+        map.set(ent.id, `線種「${LINE_STYLE_LABELS[attrs.lineStyle] || attrs.lineStyle}」が除外設定`);
+        continue;
+      }
+      let cat = classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
+      if (selectedView && promotedGridSet.has(ent.id) && cat !== "hatching") {
+        cat = "gridAxis";
+      }
+      if (cat === "hatching" && !f.includeHatching) {
+        map.set(ent.id, "ハッチングが自動除外");
+      } else if (cat === "dimension" && !f.includeDimensions) {
+        map.set(ent.id, "寸法線が自動除外");
+      } else if (cat === "sheetFrame" && !f.includeSheetFrame) {
+        map.set(ent.id, "図面枠 / 欄外が除外設定");
+      } else if (cat === "symbolBox" && !f.includeSymbolBoxes) {
+        map.set(ent.id, "符号枠 / 記号が除外設定");
+      } else if (cat === "crossDiag" && !f.includeCrossDiags) {
+        map.set(ent.id, "対角線（×）が除外設定");
+      } else if (cat === "dashed" && !f.includeDashedLines) {
+        map.set(ent.id, "破線 / 点線が除外設定");
+      } else if (cat === "design" && !f.includeDesignLines) {
+        map.set(ent.id, "設計実線が除外設定");
+      } else if (selectedView && rightTab === "design" && cat === "gridAxis" && !f.includeGridAxes) {
+        map.set(ent.id, "通り芯（通り芯タブ管理）");
+      } else if (selectedView && rightTab === "grid" && cat === "gridAxis" && gridExcludedSet.has(ent.id)) {
+        map.set(ent.id, "通り芯から除外");
+      }
     }
-
-    if (selectedViewStats) {
-      return selectedViewStats.excludedEntityIds;
-    }
-    nonStructAnalysis.sheetFrameIds.forEach((id) => out.add(id));
-    nonStructAnalysis.symbolBoxIds.forEach((id) => out.add(id));
-    nonStructAnalysis.crossDiagIds.forEach((id) => out.add(id));
-    nonStructAnalysis.hatchingIds.forEach((id) => out.add(id));
-    return out;
+    return map;
   }, [
     drawing.cadData,
     selectedView,
-    selectedViewStats,
+    selectedViewFilter,
+    manualExcludedSet,
+    gridExcludedSet,
+    promotedGridSet,
+    rightTab,
+    layerMap,
+    nonStructAnalysis,
+  ]);
+
+  const cropEntityIdSet = useMemo(() => {
+    if (!cleanupMode || !selectedView || !drawing.cadData) return null;
+    return new Set(findEntitiesInWorldRect(drawing.cadData, selectedView.cropBounds));
+  }, [cleanupMode, selectedView, drawing.cadData]);
+
+  // Entities matching the currently hovered popover action (including hidden ones!)
+  const hoverPreviewIds = useMemo(() => {
+    const out = new Set<string>();
+    if (!hoverPreviewTarget || !drawing.cadData) return out;
+    if (hoverPreviewTarget.kind === "single") {
+      out.add(hoverPreviewTarget.value);
+      return out;
+    }
+    for (const ent of drawing.cadData.entities) {
+      if (ent.type === "text" || ent.type === "leader" || ent.type === "cloud" || ent.type === "hatch") {
+        continue;
+      }
+      if (cropEntityIdSet && !cropEntityIdSet.has(ent.id)) continue;
+      const attrs = getEntityEffectiveAttributes(ent, layerMap);
+      if (hoverPreviewTarget.kind === "color" && attrs.color === hoverPreviewTarget.value) {
+        out.add(ent.id);
+      } else if (hoverPreviewTarget.kind === "layer" && attrs.layerId === hoverPreviewTarget.value) {
+        out.add(ent.id);
+      } else if (hoverPreviewTarget.kind === "style" && attrs.lineStyle === hoverPreviewTarget.value) {
+        out.add(ent.id);
+      }
+    }
+    return out;
+  }, [hoverPreviewTarget, drawing.cadData, cropEntityIdSet, layerMap]);
+
+  // Unified display CAD document (IMPORTANT: use rgba(...) so darkCanvas never inverts dimmed colors to white!)
+  const displayCadData = useMemo(() => {
+    if (!drawing.cadData) return drawing.cadData;
+    const cropBounds = cleanupMode && selectedView ? selectedView.cropBounds : null;
+    const cMinX = cropBounds ? Math.min(cropBounds.x, cropBounds.x + cropBounds.width) : -Infinity;
+    const cMaxX = cropBounds ? Math.max(cropBounds.x, cropBounds.x + cropBounds.width) : Infinity;
+    const cMinY = cropBounds ? Math.min(cropBounds.y, cropBounds.y + cropBounds.height) : -Infinity;
+    const cMaxY = cropBounds ? Math.max(cropBounds.y, cropBounds.y + cropBounds.height) : Infinity;
+
+    const entities: typeof drawing.cadData.entities = [];
+    for (const ent of drawing.cadData.entities) {
+      if (ent.type === "text" || ent.type === "leader") {
+        if (textDisplayMode === "hide") continue;
+        if (cropBounds && ent.type === "text") {
+          if (
+            ent.position.x < cMinX ||
+            ent.position.x > cMaxX ||
+            ent.position.y < cMinY ||
+            ent.position.y > cMaxY
+          ) {
+            continue;
+          }
+        }
+        if (textDisplayMode === "dim") {
+          entities.push({ ...ent, color: "rgba(148, 163, 184, 0.34)" });
+        } else {
+          entities.push(ent);
+        }
+        continue;
+      }
+      if (ent.type === "cloud" || ent.type === "hatch") {
+        continue;
+      }
+      if (cropEntityIdSet && !cropEntityIdSet.has(ent.id)) {
+        continue;
+      }
+
+      const isExcluded = exclusionReasonMap.has(ent.id);
+
+      if (selectedView && rightTab === "grid") {
+        let cat = classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
+        if (promotedGridSet.has(ent.id) && cat !== "hatching") cat = "gridAxis";
+        const isActiveGrid =
+          cat === "gridAxis" && !gridExcludedSet.has(ent.id) && !manualExcludedSet.has(ent.id);
+
+        if (isActiveGrid) {
+          entities.push({ ...ent, color: "#22d3ee", lineWidth: 2.2 });
+        } else if (isExcluded) {
+          if (showExcludedGhosted) {
+            entities.push({ ...ent, color: "rgba(148, 163, 184, 0.22)", lineWidth: 0.6 });
+          }
+        } else {
+          // Non-grid active design lines stay subtly visible as reference in Grid tab
+          entities.push({ ...ent, color: "rgba(148, 163, 184, 0.28)", lineWidth: 0.7 });
+        }
+        continue;
+      }
+
+      // Design tab (or sheet overview)
+      if (isExcluded) {
+        if (showExcludedGhosted) {
+          entities.push({ ...ent, color: "rgba(148, 163, 184, 0.22)", lineWidth: 0.6 });
+        }
+        continue;
+      }
+      entities.push({ ...ent, lineWidth: Math.max(1.8, ent.lineWidth || 1.8) });
+    }
+
+    return { ...drawing.cadData, entities };
+  }, [
+    drawing.cadData,
+    cleanupMode,
+    selectedView,
+    cropEntityIdSet,
+    exclusionReasonMap,
     rightTab,
     layerMap,
     nonStructAnalysis,
     promotedGridSet,
     gridExcludedSet,
     manualExcludedSet,
+    showExcludedGhosted,
+    textDisplayMode,
   ]);
-
-  const displayCadData = useMemo(() => {
-    if (!drawing.cadData) return drawing.cadData;
-    const cropIds =
-      cleanupMode && selectedView
-        ? new Set(findEntitiesInWorldRect(drawing.cadData, selectedView.cropBounds))
-        : null;
-
-    if (!cropIds && manualExcludedSet.size === 0 && dimEntityIds.size === 0) {
-      return drawing.cadData;
-    }
-    return {
-      ...drawing.cadData,
-      entities: drawing.cadData.entities
-        .filter((ent) => {
-          if (cleanupMode && selectedView) {
-            if (manualExcludedSet.has(ent.id)) return false;
-            if (cropIds && ent.type !== "text" && !cropIds.has(ent.id)) return false;
-            if (ent.type === "text") {
-              const b = selectedView.cropBounds;
-              const minX = Math.min(b.x, b.x + b.width);
-              const maxX = Math.max(b.x, b.x + b.width);
-              const minY = Math.min(b.y, b.y + b.height);
-              const maxY = Math.max(b.y, b.y + b.height);
-              if (
-                ent.position.x < minX ||
-                ent.position.x > maxX ||
-                ent.position.y < minY ||
-                ent.position.y > maxY
-              ) {
-                return false;
-              }
-            }
-          }
-          return true;
-        })
-        .map((ent) => {
-          if (rightTab === "grid" && selectedView && !dimEntityIds.has(ent.id) && ent.type !== "text") {
-            return { ...ent, color: "#22d3ee" };
-          }
-          if (dimEntityIds.has(ent.id)) {
-            return { ...ent, color: "#334155" };
-          }
-          return ent;
-        }),
-    };
-  }, [drawing.cadData, cleanupMode, selectedView, manualExcludedSet, dimEntityIds, rightTab]);
 
   const computeFitBoundsVp = useCallback(
     (
@@ -605,13 +716,18 @@ export function DrawingViewExtractorModal({
       ctx.restore();
     };
 
+    if (hoverPreviewIds.size > 0) {
+      hoverPreviewIds.forEach((id) => {
+        drawHighlightEntity(id, "#ec4899", 3.4);
+      });
+    }
     if (cleanupSelectedIds.size > 0) {
       cleanupSelectedIds.forEach((id) => {
-        drawHighlightEntity(id, rightTab === "grid" ? "#22d3ee" : "#fb7185", 3.2);
+        drawHighlightEntity(id, rightTab === "grid" ? "#22d3ee" : "#f472b6", 3.2);
       });
     }
     if (pickedEntity) {
-      drawHighlightEntity(pickedEntity.info.entityId, "#f472b6", 3);
+      drawHighlightEntity(pickedEntity.info.entityId, "#ec4899", 3.2);
     }
 
     // Crop boxes (shown in sheet mode)
@@ -715,6 +831,7 @@ export function DrawingViewExtractorModal({
   }, [
     displayCadData,
     drawing.cadData,
+    hoverPreviewIds,
     pickedEntity,
     cleanupSelectedIds,
     cleanupMode,
@@ -1097,16 +1214,18 @@ export function DrawingViewExtractorModal({
           worldPt,
           Math.max(4, 12 / Math.max(0.0005, vp.zoom))
         );
-        if (hit && !manualExcludedSet.has(hit.entityId)) {
+        if (hit && (showExcludedGhosted || !manualExcludedSet.has(hit.entityId))) {
           setCleanupSelectedIds((prev) => {
             const next = e.shiftKey ? new Set(prev) : new Set<string>();
             if (e.shiftKey && next.has(hit.entityId)) next.delete(hit.entityId);
             else next.add(hit.entityId);
             return next;
           });
+          setHoverPreviewTarget(null);
           setPickedEntity({ info: hit, sx, sy });
         } else {
           if (!e.shiftKey) setCleanupSelectedIds(new Set());
+          setHoverPreviewTarget(null);
           setPickedEntity(null);
         }
       } else {
@@ -1782,6 +1901,47 @@ export function DrawingViewExtractorModal({
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
+                    data-testid="toggle-show-excluded"
+                    aria-pressed={showExcludedGhosted}
+                    onClick={() => setShowExcludedGhosted((v) => !v)}
+                    className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold transition ${
+                      showExcludedGhosted
+                        ? "bg-amber-600/90 text-white"
+                        : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                    }`}
+                    title="除外済みの線分を薄いグレーで一時表示して確認や復元ができます"
+                  >
+                    {showExcludedGhosted ? (
+                      <Eye className="h-3 w-3" />
+                    ) : (
+                      <EyeOff className="h-3 w-3" />
+                    )}
+                    <span>除外済みを薄く表示</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="toggle-text-display-mode"
+                    onClick={() =>
+                      setTextDisplayMode((prev) => {
+                        const idx = TEXT_MODE_ORDER.indexOf(prev);
+                        return TEXT_MODE_ORDER[(idx + 1) % TEXT_MODE_ORDER.length];
+                      })
+                    }
+                    className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold transition ${
+                      textDisplayMode === "clear"
+                        ? "bg-sky-600 text-white"
+                        : textDisplayMode === "hide"
+                          ? "bg-slate-900 border border-slate-700 text-slate-400"
+                          : "bg-slate-800 text-sky-200 hover:bg-slate-700"
+                    }`}
+                    title="文字と数字の表示切替（薄く / 消す / はっきり）"
+                  >
+                    <Type className="h-3 w-3" />
+                    <span>文字と数字：{TEXT_MODE_LABELS[textDisplayMode]}</span>
+                  </button>
+                  <span className="mx-0.5 h-4 w-px bg-slate-700" />
+                  <button
+                    type="button"
                     onClick={() =>
                       setVp((prev) => ({ ...prev, zoom: Math.min(20, prev.zoom * 1.25) }))
                     }
@@ -1902,19 +2062,54 @@ export function DrawingViewExtractorModal({
                   className={`block w-full h-full touch-none ${cursorClass}`}
                 />
 
-                {pickedEntity && (
+                {pickedEntity && (() => {
+                  const pickedReason = exclusionReasonMap.get(pickedEntity.info.entityId);
+                  const pickedColorKey = normalizeColorKey(pickedEntity.info.color);
+                  const pickedStyleKey = pickedEntity.info.lineStyle.toLowerCase();
+                  let matchColorCount = 0;
+                  let matchLayerCount = 0;
+                  let matchStyleCount = 0;
+                  for (const ent of drawing.cadData?.entities || []) {
+                    if (
+                      ent.type === "text" ||
+                      ent.type === "leader" ||
+                      ent.type === "cloud" ||
+                      ent.type === "hatch"
+                    ) {
+                      continue;
+                    }
+                    if (cropEntityIdSet && !cropEntityIdSet.has(ent.id)) continue;
+                    const ea = getEntityEffectiveAttributes(ent, layerMap);
+                    if (ea.color === pickedColorKey) matchColorCount += 1;
+                    if (ea.layerId === pickedEntity.info.layerId) matchLayerCount += 1;
+                    if (ea.lineStyle === pickedStyleKey) matchStyleCount += 1;
+                  }
+                  return (
                   <div
                     data-testid="extractor-attr-popover"
+                    onMouseLeave={() => setHoverPreviewTarget(null)}
                     style={{
-                      left: `${Math.max(8, Math.min(canvasSize.w - 252, pickedEntity.sx + 12))}px`,
-                      top: `${Math.max(8, Math.min(canvasSize.h - 210, pickedEntity.sy + 12))}px`,
+                      left: `${Math.max(8, Math.min(canvasSize.w - 266, pickedEntity.sx + 12))}px`,
+                      top: `${Math.max(8, Math.min(canvasSize.h - 246, pickedEntity.sy + 12))}px`,
                     }}
-                    className="absolute z-20 w-[240px] rounded-xl border border-fuchsia-500/80 bg-slate-900/95 p-2.5 shadow-2xl text-[11px] space-y-2 backdrop-blur-sm"
+                    className="absolute z-20 w-[254px] rounded-xl border border-pink-500/80 bg-slate-900/95 p-2.5 shadow-2xl text-[11px] space-y-2 backdrop-blur-sm"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-0.5 min-w-0">
-                        <div className="font-bold text-fuchsia-300">
+                      <div className="space-y-1 min-w-0">
+                        <div className="font-bold text-pink-300">
                           {CATEGORY_LABELS[pickedEntity.info.category]}
+                        </div>
+                        <div
+                          data-testid="popover-entity-status"
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold leading-snug ${
+                            pickedReason
+                              ? "bg-amber-950/80 border border-amber-700/80 text-amber-200"
+                              : "bg-emerald-950/80 border border-emerald-700/80 text-emerald-300"
+                          }`}
+                        >
+                          {pickedReason
+                            ? `状態：除外中（理由：${pickedReason}）`
+                            : "状態：有効"}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
                           <span className="inline-flex items-center gap-1 font-mono">
@@ -1937,7 +2132,10 @@ export function DrawingViewExtractorModal({
                       </div>
                       <button
                         type="button"
-                        onClick={() => setPickedEntity(null)}
+                        onClick={() => {
+                          setHoverPreviewTarget(null);
+                          setPickedEntity(null);
+                        }}
                         className="rounded p-0.5 text-slate-400 hover:text-white shrink-0"
                         title="閉じる"
                       >
@@ -1946,19 +2144,16 @@ export function DrawingViewExtractorModal({
                     </div>
 
                     {selectedView && !readOnly ? (() => {
-                      const colorExcluded = selectedViewFilter.excludedColors.includes(
-                        normalizeColorKey(pickedEntity.info.color)
-                      );
+                      const colorExcluded = selectedViewFilter.excludedColors.includes(pickedColorKey);
                       const layerExcluded = selectedViewFilter.excludedLayerIds.includes(
                         pickedEntity.info.layerId
                       );
-                      const styleExcluded = selectedViewFilter.excludedLineStyles.includes(
-                        pickedEntity.info.lineStyle.toLowerCase()
-                      );
+                      const styleExcluded = selectedViewFilter.excludedLineStyles.includes(pickedStyleKey);
                       const isCurrentlyGrid =
                         (pickedEntity.info.category === "gridAxis" ||
                           promotedGridSet.has(pickedEntity.info.entityId)) &&
                         !gridExcludedSet.has(pickedEntity.info.entityId);
+                      const isManuallyExcluded = manualExcludedSet.has(pickedEntity.info.entityId);
 
                       return (
                         <div className="flex flex-col gap-1">
@@ -1966,80 +2161,141 @@ export function DrawingViewExtractorModal({
                             <button
                               type="button"
                               data-testid="grid-toggle-promote"
-                              onClick={() => togglePromoteGridEntity(pickedEntity.info.entityId)}
+                              onMouseEnter={() =>
+                                setHoverPreviewTarget({
+                                  kind: "single",
+                                  value: pickedEntity.info.entityId,
+                                })
+                              }
+                              onMouseLeave={() => setHoverPreviewTarget(null)}
+                              onClick={() => {
+                                setHoverPreviewTarget(null);
+                                togglePromoteGridEntity(pickedEntity.info.entityId);
+                              }}
                               className={`w-full rounded-md px-2 py-1 text-left font-bold text-white transition ${
                                 isCurrentlyGrid
                                   ? "bg-rose-600 hover:bg-rose-500"
-                                  : "bg-cyan-600 hover:bg-cyan-500"
+                                  : "bg-emerald-700 hover:bg-emerald-600"
                               }`}
                             >
                               {isCurrentlyGrid ? "通り芯から除外" : "通り芯として採用"}
                             </button>
+                          ) : isManuallyExcluded ? (
+                            <button
+                              type="button"
+                              data-testid="cleanup-popover-restore-one"
+                              onMouseEnter={() =>
+                                setHoverPreviewTarget({
+                                  kind: "single",
+                                  value: pickedEntity.info.entityId,
+                                })
+                              }
+                              onMouseLeave={() => setHoverPreviewTarget(null)}
+                              onClick={() => {
+                                setHoverPreviewTarget(null);
+                                restoreManualEntity(pickedEntity.info.entityId);
+                              }}
+                              className="w-full rounded-md bg-emerald-700 hover:bg-emerald-600 px-2 py-1 text-left font-bold text-white transition"
+                            >
+                              個別除外を復元
+                            </button>
                           ) : (
-                            !manualExcludedSet.has(pickedEntity.info.entityId) && (
-                              <button
-                                type="button"
-                                data-testid="cleanup-popover-exclude-one"
-                                onClick={() => excludeIdsFromSelected([pickedEntity.info.entityId])}
-                                className="w-full rounded-md bg-rose-600 hover:bg-rose-500 px-2 py-1 text-left font-bold text-white transition"
-                              >
-                                この要素を個別除外 (Delete)
-                              </button>
-                            )
+                            <button
+                              type="button"
+                              data-testid="cleanup-popover-exclude-one"
+                              onMouseEnter={() =>
+                                setHoverPreviewTarget({
+                                  kind: "single",
+                                  value: pickedEntity.info.entityId,
+                                })
+                              }
+                              onMouseLeave={() => setHoverPreviewTarget(null)}
+                              onClick={() => {
+                                setHoverPreviewTarget(null);
+                                excludeIdsFromSelected([pickedEntity.info.entityId]);
+                              }}
+                              className="w-full rounded-md bg-rose-600 hover:bg-rose-500 px-2 py-1 text-left font-bold text-white transition"
+                            >
+                              この要素を個別除外 (Delete)
+                            </button>
                           )}
                           <button
                             type="button"
                             data-testid="attr-toggle-color"
-                            onClick={() =>
+                            onMouseEnter={() =>
+                              setHoverPreviewTarget({ kind: "color", value: pickedColorKey })
+                            }
+                            onMouseLeave={() => setHoverPreviewTarget(null)}
+                            onClick={() => {
+                              setHoverPreviewTarget(null);
                               toggleSelectedAttrFilter(
                                 "excludedColors",
                                 pickedEntity.info.color,
                                 `色 ${pickedEntity.info.color}`
-                              )
-                            }
+                              );
+                            }}
                             className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
                               colorExcluded
                                 ? "bg-emerald-700 hover:bg-emerald-600 text-white"
                                 : "bg-slate-800 hover:bg-rose-900 border border-slate-700 text-slate-100"
                             }`}
                           >
-                            {colorExcluded ? "同じ色を採用" : "同じ色を一括除外"}
+                            {colorExcluded
+                              ? `色を有効に戻す (${matchColorCount})`
+                              : `同じ色を除外 (${matchColorCount})`}
                           </button>
                           <button
                             type="button"
                             data-testid="attr-toggle-layer"
-                            onClick={() =>
+                            onMouseEnter={() =>
+                              setHoverPreviewTarget({
+                                kind: "layer",
+                                value: pickedEntity.info.layerId,
+                              })
+                            }
+                            onMouseLeave={() => setHoverPreviewTarget(null)}
+                            onClick={() => {
+                              setHoverPreviewTarget(null);
                               toggleSelectedAttrFilter(
                                 "excludedLayerIds",
                                 pickedEntity.info.layerId,
                                 `レイヤー「${pickedEntity.info.layerName}」`
-                              )
-                            }
+                              );
+                            }}
                             className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
                               layerExcluded
                                 ? "bg-emerald-700 hover:bg-emerald-600 text-white"
                                 : "bg-slate-800 hover:bg-rose-900 border border-slate-700 text-slate-100"
                             }`}
                           >
-                            {layerExcluded ? "同じレイヤーを採用" : "同じレイヤーを一括除外"}
+                            {layerExcluded
+                              ? `レイヤーを有効に戻す (${matchLayerCount})`
+                              : `同じレイヤーを除外 (${matchLayerCount})`}
                           </button>
                           <button
                             type="button"
                             data-testid="attr-toggle-style"
-                            onClick={() =>
+                            onMouseEnter={() =>
+                              setHoverPreviewTarget({ kind: "style", value: pickedStyleKey })
+                            }
+                            onMouseLeave={() => setHoverPreviewTarget(null)}
+                            onClick={() => {
+                              setHoverPreviewTarget(null);
                               toggleSelectedAttrFilter(
                                 "excludedLineStyles",
                                 pickedEntity.info.lineStyle,
                                 `線種「${LINE_STYLE_LABELS[pickedEntity.info.lineStyle] || pickedEntity.info.lineStyle}」`
-                              )
-                            }
+                              );
+                            }}
                             className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
                               styleExcluded
                                 ? "bg-emerald-700 hover:bg-emerald-600 text-white"
                                 : "bg-slate-800 hover:bg-rose-900 border border-slate-700 text-slate-100"
                             }`}
                           >
-                            {styleExcluded ? "同じ線種を採用" : "同じ線種を一括除外"}
+                            {styleExcluded
+                              ? `線種を有効に戻す (${matchStyleCount})`
+                              : `同じ線種を除外 (${matchStyleCount})`}
                           </button>
                         </div>
                       );
@@ -2049,7 +2305,8 @@ export function DrawingViewExtractorModal({
                       </div>
                     )}
                   </div>
-                )}
+                  );
+                })()}
 
                 <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-slate-900/85 border border-slate-700 px-2.5 py-1 text-[10px] text-slate-300">
                   {guideText}

@@ -252,6 +252,11 @@ export function PreModelLayoutCanvas({
     layerId: string;
     layerName: string;
   } | null>(null);
+  const [hoverPreview, setHoverPreview] = useState<{
+    viewId: string;
+    kind: "color" | "layer" | "style";
+    value: string;
+  } | null>(null);
 
   // Free-placement dragging state for already-placed parts
   const [dragPart, setDragPart] = useState<{
@@ -1061,14 +1066,37 @@ export function PreModelLayoutCanvas({
         </div>
       )}
 
-      {pickedSeg && pickedViewFilter && (
+      {pickedSeg && pickedViewFilter && (() => {
+        const pickedColorKey = normalizeColorKey(pickedSeg.color);
+        const pickedStyleKey = pickedSeg.lineStyle.toLowerCase();
+        const colorExcluded = pickedViewFilter.excludedColors.includes(pickedColorKey);
+        const layerExcluded = pickedViewFilter.excludedLayerIds.includes(pickedSeg.layerId);
+        const styleExcluded = pickedViewFilter.excludedLineStyles.includes(pickedStyleKey);
+        const reasonParts: string[] = [];
+        if (layerExcluded) reasonParts.push(`レイヤー「${pickedSeg.layerName}」が除外設定`);
+        if (colorExcluded) reasonParts.push(`色 ${pickedColorKey} が除外設定`);
+        if (styleExcluded) reasonParts.push(`線種「${LINE_STYLE_LABELS[pickedStyleKey] || pickedStyleKey}」が除外設定`);
+        const statusReason = reasonParts.join(" / ");
+
+        return (
         <div
           data-testid="premodel-attr-bar"
-          className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-fuchsia-700/70 bg-slate-900 px-3 py-1.5 text-[11px]"
+          onMouseLeave={() => setHoverPreview(null)}
+          className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-pink-600/70 bg-slate-900 px-3 py-1.5 text-[11px]"
         >
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-bold text-fuchsia-300">
-              [{pickedSeg.viewLabel}] 選択属性:
+            <span className="font-bold text-pink-300">
+              [{pickedSeg.viewLabel}]
+            </span>
+            <span
+              data-testid="premodel-attr-status"
+              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                statusReason
+                  ? "bg-amber-950/80 border border-amber-700/80 text-amber-200"
+                  : "bg-emerald-950/80 border border-emerald-700/80 text-emerald-300"
+              }`}
+            >
+              {statusReason ? `状態：除外中（理由：${statusReason}）` : "状態：有効"}
             </span>
             <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px]">
               <span
@@ -1085,84 +1113,87 @@ export function PreModelLayoutCanvas({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            {(() => {
-              const colorExcluded = pickedViewFilter.excludedColors.includes(
-                normalizeColorKey(pickedSeg.color)
-              );
-              const layerExcluded = pickedViewFilter.excludedLayerIds.includes(
-                pickedSeg.layerId
-              );
-              const styleExcluded = pickedViewFilter.excludedLineStyles.includes(
-                pickedSeg.lineStyle.toLowerCase()
-              );
-              return (
-                <>
-                  <button
-                    type="button"
-                    data-testid="premodel-attr-toggle-color"
-                    disabled={readOnly}
-                    onClick={() =>
-                      toggleViewAttrFilter(
-                        pickedSeg.viewId,
-                        "excludedColors",
-                        pickedSeg.color,
-                        `色 ${pickedSeg.color}`
-                      )
-                    }
-                    className={`rounded px-2 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${
-                      colorExcluded
-                        ? "bg-emerald-700 hover:bg-emerald-600 text-white"
-                        : "bg-slate-800 hover:bg-rose-900 border border-slate-600 text-slate-100"
-                    }`}
-                  >
-                    {colorExcluded ? "同じ色を採用" : "同じ色を一括除外"}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="premodel-attr-toggle-layer"
-                    disabled={readOnly}
-                    onClick={() =>
-                      toggleViewAttrFilter(
-                        pickedSeg.viewId,
-                        "excludedLayerIds",
-                        pickedSeg.layerId,
-                        `レイヤー「${pickedSeg.layerName}」`
-                      )
-                    }
-                    className={`rounded px-2 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${
-                      layerExcluded
-                        ? "bg-emerald-700 hover:bg-emerald-600 text-white"
-                        : "bg-slate-800 hover:bg-rose-900 border border-slate-600 text-slate-100"
-                    }`}
-                  >
-                    {layerExcluded ? "同じレイヤーを採用" : "同じレイヤーを一括除外"}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="premodel-attr-toggle-style"
-                    disabled={readOnly}
-                    onClick={() =>
-                      toggleViewAttrFilter(
-                        pickedSeg.viewId,
-                        "excludedLineStyles",
-                        pickedSeg.lineStyle,
-                        `線種「${LINE_STYLE_LABELS[pickedSeg.lineStyle] || pickedSeg.lineStyle}」`
-                      )
-                    }
-                    className={`rounded px-2 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${
-                      styleExcluded
-                        ? "bg-emerald-700 hover:bg-emerald-600 text-white"
-                        : "bg-slate-800 hover:bg-rose-900 border border-slate-600 text-slate-100"
-                    }`}
-                  >
-                    {styleExcluded ? "同じ線種を採用" : "同じ線種を一括除外"}
-                  </button>
-                </>
-              );
-            })()}
             <button
               type="button"
-              onClick={() => setPickedSeg(null)}
+              data-testid="premodel-attr-toggle-color"
+              disabled={readOnly}
+              onMouseEnter={() =>
+                setHoverPreview({ viewId: pickedSeg.viewId, kind: "color", value: pickedColorKey })
+              }
+              onMouseLeave={() => setHoverPreview(null)}
+              onClick={() => {
+                setHoverPreview(null);
+                toggleViewAttrFilter(
+                  pickedSeg.viewId,
+                  "excludedColors",
+                  pickedSeg.color,
+                  `色 ${pickedSeg.color}`
+                );
+              }}
+              className={`rounded px-2 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${
+                colorExcluded
+                  ? "bg-emerald-700 hover:bg-emerald-600 text-white"
+                  : "bg-slate-800 hover:bg-rose-900 border border-slate-600 text-slate-100"
+              }`}
+            >
+              {colorExcluded ? "色を有効に戻す" : "同じ色を除外"}
+            </button>
+            <button
+              type="button"
+              data-testid="premodel-attr-toggle-layer"
+              disabled={readOnly}
+              onMouseEnter={() =>
+                setHoverPreview({ viewId: pickedSeg.viewId, kind: "layer", value: pickedSeg.layerId })
+              }
+              onMouseLeave={() => setHoverPreview(null)}
+              onClick={() => {
+                setHoverPreview(null);
+                toggleViewAttrFilter(
+                  pickedSeg.viewId,
+                  "excludedLayerIds",
+                  pickedSeg.layerId,
+                  `レイヤー「${pickedSeg.layerName}」`
+                );
+              }}
+              className={`rounded px-2 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${
+                layerExcluded
+                  ? "bg-emerald-700 hover:bg-emerald-600 text-white"
+                  : "bg-slate-800 hover:bg-rose-900 border border-slate-600 text-slate-100"
+              }`}
+            >
+              {layerExcluded ? "レイヤーを有効に戻す" : "同じレイヤーを除外"}
+            </button>
+            <button
+              type="button"
+              data-testid="premodel-attr-toggle-style"
+              disabled={readOnly}
+              onMouseEnter={() =>
+                setHoverPreview({ viewId: pickedSeg.viewId, kind: "style", value: pickedStyleKey })
+              }
+              onMouseLeave={() => setHoverPreview(null)}
+              onClick={() => {
+                setHoverPreview(null);
+                toggleViewAttrFilter(
+                  pickedSeg.viewId,
+                  "excludedLineStyles",
+                  pickedSeg.lineStyle,
+                  `線種「${LINE_STYLE_LABELS[pickedSeg.lineStyle] || pickedSeg.lineStyle}」`
+                );
+              }}
+              className={`rounded px-2 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${
+                styleExcluded
+                  ? "bg-emerald-700 hover:bg-emerald-600 text-white"
+                  : "bg-slate-800 hover:bg-rose-900 border border-slate-600 text-slate-100"
+              }`}
+            >
+              {styleExcluded ? "線種を有効に戻す" : "同じ線種を除外"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setHoverPreview(null);
+                setPickedSeg(null);
+              }}
               className="rounded p-0.5 text-slate-400 hover:text-white"
               title="閉じる"
             >
@@ -1170,7 +1201,8 @@ export function PreModelLayoutCanvas({
             </button>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Main Split: Left Model Parts Sidebar + Center Free-Placement Canvas */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -1579,13 +1611,23 @@ export function PreModelLayoutCanvas({
                         pickedSeg?.viewId === part.view.id &&
                         Boolean(seg.entityId) &&
                         pickedSeg.entityId === seg.entityId;
-                      const stroke = isPicked
-                        ? "#f472b6"
-                        : seg.excluded
-                          ? "#475569"
-                          : isBase
-                            ? "#f8fafc"
-                            : "#fed7aa";
+                      const isHoverMatched =
+                        hoverPreview?.viewId === part.view.id &&
+                        ((hoverPreview.kind === "color" &&
+                          Boolean(seg.color) &&
+                          normalizeColorKey(seg.color) === hoverPreview.value) ||
+                          (hoverPreview.kind === "layer" && seg.layerId === hoverPreview.value) ||
+                          (hoverPreview.kind === "style" &&
+                            (seg.lineStyle || "solid").toLowerCase() === hoverPreview.value));
+                      const stroke = isHoverMatched
+                        ? "#ec4899"
+                        : isPicked
+                          ? "#f472b6"
+                          : seg.excluded
+                            ? "#475569"
+                            : isBase
+                              ? "#f8fafc"
+                              : "#fed7aa";
                       const canPick =
                         !readOnly && Boolean(seg.entityId && seg.color && seg.layerId);
                       const handlePick = (e: React.MouseEvent<SVGLineElement>) => {
@@ -1610,13 +1652,13 @@ export function PreModelLayoutCanvas({
                             y2={sy2}
                             stroke={stroke}
                             strokeWidth={
-                              isPicked ? 2.4 : seg.excluded ? 0.75 : seg.dashed ? 0.85 : 1.15
+                              isHoverMatched ? 2.6 : isPicked ? 2.4 : seg.excluded ? 0.75 : seg.dashed ? 0.85 : 1.15
                             }
                             strokeOpacity={
-                              isPicked ? 1 : seg.excluded ? 0.22 : seg.dashed ? 0.65 : 0.9
+                              isHoverMatched || isPicked ? 1 : seg.excluded ? 0.22 : seg.dashed ? 0.65 : 0.9
                             }
                             strokeDasharray={
-                              seg.excluded ? "2 3" : seg.dashed ? "4 3" : undefined
+                              isHoverMatched ? undefined : seg.excluded ? "2 3" : seg.dashed ? "4 3" : undefined
                             }
                           />
                           {canPick && (
@@ -1639,6 +1681,14 @@ export function PreModelLayoutCanvas({
                         pickedSeg?.viewId === part.view.id &&
                         Boolean(c.entityId) &&
                         pickedSeg.entityId === c.entityId;
+                      const isHoverMatched =
+                        hoverPreview?.viewId === part.view.id &&
+                        ((hoverPreview.kind === "color" &&
+                          Boolean(c.color) &&
+                          normalizeColorKey(c.color) === hoverPreview.value) ||
+                          (hoverPreview.kind === "layer" && c.layerId === hoverPreview.value) ||
+                          (hoverPreview.kind === "style" &&
+                            (c.lineStyle || "solid").toLowerCase() === hoverPreview.value));
                       const canPick =
                         !readOnly && Boolean(c.entityId && c.color && c.layerId);
                       return (
@@ -1649,17 +1699,19 @@ export function PreModelLayoutCanvas({
                           r={Math.max(1.5, c.radius * tf.scale)}
                           fill="none"
                           stroke={
-                            isPicked
-                              ? "#f472b6"
-                              : c.excluded
-                                ? "#475569"
-                                : isBase
-                                  ? "#f8fafc"
-                                  : "#fed7aa"
+                            isHoverMatched
+                              ? "#ec4899"
+                              : isPicked
+                                ? "#f472b6"
+                                : c.excluded
+                                  ? "#475569"
+                                  : isBase
+                                    ? "#f8fafc"
+                                    : "#fed7aa"
                           }
-                          strokeWidth={isPicked ? 2.2 : c.excluded ? 0.75 : 1.1}
-                          strokeOpacity={isPicked ? 1 : c.excluded ? 0.22 : 0.9}
-                          strokeDasharray={c.excluded ? "2 3" : undefined}
+                          strokeWidth={isHoverMatched ? 2.6 : isPicked ? 2.2 : c.excluded ? 0.75 : 1.1}
+                          strokeOpacity={isHoverMatched || isPicked ? 1 : c.excluded ? 0.22 : 0.9}
+                          strokeDasharray={isHoverMatched ? undefined : c.excluded ? "2 3" : undefined}
                           className={canPick ? "cursor-pointer" : undefined}
                           onClick={(e) => {
                             if (!canPick) return;
