@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -8,6 +8,9 @@ import {
   CreditCard,
   MonitorSmartphone,
   ShieldCheck,
+  Trash2,
+  UserPlus,
+  Users,
 } from "lucide-react";
 import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
@@ -153,6 +156,169 @@ export function SettingsClient({
     membershipRole === "OWNER" || membershipRole === "ADMIN";
   const isCorpAdmin =
     tenant.tenantType === "CORPORATE" && canManageContract;
+
+  // User Management (OWNER / ADMIN only)
+  const [members, setMembers] = useState<
+    Array<{
+      membershipId: string;
+      userId: string;
+      displayName: string;
+      email: string;
+      role: "OWNER" | "ADMIN" | "MEMBER";
+      status: string;
+      isSuspended: boolean;
+      lastLoginAt: string | null;
+    }>
+  >([]);
+  const [memberSeatLimit, setMemberSeatLimit] = useState(1);
+  const [memberActiveCount, setMemberActiveCount] = useState(0);
+  const [memberLoading, setMemberLoading] = useState(false);
+  const [memberNameInput, setMemberNameInput] = useState("");
+  const [memberEmailInput, setMemberEmailInput] = useState("");
+  const [memberRoleInput, setMemberRoleInput] = useState<
+    "OWNER" | "ADMIN" | "MEMBER"
+  >("MEMBER");
+  const [memberError, setMemberError] = useState<string | null>(null);
+
+  const loadMembers = useCallback(async () => {
+    if (!canManageContract) return;
+    setMemberLoading(true);
+    try {
+      const res = await fetch("/api/settings/members");
+      if (!res.ok) return;
+      const out = (await res.json()) as {
+        seatLimit?: number;
+        activeSeatCount?: number;
+        members?: typeof members;
+      };
+      if (typeof out.seatLimit === "number") setMemberSeatLimit(out.seatLimit);
+      if (typeof out.activeSeatCount === "number") {
+        setMemberActiveCount(out.activeSeatCount);
+      }
+      if (Array.isArray(out.members)) setMembers(out.members);
+    } finally {
+      setMemberLoading(false);
+    }
+  }, [canManageContract]);
+
+  useEffect(() => {
+    if (!canManageContract) return;
+    let active = true;
+    void fetch("/api/settings/members")
+      .then(async (res) => {
+        if (!active || !res.ok) return;
+        const out = (await res.json()) as {
+          seatLimit?: number;
+          activeSeatCount?: number;
+          members?: typeof members;
+        };
+        if (!active) return;
+        if (typeof out.seatLimit === "number") setMemberSeatLimit(out.seatLimit);
+        if (typeof out.activeSeatCount === "number") {
+          setMemberActiveCount(out.activeSeatCount);
+        }
+        if (Array.isArray(out.members)) setMembers(out.members);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [canManageContract, tenant.id]);
+
+  const activeOwnerCount = members.filter(
+    (m) => m.role === "OWNER" && m.status === "ACTIVE"
+  ).length;
+  const memberLimitReached = memberActiveCount >= memberSeatLimit;
+
+  const handleAddMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMemberError(null);
+    setStatusMsg(null);
+    setBusy(true);
+    try {
+      const res = await fetch("/api/settings/members", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          displayName: memberNameInput,
+          email: memberEmailInput,
+          role: memberRoleInput,
+        }),
+      });
+      const out = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !out.ok) {
+        setMemberError(out.error || "メンバーの追加に失敗しました。");
+        return;
+      }
+      setMemberNameInput("");
+      setMemberEmailInput("");
+      setMemberRoleInput("MEMBER");
+      setStatusMsg("メンバーを追加しました。");
+      await loadMembers();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleChangeMemberRole = async (
+    membershipId: string,
+    nextRole: "OWNER" | "ADMIN" | "MEMBER"
+  ) => {
+    setMemberError(null);
+    setStatusMsg(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/settings/members/${membershipId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: nextRole }),
+      });
+      const out = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !out.ok) {
+        setMemberError(out.error || "ロール変更に失敗しました。");
+        return;
+      }
+      setStatusMsg("メンバーのロールを更新しました。");
+      await loadMembers();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteMember = async (
+    membershipId: string,
+    displayNameLabel: string
+  ) => {
+    if (!window.confirm(`「${displayNameLabel}」をワークスペースから削除しますか？`)) {
+      return;
+    }
+    setMemberError(null);
+    setStatusMsg(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/settings/members/${membershipId}`, {
+        method: "DELETE",
+      });
+      const out = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !out.ok) {
+        setMemberError(out.error || "メンバー削除に失敗しました。");
+        return;
+      }
+      setStatusMsg("メンバーを削除しました。");
+      await loadMembers();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const saveProfile = async () => {
     setStatusMsg(null);
@@ -528,6 +694,211 @@ export function SettingsClient({
             </div>
               </>
             )}
+          </section>
+        )}
+
+        {/* User Management Section (OWNER / ADMIN only; completely hidden from MEMBER) */}
+        {canManageContract && (
+          <section
+            data-testid="settings-user-management-section"
+            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-bold text-base flex items-center gap-2">
+                  <Users className="h-4 w-4 text-blue-600" />
+                  <span>ユーザー管理</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  ワークスペースのメンバー追加、ロール変更、削除を行います。
+                </p>
+              </div>
+              <span
+                data-testid="settings-member-seat-badge"
+                className={`rounded-full px-3 py-1 text-xs font-bold ${
+                  memberLimitReached
+                    ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                    : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                }`}
+              >
+                利用中 {memberActiveCount} / {memberSeatLimit} 名
+              </span>
+            </div>
+
+            {memberError && (
+              <div className="rounded-lg border border-rose-300 bg-rose-50 dark:bg-rose-950/60 dark:border-rose-800 px-3 py-2 text-xs text-rose-700 dark:text-rose-300 font-medium">
+                {memberError}
+              </div>
+            )}
+
+            {memberLimitReached && (
+              <div
+                data-testid="settings-member-limit-banner"
+                className="rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs font-semibold text-amber-900 dark:text-amber-200"
+              >
+                プランの最大ユーザー数（{memberSeatLimit}名）に達しています。追加するには不要なメンバーを削除するか、管理者へ上限変更をご依頼ください。
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => void handleAddMember(e)}
+              className="grid sm:grid-cols-4 gap-3 items-end text-xs"
+            >
+              <div>
+                <label className="block font-medium mb-1">表示名</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  data-testid="settings-member-name-input"
+                  value={memberNameInput}
+                  onChange={(e) => setMemberNameInput(e.target.value)}
+                  placeholder="例: 施工太郎"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">
+                  Google メールアドレス
+                </label>
+                <input
+                  type="email"
+                  required
+                  data-testid="settings-member-email-input"
+                  value={memberEmailInput}
+                  onChange={(e) => setMemberEmailInput(e.target.value)}
+                  placeholder="member@gmail.com"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">ロール</label>
+                <select
+                  data-testid="settings-member-role-select"
+                  value={memberRoleInput}
+                  onChange={(e) =>
+                    setMemberRoleInput(
+                      e.target.value as "OWNER" | "ADMIN" | "MEMBER"
+                    )
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2"
+                >
+                  {membershipRole === "OWNER" && (
+                    <option value="OWNER">OWNER（オーナー）</option>
+                  )}
+                  <option value="ADMIN">ADMIN（管理者）</option>
+                  <option value="MEMBER">MEMBER（メンバー）</option>
+                </select>
+              </div>
+              <button
+                type="submit"
+                data-testid="settings-add-member-btn"
+                disabled={busy || memberLimitReached}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed px-4 py-2 font-bold text-white"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                <span>メンバーを追加</span>
+              </button>
+            </form>
+
+            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-500">
+                    <th className="p-2.5">表示名</th>
+                    <th className="p-2.5">Google メール</th>
+                    <th className="p-2.5">ロール</th>
+                    <th className="p-2.5 text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {memberLoading && members.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="p-4 text-center text-slate-400">
+                        読み込み中...
+                      </td>
+                    </tr>
+                  ) : members.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="p-4 text-center text-slate-400">
+                        登録済みのメンバーはいません。
+                      </td>
+                    </tr>
+                  ) : (
+                    members.map((m) => {
+                      const isSelfOwner =
+                        m.userId === profile.id && m.role === "OWNER";
+                      const isLastOwner =
+                        m.role === "OWNER" && activeOwnerCount <= 1;
+                      const adminCannotEditOwner =
+                        membershipRole !== "OWNER" && m.role === "OWNER";
+                      const roleChangeDisabled =
+                        busy || adminCannotEditOwner || isLastOwner;
+                      const deleteDisabled =
+                        busy || isSelfOwner || isLastOwner || adminCannotEditOwner;
+
+                      return (
+                        <tr
+                          key={m.membershipId}
+                          data-testid={`settings-member-row-${m.membershipId}`}
+                        >
+                          <td className="p-2.5 font-semibold whitespace-nowrap">
+                            {m.displayName}
+                          </td>
+                          <td className="p-2.5 font-mono text-slate-500">
+                            {m.email}
+                          </td>
+                          <td className="p-2.5 whitespace-nowrap">
+                            <select
+                              aria-label={`${m.displayName} のロール`}
+                              value={m.role}
+                              disabled={roleChangeDisabled}
+                              onChange={(e) =>
+                                void handleChangeMemberRole(
+                                  m.membershipId,
+                                  e.target.value as "OWNER" | "ADMIN" | "MEMBER"
+                                )
+                              }
+                              className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60 px-2 py-1 text-xs"
+                            >
+                              {(membershipRole === "OWNER" ||
+                                m.role === "OWNER") && (
+                                <option value="OWNER">OWNER</option>
+                              )}
+                              <option value="ADMIN">ADMIN</option>
+                              <option value="MEMBER">MEMBER</option>
+                            </select>
+                          </td>
+                          <td className="p-2.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              disabled={deleteDisabled}
+                              title={
+                                isSelfOwner
+                                  ? "OWNER自身は削除できません"
+                                  : isLastOwner
+                                    ? "最後のOWNERは削除できません"
+                                    : "メンバーを削除"
+                              }
+                              onClick={() =>
+                                void handleDeleteMember(
+                                  m.membershipId,
+                                  m.displayName
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-rose-300 dark:border-rose-800 px-2.5 py-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/60 disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>削除</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </section>
         )}
 

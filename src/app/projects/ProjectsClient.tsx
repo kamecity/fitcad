@@ -16,6 +16,7 @@ import {
   FolderPlus,
   Layers,
   Link2,
+  Loader2,
   Lock,
   Pencil,
   Plus,
@@ -291,6 +292,7 @@ export function ProjectsClient({
   } | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [importingFiles, setImportingFiles] = useState(false);
+  const [importingFileCount, setImportingFileCount] = useState(0);
 
   // Unified "共有" Modal (QR issue & display + Pinned PDF download + Share URL copy)
   const [shareModalDrawing, setShareModalDrawing] = useState<DrawingRow | null>(
@@ -914,6 +916,7 @@ export function ProjectsClient({
     if (dest.folderId) fd.append("folderId", dest.folderId);
 
     setImportingFiles(true);
+    setImportingFileCount(selectedFiles.length);
     setStatusMsg(null);
     try {
       const res = await fetch("/api/drawings/import", {
@@ -926,7 +929,6 @@ export function ProjectsClient({
         importedEntities?: number;
         importedCount?: number;
         skippedCount?: number;
-        createdFolders?: { id: string; name: string; projectId: string }[];
         quotaStopped?: boolean;
         warnings?: string[];
         error?: string;
@@ -938,11 +940,7 @@ export function ProjectsClient({
 
       const importedCount = out.importedCount ?? (out.drawingId ? 1 : 0);
       const skippedCount = out.skippedCount ?? 0;
-      const folderNames = (out.createdFolders || []).map((f) => f.name);
       const parts: string[] = [`取込完了: ${importedCount}件`];
-      if (folderNames.length > 0) {
-        parts.push(`フォルダ: ${folderNames.join(", ")}`);
-      }
       if (skippedCount > 0) {
         parts.push(`スキップ: ${skippedCount}件`);
       }
@@ -953,15 +951,10 @@ export function ProjectsClient({
         parts.push(out.warnings[0]);
       }
       setStatusMsg(parts.join(" / "));
-
       await loadProjects();
-      const firstFolder = out.createdFolders?.[0];
-      if (firstFolder) {
-        setSelectedProjectId(firstFolder.projectId);
-        setSelectedFolderId(firstFolder.id);
-      }
     } finally {
       setImportingFiles(false);
+      setImportingFileCount(0);
     }
   };
 
@@ -1491,7 +1484,7 @@ export function ProjectsClient({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".zip,.dxf,.jww"
+                  accept=".dxf,.jww"
                   multiple
                   className="hidden"
                   onChange={handleImportFile}
@@ -1503,8 +1496,18 @@ export function ProjectsClient({
                   onClick={() => fileInputRef.current?.click()}
                   className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
                 >
-                  <Upload className="h-3.5 w-3.5" />
-                  <span>{importingFiles ? "取込中..." : "図面取込"}</span>
+                  {importingFiles ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {importingFiles
+                      ? importingFileCount > 1
+                        ? `取込中 (${importingFileCount}件)...`
+                        : "取込中..."
+                      : "図面取込"}
+                  </span>
                 </button>
                 <button
                   type="button"

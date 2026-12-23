@@ -13,6 +13,7 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  UserPlus,
 } from "lucide-react";
 import {
   type FourPlanCategory,
@@ -236,6 +237,15 @@ export function SysadminClient({
   const [contractMemo, setContractMemo] = useState("");
   const [savingContract, setSavingContract] = useState(false);
   const [contractError, setContractError] = useState<string | null>(null);
+
+  // Add User Modal state
+  const [addUserModalTenantId, setAddUserModalTenantId] = useState<string | null>(null);
+  const [addUserName, setAddUserName] = useState("");
+  const [addUserEmail, setAddUserEmail] = useState("");
+  const [addUserRole, setAddUserRole] = useState<"OWNER" | "ADMIN" | "MEMBER">("MEMBER");
+  const [addUserAllowOverLimit, setAddUserAllowOverLimit] = useState(false);
+  const [addingUser, setAddingUser] = useState(false);
+  const [addUserError, setAddUserError] = useState<string | null>(null);
 
   // Newly issued API key banner (shown once!)
   const [newlyIssuedKey, setNewlyIssuedKey] = useState<{
@@ -536,6 +546,53 @@ export function SysadminClient({
   const openEditTenantPanel = (tenant: SysTenantRow) => {
     setEditingTenantId(tenant.id);
     setEditingPlanCode(normalizeSysadminPlanCode(tenant.planCode));
+  };
+
+  const openAddUserModal = (tenant: SysTenantRow) => {
+    setAddUserModalTenantId(tenant.id);
+    setAddUserName("");
+    setAddUserEmail("");
+    setAddUserRole("MEMBER");
+    setAddUserAllowOverLimit(false);
+    setAddUserError(null);
+  };
+
+  const handleAddUserToTenant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addUserModalTenantId) return;
+    setAddingUser(true);
+    setAddUserError(null);
+    setMsg(null);
+    try {
+      const targetId = addUserModalTenantId;
+      const res = await fetch(`/api/sysadmin/tenants/${targetId}/users`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          displayName: addUserName,
+          email: addUserEmail,
+          role: addUserRole,
+          allowOverLimit: addUserAllowOverLimit,
+        }),
+      });
+      const out = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        member?: { displayName: string; email: string };
+      };
+      if (!res.ok || !out.ok) {
+        setAddUserError(out.error || "ユーザーの追加に失敗しました。");
+        return;
+      }
+      setAddUserModalTenantId(null);
+      setExpandedTenantIds((prev) => new Set([...prev, targetId]));
+      setMsg(
+        `ユーザー「${out.member?.displayName || addUserName}」を追加しました。`
+      );
+      await loadOverview();
+    } finally {
+      setAddingUser(false);
+    }
   };
 
   const openContractModal = (tenant: SysTenantRow) => {
@@ -1092,6 +1149,15 @@ export function SysadminClient({
                                   className="p-3 whitespace-nowrap text-right space-x-1.5"
                                   onClick={(e) => e.stopPropagation()}
                                 >
+                                  <button
+                                    type="button"
+                                    data-testid={`sysadmin-add-user-btn-${tenant.tenantNumber}`}
+                                    onClick={() => openAddUserModal(tenant)}
+                                    className="inline-flex items-center gap-1 rounded border border-emerald-300 dark:border-emerald-700 px-2 py-1 font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                                  >
+                                    <UserPlus className="h-3 w-3" />
+                                    <span>ユーザー追加</span>
+                                  </button>
                                   <button
                                     type="button"
                                     data-testid={`sysadmin-contract-btn-${tenant.tenantNumber}`}
@@ -2244,6 +2310,140 @@ export function SysadminClient({
       </main>
 
       {/* Contract & Pricing Change Modal */}
+      {addUserModalTenantId && data && (() => {
+        const target = data.tenants.find((t) => t.id === addUserModalTenantId);
+        if (!target) return null;
+        const isOverLimit = target.billableSeats >= target.seatLimit;
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sysadmin-add-user-modal-title"
+            onClick={() => {
+              if (!addingUser) setAddUserModalTenantId(null);
+            }}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4 text-xs"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2
+                    id="sysadmin-add-user-modal-title"
+                    className="text-base font-bold text-slate-900 dark:text-slate-100"
+                  >
+                    ユーザー追加
+                  </h2>
+                  <p className="text-slate-500 mt-0.5">
+                    対象テナント: {target.name}（#{target.tenantNumber} / {target.billableSeats} / {target.seatLimit} 名）
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={addingUser}
+                  onClick={() => setAddUserModalTenantId(null)}
+                  className="text-slate-500 hover:text-slate-800 font-bold"
+                >
+                  閉じる ✕
+                </button>
+              </div>
+
+              {addUserError && (
+                <div className="rounded-lg border border-rose-300 bg-rose-50 dark:bg-rose-950/60 dark:border-rose-800 px-3 py-2 text-rose-700 dark:text-rose-300 font-medium">
+                  {addUserError}
+                </div>
+              )}
+
+              <form
+                onSubmit={(e) => void handleAddUserToTenant(e)}
+                className="space-y-3"
+              >
+                <div>
+                  <label className="block mb-1 font-semibold">表示名（必須）</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={80}
+                    data-testid="sysadmin-add-user-name-input"
+                    value={addUserName}
+                    onChange={(e) => setAddUserName(e.target.value)}
+                    placeholder="例: 施工太郎"
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block mb-1 font-semibold">
+                    Google メールアドレス（必須）
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    data-testid="sysadmin-add-user-email-input"
+                    value={addUserEmail}
+                    onChange={(e) => setAddUserEmail(e.target.value)}
+                    placeholder="user@gmail.com"
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block mb-1 font-semibold">ロール</label>
+                  <select
+                    data-testid="sysadmin-add-user-role-select"
+                    value={addUserRole}
+                    onChange={(e) =>
+                      setAddUserRole(
+                        e.target.value as "OWNER" | "ADMIN" | "MEMBER"
+                      )
+                    }
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                  >
+                    <option value="OWNER">OWNER（オーナー）</option>
+                    <option value="ADMIN">ADMIN（管理者）</option>
+                    <option value="MEMBER">MEMBER（メンバー）</option>
+                  </select>
+                </div>
+
+                {isOverLimit && (
+                  <label className="flex items-start gap-2 rounded-lg border border-amber-400 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-800 p-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      data-testid="sysadmin-add-user-overlimit-checkbox"
+                      checked={addUserAllowOverLimit}
+                      onChange={(e) => setAddUserAllowOverLimit(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span className="font-bold text-amber-900 dark:text-amber-200">
+                      最大ユーザー数上限（{target.seatLimit}名）に達しています。上限超過を確認の上で追加する
+                    </span>
+                  </label>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={addingUser}
+                    onClick={() => setAddUserModalTenantId(null)}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="sysadmin-add-user-submit-btn"
+                    disabled={addingUser || (isOverLimit && !addUserAllowOverLimit)}
+                    className="rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed px-5 py-2 font-bold text-white"
+                  >
+                    {addingUser ? "追加中..." : "ユーザーを追加"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
       {contractModalTenantId && data && (() => {
         const target = data.tenants.find((t) => t.id === contractModalTenantId);
         if (!target) return null;

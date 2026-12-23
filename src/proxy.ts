@@ -71,6 +71,7 @@ const MEMBER_API_PATTERNS = [
   /^\/api\/share\/[A-Za-z0-9_-]+$/,
   /^\/api\/settings\/(profile|tenant|users|device)$/,
   /^\/api\/settings\/users\/[A-Za-z0-9_-]+$/,
+  /^\/api\/settings\/members(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/sync\/(pull|push)$/,
   /^\/api\/ads$/,
 ];
@@ -85,7 +86,7 @@ const SYSADMIN_AUTH_API_PATHS = new Set([
 ]);
 const SYSADMIN_API_PATTERNS = [
   /^\/api\/sysadmin\/(overview|tenants|quotas|billing|ads|devices|impersonate|stop-impersonate|api-config|legal)$/,
-  /^\/api\/sysadmin\/tenants\/[A-Za-z0-9_-]+(\/contract)?$/,
+  /^\/api\/sysadmin\/tenants\/[A-Za-z0-9_-]+(\/(contract|users))?$/,
   /^\/api\/sysadmin\/users\/[A-Za-z0-9_-]+$/,
   /^\/api\/sysadmin\/projects\/external-sync$/,
 ];
