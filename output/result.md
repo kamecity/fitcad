@@ -2244,3 +2244,67 @@
 - `src/generated/manual-data.json`（自動生成更新）
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+---
+
+## 43. UI文言・ボタンアイコン統一、ZIP展開アップロード、`/sysadmin` 3層クォータ・既定値ラベル・契約料金変更モーダル実装（2026-12-23）
+
+### 実施概要
+1. **管理専用ユーザーの表記統一（`あり` / `なし`）**
+   - `src/lib/plans.ts`：`PublicShowcasePlan` に `adminOnlyUserLabel: "あり" | "なし"` を追加（`無料トライアル` / `Mini` / `Basic`: `なし`、`Pro`: `あり`）し、`Pro` 説明文から `許容` を撤去。あわせて `CORP_FREE` 既定値を `10図面 / 10MB / 最大2名 / 干渉月5回` に整合。
+   - `src/app/(public)/pricing/page.tsx`・`src/app/(public)/page.tsx`：4プランカードおよび比較表に `管理専用ユーザー`（`あり` / `なし`）を表示し、`管理専用ユーザー許容`・`対応`・`対象外` 表記を廃止。
+2. **図面一覧ヘッダー5ボタンの統一と ZIP展開アップロード対応**
+   - `src/app/projects/ProjectsClient.tsx`：カッコ書き・記号を除去し、`干渉チェック`（`Box`）・`マニュアル`（`BookOpen`）・`図面取込`（`Upload`）・`図面出力`（`Download`）・`新規図面`（`Plus`）に統一。空状態案内文も `「新規図面」または「図面取込」` に統一。
+   - `src/lib/cad/zip-import.ts`（新規）：`jszip` + `iconv-lite` による安全な ZIP 展開処理を実装。UTF-8 / Shift_JIS（CP932）自動判別、`__MACOSX` / `._*` / `.DS_Store` / 対象外拡張子スキップ、サブフォルダ階層のフラット化、ZIPボム対策（展開後合計上限 `100MB` / 最大抽出件数 `50件`）、拡張子を除いたフォルダ名自動算出を実装。
+   - `src/app/api/drawings/import/route.ts`：複数ファイル（`files`）および後方互換 `file` を受け付け、`.zip` 取込時は ZIP名フォルダを対象プロジェクト直下に自動作成（既存同名フォルダがあれば再利用）して `.dxf` / `.jww` をフラット格納。残り図面枚数・容量枠ガード、取込成功件数・フォルダ名・スキップ件数・上限停止のサマリー返却に対応。
+3. **`/sysadmin` 個別クォータ既定値ラベル表示 & 3層クォータ規定値タブの4プラン一本化**
+   - `src/lib/sysadmin-plans.ts`：`UnifiedPlanCode`・`DEFAULT_UNIFIED_PLAN_QUOTAS`・`expandUnifiedPlanToPlanCodes` を追加。
+   - `src/lib/quota.ts`：`SystemConfig` 補助行 `id: "plan_max_users"`（非破壊・マイグレーション不要）で4プラン既定ユーザー数を永続化するヘルパーを追加し、`resolveLayer1PlanDefaults` が `planCode` 基準で第1層デフォルトを返すよう拡張。
+   - `src/app/api/sysadmin/quotas/route.ts`・`src/app/api/sysadmin/overview/route.ts`：第1層 `planDefaults`（4プランごとの最大図面枚数・容量MB・最大ユーザー数）および第2層統一4プラン一括上書き（`targetPlanCode`）に対応。
+   - `src/app/sysadmin/SysadminClient.tsx`：個別クォータ設定パネルで選択中プランに応じた既定値ラベル（`最大ユーザー数（既定: 2）`・`図面枚数上限（空=既定: 10）`・`容量上限MB（空=既定: 10）`・`月間干渉回数（空=無制限 / 既定: 5）` 等）を動的表示。3層クォータ規定値タブの第1層・第2層を4プラン（`無料トライアル` / `Mini` / `Basic` / `Pro`）に一本化。
+4. **契約管理メニューの権限制御**
+   - `src/components/MemberHeader.tsx`：`currentRole` 初期値を `"MEMBER"` に変更し、ロード前の管理メニュー一瞬表示を防止。`/settings` 表示ラベルを `OWNER` / `ADMIN` は `契約設定`、`MEMBER` は `個人設定` に切替。
+   - `src/app/settings/SettingsClient.tsx`：契約概要・プラン変更・請求・解約・法人開設セクションを `OWNER` / `ADMIN` のみに限定し、`MEMBER` には個人設定のみ表示。
+   - `src/app/api/settings/tenant/route.ts`：`OWNER` / `ADMIN` の `membershipRole` 検証を補強。
+5. **`/sysadmin`「契約・料金変更」モーダル実装**
+   - `src/lib/tenant-contract.ts`（新規）：支払方法（カード / 請求書）、締め日（月末締め / 20日締め / 契約日基準）、適用タイミング（即時 / 次回更新日）、標準・個別月額料金解決、値上げ判定、監査ログ管理（`Tenant.featureFlags.contractBilling` 非破壊JSON保存）を実装。
+   - `src/lib/stripe.ts`：カード決済・個別料金変更時に Stripe 非公開カスタム Price を動的発行してサブスクリプション明細を差し替える `syncCustomStripePriceForTenant` を追加。
+   - `src/app/api/sysadmin/tenants/[tenantId]/contract/route.ts`（新規）＋ `src/proxy.ts` 登録：サーバー側でも値上げ時の `customerNotifiedConfirmed` 必須ガードを強制し、監査ログ（最大50件）を保存。
+   - `src/app/sysadmin/SysadminClient.tsx`：テナント行および個別設定パネルに **`契約・料金変更`** ボタンを追加し、変更前→変更後の差分サマリー・値上げ時の `顧客への事前通知済み` 必須チェック・変更メモ・直近監査履歴を備えた専用モーダルを実装。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い新規起動なし。
+- 単体検証（`npx tsx`）：`[unit-check] OK`（ZIP展開 UTF-8 / CP932 / サブフォルダフラット化 / `__MACOSX` 除外 / 対象外スキップ / 50件上限 / 100MB制限、契約料金・値上げ判定、プラン正規化・展開）。
+- クリーンルーム確認：対象ファイルで `管理専用ユーザーを許容` / `管理専用ユーザー許容` / 他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad`）**0件**。
+- 静的検証：`npx next typegen` / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（エラー0・警告0） / `npm run verify:jww`（公式サンプル15件含む全通過） / `npm run generate:manual`（`sig=8a159998d12c`） / `npm run build`（全67ルート）すべて PASS。
+- GitHub `origin/main` プッシュ（コミット `a431c0f`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `fe53df7b-20e9-4fcb-ae3c-502b1c6ecd67`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00013-qpm`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `GET /`：`200`（`管理専用ユーザー` あり、`許容` なし、`300円` なし）
+  - `GET /pricing`：`200`（`管理専用ユーザー` あり、`>あり<` / `>なし<` あり、`許容`・`管理専用ユーザー許容`・`300円` なし）
+  - 公開 JS チャンク 10 件：`300円` 非混入
+  - 未認証 0バイト HTTP 404：`/api/sysadmin/tenants/dummy123/contract`・`/api/drawings/import`・`/projects`・`/no-such-path-check-t43` すべて `404`（`0 bytes`, `x-robots-tag: noindex, nofollow, noarchive`）
+- ※認証後画面（図面一覧5ボタン・実ZIPアップロード・`/sysadmin` 個別クォータ既定値ラベル・3層クォータタブ・`契約・料金変更` モーダル・チームメンバー表示制御）のブラウザ実操作は Google OAuth が必要かつ Chrome DevTools リモートデバッグ未有効のため、本番 `https://fitcad.app` での手動確認対象。
+
+### 変更・新規作成ファイル一覧
+- `src/lib/plans.ts`
+- `src/app/(public)/page.tsx`
+- `src/app/(public)/pricing/page.tsx`
+- `src/lib/cad/zip-import.ts`（新規）
+- `src/app/api/drawings/import/route.ts`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/lib/sysadmin-plans.ts`
+- `src/lib/quota.ts`
+- `src/app/api/sysadmin/quotas/route.ts`
+- `src/app/api/sysadmin/overview/route.ts`
+- `src/components/MemberHeader.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/api/settings/tenant/route.ts`
+- `src/lib/tenant-contract.ts`（新規）
+- `src/lib/stripe.ts`
+- `src/proxy.ts`
+- `src/app/api/sysadmin/tenants/[tenantId]/contract/route.ts`（新規）
+- `src/app/sysadmin/SysadminClient.tsx`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
