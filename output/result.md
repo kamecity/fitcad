@@ -1991,3 +1991,63 @@
 - `src/generated/manual-data.json`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+---
+
+## 38. UIシンプル化（ヘッダー1行化・`/sysadmin` 文言整理）、テナント中心アコーディオン一覧化、特商法表記DB管理化（2026-12-23）
+
+### 実施概要
+1. **通常ヘッダー（`MemberHeader.tsx`）の1行化**
+   - PC幅で `lg:flex-nowrap` とし、ロゴ・ナビゲーション・ワークスペース切替・ユーザー名・ログアウトが1行に収まるよう余白・フォントサイズを調整。
+   - `2.5D干渉チェック` → `干渉チェック`、`タスク一覧` → `タスク` へ短縮（`title` に正式名称保持）。
+   - ワークスペース切替プルダウンに最大幅制限と `truncate` を設定し、ユーザー名下の `{user.tenantName}` サブテキストを削除。
+2. **`/sysadmin/login`・`/sysadmin` の余計な文言削除**
+   - `/sysadmin/login` から説明文「許可された管理者Googleアカウントのみでサインインできます...」および緑バッジ「許可固定IPで到達確認済み」を削除（タイトルと Google ログインボタン中心のシンプル構成）。
+   - `/sysadmin` ヘッダー下の「専用セッション分離稼働中（...）」およびコンソール見出し下の「許可固定IPまたは承認済み端末のOR条件および...」を削除。
+3. **`/sysadmin` テナント中心アコーディオン一覧化・ユーザー数統一・実プラン軸整理**
+   - `prisma/schema.prisma` の `enum PlanCode` に `PERSONAL_MINI` / `PERSONAL_BASIC` / `CORP_MINI` / `CORP_BASIC` / `CORP_PRO` を追加（Migration 16: `20261223180000_add_plan_codes_and_legal_notice_json`、ローカルおよび本番 Cloud SQL ともに全16マイグレーション適用済み）。
+   - `src/app/api/sysadmin/overview/route.ts` の各テナント行に `members` 配列（N:N `Membership`＋レガシー `users` 統合）および `legalNotice` を追加。
+   - `SysadminClient.tsx` の一覧を「テナント親行＋クリック開閉アコーディオン子行（配下ユーザー一覧）」へ刷新。個人プランも 1テナント=1ユーザー（本人 OWNER）として統一表示。
+   - 画面内の「シート」表記を「ユーザー数」（`最大ユーザー数`）へ統一。
+   - 新規発行フォームのメール欄を「初期管理者 Google メール」（`google-account@gmail.com`）とし、初期プランを法人（`CORP_FREE` / `CORP_MINI` / `CORP_BASIC` / `CORP_PRO`）と個人（`PERSONAL_FREE` / `PERSONAL_MINI` / `PERSONAL_BASIC` / `PERSONAL_PRO`）の実プラン軸 `<optgroup>` へ整理。
+   - `POST /api/sysadmin/tenants` が `planCode` / `maxUsers` を受け取りプラン定義からデフォルト上限値を反映するよう更新（既存 `planType` / `maxBillableSeats` 後方互換維持）。
+4. **特定商取引法に基づく表記（`/legal`）のシステム管理編集化**
+   - `SystemConfig.legalNoticeJson`（JSONB）を追加し、`src/lib/legal.ts`（クライアント安全）に `DEFAULT_LEGAL_NOTICE` と `normalizeLegalNoticeConfig`、`src/lib/legal-server.ts` に `getLegalNoticeConfig` / `saveLegalNoticeConfig` を実装。
+   - `GET` / `PUT /api/sysadmin/legal` を新設し、`src/proxy.ts` の `SYSADMIN_API_PATTERNS` に `legal` を登録（未認可時は 0バイト HTTP 404）。
+   - `/sysadmin` に「特商法表記」タブを追加し、`/legal`（`dynamic = "force-dynamic"`）が DB から最新値を即時反映するよう変更（`PAID_PLANS_COMING_SOON` 注記との整合維持）。
+
+### 検証・本番デプロイ結果
+- DB マイグレーション：ローカル PostgreSQL（`127.0.0.1:5432/fitcad`）および本番 Cloud SQL（`fitcad:asia-northeast1:fitcad-db`）ともに **全16マイグレーション適用済み**。
+- 静的検証：`npx next typegen` / `npm run generate:manual`（`sig=3ff85c995978`） / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（エラー0・警告0） / `npm run verify:jww`（公式サンプル15件含む全通過） / `npm run build`（全66ルート、`/legal` が `ƒ (Dynamic)`）すべて PASS。
+- ローカル E2E（`verify-ui-sysadmin-legal.mjs`）：全8ステップ PASS
+  1. `MemberHeader` 1行レイアウト（`lg:flex-nowrap`）＆ラベル短縮 OK
+  2. `/sysadmin/login` 不要文言・緑バッジ削除 OK
+  3. 未認可 `GET` / `PUT /api/sysadmin/legal` 0バイト HTTP 404 OK（未承認 IP `203.0.113.99` からの `GET` / `PUT` も `404` / `0 bytes` 確認）
+  4. `/sysadmin` ヘッダー・コンソール不要サブテキスト削除 OK
+  5. `/api/sysadmin/overview` `tenants[].members`・`legalNotice` 返却 OK
+  6. `CORP_MINI` / `maxUsers: 7` によるテナント新規発行 OK
+  7. `PUT /api/sysadmin/legal` 更新 → `GET /legal` 即時反映 OK
+  8. テストデータ削除・`legalNoticeJson` 復元 OK
+- GitHub `origin/main` プッシュ（コミット `198f4c1`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `dc7433d2-b0e9-448a-b3f1-c1e69c53e5d6`）`SUCCESS`（`2026-12-23T08:41:00Z`）
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00008-845`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+
+### 変更・新規作成ファイル一覧
+- `prisma/schema.prisma`
+- `prisma/migrations/20261223180000_add_plan_codes_and_legal_notice_json/migration.sql`（新規）
+- `src/lib/plans.ts`
+- `src/lib/legal.ts`
+- `src/lib/legal-server.ts`（新規）
+- `src/components/AdSlot.tsx`
+- `src/components/MemberHeader.tsx`
+- `src/proxy.ts`
+- `src/app/(public)/legal/page.tsx`
+- `src/app/api/sysadmin/legal/route.ts`（新規）
+- `src/app/api/sysadmin/overview/route.ts`
+- `src/app/api/sysadmin/tenants/route.ts`
+- `src/app/sysadmin/page.tsx`
+- `src/app/sysadmin/SysadminClient.tsx`
+- `src/app/sysadmin/login/page.tsx`
+- `src/app/sysadmin/login/SysadminLoginClient.tsx`
+- `src/generated/manual-data.json`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
