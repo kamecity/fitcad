@@ -2308,3 +2308,62 @@
 - `src/app/sysadmin/SysadminClient.tsx`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+---
+
+## 44. `/sysadmin` 4分類廃止・プラン英語表記統一、図面一覧横スクロール解消・図面番号整理、QR共有アカウント取込導線、無アカウントコメント名前入力（2026-12-23）
+
+### 実施概要
+1. **プラン表記統一（英語メイン＋サブ文字でカタカナ）& `/sysadmin` 4分類廃止・内部コード非露出**
+   - `src/lib/sysadmin-plans.ts`：`SYSADMIN_PLAN_OPTIONS` に `kana` を追加し、`Trial`（`トライアル`）/ `Mini`（`ミニ`）/ `Basic`（`ベーシック`）/ `Pro`（`プロ`）に統一。`getSysadminPlanLabel`（英語のみ）、`getSysadminPlanKana`（カタカナ）、`formatSysadminPlanWithKana`（`英語（カタカナ）`）および `ALL_UNIFIED_PLAN_CODES` を整備。
+   - `src/lib/plans.ts`・`src/app/(public)/pricing/page.tsx`・`src/app/(public)/page.tsx`：公開カードおよび比較表ヘッダーで英語名を大きく、直下にカタカナを小さく併記。
+   - `src/app/sysadmin/SysadminClient.tsx`：
+     - 旧 `4分類フィルタ（個人無料 / 個人有料 / 法人無料 / 法人有料）` を廃止し、**`プランフィルタ（複数選択可）：Trial / Mini / Basic / Pro`**（英語のみボタン）へ統一。
+     - テナント一覧テーブルの **`4分類` 列を削除**（7列構成）し、`プラン` 列に英語のみのプランバッジを表示。下部に露出していた内部コード（`PERSONAL_FREE` 等）を削除し、`title` ツールチップのみへ退避。
+     - 3層クォータ規定値タブ第1層および `契約・料金変更` モーダルのプラン選択UIを英語メイン＋サブカタカナ表示に更新（モーダルでは4択カードボタン化・差分確認は `英語（カタカナ）` 表記）。
+2. **図面一覧テーブルの横スクロールバー解消と図面番号列の整理**
+   - `src/app/projects/page.tsx`・`src/app/projects/ProjectsClient.tsx`：
+     - **`図面番号` 列を `Pro` 限定表示**（`Pro` 以外は非表示、データ自体は保持）。
+     - ファイル名セルに `max-w` 段階設定と `truncate` を適用し、`共有` / `編集` のラベル表示を `xl:` 以上へ調整して一般的な PC 幅で1行に収まるよう最適化。
+   - `src/app/globals.css`：`.fitcad-table-scroll`（`scrollbar-width: thin` / `::-webkit-scrollbar` ダークトーン細スクロールバー）を定義し、狭い画面でスクロールが発生しても背景に馴染むよう改善。
+3. **QR / 共有リンクの受け手側アカウント取込導線**
+   - `src/app/v/[token]/PublicQrViewerClient.tsx`：ヘッダー1行内に **`アカウントに保存`** 導線を常設。
+     - ログイン済み：押下で `POST /api/workspaces/claim-guest` を呼び出し、自分のアカウント（「他者から共有」）へ即座に保存（`保存済み` 状態へ切替）。
+     - 未ログイン：`/login?promote=1` へ誘導しつつ `localStorage` にトークンと入力済み表示名を記録し、ログイン後に自動取込（未ログインのまま閲覧・コメントのみも可能）。
+4. **無アカウント時のコメント名前入力**
+   - `src/lib/guest-promotion-client.ts`：`GUEST_COMMENT_NAME_STORAGE_KEY`（`fitcad_guest_comment_name_v1`）、`readGuestCommentName`、`saveGuestCommentName` を追加。
+   - `src/lib/comment-author.ts`・`src/app/api/public/share/[token]/comments/route.ts`・`src/app/api/public/share/[token]/comments/[commentId]/route.ts`：空欄時のフォールバックを `ゲスト` から **`匿名`**（肩書のみ時は `匿名（肩書）`）に統一。
+   - `src/components/EditorCommentsAndModals.tsx`・`src/app/v/[token]/PublicQrViewerClient.tsx`：未ログイン時のみ表示するコメント名前入力欄のプレースホルダーを **`例: 施工組 施工太郎`** に統一し、`localStorage` 保存・次回自動補完を実装（ログイン済み時はアカウント表示名を自動付与し入力欄は非表示）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い新規起動なし。
+- 単体検証（`npx tsx`）：`[unit-check] OK`（英語・カタカナ表記、`formatSysadminPlanWithKana`、正規化、`匿名` フォールバック）。
+- クリーンルーム確認：対象ファイルで `4分類フィルタ` / 他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad`）**0件**。
+- 静的検証：`npx next typegen` / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（エラー0・警告0） / `npm run verify:jww`（公式サンプル15件含む全通過） / `npm run generate:manual`（`sig=8a159998d12c`） / `npm run build`（全67ルート）すべて PASS。
+- GitHub `origin/main` プッシュ（コミット `56dae2b`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `93c99011-717e-4543-98aa-1b7ccb51b701`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00014-q57`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP / CSS 確認（`https://fitcad.app`）**：
+  - `GET /`：`Trial` / `トライアル` / `ミニ` / `ベーシック` / `プロ` あり、`300円` なし
+  - `GET /pricing`：`Trial` / `トライアル` / `ミニ` / `ベーシック` / `プロ` あり、`>無料トライアル<`・`300円` なし
+  - 配信 CSS：`.fitcad-table-scroll` ルール含有確認済み
+  - 未認証 0バイト HTTP 404：`/projects`・`/api/workspaces/claim-guest`・`/no-such-path-check-t44` すべて `404`（`0 bytes`, `x-robots-tag: noindex, nofollow, noarchive`）
+- ※認証後画面（`/sysadmin`・`/projects` の PC 幅テーブル表示・有効トークン `/v/[token]` での保存導線とコメント名前入力）のブラウザ実操作は Google OAuth が必要かつ Chrome DevTools リモートデバッグ未有効のため、本番 `https://fitcad.app` での手動確認対象。
+
+### 変更ファイル一覧
+- `src/lib/sysadmin-plans.ts`
+- `src/lib/plans.ts`
+- `src/app/(public)/pricing/page.tsx`
+- `src/app/(public)/page.tsx`
+- `src/app/sysadmin/SysadminClient.tsx`
+- `src/app/globals.css`
+- `src/app/projects/page.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/lib/guest-promotion-client.ts`
+- `src/lib/comment-author.ts`
+- `src/app/api/public/share/[token]/comments/route.ts`
+- `src/app/api/public/share/[token]/comments/[commentId]/route.ts`
+- `src/components/EditorCommentsAndModals.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
