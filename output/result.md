@@ -1811,3 +1811,46 @@
 - `scripts/generate-manual.ts`
 - `src/generated/manual-data.json`
 - `output/result.md`
+
+
+## 34. 有料料金プランの「準備中」化および無料ユーザー（`PERSONAL_FREE`）限定受け入れ対応
+
+### 実施内容
+1. **プラン公開スイッチの一元化（将来の有料プラン再開容易性を維持）**
+   - `src/lib/plans.ts`：既存の DB スキーマ・6プラン定義・クォータ判定・Stripe 課金コード構造を保持したまま、`PAID_PLANS_COMING_SOON = true`、`PAID_PLANS_COMING_SOON_MESSAGE = "現在、有料プランは準備中です"`、`isPubliclyAvailablePlan`、`getPublicPlanPriceDisplay` を追加。
+2. **公開ページ（LP / 料金ページ / FAQ / 特商法表記 / 9言語辞書）の変更**
+   - `src/app/(public)/page.tsx`・`src/app/(public)/pricing/page.tsx`・`src/app/(public)/legal/page.tsx`：具体的な月額・年額の金額表記をすべて非表示にし、`PERSONAL_FREE` は `無料`（申込導線：`無料で始める（10図面 / 10MB）`）、有料プランおよび法人プランは `準備中（近日公開）` 表示＋申込ボタン無効化に変更。
+   - `src/app/(public)/faq/page.tsx`：料金・課金・解約に関する FAQ 回答を「現在は個人無料プラン（10図面 / 10MB）のみ提供中、有料プランおよび法人プランは準備中」に整合。
+   - `src/i18n/dictionaries.ts`：全9言語（54キー）のプラン見出しおよびログイン説明文を「無料プラン提供中・有料プラン準備中」表記に同期。
+3. **アプリ内導線（設定画面 / 法人管理画面 / 上限到達バナー・エラーメッセージ）の変更**
+   - `src/app/settings/SettingsClient.tsx`・`src/app/admin/AdminClient.tsx`：プラン変更・決済ボタンおよび新規法人ワークスペース開設フォームを無効化し、「有料プランは準備中です」の案内を表示。
+   - `src/lib/quota.ts`（`buildQuotaExceededMessage`）・`src/app/projects/page.tsx`・`src/app/projects/ProjectsClient.tsx`・`src/app/api/models/[modelId]/clash-run/route.ts`：上限（10図面 / 10MB）到達時のバナーおよび API エラーメッセージから「有料プランへの移行（`/settings`）」導線を撤去し、「不要な図面を削除して空き枠を確保する」（既に法人ワークスペースに所属しているユーザーのみ「所属法人ワークスペースへの切替」も併記）に統一。
+4. **新規申込・プラン変更 API のサーバーサイドガード**
+   - `src/app/api/billing/checkout/route.ts`（新規有料申込・プラン変更）、`src/app/api/billing/seats/route.ts`（シート課金変更）、`src/app/api/billing/cancel/route.ts`（`resume: true` 解約取消）、`src/app/api/workspaces/route.ts`（`POST` 新規法人ワークスペース開設）にて、リクエスト時に HTTP `403`（`{ error: "現在、有料プランは準備中です" }`）を返却。無料プラン（`PERSONAL_FREE`）の新規登録・ログイン・通常作図利用はそのまま動作。
+
+### 検証・本番デプロイ結果
+- ローカル検証：`npm run generate:manual` / `npm run verify:i18n` / `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build` すべて PASS
+- ローカル E2E 検証（`verify-coming-soon.mjs`）：公開4ページおよび `/settings` での金額非露出・`準備中` 表示、無料ユーザー登録＆10枚上限時の削除案内メッセージ、課金/法人開設 API の HTTP `403` ガードすべて PASS
+- GitHub `origin/main` プッシュ（コミット `0323814`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `7d76ecb3-0d99-4471-81bc-f66cce122c67`）`SUCCESS`
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00004-758`**（本番 `/`・`/pricing`・`/faq`・`/legal` で金額非表示および `準備中` 表示を実測確認済み）
+
+### 変更ファイル一覧
+- `..\common\ENVIRONMENT.md`
+- `src/lib/plans.ts`
+- `src/lib/quota.ts`
+- `src/i18n/dictionaries.ts`
+- `src/app/(public)/page.tsx`
+- `src/app/(public)/pricing/page.tsx`
+- `src/app/(public)/faq/page.tsx`
+- `src/app/(public)/legal/page.tsx`
+- `src/app/projects/page.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/admin/AdminClient.tsx`
+- `src/app/api/billing/checkout/route.ts`
+- `src/app/api/billing/seats/route.ts`
+- `src/app/api/billing/cancel/route.ts`
+- `src/app/api/workspaces/route.ts`
+- `src/app/api/models/[modelId]/clash-run/route.ts`
+- `src/generated/manual-data.json`
+- `output/result.md`
