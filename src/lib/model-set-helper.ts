@@ -7,6 +7,7 @@ import {
   type DrawingKind,
   type ModelDrawingInput,
 } from "@/lib/cad/model-25d";
+import { normalizeDrawingViews } from "@/lib/cad/drawing-views";
 import type { CadDocument } from "@/lib/cad/types";
 
 export function resolveModelPublicOrigin(request: NextRequest): string {
@@ -87,6 +88,8 @@ export async function loadModelDrawingsForSet(
       : 2800,
     originX: Number.isFinite(r.originX) ? r.originX : 0,
     originY: Number.isFinite(r.originY) ? r.originY : 0,
+    sheetScale: r.scale || "1:100",
+    drawingViews: normalizeDrawingViews(r.drawingViewsJson, r.id, r.scale),
     cadData: r.cadData as unknown as CadDocument,
   }));
 }

@@ -23,6 +23,7 @@ import {
   type DrawingDiscipline,
   type DrawingKind,
 } from "@/lib/cad/model-25d";
+import { normalizeDrawingViews } from "@/lib/cad/drawing-views";
 
 export async function GET(
   _request: NextRequest,
@@ -91,6 +92,11 @@ export async function GET(
       extrusionHeightMm: drawing.extrusionHeightMm,
       originX: drawing.originX,
       originY: drawing.originY,
+      drawingViews: normalizeDrawingViews(
+        drawing.drawingViewsJson,
+        drawing.id,
+        drawing.scale
+      ),
       canToggleProtect:
         ctx.user.tenantRole === "ADMIN_AND_USER" ||
         ctx.user.tenantRole === "ADMIN_ONLY" ||
@@ -158,6 +164,7 @@ export async function PATCH(
     revisionComment?: string;
     isProtected?: boolean;
     drawingKind?: DrawingKind;
+    drawingViews?: unknown;
     discipline?: DrawingDiscipline;
     floorLabel?: string;
     baseElevationMm?: number;
@@ -392,6 +399,57 @@ export async function PATCH(
       ? body.originY
       : drawing.originY;
 
+  const hasDrawingViewsOnlyUpdate =
+    body.drawingViews !== undefined &&
+    body.cadData === undefined &&
+    body.title === undefined &&
+    body.drawingTitle === undefined &&
+    body.drawingNumber === undefined &&
+    body.projectId === undefined &&
+    body.folderId === undefined &&
+    body.saveAsNewRevision === undefined &&
+    body.drawingKind === undefined;
+
+  if (hasDrawingViewsOnlyUpdate) {
+    // 元の cadData / contentHash / リビジョンを一切書き換えず、ビュー定義JSONのみ保存する
+    const normalizedViews = normalizeDrawingViews(
+      body.drawingViews,
+      drawing.id,
+      drawing.scale
+    );
+    const updatedViews = await prisma.drawing.update({
+      where: { id: drawing.id },
+      data: {
+        drawingViewsJson: normalizedViews as unknown as object,
+        syncVersion: { increment: 1 },
+      },
+      select: {
+        drawingViewsJson: true,
+        syncVersion: true,
+        updatedAt: true,
+      },
+    });
+    return NextResponse.json({
+      ok: true,
+      drawingViews: normalizeDrawingViews(
+        updatedViews.drawingViewsJson,
+        drawing.id,
+        drawing.scale
+      ),
+      syncVersion: updatedViews.syncVersion,
+      updatedAt: updatedViews.updatedAt,
+    });
+  }
+
+  const nextDrawingViews =
+    body.drawingViews !== undefined
+      ? (normalizeDrawingViews(
+          body.drawingViews,
+          drawing.id,
+          drawing.scale
+        ) as unknown as object)
+      : undefined;
+
   const updated = await prisma.$transaction(async (tx) => {
     const d = await tx.drawing.update({
       where: { id: drawing.id },
@@ -408,6 +466,9 @@ export async function PATCH(
         extrusionHeightMm: nextExtrusionHeightMm,
         originX: nextOriginX,
         originY: nextOriginY,
+        ...(nextDrawingViews !== undefined
+          ? { drawingViewsJson: nextDrawingViews }
+          : {}),
         cadData: nextCad as unknown as object,
         scale: nextCad.titleBlock?.scale || drawing.scale,
         paperSize: nextCad.titleBlock?.paperSize || drawing.paperSize,
@@ -483,6 +544,11 @@ export async function PATCH(
   return NextResponse.json({
     ok: true,
     currentRevisionNo: updated.currentRevisionNo,
+    drawingViews: normalizeDrawingViews(
+      updated.drawingViewsJson,
+      drawing.id,
+      updated.scale
+    ),
     syncVersion: updated.syncVersion,
     updatedAt: updated.updatedAt,
   });

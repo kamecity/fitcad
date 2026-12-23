@@ -337,12 +337,24 @@ function drawVerticalPlane(
   basis: CameraBasis,
   darkCanvas: boolean
 ) {
-  const corners = [
-    projectPoint3D({ x: vp.minX, y: vp.planeY, z: vp.minZ }, cam, width, height, basis),
-    projectPoint3D({ x: vp.maxX, y: vp.planeY, z: vp.minZ }, cam, width, height, basis),
-    projectPoint3D({ x: vp.maxX, y: vp.planeY, z: vp.maxZ }, cam, width, height, basis),
-    projectPoint3D({ x: vp.minX, y: vp.planeY, z: vp.maxZ }, cam, width, height, basis),
-  ];
+  const isYAxis = vp.orientationAxis === "Y";
+  const planeX = vp.planeX ?? 0;
+  const minY = vp.minY ?? vp.planeY;
+  const maxY = vp.maxY ?? vp.planeY;
+
+  const corners = isYAxis
+    ? [
+        projectPoint3D({ x: planeX, y: minY, z: vp.minZ }, cam, width, height, basis),
+        projectPoint3D({ x: planeX, y: maxY, z: vp.minZ }, cam, width, height, basis),
+        projectPoint3D({ x: planeX, y: maxY, z: vp.maxZ }, cam, width, height, basis),
+        projectPoint3D({ x: planeX, y: minY, z: vp.maxZ }, cam, width, height, basis),
+      ]
+    : [
+        projectPoint3D({ x: vp.minX, y: vp.planeY, z: vp.minZ }, cam, width, height, basis),
+        projectPoint3D({ x: vp.maxX, y: vp.planeY, z: vp.minZ }, cam, width, height, basis),
+        projectPoint3D({ x: vp.maxX, y: vp.planeY, z: vp.maxZ }, cam, width, height, basis),
+        projectPoint3D({ x: vp.minX, y: vp.planeY, z: vp.maxZ }, cam, width, height, basis),
+      ];
   if (corners.every((c) => c.visible)) {
     ctx.save();
     ctx.beginPath();
@@ -375,9 +387,31 @@ function drawVerticalPlane(
   }
   ctx.stroke();
 
+  // Anchor crosshair marker (通り芯・レベル基準点)
+  if (vp.anchorPoint) {
+    const ap = projectPoint3D(vp.anchorPoint, cam, width, height, basis);
+    if (ap.visible) {
+      ctx.fillStyle = "#f97316";
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(ap.sx, ap.sy, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (vp.anchorLabel) {
+        ctx.font = "bold 9px sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#fb923c";
+        ctx.fillText(vp.anchorLabel, ap.sx + 7, ap.sy + 3);
+      }
+    }
+  }
+
   // Header label at top center
   const labelPt = projectPoint3D(
-    { x: (vp.minX + vp.maxX) / 2, y: vp.planeY, z: vp.maxZ + 220 },
+    isYAxis
+      ? { x: planeX, y: (minY + maxY) / 2, z: vp.maxZ + 220 }
+      : { x: (vp.minX + vp.maxX) / 2, y: vp.planeY, z: vp.maxZ + 220 },
     cam,
     width,
     height,

@@ -1,0 +1,1455 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Box,
+  Crosshair,
+  Crop,
+  Plus,
+  RotateCcw,
+  Ruler,
+  Save,
+  Trash2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import {
+  build25DScene,
+  DISCIPLINE_OPTIONS,
+  type DrawingDiscipline,
+  type ModelDrawingInput,
+} from "@/lib/cad/model-25d";
+import {
+  computeScaleCalibrationFactor,
+  computeTwoPointCalibration,
+  DRAWING_VIEW_KIND_OPTIONS,
+  getDrawingViewKindMeta,
+  parseScaleDenominator,
+  VIEW_SCALE_PRESETS,
+  type DrawingViewDefinition,
+  type DrawingViewKind,
+  type SectionOrientationAxis,
+} from "@/lib/cad/drawing-views";
+import {
+  renderCadBaseScene,
+  screenToWorld,
+  worldToScreen,
+  type ViewportTransform,
+} from "@/lib/cad/renderer";
+import { computeFitCamera3D, type Camera3D } from "@/lib/cad/model-viewer-3d";
+import { ModelViewer3DCanvas } from "@/components/ModelViewer3DCanvas";
+
+type StepNo = 1 | 2 | 3;
+type CanvasToolMode =
+  | "pan"
+  | "crop_new"
+  | "crop_edit"
+  | "calibrate_2pt"
+  | "pick_anchor";
+
+const ALL_DISCIPLINES = new Set<DrawingDiscipline>(
+  DISCIPLINE_OPTIONS.map((d) => d.value)
+);
+
+function computeDocBounds(drawing: ModelDrawingInput) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  const expand = (x: number, y: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  };
+  for (const ent of drawing.cadData?.entities || []) {
+    if (ent.type === "line" || ent.type === "dimension" || ent.type === "gridAxis") {
+      expand(ent.p1.x, ent.p1.y);
+      expand(ent.p2.x, ent.p2.y);
+    } else if (ent.type === "rect" || ent.type === "cloud" || ent.type === "hatch") {
+      expand(ent.x, ent.y);
+      expand(ent.x + ent.width, ent.y + ent.height);
+    } else if (ent.type === "circle" || ent.type === "arc" || ent.type === "polygon") {
+      expand(ent.center.x - ent.radius, ent.center.y - ent.radius);
+      expand(ent.center.x + ent.radius, ent.center.y + ent.radius);
+    } else if (ent.type === "polyline") {
+      for (const p of ent.points) expand(p.x, p.y);
+    }
+  }
+  if (!Number.isFinite(minX)) {
+    return { minX: 0, maxX: 10000, minY: 0, maxY: 7000 };
+  }
+  return { minX, maxX, minY, maxY };
+}
+
+function makeViewId(): string {
+  return `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function DrawingViewExtractorModal({
+  drawing,
+  allDrawings,
+  onSelectDrawing,
+  readOnly = false,
+  onSaved,
+  onClose,
+}: {
+  drawing: ModelDrawingInput;
+  allDrawings?: ModelDrawingInput[];
+  onSelectDrawing?: (drawingId: string) => void;
+  readOnly?: boolean;
+  onSaved: (drawingId: string, views: DrawingViewDefinition[]) => void;
+  onClose: () => void;
+}) {
+  const defaultSheetDenom = useMemo(
+    () => parseScaleDenominator(drawing.sheetScale || drawing.cadData?.titleBlock?.scale),
+    [drawing.sheetScale, drawing.cadData?.titleBlock?.scale]
+  );
+
+  const [step, setStep] = useState<StepNo>(1);
+  const [views, setViews] = useState<DrawingViewDefinition[]>(
+    () => drawing.drawingViews || []
+  );
+  const [selectedViewId, setSelectedViewId] = useState<string | null>(
+    () => (drawing.drawingViews && drawing.drawingViews[0]?.id) || null
+  );
+  const [toolMode, setToolMode] = useState<CanvasToolMode>("crop_new");
+  const [newViewKind, setNewViewKind] = useState<DrawingViewKind>("plan");
+  const [newViewLabel, setNewViewLabel] = useState("基礎伏図");
+  const [newViewDiscipline, setNewViewDiscipline] =
+    useState<DrawingDiscipline>("GROUND");
+
+  // Two-point calibration state
+  const [calPt1, setCalPt1] = useState<{ x: number; y: number } | null>(null);
+  const [calPt2, setCalPt2] = useState<{ x: number; y: number } | null>(null);
+  const [calActualMm, setCalActualMm] = useState("2000");
+
+  // 2D canvas transform & interaction
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [vp, setVp] = useState<ViewportTransform>({ panX: 40, panY: 420, zoom: 0.05 });
+  const [canvasSize, setCanvasSize] = useState({ w: 720, h: 520 });
+  const dragStateRef = useRef<
+    | { kind: "pan"; startX: number; startY: number; origPanX: number; origPanY: number }
+    | { kind: "rect"; startWorld: { x: number; y: number }; currWorld: { x: number; y: number } }
+    | null
+  >(null);
+  const [dragRectWorld, setDragRectWorld] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [show3DPreview, setShow3DPreview] = useState(true);
+
+  const selectedView = useMemo(
+    () => views.find((v) => v.id === selectedViewId) || null,
+    [views, selectedViewId]
+  );
+
+  const autoFittedRef = useRef(false);
+
+  const computeFitVp = useCallback(
+    (w: number, h: number): ViewportTransform => {
+      const b = computeDocBounds(drawing);
+      const spanX = Math.max(100, b.maxX - b.minX);
+      const spanY = Math.max(100, b.maxY - b.minY);
+      const pad = 42;
+      const availW = Math.max(120, w - pad * 2);
+      const availH = Math.max(120, h - pad * 2);
+      const zoom = Math.max(0.0005, Math.min(availW / spanX, availH / spanY));
+      const cx = (b.minX + b.maxX) / 2;
+      const cy = (b.minY + b.maxY) / 2;
+      return {
+        zoom,
+        panX: w / 2 - cx * zoom,
+        panY: h / 2 + cy * zoom,
+      };
+    },
+    [drawing]
+  );
+
+  const fit2D = useCallback(() => {
+    setVp(computeFitVp(canvasSize.w, canvasSize.h));
+  }, [computeFitVp, canvasSize.w, canvasSize.h]);
+
+  useEffect(() => {
+    const el = canvasWrapRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 40 && rect.height > 40) {
+        const w = Math.round(rect.width);
+        const h = Math.round(rect.height);
+        setCanvasSize({ w, h });
+        if (!autoFittedRef.current && w > 100 && h > 100) {
+          autoFittedRef.current = true;
+          setVp(computeFitVp(w, h));
+        }
+      }
+    };
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [computeFitVp]);
+
+  // Build live 3D synthesis preview from current views draft
+  const previewScene = useMemo(() => {
+    const synthDrawing: ModelDrawingInput = {
+      ...drawing,
+      drawingViews: views,
+    };
+    return build25DScene([synthDrawing], ALL_DISCIPLINES, new Set());
+  }, [drawing, views]);
+
+  const [previewCamOverride, setPreviewCamOverride] = useState<Camera3D | null>(null);
+  const previewCam = useMemo(
+    () => previewCamOverride ?? computeFitCamera3D(previewScene.bounds),
+    [previewCamOverride, previewScene.bounds]
+  );
+
+  // Draw 2D canvas + crop boxes + calibration line + anchor markers
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(canvasSize.w * dpr);
+    canvas.height = Math.round(canvasSize.h * dpr);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    renderCadBaseScene(ctx, canvasSize.w, canvasSize.h, drawing.cadData, vp, {
+      darkCanvas: true,
+      selectedIds: new Set(),
+      hideBackgroundGrid: false,
+      hideClashMarkers: true,
+    });
+
+    // Draw saved/draft view crop rectangles
+    for (const v of views) {
+      const meta = getDrawingViewKindMeta(v.kind);
+      const isSelected = v.id === selectedViewId;
+      const p1 = worldToScreen({ x: v.cropBounds.x, y: v.cropBounds.y + v.cropBounds.height }, vp);
+      const p2 = worldToScreen({ x: v.cropBounds.x + v.cropBounds.width, y: v.cropBounds.y }, vp);
+      const rx = Math.min(p1.x, p2.x);
+      const ry = Math.min(p1.y, p2.y);
+      const rw = Math.abs(p2.x - p1.x);
+      const rh = Math.abs(p2.y - p1.y);
+
+      ctx.save();
+      ctx.fillStyle = isSelected ? `${meta.color}28` : `${meta.color}14`;
+      ctx.strokeStyle = meta.color;
+      ctx.lineWidth = isSelected ? 2.4 : 1.4;
+      if (!isSelected) ctx.setLineDash([6, 4]);
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+      ctx.setLineDash([]);
+
+      // Header badge
+      const tag = `${v.label} [${meta.label} 1/${v.scale.scaleDenominator}]`;
+      ctx.font = "bold 11px sans-serif";
+      const tw = ctx.measureText(tag).width + 10;
+      ctx.fillStyle = meta.color;
+      ctx.fillRect(rx, Math.max(0, ry - 20), tw, 18);
+      ctx.fillStyle = "#0f172a";
+      ctx.fillText(tag, rx + 5, Math.max(13, ry - 7));
+
+      // Anchor crosshair marker
+      const anchorWorld =
+        v.kind === "plan"
+          ? v.planAnchor
+            ? { x: v.planAnchor.x, y: v.planAnchor.y }
+            : null
+          : v.sectionAnchor
+            ? { x: v.sectionAnchor.x, y: v.sectionAnchor.y }
+            : null;
+      if (anchorWorld) {
+        const sp = worldToScreen(anchorWorld, vp);
+        ctx.strokeStyle = "#f97316";
+        ctx.fillStyle = "#f97316";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(sp.x - 10, sp.y);
+        ctx.lineTo(sp.x + 10, sp.y);
+        ctx.moveTo(sp.x, sp.y - 10);
+        ctx.lineTo(sp.x, sp.y + 10);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+        const aLabel =
+          v.kind === "plan"
+            ? `${v.planAnchor?.gridLabelX || "X1"}-${v.planAnchor?.gridLabelY || "Y1"}`
+            : `${v.sectionAnchor?.gridLabel || "X1"} ${v.sectionAnchor?.levelLabel || "GL"}=${v.sectionAnchor?.elevationMm ?? 0}`;
+        ctx.font = "bold 10px sans-serif";
+        ctx.fillStyle = "#fb923c";
+        ctx.fillText(aLabel, sp.x + 10, sp.y - 6);
+      }
+      ctx.restore();
+    }
+
+    // Active drag rectangle preview
+    if (dragRectWorld) {
+      const p1 = worldToScreen({ x: dragRectWorld.x, y: dragRectWorld.y + dragRectWorld.height }, vp);
+      const p2 = worldToScreen({ x: dragRectWorld.x + dragRectWorld.width, y: dragRectWorld.y }, vp);
+      const rx = Math.min(p1.x, p2.x);
+      const ry = Math.min(p1.y, p2.y);
+      const rw = Math.abs(p2.x - p1.x);
+      const rh = Math.abs(p2.y - p1.y);
+      ctx.save();
+      ctx.fillStyle = "rgba(56, 189, 248, 0.18)";
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 3]);
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+      ctx.restore();
+    }
+
+    // Two-point calibration markers
+    const drawCalPts = calPt1 ? [calPt1, ...(calPt2 ? [calPt2] : [])] : [];
+    if (drawCalPts.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = "#22c55e";
+      ctx.fillStyle = "#22c55e";
+      ctx.lineWidth = 2;
+      if (calPt1 && calPt2) {
+        const s1 = worldToScreen(calPt1, vp);
+        const s2 = worldToScreen(calPt2, vp);
+        ctx.beginPath();
+        ctx.moveTo(s1.x, s1.y);
+        ctx.lineTo(s2.x, s2.y);
+        ctx.stroke();
+      }
+      drawCalPts.forEach((pt, idx) => {
+        const sp = worldToScreen(pt, vp);
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = "bold 11px sans-serif";
+        ctx.fillStyle = "#86efac";
+        ctx.fillText(`P${idx + 1}`, sp.x + 8, sp.y - 6);
+      });
+      ctx.restore();
+    }
+  }, [drawing.cadData, vp, canvasSize, views, selectedViewId, dragRectWorld, calPt1, calPt2]);
+
+  const updateSelectedView = useCallback(
+    (updater: (v: DrawingViewDefinition) => DrawingViewDefinition) => {
+      if (!selectedViewId) return;
+      setViews((prev) =>
+        prev.map((item) => (item.id === selectedViewId ? updater(item) : item))
+      );
+    },
+    [selectedViewId]
+  );
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const worldPt = screenToWorld({ x: sx, y: sy }, vp);
+
+    // Right or middle button always pans
+    if (e.button === 1 || e.button === 2 || toolMode === "pan") {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragStateRef.current = {
+        kind: "pan",
+        startX: e.clientX,
+        startY: e.clientY,
+        origPanX: vp.panX,
+        origPanY: vp.panY,
+      };
+      return;
+    }
+
+    if (readOnly) return;
+
+    if (toolMode === "crop_new" || (toolMode === "crop_edit" && selectedView)) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragStateRef.current = {
+        kind: "rect",
+        startWorld: worldPt,
+        currWorld: worldPt,
+      };
+      setDragRectWorld({ x: worldPt.x, y: worldPt.y, width: 1, height: 1 });
+      return;
+    }
+
+    if (toolMode === "calibrate_2pt") {
+      if (!calPt1 || (calPt1 && calPt2)) {
+        setCalPt1(worldPt);
+        setCalPt2(null);
+        setNotice("2点目をクリックして計測区間を確定してください。");
+      } else {
+        setCalPt2(worldPt);
+        const dist = Math.hypot(worldPt.x - calPt1.x, worldPt.y - calPt1.y);
+        setNotice(
+          `2点間距離を計測しました（${dist.toFixed(1)} 図面単位）。実寸(mm)を入力して「係数を適用」を押してください。`
+        );
+      }
+      return;
+    }
+
+    if (toolMode === "pick_anchor" && selectedView) {
+      updateSelectedView((v) =>
+        v.kind === "plan"
+          ? {
+              ...v,
+              planAnchor: {
+                ...(v.planAnchor || {
+                  gridLabelX: "X1",
+                  gridLabelY: "Y1",
+                  elevationMm: -500,
+                  extrusionHeightMm: 500,
+                }),
+                x: Math.round(worldPt.x * 10) / 10,
+                y: Math.round(worldPt.y * 10) / 10,
+              },
+            }
+          : {
+              ...v,
+              sectionAnchor: {
+                ...(v.sectionAnchor || {
+                  gridLabel: "X1",
+                  levelLabel: "GL",
+                  elevationMm: 0,
+                  orientationAxis: "X" as SectionOrientationAxis,
+                  planeOffsetMm: 0,
+                }),
+                x: Math.round(worldPt.x * 10) / 10,
+                y: Math.round(worldPt.y * 10) / 10,
+              },
+            }
+      );
+      setNotice(
+        `基準点を指定しました（X=${Math.round(worldPt.x)}, Y=${Math.round(worldPt.y)}）。`
+      );
+    }
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const ds = dragStateRef.current;
+    if (!ds) return;
+    if (ds.kind === "pan") {
+      setVp((prev) => ({
+        ...prev,
+        panX: ds.origPanX + (e.clientX - ds.startX),
+        panY: ds.origPanY + (e.clientY - ds.startY),
+      }));
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const worldPt = screenToWorld(
+      { x: e.clientX - rect.left, y: e.clientY - rect.top },
+      vp
+    );
+    ds.currWorld = worldPt;
+    setDragRectWorld({
+      x: Math.min(ds.startWorld.x, worldPt.x),
+      y: Math.min(ds.startWorld.y, worldPt.y),
+      width: Math.abs(worldPt.x - ds.startWorld.x),
+      height: Math.abs(worldPt.y - ds.startWorld.y),
+    });
+  };
+
+  const handleCanvasPointerUp = () => {
+    const ds = dragStateRef.current;
+    dragStateRef.current = null;
+    if (!ds || ds.kind !== "rect") return;
+
+    const bounds = {
+      x: Math.round(Math.min(ds.startWorld.x, ds.currWorld.x)),
+      y: Math.round(Math.min(ds.startWorld.y, ds.currWorld.y)),
+      width: Math.round(Math.abs(ds.currWorld.x - ds.startWorld.x)),
+      height: Math.round(Math.abs(ds.currWorld.y - ds.startWorld.y)),
+    };
+    setDragRectWorld(null);
+    if (bounds.width < 10 || bounds.height < 10) return;
+
+    if (toolMode === "crop_edit" && selectedView) {
+      updateSelectedView((v) => ({ ...v, cropBounds: bounds }));
+      setNotice(`「${selectedView.label}」の切り出し範囲を更新しました。`);
+      return;
+    }
+
+    const nextIdx = views.length + 1;
+    const label =
+      newViewLabel.trim() ||
+      (newViewKind === "plan"
+        ? `伏図 ${nextIdx}`
+        : newViewKind === "section"
+          ? `断面図 ${nextIdx}`
+          : `詳細図 ${nextIdx}`);
+    const defaultDenom = newViewKind === "plan" ? defaultSheetDenom : Math.max(20, Math.round(defaultSheetDenom / 2));
+    const created: DrawingViewDefinition = {
+      id: makeViewId(),
+      label,
+      sourceDrawingId: drawing.id,
+      kind: newViewKind,
+      discipline: newViewDiscipline,
+      cropBounds: bounds,
+      scale: {
+        scaleDenominator: defaultDenom,
+        sourceSheetScaleDenominator: defaultSheetDenom,
+        calibrationFactor: computeScaleCalibrationFactor(defaultDenom, defaultSheetDenom),
+        calibrationMode: "scale",
+      },
+      ...(newViewKind === "plan"
+        ? {
+            planAnchor: {
+              x: bounds.x,
+              y: bounds.y,
+              gridLabelX: "X1",
+              gridLabelY: "Y1",
+              elevationMm: -500,
+              extrusionHeightMm: 500,
+            },
+          }
+        : {
+            sectionAnchor: {
+              x: bounds.x,
+              y: Math.round(bounds.y + bounds.height * 0.65),
+              gridLabel: "X1",
+              levelLabel: "GL",
+              elevationMm: 0,
+              orientationAxis: "X",
+              planeOffsetMm: 0,
+            },
+          }),
+    };
+    setViews((prev) => [...prev, created]);
+    setSelectedViewId(created.id);
+    setNewViewLabel(
+      newViewKind === "plan" ? `A-A断面` : `基礎伏図 ${nextIdx + 1}`
+    );
+    setNotice(`ビュー「${created.label}」を切り出しました。`);
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const factor = e.deltaY < 0 ? 1.15 : 0.87;
+    setVp((prev) => {
+      const nextZoom = Math.max(0.0005, Math.min(20, prev.zoom * factor));
+      const worldPt = screenToWorld({ x: sx, y: sy }, prev);
+      return {
+        zoom: nextZoom,
+        panX: sx - worldPt.x * nextZoom,
+        panY: sy + worldPt.y * nextZoom,
+      };
+    });
+  };
+
+  const handleApplyTwoPointCalibration = () => {
+    if (!selectedView || !calPt1 || !calPt2) return;
+    const actual = Number(calActualMm);
+    if (!Number.isFinite(actual) || actual <= 0) {
+      setNotice("実寸(mm)は正の数値を入力してください。");
+      return;
+    }
+    const res = computeTwoPointCalibration(
+      calPt1,
+      calPt2,
+      actual,
+      selectedView.scale.sourceSheetScaleDenominator
+    );
+    updateSelectedView((v) => ({
+      ...v,
+      scale: {
+        ...v.scale,
+        calibrationMode: "two_point",
+        calibrationFactor: Math.round(res.calibrationFactor * 10000) / 10000,
+        scaleDenominator: res.inferredScaleDenominator,
+        twoPoint: {
+          p1: calPt1,
+          p2: calPt2,
+          measuredDist: Math.round(res.measuredDist * 10) / 10,
+          actualMm: actual,
+        },
+      },
+    }));
+    setNotice(
+      `2点校正を適用しました（係数=${res.calibrationFactor.toFixed(4)} / 推定縮尺 1/${res.inferredScaleDenominator}）。`
+    );
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/drawings/${drawing.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ drawingViews: views }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        drawingViews?: DrawingViewDefinition[];
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        setNotice(json.error || "ビュー定義の保存に失敗しました。");
+        return;
+      }
+      const saved = json.drawingViews || views;
+      setViews(saved);
+      onSaved(drawing.id, saved);
+      setNotice(
+        `元図面データを変更せず、${saved.length}件の切り出しビュー定義を保存し3Dモデルへ反映しました。`
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const cursorClass =
+    toolMode === "pan"
+      ? "cursor-grab"
+      : toolMode === "pick_anchor" || toolMode === "calibrate_2pt"
+        ? "cursor-crosshair"
+        : "cursor-cell";
+
+  return (
+    <div
+      data-testid="drawing-view-extractor-modal"
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex flex-col p-2 sm:p-4"
+    >
+      <div className="flex-1 min-h-0 flex flex-col rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl overflow-hidden">
+        {/* Top Bar */}
+        <div className="shrink-0 border-b border-slate-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 font-bold text-sm text-white">
+              <Crop className="h-4 w-4 text-sky-400" />
+              <span>領域切り出し3D合成</span>
+            </span>
+            {allDrawings && allDrawings.length > 1 && onSelectDrawing ? (
+              <select
+                value={drawing.id}
+                onChange={(e) => onSelectDrawing(e.target.value)}
+                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-semibold"
+              >
+                {allDrawings.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.title} ({d.drawingViews?.length || 0}ビュー)
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="rounded bg-slate-800 px-2 py-1 font-mono text-[11px]">
+                {drawing.title}
+              </span>
+            )}
+            <span className="text-[11px] text-slate-400 hidden xl:inline">
+              元図面データを変更せず、レイヤー非依存で複数ビューを抽出します
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {([
+              [1, "ステップ1 領域切り出し"],
+              [2, "ステップ2 縮尺設定"],
+              [3, "ステップ3 結合基準と3D合成"],
+            ] as const).map(([no, label]) => (
+              <button
+                key={no}
+                type="button"
+                data-testid={`extractor-step-${no}`}
+                onClick={() => {
+                  setStep(no);
+                  if (no === 1) setToolMode("crop_new");
+                  if (no === 2) setToolMode("calibrate_2pt");
+                  if (no === 3) setToolMode("pick_anchor");
+                }}
+                className={`rounded-lg px-2.5 py-1 font-bold transition ${
+                  step === no
+                    ? "bg-sky-600 text-white"
+                    : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+
+            {!readOnly && (
+              <button
+                type="button"
+                disabled={saving}
+                data-testid="extractor-save-btn"
+                onClick={() => void handleSave()}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3 py-1 font-bold text-white"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>{saving ? "保存中..." : "保存して3Dモデルへ反映"}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-700 p-1 text-slate-300 hover:bg-slate-800"
+              title="閉じる"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {notice && (
+          <div className="shrink-0 bg-sky-950/80 border-b border-sky-800 px-4 py-1 text-[11px] text-sky-200 flex items-center justify-between">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice(null)}>
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Body */}
+        <div className="flex-1 min-h-0 grid lg:grid-cols-12">
+          {/* Left: 2D Canvas */}
+          <div className="lg:col-span-7 flex flex-col min-h-[320px] border-r border-slate-800 bg-slate-950">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800 px-3 py-1.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setToolMode("crop_new")}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold ${
+                    toolMode === "crop_new"
+                      ? "bg-sky-600 text-white"
+                      : "bg-slate-800 text-slate-300"
+                  }`}
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>新規切り出し</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedView}
+                  onClick={() => setToolMode("crop_edit")}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold disabled:opacity-40 ${
+                    toolMode === "crop_edit"
+                      ? "bg-sky-600 text-white"
+                      : "bg-slate-800 text-slate-300"
+                  }`}
+                >
+                  <Crop className="h-3 w-3" />
+                  <span>範囲再指定</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedView}
+                  onClick={() => {
+                    setToolMode("calibrate_2pt");
+                    setCalPt1(null);
+                    setCalPt2(null);
+                  }}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold disabled:opacity-40 ${
+                    toolMode === "calibrate_2pt"
+                      ? "bg-emerald-600 text-white"
+                      : "bg-slate-800 text-slate-300"
+                  }`}
+                >
+                  <Ruler className="h-3 w-3" />
+                  <span>2点計測</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedView}
+                  onClick={() => setToolMode("pick_anchor")}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold disabled:opacity-40 ${
+                    toolMode === "pick_anchor"
+                      ? "bg-amber-600 text-white"
+                      : "bg-slate-800 text-slate-300"
+                  }`}
+                >
+                  <Crosshair className="h-3 w-3" />
+                  <span>基準点指定</span>
+                </button>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVp((prev) => ({
+                      ...prev,
+                      zoom: Math.min(20, prev.zoom * 1.25),
+                    }))
+                  }
+                  className="rounded bg-slate-800 p-1 hover:bg-slate-700"
+                  title="拡大"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVp((prev) => ({
+                      ...prev,
+                      zoom: Math.max(0.0005, prev.zoom * 0.8),
+                    }))
+                  }
+                  className="rounded bg-slate-800 p-1 hover:bg-slate-700"
+                  title="縮小"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={fit2D}
+                  className="inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-1 hover:bg-slate-700"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>全体表示</span>
+                </button>
+              </div>
+            </div>
+
+            <div ref={canvasWrapRef} className="flex-1 min-h-0 relative overflow-hidden">
+              <canvas
+                ref={canvasRef}
+                data-testid="extractor-2d-canvas"
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={handleCanvasPointerDown}
+                onPointerMove={handleCanvasPointerMove}
+                onPointerUp={handleCanvasPointerUp}
+                onWheel={handleWheel}
+                className={`block w-full h-full touch-none ${cursorClass}`}
+              />
+              <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-slate-900/80 border border-slate-700 px-2 py-1 text-[10px] text-slate-300">
+                ホイール拡大縮小 | 右ドラッグで移動 | 切り出し済み {views.length}件
+              </div>
+            </div>
+          </div>
+
+          {/* Right: View List, Step Controls & Live 3D Preview */}
+          <div className="lg:col-span-5 flex flex-col min-h-0 overflow-y-auto p-3 space-y-3 text-xs bg-slate-900">
+            {/* Extracted Views List */}
+            <div className="space-y-1.5">
+              <div className="font-bold text-[11px] text-slate-400">
+                切り出しビュー一覧 ({views.length}件)
+              </div>
+              {views.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-slate-700 p-3 text-[11px] text-slate-400">
+                  左の2D図面上でドラッグして「基礎伏図」や「断面図」を矩形切り出ししてください。
+                </div>
+              ) : (
+                <div className="space-y-1 max-h-36 overflow-y-auto pr-1">
+                  {views.map((v) => {
+                    const meta = getDrawingViewKindMeta(v.kind);
+                    const isSel = v.id === selectedViewId;
+                    return (
+                      <div
+                        key={v.id}
+                        data-testid={`extractor-view-item-${v.label}`}
+                        onClick={() => setSelectedViewId(v.id)}
+                        className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 cursor-pointer transition ${
+                          isSel
+                            ? "border-sky-500 bg-sky-950/40"
+                            : "border-slate-800 bg-slate-950/50 hover:border-slate-700"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="rounded px-1.5 py-0.5 text-[10px] font-bold text-slate-950"
+                              style={{ backgroundColor: meta.color }}
+                            >
+                              {meta.label}
+                            </span>
+                            <span className="font-bold truncate">{v.label}</span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 mt-0.5">
+                            縮尺 1/{v.scale.scaleDenominator} (係数 {v.scale.calibrationFactor.toFixed(3)}) |{" "}
+                            {v.kind === "plan"
+                              ? `${v.planAnchor?.gridLabelX || "X1"}-${v.planAnchor?.gridLabelY || "Y1"}`
+                              : `${v.sectionAnchor?.gridLabel || "X1"} ${v.sectionAnchor?.levelLabel || "GL"}=${v.sectionAnchor?.elevationMm ?? 0}`}
+                          </div>
+                        </div>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setViews((prev) => prev.filter((item) => item.id !== v.id));
+                              if (selectedViewId === v.id) {
+                                setSelectedViewId(null);
+                              }
+                            }}
+                            className="rounded p-1 text-slate-400 hover:text-rose-400"
+                            title="削除"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Step 1 Panel: Region Cropping */}
+            {step === 1 && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2.5">
+                <div className="font-bold text-sky-300">
+                  ステップ1 領域切り出し（レイヤー非依存）
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="space-y-0.5 col-span-1">
+                    <span className="text-[10px] text-slate-400">新規種別</span>
+                    <select
+                      value={newViewKind}
+                      onChange={(e) => {
+                        const k = e.target.value as DrawingViewKind;
+                        setNewViewKind(k);
+                        setNewViewLabel(
+                          k === "plan" ? "基礎伏図" : k === "section" ? "A-A断面" : "FG1断面"
+                        );
+                        setNewViewDiscipline(k === "plan" ? "GROUND" : "STRUCTURAL");
+                      }}
+                      className="w-full rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[11px]"
+                    >
+                      {DRAWING_VIEW_KIND_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-0.5 col-span-1">
+                    <span className="text-[10px] text-slate-400">新規ビュー名</span>
+                    <input
+                      value={newViewLabel}
+                      onChange={(e) => setNewViewLabel(e.target.value)}
+                      placeholder="例: 基礎伏図"
+                      className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                    />
+                  </label>
+                  <label className="space-y-0.5 col-span-1">
+                    <span className="text-[10px] text-slate-400">区分</span>
+                    <select
+                      value={newViewDiscipline}
+                      onChange={(e) => setNewViewDiscipline(e.target.value as DrawingDiscipline)}
+                      className="w-full rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[11px]"
+                    >
+                      {DISCIPLINE_OPTIONS.map((d) => (
+                        <option key={d.value} value={d.value}>
+                          {d.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                {selectedView && (
+                  <div className="border-t border-slate-800 pt-2 space-y-2">
+                    <div className="text-[10px] font-bold text-slate-400">
+                      選択中ビューの編集
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <input
+                        value={selectedView.label}
+                        onChange={(e) =>
+                          updateSelectedView((v) => ({ ...v, label: e.target.value }))
+                        }
+                        className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                      />
+                      <select
+                        value={selectedView.kind}
+                        onChange={(e) => {
+                          const k = e.target.value as DrawingViewKind;
+                          updateSelectedView((v) => ({
+                            ...v,
+                            kind: k,
+                            ...(k === "plan"
+                              ? {
+                                  planAnchor: v.planAnchor || {
+                                    x: v.cropBounds.x,
+                                    y: v.cropBounds.y,
+                                    gridLabelX: "X1",
+                                    gridLabelY: "Y1",
+                                    elevationMm: -500,
+                                    extrusionHeightMm: 500,
+                                  },
+                                }
+                              : {
+                                  sectionAnchor: v.sectionAnchor || {
+                                    x: v.cropBounds.x,
+                                    y: v.cropBounds.y,
+                                    gridLabel: "X1",
+                                    levelLabel: "GL",
+                                    elevationMm: 0,
+                                    orientationAxis: "X",
+                                    planeOffsetMm: 0,
+                                  },
+                                }),
+                          }));
+                        }}
+                        className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[11px]"
+                      >
+                        {DRAWING_VIEW_KIND_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={selectedView.discipline}
+                        onChange={(e) =>
+                          updateSelectedView((v) => ({
+                            ...v,
+                            discipline: e.target.value as DrawingDiscipline,
+                          }))
+                        }
+                        className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[11px]"
+                      >
+                        {DISCIPLINE_OPTIONS.map((d) => (
+                          <option key={d.value} value={d.value}>
+                            {d.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Step 2 Panel: Scale Calibration */}
+            {step === 2 && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2.5">
+                <div className="font-bold text-emerald-300">
+                  ステップ2 縮尺設定（キャリブレーション）
+                </div>
+                {!selectedView ? (
+                  <p className="text-[11px] text-slate-400">
+                    上の切り出しビュー一覧から対象を選択してください。
+                  </p>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] text-slate-400">
+                          元図面基準縮尺（1 / N）
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={selectedView.scale.sourceSheetScaleDenominator}
+                          onChange={(e) => {
+                            const srcDenom = Math.max(1, Number(e.target.value) || 100);
+                            updateSelectedView((v) => ({
+                              ...v,
+                              scale: {
+                                ...v.scale,
+                                sourceSheetScaleDenominator: srcDenom,
+                                calibrationFactor: computeScaleCalibrationFactor(
+                                  v.scale.scaleDenominator,
+                                  srcDenom
+                                ),
+                              },
+                            }));
+                          }}
+                          className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] text-slate-400">
+                          このビューの実縮尺（1 / N）
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          data-testid="extractor-scale-input"
+                          value={selectedView.scale.scaleDenominator}
+                          onChange={(e) => {
+                            const denom = Math.max(1, Number(e.target.value) || 100);
+                            updateSelectedView((v) => ({
+                              ...v,
+                              scale: {
+                                ...v.scale,
+                                calibrationMode: "scale",
+                                scaleDenominator: denom,
+                                calibrationFactor: computeScaleCalibrationFactor(
+                                  denom,
+                                  v.scale.sourceSheetScaleDenominator
+                                ),
+                              },
+                            }));
+                          }}
+                          className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                        />
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {VIEW_SCALE_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() =>
+                            updateSelectedView((v) => ({
+                              ...v,
+                              scale: {
+                                ...v.scale,
+                                calibrationMode: "scale",
+                                scaleDenominator: preset,
+                                calibrationFactor: computeScaleCalibrationFactor(
+                                  preset,
+                                  v.scale.sourceSheetScaleDenominator
+                                ),
+                              },
+                            }))
+                          }
+                          className={`rounded px-2 py-0.5 text-[11px] font-bold ${
+                            selectedView.scale.scaleDenominator === preset
+                              ? "bg-emerald-600 text-white"
+                              : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                          }`}
+                        >
+                          1/{preset}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="border-t border-slate-800 pt-2 space-y-2">
+                      <div className="text-[10px] font-bold text-slate-300">
+                        2点クリック実寸校正（寸法線などの2点間距離から自動算出）
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="number"
+                          value={calActualMm}
+                          onChange={(e) => setCalActualMm(e.target.value)}
+                          placeholder="実寸 mm"
+                          className="w-28 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                        />
+                        <span className="text-[10px] text-slate-400">mm</span>
+                        <button
+                          type="button"
+                          disabled={!calPt1 || !calPt2}
+                          data-testid="extractor-apply-2pt-btn"
+                          onClick={handleApplyTwoPointCalibration}
+                          className="rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-2.5 py-1 font-bold text-white"
+                        >
+                          係数を適用
+                        </button>
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        現在の換算係数: <b>{selectedView.scale.calibrationFactor.toFixed(4)}</b>
+                        {calPt1 && calPt2
+                          ? ` | 計測距離: ${Math.hypot(calPt2.x - calPt1.x, calPt2.y - calPt1.y).toFixed(1)}`
+                          : " | 左のキャンバスで2点をクリックしてください"}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Step 3 Panel: Grid / Level Anchor */}
+            {step === 3 && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2.5">
+                <div className="font-bold text-amber-300">
+                  ステップ3 結合基準（通り芯 レベル）の指定
+                </div>
+                {!selectedView ? (
+                  <p className="text-[11px] text-slate-400">
+                    上の切り出しビュー一覧から対象を選択してください。
+                  </p>
+                ) : selectedView.kind === "plan" ? (
+                  <div className="space-y-2">
+                    <div className="text-[10px] text-slate-300">
+                      左の2D図面上で基準となる通り芯交点（例: X1-Y1）を1点クリックしてください。
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] text-slate-400">X通り名</span>
+                        <input
+                          value={selectedView.planAnchor?.gridLabelX || "X1"}
+                          onChange={(e) =>
+                            updateSelectedView((v) => ({
+                              ...v,
+                              planAnchor: {
+                                ...(v.planAnchor || {
+                                  x: v.cropBounds.x,
+                                  y: v.cropBounds.y,
+                                  gridLabelX: "X1",
+                                  gridLabelY: "Y1",
+                                  elevationMm: -500,
+                                  extrusionHeightMm: 500,
+                                }),
+                                gridLabelX: e.target.value,
+                              },
+                            }))
+                          }
+                          className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] text-slate-400">Y通り名</span>
+                        <input
+                          value={selectedView.planAnchor?.gridLabelY || "Y1"}
+                          onChange={(e) =>
+                            updateSelectedView((v) => ({
+                              ...v,
+                              planAnchor: {
+                                ...(v.planAnchor || {
+                                  x: v.cropBounds.x,
+                                  y: v.cropBounds.y,
+                                  gridLabelX: "X1",
+                                  gridLabelY: "Y1",
+                                  elevationMm: -500,
+                                  extrusionHeightMm: 500,
+                                }),
+                                gridLabelY: e.target.value,
+                              },
+                            }))
+                          }
+                          className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] text-slate-400">基準高さ Z(mm)</span>
+                        <input
+                          type="number"
+                          value={selectedView.planAnchor?.elevationMm ?? -500}
+                          onChange={(e) =>
+                            updateSelectedView((v) => ({
+                              ...v,
+                              planAnchor: {
+                                ...(v.planAnchor || {
+                                  x: v.cropBounds.x,
+                                  y: v.cropBounds.y,
+                                  gridLabelX: "X1",
+                                  gridLabelY: "Y1",
+                                  elevationMm: -500,
+                                  extrusionHeightMm: 500,
+                                }),
+                                elevationMm: Number(e.target.value) || 0,
+                              },
+                            }))
+                          }
+                          className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] text-slate-400">押出し高さ(mm)</span>
+                        <input
+                          type="number"
+                          value={selectedView.planAnchor?.extrusionHeightMm ?? 500}
+                          onChange={(e) =>
+                            updateSelectedView((v) => ({
+                              ...v,
+                              planAnchor: {
+                                ...(v.planAnchor || {
+                                  x: v.cropBounds.x,
+                                  y: v.cropBounds.y,
+                                  gridLabelX: "X1",
+                                  gridLabelY: "Y1",
+                                  elevationMm: -500,
+                                  extrusionHeightMm: 500,
+                                }),
+                                extrusionHeightMm: Number(e.target.value) || 500,
+                              },
+                            }))
+                          }
+                          className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="text-[10px] text-slate-300">
+                      左の2D図面上で対応する通り芯と基準レベル（例: X1 と GL=0）の交点を1点クリックしてください。
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] text-slate-400">対応通り芯</span>
+                        <input
+                          value={selectedView.sectionAnchor?.gridLabel || "X1"}
+                          onChange={(e) =>
+                            updateSelectedView((v) => ({
+                              ...v,
+                              sectionAnchor: {
+                                ...(v.sectionAnchor || {
+                                  x: v.cropBounds.x,
+                                  y: v.cropBounds.y,
+                                  gridLabel: "X1",
+                                  levelLabel: "GL",
+                                  elevationMm: 0,
+                                  orientationAxis: "X",
+                                  planeOffsetMm: 0,
+                                }),
+                                gridLabel: e.target.value,
+                              },
+                            }))
+                          }
+                          className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] text-slate-400">基準レベル名</span>
+                        <input
+                          value={selectedView.sectionAnchor?.levelLabel || "GL"}
+                          onChange={(e) =>
+                            updateSelectedView((v) => ({
+                              ...v,
+                              sectionAnchor: {
+                                ...(v.sectionAnchor || {
+                                  x: v.cropBounds.x,
+                                  y: v.cropBounds.y,
+                                  gridLabel: "X1",
+                                  levelLabel: "GL",
+                                  elevationMm: 0,
+                                  orientationAxis: "X",
+                                  planeOffsetMm: 0,
+                                }),
+                                levelLabel: e.target.value,
+                              },
+                            }))
+                          }
+                          className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] text-slate-400">基準高さ Z(mm)</span>
+                        <input
+                          type="number"
+                          value={selectedView.sectionAnchor?.elevationMm ?? 0}
+                          onChange={(e) =>
+                            updateSelectedView((v) => ({
+                              ...v,
+                              sectionAnchor: {
+                                ...(v.sectionAnchor || {
+                                  x: v.cropBounds.x,
+                                  y: v.cropBounds.y,
+                                  gridLabel: "X1",
+                                  levelLabel: "GL",
+                                  elevationMm: 0,
+                                  orientationAxis: "X",
+                                  planeOffsetMm: 0,
+                                }),
+                                elevationMm: Number(e.target.value) || 0,
+                              },
+                            }))
+                          }
+                          className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] text-slate-400">断面配置方向</span>
+                        <select
+                          value={selectedView.sectionAnchor?.orientationAxis || "X"}
+                          onChange={(e) =>
+                            updateSelectedView((v) => ({
+                              ...v,
+                              sectionAnchor: {
+                                ...(v.sectionAnchor || {
+                                  x: v.cropBounds.x,
+                                  y: v.cropBounds.y,
+                                  gridLabel: "X1",
+                                  levelLabel: "GL",
+                                  elevationMm: 0,
+                                  orientationAxis: "X",
+                                  planeOffsetMm: 0,
+                                }),
+                                orientationAxis: e.target.value as SectionOrientationAxis,
+                              },
+                            }))
+                          }
+                          className="w-full rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[11px]"
+                        >
+                          <option value="X">X通り沿い (XZ垂直面)</option>
+                          <option value="Y">Y通り沿い (YZ垂直面)</option>
+                        </select>
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] text-slate-400">直交オフセット(mm)</span>
+                        <input
+                          type="number"
+                          value={selectedView.sectionAnchor?.planeOffsetMm ?? 0}
+                          onChange={(e) =>
+                            updateSelectedView((v) => ({
+                              ...v,
+                              sectionAnchor: {
+                                ...(v.sectionAnchor || {
+                                  x: v.cropBounds.x,
+                                  y: v.cropBounds.y,
+                                  gridLabel: "X1",
+                                  levelLabel: "GL",
+                                  elevationMm: 0,
+                                  orientationAxis: "X",
+                                  planeOffsetMm: 0,
+                                }),
+                                planeOffsetMm: Number(e.target.value) || 0,
+                              },
+                            }))
+                          }
+                          className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Embedded Live 3D Synthesis Preview */}
+            <div className="flex-1 min-h-[220px] rounded-xl border border-slate-800 bg-slate-950 overflow-hidden flex flex-col">
+              <div className="shrink-0 flex items-center justify-between px-2.5 py-1.5 border-b border-slate-800 text-[11px]">
+                <span className="inline-flex items-center gap-1 font-bold text-slate-200">
+                  <Box className="h-3.5 w-3.5 text-amber-400" />
+                  <span>
+                    3D合成プレビュー（伏図要素 {previewScene.boxes.length} / 断面 {previewScene.verticalPlanes.length}）
+                  </span>
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewCamOverride(null)}
+                    className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[10px]"
+                  >
+                    全体表示
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShow3DPreview((v) => !v)}
+                    className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[10px]"
+                  >
+                    {show3DPreview ? "隠す" : "表示"}
+                  </button>
+                </div>
+              </div>
+              {show3DPreview && (
+                <div className="flex-1 min-h-[200px] relative">
+                  <ModelViewer3DCanvas
+                    scene={previewScene}
+                    clashes={[]}
+                    comments={[]}
+                    camera={previewCam}
+                    onChangeCamera={setPreviewCamOverride}
+                    darkCanvas={true}
+                    showClashes={false}
+                    commentDisplayMode="none"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

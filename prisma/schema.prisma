@@ -346,6 +346,7 @@ model Drawing {
   extrusionHeightMm Float     @default(2800) // 押出し高さ（mm）
   originX           Float     @default(0) // 通り芯基準点 X ローカル座標（mm）
   originY           Float     @default(0) // 通り芯基準点 Y ローカル座標（mm）
+  drawingViewsJson  Json      @default("[]") // 混在図面から切り出した複数ビュー定義（伏図平面・断面図・詳細図）
   cadData           Json      // Full 2D CAD document payload (1:1 world mm coordinates)
   dataSizeBytes     Int       @default(0)
 

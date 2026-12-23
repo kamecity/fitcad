@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Crop,
   ExternalLink,
   Lock,
   MapPin,
@@ -22,6 +23,8 @@ import {
 } from "lucide-react";
 import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
 import { ModelViewer3DCanvas } from "@/components/ModelViewer3DCanvas";
+import { DrawingViewExtractorModal } from "@/components/DrawingViewExtractorModal";
+import type { DrawingViewDefinition } from "@/lib/cad/drawing-views";
 import {
   build25DScene,
   DISCIPLINE_OPTIONS,
@@ -208,6 +211,7 @@ export function ClashCheckClient({
 
   // Share QR Modal
   const [showShareModal, setShowShareModal] = useState(false);
+  const [extractorDrawingId, setExtractorDrawingId] = useState<string | null>(null);
   const [shareState, setShareState] = useState<{
     shareActive: boolean;
     allowComments: boolean;
@@ -810,6 +814,17 @@ export function ClashCheckClient({
             </button>
             <button
               type="button"
+              data-testid="btn-open-view-extractor"
+              disabled={loadedDrawings.length === 0}
+              onClick={() => setExtractorDrawingId(loadedDrawings[0]?.id || null)}
+              className="inline-flex items-center gap-1 rounded-md border border-sky-400 bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 px-2.5 py-1 font-bold hover:bg-sky-100 disabled:opacity-40"
+              title="レイヤー非依存の領域切り出しと縮尺校正で混在図面を3D合成"
+            >
+              <Crop className="h-3.5 w-3.5" />
+              <span>領域切り出し3D合成</span>
+            </button>
+            <button
+              type="button"
               data-testid="model-btn-share-qr"
               onClick={() => void openShareModal()}
               className="inline-flex items-center gap-1 rounded-md border border-blue-400 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-2.5 py-1 font-bold hover:bg-blue-100"
@@ -1054,13 +1069,24 @@ export function ClashCheckClient({
                               />
                             </label>
                           </div>
-                          <div className="flex items-center justify-between pt-1">
-                            <Link
-                              href={`/editor/${d.id}`}
-                              className="text-[10px] text-blue-600 hover:underline"
-                            >
-                              2D図面を開く
-                            </Link>
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                data-testid={`drawing-open-extractor-${d.id}`}
+                                onClick={() => setExtractorDrawingId(d.id)}
+                                className="inline-flex items-center gap-1 rounded bg-sky-100 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 px-1.5 py-0.5 text-[10px] font-bold hover:bg-sky-200"
+                              >
+                                <Crop className="h-3 w-3" />
+                                <span>切り出し設定 ({d.drawingViews?.length || 0})</span>
+                              </button>
+                              <Link
+                                href={`/editor/${d.id}`}
+                                className="text-[10px] text-blue-600 hover:underline"
+                              >
+                                2D図面を開く
+                              </Link>
+                            </div>
                             <button
                               type="button"
                               data-testid={`drawing-meta-save-${d.id}`}
@@ -1663,6 +1689,30 @@ export function ClashCheckClient({
           </div>
         </div>
       )}
+      {extractorDrawingId && (() => {
+        const target = loadedDrawings.find((item) => item.id === extractorDrawingId);
+        if (!target) return null;
+        return (
+          <DrawingViewExtractorModal
+            key={target.id}
+            drawing={target}
+            allDrawings={loadedDrawings}
+            onSelectDrawing={(id) => setExtractorDrawingId(id)}
+            readOnly={Boolean(activeModel?.isProtected)}
+            onSaved={(drawingId, savedViews: DrawingViewDefinition[]) => {
+              setLoadedDrawings((prev) =>
+                prev.map((item) =>
+                  item.id === drawingId ? { ...item, drawingViews: savedViews } : item
+                )
+              );
+              setStatusNotice(
+                `切り出しビュー定義（${savedViews.length}件）を保存し、3Dモデルを再合成しました。`
+              );
+            }}
+            onClose={() => setExtractorDrawingId(null)}
+          />
+        );
+      })()}
     </div>
   );
 }
