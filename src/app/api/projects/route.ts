@@ -8,6 +8,7 @@ import {
   ensureTenantWorkProject,
   resolveProjectAccess,
 } from "@/lib/projects-access";
+import { isExternalApiEnabledForTenant } from "@/lib/external-api-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function GET() {
@@ -16,7 +17,7 @@ export async function GET() {
 
   const workProject = await ensureTenantWorkProject(ctx.tenant.id);
 
-  const [projectsRaw, foldersRaw, drawingsRaw, sharedCollabsRaw, tenantUsers, quota] =
+  const [projectsRaw, foldersRaw, drawingsRaw, sharedCollabsRaw, tenantUsers, quota, externalApiEnabled] =
     await Promise.all([
       prisma.project.findMany({
         where: { tenantId: ctx.tenant.id, deletedAt: null },
@@ -106,6 +107,7 @@ export async function GET() {
         orderBy: { createdAt: "asc" },
       }),
       computeEffectiveQuota(ctx.tenant, ctx.user),
+      isExternalApiEnabledForTenant(ctx.tenant),
     ]);
 
   const accessibleProjectIds = new Set<string>();
@@ -237,6 +239,7 @@ export async function GET() {
 
   return NextResponse.json({
     hasCadAccess: hasCadLicenseRole(ctx.user.tenantRole),
+    externalApiEnabled,
     workProjectId: workProject.id,
     userOutputDefaults: {
       paperSize: ctx.user.defaultOutputPaperSize || "A3",
@@ -278,6 +281,14 @@ export async function POST(request: NextRequest) {
   if (name === "作業用") {
     return NextResponse.json(
       { error: "「作業用」は既定プロジェクト専用名のため新規作成できません。" },
+      { status: 400 }
+    );
+  }
+
+  const externalApiEnabled = await isExternalApiEnabledForTenant(ctx.tenant);
+  if (!externalApiEnabled && externalCode) {
+    return NextResponse.json(
+      { error: "外部API連携が無効のため外部コードは設定できません。" },
       { status: 400 }
     );
   }

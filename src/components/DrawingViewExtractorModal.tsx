@@ -5,10 +5,12 @@ import {
   Box,
   Crosshair,
   Crop,
+  Hand,
   Plus,
   RotateCcw,
   Ruler,
   Save,
+  Tag,
   Trash2,
   X,
   ZoomIn,
@@ -23,11 +25,15 @@ import {
 import {
   computeScaleCalibrationFactor,
   computeTwoPointCalibration,
+  DEFAULT_VIEW_ENTITY_FILTER,
   DRAWING_VIEW_KIND_OPTIONS,
+  extractCroppedSegmentsAndCircles,
   getDrawingViewKindMeta,
+  normalizeEntityFilter,
   parseScaleDenominator,
   VIEW_SCALE_PRESETS,
   type DrawingViewDefinition,
+  type DrawingViewEntityFilter,
   type DrawingViewKind,
   type SectionOrientationAxis,
 } from "@/lib/cad/drawing-views";
@@ -115,7 +121,13 @@ export function DrawingViewExtractorModal({
   const [selectedViewId, setSelectedViewId] = useState<string | null>(
     () => (drawing.drawingViews && drawing.drawingViews[0]?.id) || null
   );
-  const [toolMode, setToolMode] = useState<CanvasToolMode>("crop_new");
+  const [toolMode, setToolMode] = useState<CanvasToolMode>(() =>
+    drawing.drawingViews && drawing.drawingViews.length > 0 ? "pan" : "crop_new"
+  );
+  const [isPanning, setIsPanning] = useState(false);
+  const [spacePressed, setSpacePressed] = useState(false);
+  const spacePanRef = useRef(false);
+  const [show3DLabels, setShow3DLabels] = useState(true);
   const [newViewKind, setNewViewKind] = useState<DrawingViewKind>("plan");
   const [newViewLabel, setNewViewLabel] = useState("基礎伏図");
   const [newViewDiscipline, setNewViewDiscipline] =
@@ -151,6 +163,54 @@ export function DrawingViewExtractorModal({
     () => views.find((v) => v.id === selectedViewId) || null,
     [views, selectedViewId]
   );
+
+  const selectedViewFilter = useMemo<DrawingViewEntityFilter>(
+    () => normalizeEntityFilter(selectedView?.entityFilter),
+    [selectedView]
+  );
+
+  const selectedViewStats = useMemo(() => {
+    if (!selectedView) return null;
+    return extractCroppedSegmentsAndCircles(
+      drawing.cadData,
+      selectedView.cropBounds,
+      { filter: selectedView.entityFilter }
+    );
+  }, [drawing.cadData, selectedView]);
+
+  useEffect(() => {
+    const isEditable = (el: Element | null) => {
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === "Space" && !isEditable(document.activeElement)) {
+        e.preventDefault();
+        spacePanRef.current = true;
+        setSpacePressed(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") {
+        spacePanRef.current = false;
+        setSpacePressed(false);
+      }
+    };
+    const onBlur = () => {
+      spacePanRef.current = false;
+      setSpacePressed(false);
+      setIsPanning(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
 
   const autoFittedRef = useRef(false);
 
@@ -356,9 +416,10 @@ export function DrawingViewExtractorModal({
     const sy = e.clientY - rect.top;
     const worldPt = screenToWorld({ x: sx, y: sy }, vp);
 
-    // Right or middle button always pans
-    if (e.button === 1 || e.button === 2 || toolMode === "pan") {
+    // Right, middle button, pan mode, or Space+drag always pans
+    if (e.button === 1 || e.button === 2 || toolMode === "pan" || spacePanRef.current) {
       e.currentTarget.setPointerCapture(e.pointerId);
+      setIsPanning(true);
       dragStateRef.current = {
         kind: "pan",
         startX: e.clientX,
@@ -462,6 +523,7 @@ export function DrawingViewExtractorModal({
   const handleCanvasPointerUp = () => {
     const ds = dragStateRef.current;
     dragStateRef.current = null;
+    setIsPanning(false);
     if (!ds || ds.kind !== "rect") return;
 
     const bounds = {
@@ -501,6 +563,10 @@ export function DrawingViewExtractorModal({
         calibrationFactor: computeScaleCalibrationFactor(defaultDenom, defaultSheetDenom),
         calibrationMode: "scale",
       },
+      entityFilter: {
+        ...DEFAULT_VIEW_ENTITY_FILTER,
+        excludedLayerIds: [],
+      },
       ...(newViewKind === "plan"
         ? {
             planAnchor: {
@@ -526,10 +592,11 @@ export function DrawingViewExtractorModal({
     };
     setViews((prev) => [...prev, created]);
     setSelectedViewId(created.id);
+    setToolMode("pan");
     setNewViewLabel(
       newViewKind === "plan" ? `A-A断面` : `基礎伏図 ${nextIdx + 1}`
     );
-    setNotice(`ビュー「${created.label}」を切り出しました。`);
+    setNotice(`ビュー「${created.label}」を切り出しました。右パネルで要素フィルタや設定を調整できます。`);
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -611,12 +678,24 @@ export function DrawingViewExtractorModal({
     }
   };
 
-  const cursorClass =
-    toolMode === "pan"
+  const cursorClass = isPanning
+    ? "cursor-grabbing"
+    : toolMode === "pan" || spacePressed
       ? "cursor-grab"
       : toolMode === "pick_anchor" || toolMode === "calibrate_2pt"
         ? "cursor-crosshair"
         : "cursor-cell";
+
+  const guideText =
+    toolMode === "pan"
+      ? `移動モード: 左ドラッグで図面移動 | ホイール拡大縮小 | 切り出し済み ${views.length}件`
+      : toolMode === "crop_new"
+        ? `新規切り出し: 左ドラッグで範囲指定 | 移動ボタン / Space+ドラッグ / 右ドラッグで移動 | 切り出し済み ${views.length}件`
+        : toolMode === "crop_edit"
+          ? "範囲再指定: 左ドラッグで選択中ビューの範囲を更新 | 移動ボタン / Space+ドラッグ / 右ドラッグで移動"
+          : toolMode === "calibrate_2pt"
+            ? "2点計測: 2点をクリックして距離を計測 | 移動ボタン / Space+ドラッグ / 右ドラッグで移動"
+            : "基準点指定: 通り芯交点または基準レベル位置をクリック | 移動ボタン / Space+ドラッグ / 右ドラッグで移動";
 
   return (
     <div
@@ -649,7 +728,7 @@ export function DrawingViewExtractorModal({
               </span>
             )}
             <span className="text-[11px] text-slate-400 hidden xl:inline">
-              元図面データを変更せず、レイヤー非依存で複数ビューを抽出します
+              元図面データを変更せず、寸法線や通り芯を分離して複数ビューを抽出します
             </span>
           </div>
 
@@ -719,11 +798,27 @@ export function DrawingViewExtractorModal({
               <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
+                  data-testid="extractor-tool-pan"
+                  aria-pressed={toolMode === "pan"}
+                  onClick={() => setToolMode("pan")}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold transition ${
+                    toolMode === "pan"
+                      ? "bg-blue-600 text-white ring-1 ring-white/80 shadow-sm"
+                      : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                  }`}
+                >
+                  <Hand className="h-3 w-3" />
+                  <span>移動</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="extractor-tool-crop-new"
+                  aria-pressed={toolMode === "crop_new"}
                   onClick={() => setToolMode("crop_new")}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold ${
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold transition ${
                     toolMode === "crop_new"
-                      ? "bg-sky-600 text-white"
-                      : "bg-slate-800 text-slate-300"
+                      ? "bg-sky-600 text-white ring-1 ring-white/80 shadow-sm"
+                      : "bg-slate-800 text-slate-300 hover:bg-slate-700"
                   }`}
                 >
                   <Plus className="h-3 w-3" />
@@ -731,12 +826,14 @@ export function DrawingViewExtractorModal({
                 </button>
                 <button
                   type="button"
+                  data-testid="extractor-tool-crop-edit"
+                  aria-pressed={toolMode === "crop_edit"}
                   disabled={!selectedView}
                   onClick={() => setToolMode("crop_edit")}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold disabled:opacity-40 ${
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold disabled:opacity-40 transition ${
                     toolMode === "crop_edit"
-                      ? "bg-sky-600 text-white"
-                      : "bg-slate-800 text-slate-300"
+                      ? "bg-sky-600 text-white ring-1 ring-white/80 shadow-sm"
+                      : "bg-slate-800 text-slate-300 hover:bg-slate-700"
                   }`}
                 >
                   <Crop className="h-3 w-3" />
@@ -744,16 +841,18 @@ export function DrawingViewExtractorModal({
                 </button>
                 <button
                   type="button"
+                  data-testid="extractor-tool-calibrate"
+                  aria-pressed={toolMode === "calibrate_2pt"}
                   disabled={!selectedView}
                   onClick={() => {
                     setToolMode("calibrate_2pt");
                     setCalPt1(null);
                     setCalPt2(null);
                   }}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold disabled:opacity-40 ${
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold disabled:opacity-40 transition ${
                     toolMode === "calibrate_2pt"
-                      ? "bg-emerald-600 text-white"
-                      : "bg-slate-800 text-slate-300"
+                      ? "bg-emerald-600 text-white ring-1 ring-white/80 shadow-sm"
+                      : "bg-slate-800 text-slate-300 hover:bg-slate-700"
                   }`}
                 >
                   <Ruler className="h-3 w-3" />
@@ -761,12 +860,14 @@ export function DrawingViewExtractorModal({
                 </button>
                 <button
                   type="button"
+                  data-testid="extractor-tool-anchor"
+                  aria-pressed={toolMode === "pick_anchor"}
                   disabled={!selectedView}
                   onClick={() => setToolMode("pick_anchor")}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold disabled:opacity-40 ${
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold disabled:opacity-40 transition ${
                     toolMode === "pick_anchor"
-                      ? "bg-amber-600 text-white"
-                      : "bg-slate-800 text-slate-300"
+                      ? "bg-amber-600 text-white ring-1 ring-white/80 shadow-sm"
+                      : "bg-slate-800 text-slate-300 hover:bg-slate-700"
                   }`}
                 >
                   <Crosshair className="h-3 w-3" />
@@ -819,11 +920,12 @@ export function DrawingViewExtractorModal({
                 onPointerDown={handleCanvasPointerDown}
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}
+                onPointerCancel={handleCanvasPointerUp}
                 onWheel={handleWheel}
                 className={`block w-full h-full touch-none ${cursorClass}`}
               />
               <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-slate-900/80 border border-slate-700 px-2 py-1 text-[10px] text-slate-300">
-                ホイール拡大縮小 | 右ドラッグで移動 | 切り出し済み {views.length}件
+                {guideText}
               </div>
             </div>
           </div>
@@ -832,8 +934,28 @@ export function DrawingViewExtractorModal({
           <div className="lg:col-span-5 flex flex-col min-h-0 overflow-y-auto p-3 space-y-3 text-xs bg-slate-900">
             {/* Extracted Views List */}
             <div className="space-y-1.5">
-              <div className="font-bold text-[11px] text-slate-400">
-                切り出しビュー一覧 ({views.length}件)
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-bold text-[11px] text-slate-400">
+                  切り出しビュー一覧 ({views.length}件)
+                </div>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    data-testid="extractor-list-new-btn"
+                    onClick={() => {
+                      setStep(1);
+                      setToolMode("crop_new");
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-bold transition ${
+                      step === 1 && toolMode === "crop_new"
+                        ? "bg-sky-600 text-white"
+                        : "bg-slate-800 text-sky-300 hover:bg-slate-700"
+                    }`}
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>新規切り出し</span>
+                  </button>
+                )}
               </div>
               {views.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-slate-700 p-3 text-[11px] text-slate-400">
@@ -848,7 +970,12 @@ export function DrawingViewExtractorModal({
                       <div
                         key={v.id}
                         data-testid={`extractor-view-item-${v.label}`}
-                        onClick={() => setSelectedViewId(v.id)}
+                        onClick={() => {
+                          setSelectedViewId(v.id);
+                          if (toolMode === "crop_new") {
+                            setToolMode("pan");
+                          }
+                        }}
                         className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 cursor-pointer transition ${
                           isSel
                             ? "border-sky-500 bg-sky-950/40"
@@ -895,72 +1022,120 @@ export function DrawingViewExtractorModal({
               )}
             </div>
 
-            {/* Step 1 Panel: Region Cropping */}
+            {/* Step 1 Panel: Separated Create vs Edit Selected View + Entity Filter */}
             {step === 1 && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2.5">
-                <div className="font-bold text-sky-300">
-                  ステップ1 領域切り出し（レイヤー非依存）
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="space-y-0.5 col-span-1">
-                    <span className="text-[10px] text-slate-400">新規種別</span>
-                    <select
-                      value={newViewKind}
-                      onChange={(e) => {
-                        const k = e.target.value as DrawingViewKind;
-                        setNewViewKind(k);
-                        setNewViewLabel(
-                          k === "plan" ? "基礎伏図" : k === "section" ? "A-A断面" : "FG1断面"
-                        );
-                        setNewViewDiscipline(k === "plan" ? "GROUND" : "STRUCTURAL");
-                      }}
-                      className="w-full rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[11px]"
-                    >
-                      {DRAWING_VIEW_KIND_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="space-y-0.5 col-span-1">
-                    <span className="text-[10px] text-slate-400">新規ビュー名</span>
-                    <input
-                      value={newViewLabel}
-                      onChange={(e) => setNewViewLabel(e.target.value)}
-                      placeholder="例: 基礎伏図"
-                      className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
-                    />
-                  </label>
-                  <label className="space-y-0.5 col-span-1">
-                    <span className="text-[10px] text-slate-400">区分</span>
-                    <select
-                      value={newViewDiscipline}
-                      onChange={(e) => setNewViewDiscipline(e.target.value as DrawingDiscipline)}
-                      className="w-full rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[11px]"
-                    >
-                      {DISCIPLINE_OPTIONS.map((d) => (
-                        <option key={d.value} value={d.value}>
-                          {d.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-
-                {selectedView && (
-                  <div className="border-t border-slate-800 pt-2 space-y-2">
-                    <div className="text-[10px] font-bold text-slate-400">
-                      選択中ビューの編集
+              toolMode === "crop_new" || !selectedView ? (
+                <div
+                  data-testid="extractor-new-view-panel"
+                  className="rounded-xl border border-sky-800/80 bg-sky-950/20 p-3 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-bold text-sky-300">
+                      ステップ1 新規切り出しの作成設定
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
+                    {selectedView && (
+                      <button
+                        type="button"
+                        onClick={() => setToolMode("pan")}
+                        className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[10px] font-semibold text-slate-200"
+                      >
+                        編集に戻る
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[10px] text-slate-300">
+                    作成する種別と名称を指定し、左の2D図面を左ドラッグして矩形範囲を切り出してください。
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <label className="space-y-0.5 col-span-1">
+                      <span className="text-[10px] text-slate-400">種別</span>
+                      <select
+                        value={newViewKind}
+                        onChange={(e) => {
+                          const k = e.target.value as DrawingViewKind;
+                          setNewViewKind(k);
+                          setNewViewLabel(
+                            k === "plan" ? "基礎伏図" : k === "section" ? "A-A断面" : "FG1断面"
+                          );
+                          setNewViewDiscipline(k === "plan" ? "GROUND" : "STRUCTURAL");
+                        }}
+                        className="w-full rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[11px]"
+                      >
+                        {DRAWING_VIEW_KIND_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="space-y-0.5 col-span-1">
+                      <span className="text-[10px] text-slate-400">ビュー名</span>
+                      <input
+                        value={newViewLabel}
+                        onChange={(e) => setNewViewLabel(e.target.value)}
+                        placeholder="例: 基礎伏図"
+                        className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                      />
+                    </label>
+                    <label className="space-y-0.5 col-span-1">
+                      <span className="text-[10px] text-slate-400">区分</span>
+                      <select
+                        value={newViewDiscipline}
+                        onChange={(e) => setNewViewDiscipline(e.target.value as DrawingDiscipline)}
+                        className="w-full rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[11px]"
+                      >
+                        {DISCIPLINE_OPTIONS.map((d) => (
+                          <option key={d.value} value={d.value}>
+                            {d.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  data-testid="extractor-edit-view-panel"
+                  className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-bold text-slate-100 flex items-center gap-1.5">
+                      <span>選択中ビューの編集</span>
+                      <span
+                        className="rounded px-1.5 py-0.5 text-[10px] font-bold text-slate-950"
+                        style={{ backgroundColor: getDrawingViewKindMeta(selectedView.kind).color }}
+                      >
+                        {getDrawingViewKindMeta(selectedView.kind).label}
+                      </span>
+                    </div>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => setToolMode("crop_edit")}
+                        className={`rounded px-2 py-0.5 text-[10px] font-bold transition ${
+                          toolMode === "crop_edit"
+                            ? "bg-sky-600 text-white"
+                            : "bg-slate-800 text-sky-300 hover:bg-slate-700"
+                        }`}
+                      >
+                        範囲再指定
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <label className="space-y-0.5">
+                      <span className="text-[10px] text-slate-400">ビュー名</span>
                       <input
                         value={selectedView.label}
                         onChange={(e) =>
                           updateSelectedView((v) => ({ ...v, label: e.target.value }))
                         }
-                        className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                        className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
                       />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px] text-slate-400">種別</span>
                       <select
                         value={selectedView.kind}
                         onChange={(e) => {
@@ -992,7 +1167,7 @@ export function DrawingViewExtractorModal({
                                 }),
                           }));
                         }}
-                        className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[11px]"
+                        className="w-full rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[11px]"
                       >
                         {DRAWING_VIEW_KIND_OPTIONS.map((o) => (
                           <option key={o.value} value={o.value}>
@@ -1000,6 +1175,9 @@ export function DrawingViewExtractorModal({
                           </option>
                         ))}
                       </select>
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px] text-slate-400">区分</span>
                       <select
                         value={selectedView.discipline}
                         onChange={(e) =>
@@ -1008,7 +1186,7 @@ export function DrawingViewExtractorModal({
                             discipline: e.target.value as DrawingDiscipline,
                           }))
                         }
-                        className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[11px]"
+                        className="w-full rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[11px]"
                       >
                         {DISCIPLINE_OPTIONS.map((d) => (
                           <option key={d.value} value={d.value}>
@@ -1016,10 +1194,146 @@ export function DrawingViewExtractorModal({
                           </option>
                         ))}
                       </select>
-                    </div>
+                    </label>
                   </div>
-                )}
-              </div>
+
+                  {/* Entity Category & Layer Filter */}
+                  <div
+                    data-testid="extractor-entity-filter"
+                    className="border-t border-slate-800 pt-2.5 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="text-[10px] font-bold text-slate-300">
+                        抽出要素フィルタ（寸法線と通り芯を分離）
+                      </span>
+                      {selectedViewStats && (
+                        <span className="text-[10px] font-mono text-sky-300">
+                          抽出線分 {selectedViewStats.segments.length} / 円 {selectedViewStats.circles.length}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                      {([
+                        {
+                          key: "includeDesignLines",
+                          label: "設計実線",
+                          count: selectedViewStats?.counts.design ?? 0,
+                          badge: null,
+                        },
+                        {
+                          key: "includeDashedLines",
+                          label: "破線 / 点線",
+                          count: selectedViewStats?.counts.dashed ?? 0,
+                          badge: null,
+                        },
+                        {
+                          key: "includeDimensions",
+                          label: "寸法線",
+                          count: selectedViewStats?.counts.dimension ?? 0,
+                          badge: "既定除外",
+                        },
+                        {
+                          key: "includeGridAxes",
+                          label: "通り芯",
+                          count: selectedViewStats?.counts.gridAxis ?? 0,
+                          badge: "既定除外",
+                        },
+                      ] as const).map((item) => {
+                        const checked = selectedViewFilter[item.key];
+                        return (
+                          <label
+                            key={item.key}
+                            className={`flex items-center justify-between gap-1.5 rounded border px-2 py-1 cursor-pointer transition ${
+                              checked
+                                ? "border-sky-700/80 bg-sky-950/30 text-slate-100"
+                                : "border-slate-800 bg-slate-900 text-slate-400"
+                            }`}
+                          >
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  updateSelectedView((v) => ({
+                                    ...v,
+                                    entityFilter: {
+                                      ...normalizeEntityFilter(v.entityFilter),
+                                      [item.key]: e.target.checked,
+                                    },
+                                  }))
+                                }
+                              />
+                              <span className="truncate">{item.label}</span>
+                              {item.badge && !checked && (
+                                <span className="rounded bg-slate-800 px-1 py-0.2 text-[9px] text-slate-400 shrink-0">
+                                  {item.badge}
+                                </span>
+                              )}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                              {item.count}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    {selectedViewStats && (() => {
+                      const activeLayers = (drawing.cadData?.layers || []).filter(
+                        (l) => (selectedViewStats.layerCounts[l.id] || 0) > 0
+                      );
+                      if (activeLayers.length < 2) return null;
+                      const excludedSet = new Set(selectedViewFilter.excludedLayerIds);
+                      return (
+                        <div className="space-y-1 pt-1">
+                          <div className="text-[10px] text-slate-400">
+                            レイヤー別フィルタ（クリックで対象切替）
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {activeLayers.map((layer) => {
+                              const included = !excludedSet.has(layer.id);
+                              const cnt = selectedViewStats.layerCounts[layer.id] || 0;
+                              return (
+                                <button
+                                  key={layer.id}
+                                  type="button"
+                                  onClick={() =>
+                                    updateSelectedView((v) => {
+                                      const cur = normalizeEntityFilter(v.entityFilter);
+                                      const nextSet = new Set(cur.excludedLayerIds);
+                                      if (nextSet.has(layer.id)) nextSet.delete(layer.id);
+                                      else nextSet.add(layer.id);
+                                      return {
+                                        ...v,
+                                        entityFilter: {
+                                          ...cur,
+                                          excludedLayerIds: Array.from(nextSet),
+                                        },
+                                      };
+                                    })
+                                  }
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
+                                    included
+                                      ? "border-slate-600 bg-slate-800 text-slate-100"
+                                      : "border-slate-800 bg-slate-950 text-slate-500 line-through"
+                                  }`}
+                                >
+                                  <span
+                                    className="inline-block h-2 w-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: layer.color || "#94a3b8" }}
+                                  />
+                                  <span className="max-w-[110px] truncate">{layer.name}</span>
+                                  <span className="font-mono text-[9px] opacity-75">{cnt}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
+              )
             )}
 
             {/* Step 2 Panel: Scale Calibration */}
@@ -1418,6 +1732,20 @@ export function DrawingViewExtractorModal({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    data-testid="extractor-toggle-3d-labels"
+                    aria-pressed={show3DLabels}
+                    onClick={() => setShow3DLabels((v) => !v)}
+                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold transition ${
+                      show3DLabels
+                        ? "bg-amber-600/80 text-white"
+                        : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                    }`}
+                  >
+                    <Tag className="h-3 w-3" />
+                    <span>{show3DLabels ? "ラベル: ON" : "ラベル: OFF"}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setPreviewCamOverride(null)}
                     className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[10px]"
                   >
@@ -1442,6 +1770,7 @@ export function DrawingViewExtractorModal({
                     onChangeCamera={setPreviewCamOverride}
                     darkCanvas={true}
                     showClashes={false}
+                    showViewLabels={show3DLabels}
                     commentDisplayMode="none"
                   />
                 </div>

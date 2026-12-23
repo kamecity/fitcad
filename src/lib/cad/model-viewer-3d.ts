@@ -259,6 +259,7 @@ function drawRoundedBox(
 export interface Render3DOptions {
   darkCanvas: boolean;
   showClashes: boolean;
+  showViewLabels?: boolean;
   activeClashId: string | null;
   commentDisplayMode: CommentDisplayMode;
   activeCommentId: string | null;
@@ -328,6 +329,14 @@ export function hitTestSpatialCommentPin3D(
   return null;
 }
 
+interface ScreenLabelCandidate {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  kind: "header" | "anchor";
+}
+
 function drawVerticalPlane(
   ctx: CanvasRenderingContext2D,
   vp: VerticalPlanePrimitive,
@@ -335,7 +344,8 @@ function drawVerticalPlane(
   width: number,
   height: number,
   basis: CameraBasis,
-  darkCanvas: boolean
+  darkCanvas: boolean,
+  labelCandidates: ScreenLabelCandidate[]
 ) {
   const isYAxis = vp.orientationAxis === "Y";
   const planeX = vp.planeX ?? 0;
@@ -399,15 +409,18 @@ function drawVerticalPlane(
       ctx.fill();
       ctx.stroke();
       if (vp.anchorLabel) {
-        ctx.font = "bold 9px sans-serif";
-        ctx.textAlign = "left";
-        ctx.fillStyle = "#fb923c";
-        ctx.fillText(vp.anchorLabel, ap.sx + 7, ap.sy + 3);
+        labelCandidates.push({
+          x: ap.sx,
+          y: ap.sy - 14,
+          text: vp.anchorLabel,
+          color: "#fb923c",
+          kind: "anchor",
+        });
       }
     }
   }
 
-  // Header label at top center
+  // Header label at top center (deferred for collision-free placement)
   const labelPt = projectPoint3D(
     isYAxis
       ? { x: planeX, y: (minY + maxY) / 2, z: vp.maxZ + 220 }
@@ -418,10 +431,13 @@ function drawVerticalPlane(
     basis
   );
   if (labelPt.visible) {
-    ctx.font = "bold 10px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillStyle = darkCanvas ? "#e2e8f0" : "#0f172a";
-    ctx.fillText(`${vp.drawingTitle} [${vp.floorLabel}]`, labelPt.sx, labelPt.sy);
+    labelCandidates.push({
+      x: labelPt.sx,
+      y: labelPt.sy,
+      text: `${vp.drawingTitle} [${vp.floorLabel}]`,
+      color: vp.color,
+      kind: "header",
+    });
   }
   ctx.restore();
 }
@@ -611,8 +627,104 @@ export function renderScene3D(
   ctx.restore();
 
   // 4. Upright vertical reference planes (Elevations, Sections, Boring logs)
+  const labelCandidates: ScreenLabelCandidate[] = [];
   for (const vp of scene.verticalPlanes) {
-    drawVerticalPlane(ctx, vp, cam, width, height, basis, opts.darkCanvas);
+    drawVerticalPlane(
+      ctx,
+      vp,
+      cam,
+      width,
+      height,
+      basis,
+      opts.darkCanvas,
+      labelCandidates
+    );
+  }
+
+  // 4b. Collision-free view / anchor labels with pill backing
+  if (opts.showViewLabels !== false && labelCandidates.length > 0) {
+    const deduped: ScreenLabelCandidate[] = [];
+    for (const cand of labelCandidates) {
+      if (cand.kind === "anchor") {
+        const dup = deduped.some(
+          (prev) =>
+            prev.kind === "anchor" &&
+            prev.text === cand.text &&
+            Math.hypot(prev.x - cand.x, prev.y - cand.y) < 14
+        );
+        if (dup) continue;
+      }
+      deduped.push(cand);
+    }
+    // Headers first so primary view names claim their preferred spot
+    deduped.sort((a, b) =>
+      a.kind === b.kind ? a.y - b.y : a.kind === "header" ? -1 : 1
+    );
+
+    const placedRects: { x: number; y: number; w: number; h: number }[] = [];
+    const margin = 3;
+    const offsetSteps = [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5];
+
+    ctx.save();
+    for (const lbl of deduped) {
+      const fontSize = lbl.kind === "header" ? 10 : 9;
+      ctx.font = `bold ${fontSize}px sans-serif`;
+      const tw = ctx.measureText(lbl.text).width;
+      const pw = tw + 10;
+      const ph = lbl.kind === "header" ? 17 : 15;
+      const clampedX = Math.max(4, Math.min(width - pw - 4, lbl.x - pw / 2));
+
+      let chosenY = Math.max(4, Math.min(height - ph - 4, lbl.y - ph / 2));
+      let shifted = false;
+      for (const step of offsetSteps) {
+        const tryY = Math.max(
+          4,
+          Math.min(height - ph - 4, lbl.y - ph / 2 + step * (ph + 4))
+        );
+        const overlaps = placedRects.some(
+          (r) =>
+            clampedX < r.x + r.w + margin &&
+            clampedX + pw + margin > r.x &&
+            tryY < r.y + r.h + margin &&
+            tryY + ph + margin > r.y
+        );
+        if (!overlaps) {
+          chosenY = tryY;
+          shifted = step !== 0;
+          break;
+        }
+      }
+      placedRects.push({ x: clampedX, y: chosenY, w: pw, h: ph });
+
+      if (shifted) {
+        ctx.strokeStyle = hexToRgba(lbl.color, 0.55);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(lbl.x, lbl.y);
+        ctx.lineTo(clampedX + pw / 2, chosenY + ph / 2);
+        ctx.stroke();
+      }
+
+      drawRoundedBox(ctx, clampedX, chosenY, pw, ph, 4);
+      ctx.fillStyle = opts.darkCanvas
+        ? "rgba(15, 23, 42, 0.86)"
+        : "rgba(255, 255, 255, 0.90)";
+      ctx.fill();
+      ctx.strokeStyle = hexToRgba(lbl.color, 0.8);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle =
+        lbl.kind === "anchor"
+          ? "#fb923c"
+          : opts.darkCanvas
+            ? "#f1f5f9"
+            : "#0f172a";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(lbl.text, clampedX + pw / 2, chosenY + ph / 2 + 0.5);
+    }
+    ctx.restore();
   }
 
   // 5. Clash marker badges on top of geometry

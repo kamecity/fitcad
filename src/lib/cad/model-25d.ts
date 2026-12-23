@@ -1,5 +1,6 @@
 import type { CadDocument, CadEntity } from "./types";
 import {
+  classifyEntityForExtraction,
   extractCroppedSegmentsAndCircles,
   type DrawingViewDefinition,
   type SectionOrientationAxis,
@@ -362,7 +363,11 @@ export function build25DScene(
         const cropped = extractCroppedSegmentsAndCircles(
           d.cadData,
           view.cropBounds,
-          { maxSegments: MAX_PRIMITIVES_PER_DRAWING, maxCircles: 80 }
+          {
+            maxSegments: MAX_PRIMITIVES_PER_DRAWING,
+            maxCircles: 80,
+            filter: view.entityFilter,
+          }
         );
         if (cropped.segments.length === 0 && cropped.circles.length === 0) {
           continue;
@@ -536,9 +541,23 @@ export function build25DScene(
     const oy = Number.isFinite(d.originY) ? d.originY : 0;
     const baseZ = Number.isFinite(d.baseElevationMm) ? d.baseElevationMm : 0;
 
-    // Sort heaviest/longest geometry first so large JWW files preserve primary structure
-    const sorted = [...entities]
-      .filter((e) => e.type !== "text" && e.type !== "leader")
+    // Build layer map and prefer design/dashed geometry over dimension/gridAxis auxiliary lines
+    const layerMap = new Map(
+      (d.cadData?.layers || []).map((l) => [l.id, l] as const)
+    );
+    const nonAnnot = entities.filter(
+      (e) => e.type !== "text" && e.type !== "leader"
+    );
+    const hasPrimaryGeometry = nonAnnot.some((e) => {
+      const cat = classifyEntityForExtraction(e, layerMap);
+      return cat === "design" || cat === "dashed";
+    });
+    const sorted = [...nonAnnot]
+      .filter((e) => {
+        if (!hasPrimaryGeometry) return true;
+        const cat = classifyEntityForExtraction(e, layerMap);
+        return cat !== "dimension" && cat !== "gridAxis";
+      })
       .sort((a, b) => entityWeight(b) - entityWeight(a));
 
     if (kindMeta.isVertical) {

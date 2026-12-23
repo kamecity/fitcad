@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { prisma } from "@/lib/prisma";
 import { planShowsAds } from "@/lib/quota";
+import { isExternalApiEnabledForTenant } from "@/lib/external-api-guard";
 import { ProjectsClient } from "./ProjectsClient";
 
 export default async function ProjectsPage() {
@@ -10,13 +11,16 @@ export default async function ProjectsPage() {
     notFound();
   }
 
-  const corpCount = await prisma.membership.count({
-    where: {
-      userId: ctx.user.id,
-      status: "ACTIVE",
-      tenant: { isActive: true, tenantType: "CORPORATE" },
-    },
-  });
+  const [corpCount, externalApiEnabled] = await Promise.all([
+    prisma.membership.count({
+      where: {
+        userId: ctx.user.id,
+        status: "ACTIVE",
+        tenant: { isActive: true, tenantType: "CORPORATE" },
+      },
+    }),
+    isExternalApiEnabledForTenant(ctx.tenant),
+  ]);
 
   const showsAds = planShowsAds(ctx.tenant.planType, {
     isAdHidden: ctx.tenant.isAdHidden,
@@ -29,6 +33,7 @@ export default async function ProjectsPage() {
       isPersonalWorkspace={ctx.tenant.tenantType === "PERSONAL"}
       showsAds={showsAds}
       planCode={ctx.tenant.planCode}
+      externalApiEnabled={externalApiEnabled}
       navUser={{
         displayName: ctx.user.displayName,
         email: ctx.user.email,

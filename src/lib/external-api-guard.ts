@@ -38,6 +38,17 @@ export function extractExternalApiKeyFromHeaders(hdrs: Headers): string {
   return (hdrs.get("x-fitcad-api-key") || "").trim();
 }
 
+export async function isExternalApiEnabledForTenant(tenant: {
+  apiEnabled?: boolean | null;
+}): Promise<boolean> {
+  if (!tenant.apiEnabled) return false;
+  const sysConfig = await prisma.systemConfig.findUnique({
+    where: { id: "default" },
+    select: { externalApiEnabled: true },
+  });
+  return Boolean(sysConfig?.externalApiEnabled);
+}
+
 /**
  * 外部API公開制御および ooicp 連携ゲートウェイ認証
  * 1) 全体スイッチ SystemConfig.externalApiEnabled === true

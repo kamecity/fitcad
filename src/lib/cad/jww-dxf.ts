@@ -2759,7 +2759,7 @@ function parseGenuineJwwBinaryInternal(
           ) {
             const senHex = resolvePenHex(rec.senBase.penColor);
             doc.entities.push({
-              id: `jww-ent-${nextEntSeq++}`,
+              id: `jww-dim-${nextEntSeq++}`,
               type: "line",
               layerId: layer.id,
               color: senHex,
@@ -2782,7 +2782,7 @@ function parseGenuineJwwBinaryInternal(
               const eb = applyJwwAffine({ x: ext.x2, y: ext.y2 }, xf);
               if (Math.hypot(eb.x - ea.x, eb.y - ea.y) > 0.05) {
                 doc.entities.push({
-                  id: `jww-ent-${nextEntSeq++}`,
+                  id: `jww-dim-${nextEntSeq++}`,
                   type: "line",
                   layerId: layer.id,
                   color: entityColor,

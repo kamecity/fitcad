@@ -23,6 +23,7 @@ export function ModelViewer3DCanvas({
   onChangeCamera,
   darkCanvas = true,
   showClashes = true,
+  showViewLabels = true,
   activeClashId = null,
   commentDisplayMode = "pins",
   activeCommentId = null,
@@ -40,6 +41,7 @@ export function ModelViewer3DCanvas({
   onChangeCamera: (next: Camera3D) => void;
   darkCanvas?: boolean;
   showClashes?: boolean;
+  showViewLabels?: boolean;
   activeClashId?: string | null;
   commentDisplayMode?: CommentDisplayMode;
   activeCommentId?: string | null;
@@ -125,6 +127,7 @@ export function ModelViewer3DCanvas({
     renderScene3D(ctx, w, h, scene, clashes, comments, camRef.current, {
       darkCanvas,
       showClashes,
+      showViewLabels,
       activeClashId,
       commentDisplayMode,
       activeCommentId,
@@ -145,6 +148,7 @@ export function ModelViewer3DCanvas({
     comments,
     darkCanvas,
     showClashes,
+    showViewLabels,
     activeClashId,
     commentDisplayMode,
     activeCommentId,

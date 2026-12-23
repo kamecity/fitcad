@@ -1,4 +1,4 @@
-import type { CadDocument } from "./types";
+import type { CadDocument, CadEntity, CadLayer } from "./types";
 
 export type DrawingViewKind = "plan" | "section" | "detail";
 export type SectionOrientationAxis = "X" | "Y";
@@ -55,6 +55,29 @@ export interface SectionViewAnchor {
   planeOffsetMm: number;
 }
 
+export type ExtractedEntityCategory =
+  | "design"
+  | "dimension"
+  | "gridAxis"
+  | "dashed"
+  | "annotation";
+
+export interface DrawingViewEntityFilter {
+  includeDesignLines: boolean;
+  includeDimensions: boolean;
+  includeGridAxes: boolean;
+  includeDashedLines: boolean;
+  excludedLayerIds: string[];
+}
+
+export const DEFAULT_VIEW_ENTITY_FILTER: DrawingViewEntityFilter = {
+  includeDesignLines: true,
+  includeDimensions: false,
+  includeGridAxes: false,
+  includeDashedLines: true,
+  excludedLayerIds: [],
+};
+
 export interface DrawingViewDefinition {
   id: string;
   label: string;
@@ -63,6 +86,7 @@ export interface DrawingViewDefinition {
   discipline: DrawingViewDiscipline;
   cropBounds: DrawingViewCropBounds;
   scale: DrawingViewScaleCalibration;
+  entityFilter?: DrawingViewEntityFilter;
   planAnchor?: PlanViewAnchor;
   sectionAnchor?: SectionViewAnchor;
 }
@@ -160,6 +184,45 @@ export function computeTwoPointCalibration(
     measuredDist,
     calibrationFactor,
     inferredScaleDenominator,
+  };
+}
+
+export function normalizeEntityFilter(raw?: unknown): DrawingViewEntityFilter {
+  if (!raw || typeof raw !== "object") {
+    return {
+      ...DEFAULT_VIEW_ENTITY_FILTER,
+      excludedLayerIds: [],
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  const excludedLayerIds = Array.isArray(obj.excludedLayerIds)
+    ? Array.from(
+        new Set(
+          obj.excludedLayerIds
+            .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+            .map((id) => id.trim())
+            .slice(0, 256)
+        )
+      )
+    : [];
+  return {
+    includeDesignLines:
+      typeof obj.includeDesignLines === "boolean"
+        ? obj.includeDesignLines
+        : DEFAULT_VIEW_ENTITY_FILTER.includeDesignLines,
+    includeDimensions:
+      typeof obj.includeDimensions === "boolean"
+        ? obj.includeDimensions
+        : DEFAULT_VIEW_ENTITY_FILTER.includeDimensions,
+    includeGridAxes:
+      typeof obj.includeGridAxes === "boolean"
+        ? obj.includeGridAxes
+        : DEFAULT_VIEW_ENTITY_FILTER.includeGridAxes,
+    includeDashedLines:
+      typeof obj.includeDashedLines === "boolean"
+        ? obj.includeDashedLines
+        : DEFAULT_VIEW_ENTITY_FILTER.includeDashedLines,
+    excludedLayerIds,
   };
 }
 
@@ -312,6 +375,7 @@ export function normalizeDrawingViews(
         calibrationMode,
         ...(twoPoint ? { twoPoint } : {}),
       },
+      entityFilter: normalizeEntityFilter(obj.entityFilter),
       ...(planAnchor ? { planAnchor } : {}),
       ...(sectionAnchor ? { sectionAnchor } : {}),
     });
@@ -386,17 +450,141 @@ export function clipSegmentToRect(
   return null;
 }
 
+function isCyanDimensionColor(hexColor: string): boolean {
+  const clean = hexColor.replace("#", "").trim().toLowerCase();
+  if (!/^[0-9a-f]{6}$/.test(clean)) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return r <= 90 && g >= 160 && b >= 160;
+}
+
+export function classifyEntityForExtraction(
+  ent: CadEntity,
+  layerMap: Map<string, CadLayer>
+): ExtractedEntityCategory {
+  if (
+    ent.type === "text" ||
+    ent.type === "leader" ||
+    ent.type === "cloud" ||
+    ent.type === "hatch"
+  ) {
+    return "annotation";
+  }
+  if (ent.type === "dimension") return "dimension";
+  if (ent.type === "gridAxis") return "gridAxis";
+
+  const layer = layerMap.get(ent.layerId);
+  const layerName = (layer?.name || "").toLowerCase();
+  const effStyle =
+    ent.lineStyle === "BYLAYER" ? layer?.lineStyle || "solid" : ent.lineStyle;
+  const effColor = (
+    ent.color === "BYLAYER" ? layer?.color || "" : ent.color
+  ).toLowerCase();
+
+  if (effStyle === "center" || /通り|芯|grid|axis|center/i.test(layerName)) {
+    return "gridAxis";
+  }
+  if (
+    ent.id.startsWith("jww-dim-") ||
+    /寸法|注記|文字|引出|補助|dim|note|annot|aux/i.test(layerName) ||
+    (ent.type === "line" && isCyanDimensionColor(effColor))
+  ) {
+    return "dimension";
+  }
+  if (effStyle === "dashed" || effStyle === "dotted") {
+    return "dashed";
+  }
+  return "design";
+}
+
+export interface ExtractionCategoryCounts {
+  design: number;
+  dimension: number;
+  gridAxis: number;
+  dashed: number;
+  excludedByLayer: number;
+}
+
+function entityIntersectsBounds(
+  ent: CadEntity,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  bounds: DrawingViewCropBounds
+): boolean {
+  if (ent.type === "line" || ent.type === "gridAxis" || ent.type === "dimension") {
+    return clipSegmentToRect(ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, bounds) !== null;
+  }
+  if (ent.type === "rect") {
+    const rx0 = Math.min(ent.x, ent.x + ent.width);
+    const rx1 = Math.max(ent.x, ent.x + ent.width);
+    const ry0 = Math.min(ent.y, ent.y + ent.height);
+    const ry1 = Math.max(ent.y, ent.y + ent.height);
+    return rx1 >= minX && rx0 <= maxX && ry1 >= minY && ry0 <= maxY;
+  }
+  if (ent.type === "polyline" && ent.points.length >= 2) {
+    for (let i = 1; i < ent.points.length; i++) {
+      if (
+        clipSegmentToRect(
+          ent.points[i - 1].x,
+          ent.points[i - 1].y,
+          ent.points[i].x,
+          ent.points[i].y,
+          bounds
+        )
+      ) {
+        return true;
+      }
+    }
+    if (ent.closed) {
+      const first = ent.points[0];
+      const last = ent.points[ent.points.length - 1];
+      if (clipSegmentToRect(last.x, last.y, first.x, first.y, bounds)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (ent.type === "circle" || ent.type === "arc") {
+    return (
+      ent.center.x >= minX - ent.radius &&
+      ent.center.x <= maxX + ent.radius &&
+      ent.center.y >= minY - ent.radius &&
+      ent.center.y <= maxY + ent.radius
+    );
+  }
+  return false;
+}
+
 /**
- * レイヤー構造に一切依存せず、矩形領域 bounds 内の図形要素（線分・矩形・ポリライン・通り芯・円・円弧）を
- * 元の cadData を書き換えずに抽出・クリッピングする。
+ * 矩形領域 bounds 内の図形要素を抽出し、寸法線・通り芯・破線・設計実線およびレイヤー別に分離フィルタする。
+ * 元の cadData は書き換えない。
  */
 export function extractCroppedSegmentsAndCircles(
   cadData: CadDocument,
   bounds: DrawingViewCropBounds,
-  opts?: { maxSegments?: number; maxCircles?: number }
-): { segments: CroppedSegment2D[]; circles: CroppedCircle2D[] } {
+  opts?: {
+    maxSegments?: number;
+    maxCircles?: number;
+    filter?: Partial<DrawingViewEntityFilter>;
+  }
+): {
+  segments: CroppedSegment2D[];
+  circles: CroppedCircle2D[];
+  counts: ExtractionCategoryCounts;
+  layerCounts: Record<string, number>;
+} {
   const maxSegments = opts?.maxSegments ?? 360;
   const maxCircles = opts?.maxCircles ?? 80;
+  const f = normalizeEntityFilter(opts?.filter);
+  const excludedLayerSet = new Set(f.excludedLayerIds);
+  const layerMap = new Map<string, CadLayer>();
+  for (const l of cadData?.layers || []) {
+    layerMap.set(l.id, l);
+  }
+
   const minX = Math.min(bounds.x, bounds.x + bounds.width);
   const maxX = Math.max(bounds.x, bounds.x + bounds.width);
   const minY = Math.min(bounds.y, bounds.y + bounds.height);
@@ -405,6 +593,14 @@ export function extractCroppedSegmentsAndCircles(
   const entities = cadData?.entities || [];
   const rawSegments: CroppedSegment2D[] = [];
   const circles: CroppedCircle2D[] = [];
+  const counts: ExtractionCategoryCounts = {
+    design: 0,
+    dimension: 0,
+    gridAxis: 0,
+    dashed: 0,
+    excludedByLayer: 0,
+  };
+  const layerCounts: Record<string, number> = {};
 
   const pushSeg = (id: string, x1: number, y1: number, x2: number, y2: number) => {
     const clipped = clipSegmentToRect(x1, y1, x2, y2, bounds);
@@ -414,7 +610,23 @@ export function extractCroppedSegmentsAndCircles(
   };
 
   for (const ent of entities) {
-    if (ent.type === "line" || ent.type === "gridAxis") {
+    const category = classifyEntityForExtraction(ent, layerMap);
+    if (category === "annotation") continue;
+    if (!entityIntersectsBounds(ent, minX, maxX, minY, maxY, bounds)) continue;
+
+    counts[category] += 1;
+    layerCounts[ent.layerId] = (layerCounts[ent.layerId] || 0) + 1;
+
+    if (excludedLayerSet.has(ent.layerId)) {
+      counts.excludedByLayer += 1;
+      continue;
+    }
+    if (category === "dimension" && !f.includeDimensions) continue;
+    if (category === "gridAxis" && !f.includeGridAxes) continue;
+    if (category === "dashed" && !f.includeDashedLines) continue;
+    if (category === "design" && !f.includeDesignLines) continue;
+
+    if (ent.type === "line" || ent.type === "gridAxis" || ent.type === "dimension") {
       pushSeg(ent.id, ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y);
     } else if (ent.type === "rect") {
       const x0 = ent.x;
@@ -441,13 +653,7 @@ export function extractCroppedSegmentsAndCircles(
         pushSeg(`${ent.id}:close`, last.x, last.y, first.x, first.y);
       }
     } else if (ent.type === "circle") {
-      if (
-        circles.length < maxCircles &&
-        ent.center.x >= minX - ent.radius &&
-        ent.center.x <= maxX + ent.radius &&
-        ent.center.y >= minY - ent.radius &&
-        ent.center.y <= maxY + ent.radius
-      ) {
+      if (circles.length < maxCircles) {
         circles.push({
           id: ent.id,
           cx: ent.center.x,
@@ -483,5 +689,7 @@ export function extractCroppedSegmentsAndCircles(
   return {
     segments: rawSegments.slice(0, maxSegments),
     circles,
+    counts,
+    layerCounts,
   };
 }

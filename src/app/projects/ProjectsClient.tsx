@@ -162,15 +162,19 @@ export function ProjectsClient({
   isPersonalWorkspace = true,
   showsAds,
   planCode,
+  externalApiEnabled = false,
 }: {
   navUser: NavUserSummary;
   hasCorporateWorkspace?: boolean;
   isPersonalWorkspace?: boolean;
   showsAds?: boolean;
   planCode?: string;
+  externalApiEnabled?: boolean;
 }) {
   const showDrawingNumberColumn =
     normalizeSysadminPlanCode(planCode) === "CORP_PRO";
+  const [effectiveExternalApiEnabled, setEffectiveExternalApiEnabled] =
+    useState(externalApiEnabled);
   const { t } = useAppPreferences();
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -329,6 +333,7 @@ export function ProjectsClient({
   const applyProjectsApiPayload = useCallback(
     (json: {
       hasCadAccess: boolean;
+      externalApiEnabled?: boolean;
       workProjectId: string;
       userOutputDefaults?: { paperSize?: string; scale?: string };
       projects: ProjectRow[];
@@ -339,6 +344,9 @@ export function ProjectsClient({
       quota: EffectiveQuotaSummary;
     }) => {
       setHasCadAccess(json.hasCadAccess);
+      if (typeof json.externalApiEnabled === "boolean") {
+        setEffectiveExternalApiEnabled(json.externalApiEnabled);
+      }
       setWorkProjectId(json.workProjectId);
       setProjects(json.projects || []);
       setFolders(json.folders || []);
@@ -577,7 +585,9 @@ export function ProjectsClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: trimmedName,
-          externalCode: trimmedExtCode || null,
+          ...(effectiveExternalApiEnabled
+            ? { externalCode: trimmedExtCode || null }
+            : {}),
           members: membersPayload,
         }),
       });
@@ -606,7 +616,9 @@ export function ProjectsClient({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: trimmedName,
-        externalCode: trimmedExtCode || null,
+        ...(effectiveExternalApiEnabled
+          ? { externalCode: trimmedExtCode || null }
+          : {}),
         members: membersPayload,
       }),
     });
@@ -2049,7 +2061,7 @@ export function ProjectsClient({
               <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/40 px-3.5 py-2 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <b>外部連携により同期管理されています</b> —
-                  プロジェクト名・参加メンバー・権限（編集可 / 閲覧＋コメント可）は社内ポータル側の正本から自動反映され、手動変更はロックされています。
+                  プロジェクト名、参加メンバー、権限（編集可 / 閲覧＋コメント可）は社内ポータル側の正本から自動反映され、手動変更はロックされています。
                 </div>
                 <button
                   type="button"
@@ -2526,7 +2538,7 @@ export function ProjectsClient({
                     {locked ? (
                       <div className="mt-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 p-2.5 text-[11px] text-amber-900 dark:text-amber-200">
                         <b>外部連携により同期管理されています</b> —
-                        外部コードが登録されているため、プロジェクト名・参加メンバー・権限の手動変更および削除はロックされています。
+                        外部コードが登録されているため、プロジェクト名、参加メンバー、権限の手動変更および削除はロックされています。
                       </div>
                     ) : (
                       <p className="text-[11px] text-slate-500 mt-0.5">
@@ -2551,26 +2563,28 @@ export function ProjectsClient({
                       />
                     </div>
 
-                    <div>
-                      <label className="block mb-1 font-semibold">
-                        外部コード（任意）
-                      </label>
-                      <input
-                        type="text"
-                        disabled={locked}
-                        placeholder="未設定（社内ポータル等の案件コードを紐付ける場合に入力）"
-                        value={projFormExternalCode}
-                        onChange={(e) =>
-                          setProjFormExternalCode(e.target.value)
-                        }
-                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono disabled:opacity-60"
-                      />
-                      {!locked && (
-                        <p className="text-[10px] text-slate-500 mt-1">
-                          ※外部コードを登録して保存すると外部連携同期プロジェクトとなり、以後の名称・メンバー変更および削除がロックされます。
-                        </p>
-                      )}
-                    </div>
+                    {effectiveExternalApiEnabled && (
+                      <div data-testid="project-external-code-field">
+                        <label className="block mb-1 font-semibold">
+                          外部コード（任意）
+                        </label>
+                        <input
+                          type="text"
+                          disabled={locked}
+                          placeholder="未設定（社内ポータル等の案件コードを紐付ける場合に入力）"
+                          value={projFormExternalCode}
+                          onChange={(e) =>
+                            setProjFormExternalCode(e.target.value)
+                          }
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono disabled:opacity-60"
+                        />
+                        {!locked && (
+                          <p className="text-[10px] text-slate-500 mt-1">
+                            ※外部コードを登録して保存すると外部連携同期プロジェクトとなり、以後の名称やメンバーの変更および削除がロックされます。
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {tenantUsers.length > 1 && (

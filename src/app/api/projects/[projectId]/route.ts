@@ -8,6 +8,7 @@ import {
   isProjectExternallyManaged,
   resolveProjectAccess,
 } from "@/lib/projects-access";
+import { isExternalApiEnabledForTenant } from "@/lib/external-api-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function PATCH(
@@ -66,11 +67,19 @@ export async function PATCH(
     }
   }
 
+  const externalApiEnabled = await isExternalApiEnabledForTenant(ctx.tenant);
   let nextExternalCode: string | null | undefined = undefined;
   let nextExternalProjectId: string | null | undefined = undefined;
   if (body.externalCode !== undefined) {
     const ext = typeof body.externalCode === "string" ? body.externalCode.trim() : "";
-    if (ext) {
+    if (!externalApiEnabled) {
+      if (ext) {
+        return NextResponse.json(
+          { error: "外部API連携が無効のため外部コードは設定できません。" },
+          { status: 400 }
+        );
+      }
+    } else if (ext) {
       const duplicateActive = await prisma.project.findFirst({
         where: {
           tenantId: ctx.tenant.id,
