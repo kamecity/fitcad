@@ -2192,3 +2192,55 @@
 - `src/app/v/[token]/PublicQrViewerClient.tsx`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+---
+
+## 42. `/sysadmin` プラン一覧一本化・価格表記削除 および `/login`・新規ワークスペース作成導線の整理（2026-12-23）
+
+### 実施概要
+1. **`/sysadmin` プラン選択肢の一本化・価格表記削除・最大ユーザー数初期値 `2` 化**
+   - `src/lib/sysadmin-plans.ts`：`SYSADMIN_PLAN_OPTIONS` を `Record<TenantType, ...>` からフラットな4択配列（`無料トライアル` / `Mini` / `Basic` / `Pro`）へ変更し、法人と個人の区分および `（月額300円 / 非公開価格）` などの価格表記を完全削除。`normalizeSysadminPlanCode` を追加し、`getSysadminPlanLabel` も4プラン名のみ返すよう統一。
+   - `src/lib/plans.ts`：統一4プラン（`CORP_FREE` / `CORP_MINI` / `CORP_BASIC` / `CORP_PRO`）の `defaultSeatLimit` をすべて `2` に統一（`CORP_FREE` の `priceLabel` / `summary` の `最大3名` も `最大2名` に変更）。
+   - `src/app/sysadmin/SysadminClient.tsx`：新規テナント発行フォーム・既存テナント個別編集パネルから `<optgroup label="法人">` / `<optgroup label="個人">` を撤去してフラットな4択に統一。`newMaxUsers` 初期値を `5` から `2` に変更し、`isFixedSingle` による1人固定・入力無効化分岐を削除。
+2. **`/login` 画面の文言・表記整理および既存メンバー自動入室整合**
+   - `src/i18n/dictionaries.ts`（全9言語）：`login.googleBtn` を `Googleでログイン` へ、`login.desc` を「既存のワークスペースに所属済みの方はそのまま入室します。未所属の方は初回ログイン時に新しいワークスペース（無料トライアル）が作成されます。」（他8言語も同意）へ更新。
+   - `src/app/login/LoginClient.tsx`：
+     - ラベル：`6桁テナント番号（法人を直接指定して開く場合のみ任意入力）` → `6桁テナント番号（ワークスペースを指定して開く場合のみ任意入力）`
+     - プレースホルダー：`例: 482915（空欄で自動判定）` に短縮（枠内見切れ防止）
+     - 招待リンク・URLパラメータ・プロモーション文言から不要な「法人」固定表記や中黒（`・`）を整理
+     - ログイン後の複数ワークスペース選択カードにも `+ 新しいワークスペースを作成` フォームを追加
+   - `src/app/api/auth/google/route.ts`・`src/lib/workspace-login.ts`：
+     - 既存所属メンバーへの無条件 `ensurePersonalWorkspaceForUser` 呼び出しを撤去し、有効所属が0件の場合のみ1件発行する方針へ変更。
+     - 新規Googleログイン時も、有効な招待リンクがある場合は別ワークスペースを自動発行せず参加先へ入室させ、未所属の場合のみ「1ワークスペース＝1テナント（`CORP_FREE` / 無料トライアル / 最大ユーザー数 `2` / 10図面 / 10MB）」を1件発行。
+     - `resolvePostLoginWorkspaceRouting` の `requiresWorkspaceSelection` を `choices.length > 1` に変更し、1件のみ所属時は直接入室するよう整理。
+3. **ログイン後の「新しいワークスペースを作成」導線・API実装**
+   - `src/app/api/workspaces/route.ts`（`POST`）：無料トライアルの新規ワークスペース作成を阻んでいた `PAID_PLANS_COMING_SOON` 403 ガードを撤去し、`name`（または `companyName`）を受け付けて「1ワークスペース＝1テナント（初期プラン: 無料トライアル / `CORP_FREE` / 最大ユーザー数: `2` / 10図面 / 10MB / `作業用` プロジェクト）」を発行し、`OWNER` 権限と `fitcad_session` を即座に切り替え。
+   - `src/components/MemberHeader.tsx`：PC1行表示（`lg:flex-nowrap`）を維持したまま、ワークスペース切替 `<select>` 内の `+ 新しいワークスペースを作成` および右隣の `+` ボタン（`open-create-workspace-btn`）から開ける新規ワークスペース作成モーダルを実装。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い新規起動なし。
+- 表記・クリーンルーム確認：変更対象ファイルで `月額300円` / `非公開価格` / `optgroup` / `法人を直接指定` / `無料で始める` / `個人無料ワークスペース` / 他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad`）すべて **0件**。
+- 静的検証：`npx next typegen` / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（警告1件解消後エラー0・警告0） / `npm run verify:jww`（公式サンプル15件含む全通過） / `npm run generate:manual`（`sig=8a159998d12c`） / `npm run build`（全66ルート）すべて PASS。
+- GitHub `origin/main` プッシュ（コミット `777b5e7`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `11d4fc1f-cde0-4ef7-b094-1cd8caab0033`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00012-dd8`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認**：
+  - `GET /login`：`200`（旧文言 `無料で始める`・`個人無料ワークスペース`・`法人を直接指定して` なし、新ラベル `6桁テナント番号（ワークスペースを指定して開く場合のみ任意入力）` および新プレースホルダー `例: 482915（空欄で自動判定）` あり）。
+  - `GET /api/workspaces`（未認証）：`404`（`0 bytes`, `x-robots-tag: noindex, nofollow, noarchive`）。
+  - `GET /sysadmin`（許可IP・未認証）：`307` → `/sysadmin/login`。
+  - `GET /no-such-path-check-404`：`404`（`0 bytes`, `x-robots-tag: noindex, nofollow, noarchive`）。
+- ※実ブラウザ目視確認（Chrome DevTools リモートデバッグ未有効のため自動接続不可）：`/login` プレースホルダーの実表示確認、および Google OAuth 認証後の `/sysadmin` 選択肢・最大ユーザー数初期値 `2`・ログイン後「新しいワークスペースを作成」操作は本番 `https://fitcad.app` での手動確認対象。
+
+### 変更ファイル一覧
+- `src/lib/sysadmin-plans.ts`
+- `src/lib/plans.ts`
+- `src/app/sysadmin/SysadminClient.tsx`
+- `src/i18n/dictionaries.ts`
+- `src/app/login/LoginClient.tsx`
+- `src/lib/workspace-login.ts`
+- `src/app/api/auth/google/route.ts`
+- `src/app/api/workspaces/route.ts`
+- `src/components/MemberHeader.tsx`
+- `src/generated/manual-data.json`（自動生成更新）
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
