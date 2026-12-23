@@ -1,15 +1,20 @@
+import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createStealth404Response } from "@/lib/stealth-404";
 import {
+  DEVICE_COOKIE_NAME,
   isLocalDevLoginEnabled,
   SESSION_COOKIE_NAME,
+  SYSADMIN_SESSION_COOKIE_NAME,
   verifySessionToken,
+  verifySysadminSessionToken,
 } from "@/lib/session";
 import {
-  checkIpAllowedForSysadmin,
   countXffEntries,
+  evaluateSysadminGate,
+  extractProxyDeviceId,
   isAllowedSysadminEmail,
   logSysadminGuardDenied,
   resolveClientIpFromHeaders,
@@ -70,8 +75,14 @@ const MEMBER_API_PATTERNS = [
   /^\/api\/ads$/,
 ];
 
-// システム管理者エリア（固定IP 43.244.58.126 または承認済み端末 のOR条件 ＋ SYSADMIN権限必須）
+// システム管理者エリア（固定IP または承認済み端末 のOR条件 ＋ 専用Cookie fitcad_sysadmin_session）
 const SYSADMIN_EXACT_PATHS = new Set(["/sysadmin"]);
+const SYSADMIN_LOGIN_PATH = "/sysadmin/login";
+const SYSADMIN_AUTH_API_PATHS = new Set([
+  "/api/sysadmin/auth/google",
+  "/api/sysadmin/auth/logout",
+  "/api/sysadmin/auth/dev-login",
+]);
 const SYSADMIN_API_PATTERNS = [
   /^\/api\/sysadmin\/(overview|tenants|quotas|billing|ads|devices|impersonate|stop-impersonate|api-config)$/,
   /^\/api\/sysadmin\/tenants\/[A-Za-z0-9_-]+$/,
@@ -99,8 +110,28 @@ function isMemberPath(path: string): boolean {
 
 function isSysadminPath(path: string): boolean {
   if (SYSADMIN_EXACT_PATHS.has(path)) return true;
+  if (path === SYSADMIN_LOGIN_PATH) return true;
+  if (SYSADMIN_AUTH_API_PATHS.has(path)) return true;
   if (SYSADMIN_API_PATTERNS.some((re) => re.test(path))) return true;
   return false;
+}
+
+function attachSysadminDeviceCookieIfMissing(
+  request: NextRequest,
+  response: NextResponse
+): NextResponse {
+  const existing = request.cookies.get(DEVICE_COOKIE_NAME)?.value?.trim();
+  if (!existing) {
+    const newId = `fcdev-${crypto.randomUUID()}`;
+    response.cookies.set(DEVICE_COOKIE_NAME, newId, {
+      httpOnly: false,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 400,
+    });
+  }
+  return response;
 }
 
 export async function proxy(request: NextRequest) {
@@ -285,71 +316,79 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 3. システム管理者ルート（`/sysadmin`, `/api/sysadmin/*`）
-  // 許可IP制限（ADMIN_ALLOWED_IPS）＋ Google OAuth認証 `ryosuke.kamei@gmail.com` のみ許可（未認可時は 0バイト 404）
+  // 3. システム管理者ルート（`/sysadmin`, `/sysadmin/login`, `/api/sysadmin/*`）
+  // 許可IP制限（ADMIN_ALLOWED_IPS）または承認済み端末 の OR 条件で入口を判定
+  // 両方不一致時は 0バイト HTTP 404（Set-Cookie 非付与）、一致時のみ専用ログインおよび専用セッション判定を実施
   if (isSysadminPath(path)) {
     const clientIp = resolveClientIpFromHeaders(request.headers);
-    if (!checkIpAllowedForSysadmin(clientIp)) {
-      logSysadminGuardDenied("proxy", path, "ip_mismatch", {
+    const deviceId = extractProxyDeviceId(request);
+    const gate = await evaluateSysadminGate(clientIp, deviceId);
+    if (!gate.allowed) {
+      logSysadminGuardDenied("proxy", path, "ip_or_device_mismatch", {
         xffCount: countXffEntries(request.headers),
         hasRealIp: Boolean(request.headers.get("x-real-ip")),
+        hasDeviceId: Boolean(deviceId),
       });
       return createStealth404Response();
     }
 
-    const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-    if (!token) {
+    // ローカル開発専用 sysadmin ログイン API
+    if (path === "/api/sysadmin/auth/dev-login") {
+      if (!isLocalDevLoginEnabled() || request.method !== "POST") {
+        return createStealth404Response();
+      }
+      return NextResponse.next();
+    }
+
+    // 専用ログイン画面および専用認証 API（gate 通過時のみ到達可能）
+    if (
+      path === SYSADMIN_LOGIN_PATH ||
+      path === "/api/sysadmin/auth/google" ||
+      path === "/api/sysadmin/auth/logout"
+    ) {
+      return attachSysadminDeviceCookieIfMissing(request, NextResponse.next());
+    }
+
+    // 保護対象: /sysadmin および /api/sysadmin/*（通常ユーザー用 fitcad_session は一切参照しない）
+    const sysToken = request.cookies.get(SYSADMIN_SESSION_COOKIE_NAME)?.value;
+    const isPage = path === "/sysadmin";
+
+    if (!sysToken) {
+      if (isPage) {
+        return attachSysadminDeviceCookieIfMissing(
+          request,
+          NextResponse.redirect(new URL(SYSADMIN_LOGIN_PATH, request.url))
+        );
+      }
       logSysadminGuardDenied("proxy", path, "no_session");
       return createStealth404Response();
     }
-    const session = verifySessionToken(token);
-    if (!session) {
+
+    const sysSession = verifySysadminSessionToken(sysToken);
+    if (!sysSession) {
+      if (isPage) {
+        return attachSysadminDeviceCookieIfMissing(
+          request,
+          NextResponse.redirect(new URL(SYSADMIN_LOGIN_PATH, request.url))
+        );
+      }
       logSysadminGuardDenied("proxy", path, "invalid_session");
       return createStealth404Response();
     }
 
-    const actorId =
-      path === "/api/sysadmin/stop-impersonate" && session.impersonatedByUserId
-        ? session.impersonatedByUserId
-        : session.impersonatedByUserId || session.userId;
-
-    const dbUser = await prisma.user.findUnique({
-      where: { id: actorId },
-      select: {
-        email: true,
-        googleSub: true,
-        isActive: true,
-        isSuspended: true,
-        systemRole: true,
-        tenant: { select: { isActive: true } },
-      },
-    });
-
-    const isProd =
-      process.env.NODE_ENV === "production" || Boolean(process.env.K_SERVICE);
-
-    if (!dbUser) {
-      logSysadminGuardDenied("proxy", path, "user_not_found");
-      return createStealth404Response();
-    }
-    if (!dbUser.isActive || dbUser.isSuspended || !dbUser.tenant.isActive) {
-      logSysadminGuardDenied("proxy", path, "account_inactive");
-      return createStealth404Response();
-    }
-    if (dbUser.systemRole !== "SYSADMIN") {
-      logSysadminGuardDenied("proxy", path, "role_mismatch");
-      return createStealth404Response();
-    }
-    if (!isAllowedSysadminEmail(dbUser.email)) {
+    if (!isAllowedSysadminEmail(sysSession.email)) {
       logSysadminGuardDenied("proxy", path, "email_mismatch");
       return createStealth404Response();
     }
-    if (isProd && !dbUser.googleSub) {
+
+    const isProd =
+      process.env.NODE_ENV === "production" || Boolean(process.env.K_SERVICE);
+    if (isProd && !sysSession.googleSub) {
       logSysadminGuardDenied("proxy", path, "missing_google_sub");
       return createStealth404Response();
     }
 
-    return NextResponse.next();
+    return attachSysadminDeviceCookieIfMissing(request, NextResponse.next());
   }
 
   // 4. 2D CADエディタ / 閲覧ルート (`/editor/[drawingId]`):

@@ -1,24 +1,30 @@
-import { notFound } from "next/navigation";
-import { getSysadminAuthenticatedContext } from "@/lib/auth-guard";
+import { notFound, redirect } from "next/navigation";
+import {
+  evaluateSysadminGateFromServerHeaders,
+  getSysadminAuthenticatedContext,
+} from "@/lib/auth-guard";
 import { SysadminClient } from "./SysadminClient";
 
 export default async function SysadminPage() {
-  const ctx = await getSysadminAuthenticatedContext();
-  if (!ctx) {
-    // 固定IP (43.244.58.126) または承認端末 ＋ SYSADMIN 権限を満たさない場合は 0バイト 404
+  const gate = await evaluateSysadminGateFromServerHeaders();
+  if (!gate.allowed || gate.via === "blocked") {
+    // 固定IP または承認済み端末 のどちらも満たさない場合は 0バイト 404
     notFound();
+  }
+
+  const ctx = await getSysadminAuthenticatedContext("/sysadmin", {
+    silentNoSession: true,
+  });
+  if (!ctx) {
+    redirect("/sysadmin/login");
   }
 
   return (
     <SysadminClient
-      navUser={{
+      sysadminUser={{
         displayName: ctx.user.displayName,
         email: ctx.user.email,
-        tenantName: ctx.tenant.name,
-        tenantCode: ctx.tenant.tenantCode,
-        planType: ctx.tenant.planType,
-        systemRole: ctx.user.systemRole,
-        impersonatedByUserId: ctx.session.impersonatedByUserId ?? null,
+        gateVia: ctx.gateVia,
       }}
     />
   );

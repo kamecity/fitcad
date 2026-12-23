@@ -7,16 +7,21 @@ import { mapMembershipRoleToTenantRole } from "@/lib/plans";
 import {
   DEVICE_COOKIE_NAME,
   SESSION_COOKIE_NAME,
+  SYSADMIN_SESSION_COOKIE_NAME,
   type FitcadSessionPayload,
+  type FitcadSysadminSessionPayload,
   verifySessionToken,
+  verifySysadminSessionToken,
 } from "@/lib/session";
 
 export const SYSADMIN_ALLOWED_EMAIL = "ryosuke.kamei@gmail.com";
 
 export type SysadminDenyReason =
+  | "ip_or_device_mismatch"
   | "ip_mismatch"
   | "no_session"
   | "invalid_session"
+  | "invalid_firebase_token"
   | "user_not_found"
   | "account_inactive"
   | "role_mismatch"
@@ -42,13 +47,13 @@ export function isAllowedSysadminEmail(
 }
 
 /**
- * 切り分け用の非PII判定失敗ログ（IPアドレス・メール・Cookie・トークン・ユーザーIDは一切出力しない）
+ * 切り分け用の非PII判定失敗ログ（IPアドレス・メール・Cookie・トークン・端末ID・ユーザーIDは一切出力しない）
  */
 export function logSysadminGuardDenied(
-  source: "proxy" | "auth-guard",
+  source: "proxy" | "auth-guard" | "auth-api",
   path: string,
   reason: SysadminDenyReason,
-  meta?: { xffCount?: number; hasRealIp?: boolean }
+  meta?: { xffCount?: number; hasRealIp?: boolean; hasDeviceId?: boolean }
 ): void {
   console.warn(
     "[sysadmin-guard] denied",
@@ -234,89 +239,161 @@ export async function getAuthenticatedContext(): Promise<AuthenticatedContext | 
   };
 }
 
+export interface SysadminGateResult {
+  allowed: boolean;
+  via: "ip" | "env_device" | "db_device" | "blocked";
+  clientIp: string;
+  deviceId: string;
+}
+
+/**
+ * システム管理入口ゲート判定（固定IP または 承認済み端末 の OR 条件）
+ */
+export async function evaluateSysadminGate(
+  clientIp: string,
+  deviceId: string
+): Promise<SysadminGateResult> {
+  if (checkIpAllowedForSysadmin(clientIp)) {
+    return { allowed: true, via: "ip", clientIp, deviceId };
+  }
+
+  const cleanDeviceId = deviceId.trim();
+  if (cleanDeviceId && checkEnvDeviceAllowedForSysadmin(cleanDeviceId)) {
+    return {
+      allowed: true,
+      via: "env_device",
+      clientIp,
+      deviceId: cleanDeviceId,
+    };
+  }
+
+  if (cleanDeviceId) {
+    const dbDevice = await prisma.adminApprovedDevice.findFirst({
+      where: { deviceId: cleanDeviceId, isActive: true },
+      select: { id: true },
+    });
+    if (dbDevice) {
+      return {
+        allowed: true,
+        via: "db_device",
+        clientIp,
+        deviceId: cleanDeviceId,
+      };
+    }
+  }
+
+  return { allowed: false, via: "blocked", clientIp, deviceId: cleanDeviceId };
+}
+
+export async function evaluateSysadminGateFromServerHeaders(): Promise<SysadminGateResult> {
+  const hdrs = await headers();
+  const cookieStore = await cookies();
+  const clientIp = resolveClientIpFromHeaders(hdrs);
+  const deviceId =
+    hdrs.get("x-device-id")?.trim() ||
+    cookieStore.get(DEVICE_COOKIE_NAME)?.value?.trim() ||
+    "";
+  return evaluateSysadminGate(clientIp, deviceId);
+}
+
+export interface SysadminAuthContext {
+  session: FitcadSysadminSessionPayload;
+  user: {
+    id: string;
+    email: string;
+    displayName: string;
+  };
+  tenant: {
+    id: string;
+    name: string;
+    tenantCode: string;
+    planType: string;
+  } | null;
+  gateVia: "ip" | "env_device" | "db_device";
+}
+
 /**
  * システム管理画面（/sysadmin, /api/sysadmin/*）専用認証コンテキスト:
- * - 許可IP制限（ADMIN_ALLOWED_IPS = 43.244.58.126 等）を必須適用（端末クッキーによるIP制限バイパス不可）
- * - Google OAuth 認証された `ryosuke.kamei@gmail.com` かつ `systemRole === "SYSADMIN"` のみ許可
+ * - 固定IP（ADMIN_ALLOWED_IPS）または承認済み端末 の OR 条件を必須適用
+ * - 専用 Cookie（fitcad_sysadmin_session）のみを参照し、通常ユーザー用（fitcad_session）とは完全分離
+ * - Google OAuth 認証された SYSADMIN_EMAIL || INITIAL_SYSADMIN_EMAIL のみ許可
  */
 export async function getSysadminAuthenticatedContext(
-  pathLabel = "/sysadmin"
-): Promise<AuthenticatedContext | null> {
+  pathLabel = "/sysadmin",
+  opts?: { silentNoSession?: boolean }
+): Promise<SysadminAuthContext | null> {
   const hdrs = await headers();
+  const cookieStore = await cookies();
   const clientIp = resolveClientIpFromHeaders(hdrs);
+  const deviceId =
+    hdrs.get("x-device-id")?.trim() ||
+    cookieStore.get(DEVICE_COOKIE_NAME)?.value?.trim() ||
+    "";
 
-  if (!checkIpAllowedForSysadmin(clientIp)) {
-    logSysadminGuardDenied("auth-guard", pathLabel, "ip_mismatch", {
+  const gate = await evaluateSysadminGate(clientIp, deviceId);
+  if (!gate.allowed || gate.via === "blocked") {
+    logSysadminGuardDenied("auth-guard", pathLabel, "ip_or_device_mismatch", {
       xffCount: countXffEntries(hdrs),
       hasRealIp: Boolean(hdrs.get("x-real-ip")),
+      hasDeviceId: Boolean(deviceId),
     });
     return null;
   }
 
-  const cookieStore = await cookies();
-  const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  const rawToken = cookieStore.get(SYSADMIN_SESSION_COOKIE_NAME)?.value;
   if (!rawToken) {
-    logSysadminGuardDenied("auth-guard", pathLabel, "no_session");
+    if (!opts?.silentNoSession) {
+      logSysadminGuardDenied("auth-guard", pathLabel, "no_session");
+    }
     return null;
   }
-  if (!verifySessionToken(rawToken)) {
+
+  const sysSession = verifySysadminSessionToken(rawToken);
+  if (!sysSession) {
     logSysadminGuardDenied("auth-guard", pathLabel, "invalid_session");
     return null;
   }
 
-  const ctx = await getAuthenticatedContext();
-  if (!ctx) {
-    logSysadminGuardDenied("auth-guard", pathLabel, "account_inactive");
+  if (!isAllowedSysadminEmail(sysSession.email)) {
+    logSysadminGuardDenied("auth-guard", pathLabel, "email_mismatch");
     return null;
   }
 
   const isProd =
     process.env.NODE_ENV === "production" || Boolean(process.env.K_SERVICE);
-
-  if (
-    ctx.user.systemRole === "SYSADMIN" &&
-    isAllowedSysadminEmail(ctx.user.email) &&
-    (!isProd || Boolean(ctx.user.googleSub))
-  ) {
-    return ctx;
-  }
-
-  if (ctx.session.impersonatedByUserId) {
-    const adminUser = await prisma.user.findUnique({
-      where: { id: ctx.session.impersonatedByUserId },
-    });
-    if (
-      adminUser &&
-      adminUser.isActive &&
-      !adminUser.isSuspended &&
-      adminUser.systemRole === "SYSADMIN" &&
-      isAllowedSysadminEmail(adminUser.email) &&
-      (!isProd || Boolean(adminUser.googleSub))
-    ) {
-      return ctx;
-    }
-    if (!adminUser) {
-      logSysadminGuardDenied("auth-guard", pathLabel, "user_not_found");
-    } else if (!adminUser.isActive || adminUser.isSuspended) {
-      logSysadminGuardDenied("auth-guard", pathLabel, "account_inactive");
-    } else if (adminUser.systemRole !== "SYSADMIN") {
-      logSysadminGuardDenied("auth-guard", pathLabel, "role_mismatch");
-    } else if (!isAllowedSysadminEmail(adminUser.email)) {
-      logSysadminGuardDenied("auth-guard", pathLabel, "email_mismatch");
-    } else if (isProd && !adminUser.googleSub) {
-      logSysadminGuardDenied("auth-guard", pathLabel, "missing_google_sub");
-    }
+  if (isProd && !sysSession.googleSub) {
+    logSysadminGuardDenied("auth-guard", pathLabel, "missing_google_sub");
     return null;
   }
 
-  if (ctx.user.systemRole !== "SYSADMIN") {
-    logSysadminGuardDenied("auth-guard", pathLabel, "role_mismatch");
-  } else if (!isAllowedSysadminEmail(ctx.user.email)) {
-    logSysadminGuardDenied("auth-guard", pathLabel, "email_mismatch");
-  } else if (isProd && !ctx.user.googleSub) {
-    logSysadminGuardDenied("auth-guard", pathLabel, "missing_google_sub");
-  }
-  return null;
+  const existingUser = sysSession.userId
+    ? await prisma.user.findUnique({
+        where: { id: sysSession.userId },
+        include: { tenant: true },
+      })
+    : await prisma.user.findFirst({
+        where: { email: sysSession.email.toLowerCase(), isActive: true },
+        include: { tenant: true },
+        orderBy: { createdAt: "asc" },
+      });
+
+  return {
+    session: sysSession,
+    user: {
+      id: existingUser?.id || sysSession.userId || sysSession.googleSub || "sysadmin",
+      email: sysSession.email,
+      displayName: existingUser?.displayName || sysSession.displayName || "システム管理者",
+    },
+    tenant: existingUser?.tenant
+      ? {
+          id: existingUser.tenant.id,
+          name: existingUser.tenant.name,
+          tenantCode: existingUser.tenant.tenantCode,
+          planType: existingUser.tenant.planType,
+        }
+      : null,
+    gateVia: gate.via,
+  };
 }
 
 export function extractProxyDeviceId(request: NextRequest): string {

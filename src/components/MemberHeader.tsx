@@ -46,8 +46,7 @@ export function MemberHeader({
     | "admin"
     | "settings"
     | "device-settings"
-    | "manual"
-    | "sysadmin";
+    | "manual";
 }) {
   const { t } = useAppPreferences();
   const router = useRouter();
@@ -230,19 +229,6 @@ export function MemberHeader({
               <BookOpen className="h-3.5 w-3.5" />
               <span>{t("nav.manual")}</span>
             </Link>
-            {user.systemRole === "SYSADMIN" &&
-              user.email.trim().toLowerCase() === "ryosuke.kamei@gmail.com" && (
-              <Link
-                href="/sysadmin"
-                className={`rounded-md px-3 py-1.5 font-medium transition ${
-                  activeRoute === "sysadmin"
-                    ? "bg-purple-50 text-purple-700 dark:bg-purple-950 dark:text-purple-300"
-                    : "text-purple-600 dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-slate-800"
-                }`}
-              >
-                {t("nav.sysadmin")}
-              </Link>
-            )}
           </nav>
         </div>
 

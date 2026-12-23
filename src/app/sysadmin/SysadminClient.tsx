@@ -2,8 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Copy, KeyRound, Search, ShieldAlert } from "lucide-react";
-import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
+import { Check, Copy, KeyRound, LogOut, Search, ShieldAlert, ShieldCheck } from "lucide-react";
 import {
   FOUR_CATEGORY_LABELS,
   PLAN_DEFINITIONS,
@@ -145,7 +144,15 @@ const CATEGORY_BADGE_STYLES: Record<FourPlanCategory, string> = {
   CORP_PAID: "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300",
 };
 
-export function SysadminClient({ navUser }: { navUser: NavUserSummary }) {
+export function SysadminClient({
+  sysadminUser,
+}: {
+  sysadminUser: {
+    displayName: string;
+    email: string;
+    gateVia: "ip" | "env_device" | "db_device";
+  };
+}) {
   const router = useRouter();
   const [data, setData] = useState<SysOverview | null>(null);
   const [activeTab, setActiveTab] = useState<
@@ -458,20 +465,77 @@ export function SysadminClient({ navUser }: { navUser: NavUserSummary }) {
     }
   };
 
+  const handleSysadminLogout = async () => {
+    await fetch("/api/sysadmin/auth/logout", { method: "POST" });
+    router.push("/sysadmin/login");
+    router.refresh();
+  };
+
+  const handleFillCurrentBrowserDeviceId = () => {
+    if (typeof document === "undefined") return;
+    const match = document.cookie
+      .split(";")
+      .map((s) => s.trim())
+      .find((s) => s.startsWith("fitcad_device_id="));
+    if (match) {
+      const value = decodeURIComponent(match.slice("fitcad_device_id=".length));
+      setDevId(value);
+      setMsg("現在ブラウザの端末IDを入力しました。");
+    } else {
+      setMsg("端末ID Cookie が見つかりません。ページを再読み込みしてお試しください。");
+    }
+  };
+
   const editingTenant = editingTenantId ? tenantMap.get(editingTenantId) : null;
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <MemberHeader user={navUser} activeRoute="sysadmin" />
+      <header className="border-b border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100">
+        <div className="mx-auto max-w-7xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-purple-600 text-white">
+              <ShieldCheck className="h-5 w-5" />
+            </span>
+            <div>
+              <div className="font-bold text-base leading-tight">
+                FitCAD システム管理
+              </div>
+              <div className="text-[11px] text-slate-400">
+                専用セッション分離稼働中（{sysadminUser.gateVia === "ip" ? "許可固定IP" : "承認済み端末"}）
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 text-xs">
+            <div className="text-right hidden sm:block">
+              <div className="font-semibold text-white">
+                {sysadminUser.displayName}
+              </div>
+              <div className="text-slate-400 font-mono">
+                {sysadminUser.email}
+              </div>
+            </div>
+            <button
+              type="button"
+              data-testid="sysadmin-logout-btn"
+              onClick={() => void handleSysadminLogout()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 font-semibold text-slate-100 transition"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>ログアウト</span>
+            </button>
+          </div>
+        </div>
+      </header>
 
       <main className="mx-auto max-w-7xl px-4 py-8 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold">
-              FitCAD システム最高管理者コンソール (/sysadmin)
+              FitCAD システム管理コンソール
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              許可固定IP (43.244.58.126) または承認済み端末 OR条件 ＋ SYSADMIN 認可保護中（未認可時は0バイト404応答）
+              許可固定IPまたは承認済み端末のOR条件および専用セッション Cookie で保護中（未認可時は0バイト404応答）
             </p>
           </div>
           {msg && (
@@ -1427,7 +1491,7 @@ export function SysadminClient({ navUser }: { navUser: NavUserSummary }) {
               <div className="space-y-6">
                 <form
                   onSubmit={handleRegisterDevice}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 grid sm:grid-cols-3 gap-3 items-end text-xs"
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 grid sm:grid-cols-4 gap-3 items-end text-xs"
                 >
                   <input
                     type="text"
@@ -1445,6 +1509,13 @@ export function SysadminClient({ navUser }: { navUser: NavUserSummary }) {
                     onChange={(e) => setDevLabel(e.target.value)}
                     className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
                   />
+                  <button
+                    type="button"
+                    onClick={handleFillCurrentBrowserDeviceId}
+                    className="rounded-lg border border-purple-300 dark:border-purple-700 bg-purple-50 dark:bg-purple-950/40 hover:bg-purple-100 px-3 py-2 font-semibold text-purple-700 dark:text-purple-200"
+                  >
+                    現在ブラウザの端末IDを入力
+                  </button>
                   <button
                     type="submit"
                     className="rounded-lg bg-purple-600 hover:bg-purple-700 px-4 py-2 font-bold text-white"

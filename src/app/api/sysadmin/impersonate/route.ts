@@ -6,7 +6,7 @@ import { createStealth404Response } from "@/lib/stealth-404";
 import { SESSION_COOKIE_NAME, signSessionToken } from "@/lib/session";
 
 export async function POST(request: NextRequest) {
-  const ctx = await getSysadminAuthenticatedContext();
+  const ctx = await getSysadminAuthenticatedContext("/api/sysadmin/impersonate");
   if (!ctx) return createStealth404Response();
 
   const body = (await request.json()) as { targetUserId?: string };
@@ -28,8 +28,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const originAdminId = ctx.session.impersonatedByUserId || ctx.user.id;
-
   const token = signSessionToken({
     userId: targetUser.id,
     tenantId: targetUser.tenantId,
@@ -37,13 +35,14 @@ export async function POST(request: NextRequest) {
     email: targetUser.email,
     tenantRole: targetUser.tenantRole,
     systemRole: targetUser.systemRole,
-    impersonatedByUserId: originAdminId,
+    impersonatedByUserId: ctx.user.id,
   });
 
   const response = NextResponse.json({
     ok: true,
     redirectTo: "/projects",
   });
+  // Set regular user session cookie for impersonation while keeping fitcad_sysadmin_session intact
   response.cookies.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
