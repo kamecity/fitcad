@@ -9,7 +9,9 @@ import {
 } from "@/lib/session";
 import {
   checkIpAllowedForSysadmin,
+  countXffEntries,
   isAllowedSysadminEmail,
+  logSysadminGuardDenied,
   resolveClientIpFromHeaders,
 } from "@/lib/auth-guard";
 import { GUEST_COOKIE_NAME } from "@/lib/guest-device";
@@ -288,12 +290,21 @@ export async function proxy(request: NextRequest) {
   if (isSysadminPath(path)) {
     const clientIp = resolveClientIpFromHeaders(request.headers);
     if (!checkIpAllowedForSysadmin(clientIp)) {
+      logSysadminGuardDenied("proxy", path, "ip_mismatch", {
+        xffCount: countXffEntries(request.headers),
+        hasRealIp: Boolean(request.headers.get("x-real-ip")),
+      });
       return createStealth404Response();
     }
 
     const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+    if (!token) {
+      logSysadminGuardDenied("proxy", path, "no_session");
+      return createStealth404Response();
+    }
     const session = verifySessionToken(token);
     if (!session) {
+      logSysadminGuardDenied("proxy", path, "invalid_session");
       return createStealth404Response();
     }
 
@@ -317,15 +328,24 @@ export async function proxy(request: NextRequest) {
     const isProd =
       process.env.NODE_ENV === "production" || Boolean(process.env.K_SERVICE);
 
-    if (
-      !dbUser ||
-      !dbUser.isActive ||
-      dbUser.isSuspended ||
-      !dbUser.tenant.isActive ||
-      dbUser.systemRole !== "SYSADMIN" ||
-      !isAllowedSysadminEmail(dbUser.email) ||
-      (isProd && !dbUser.googleSub)
-    ) {
+    if (!dbUser) {
+      logSysadminGuardDenied("proxy", path, "user_not_found");
+      return createStealth404Response();
+    }
+    if (!dbUser.isActive || dbUser.isSuspended || !dbUser.tenant.isActive) {
+      logSysadminGuardDenied("proxy", path, "account_inactive");
+      return createStealth404Response();
+    }
+    if (dbUser.systemRole !== "SYSADMIN") {
+      logSysadminGuardDenied("proxy", path, "role_mismatch");
+      return createStealth404Response();
+    }
+    if (!isAllowedSysadminEmail(dbUser.email)) {
+      logSysadminGuardDenied("proxy", path, "email_mismatch");
+      return createStealth404Response();
+    }
+    if (isProd && !dbUser.googleSub) {
+      logSysadminGuardDenied("proxy", path, "missing_google_sub");
       return createStealth404Response();
     }
 

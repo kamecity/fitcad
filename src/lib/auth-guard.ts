@@ -13,17 +13,64 @@ import {
 
 export const SYSADMIN_ALLOWED_EMAIL = "ryosuke.kamei@gmail.com";
 
+export type SysadminDenyReason =
+  | "ip_mismatch"
+  | "no_session"
+  | "invalid_session"
+  | "user_not_found"
+  | "account_inactive"
+  | "role_mismatch"
+  | "email_mismatch"
+  | "missing_google_sub";
+
+export function getAllowedSysadminEmail(): string {
+  return (
+    process.env.SYSADMIN_EMAIL ||
+    process.env.INITIAL_SYSADMIN_EMAIL ||
+    SYSADMIN_ALLOWED_EMAIL
+  )
+    .trim()
+    .toLowerCase();
+}
+
 export function isAllowedSysadminEmail(
   email: string | null | undefined
 ): boolean {
   return Boolean(
-    email && email.trim().toLowerCase() === SYSADMIN_ALLOWED_EMAIL
+    email && email.trim().toLowerCase() === getAllowedSysadminEmail()
   );
 }
 
+/**
+ * 切り分け用の非PII判定失敗ログ（IPアドレス・メール・Cookie・トークン・ユーザーIDは一切出力しない）
+ */
+export function logSysadminGuardDenied(
+  source: "proxy" | "auth-guard",
+  path: string,
+  reason: SysadminDenyReason,
+  meta?: { xffCount?: number; hasRealIp?: boolean }
+): void {
+  console.warn(
+    "[sysadmin-guard] denied",
+    JSON.stringify({ source, path, reason, ...meta })
+  );
+}
+
+export function countXffEntries(hdrs: Headers): number {
+  const xff = hdrs.get("x-forwarded-for");
+  if (!xff) return 0;
+  return xff
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean).length;
+}
+
 export function normalizeIp(raw: string): string {
-  let ip = raw.trim();
+  let ip = raw.trim().replace(/^["']+|["']+$/g, "").trim();
   if (!ip) return "";
+  if (ip.endsWith("/32")) {
+    ip = ip.slice(0, -3).trim();
+  }
   if (ip.startsWith("[")) {
     const end = ip.indexOf("]");
     if (end !== -1) ip = ip.slice(1, end);
@@ -192,16 +239,36 @@ export async function getAuthenticatedContext(): Promise<AuthenticatedContext | 
  * - 許可IP制限（ADMIN_ALLOWED_IPS = 43.244.58.126 等）を必須適用（端末クッキーによるIP制限バイパス不可）
  * - Google OAuth 認証された `ryosuke.kamei@gmail.com` かつ `systemRole === "SYSADMIN"` のみ許可
  */
-export async function getSysadminAuthenticatedContext(): Promise<AuthenticatedContext | null> {
+export async function getSysadminAuthenticatedContext(
+  pathLabel = "/sysadmin"
+): Promise<AuthenticatedContext | null> {
   const hdrs = await headers();
   const clientIp = resolveClientIpFromHeaders(hdrs);
 
   if (!checkIpAllowedForSysadmin(clientIp)) {
+    logSysadminGuardDenied("auth-guard", pathLabel, "ip_mismatch", {
+      xffCount: countXffEntries(hdrs),
+      hasRealIp: Boolean(hdrs.get("x-real-ip")),
+    });
+    return null;
+  }
+
+  const cookieStore = await cookies();
+  const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (!rawToken) {
+    logSysadminGuardDenied("auth-guard", pathLabel, "no_session");
+    return null;
+  }
+  if (!verifySessionToken(rawToken)) {
+    logSysadminGuardDenied("auth-guard", pathLabel, "invalid_session");
     return null;
   }
 
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return null;
+  if (!ctx) {
+    logSysadminGuardDenied("auth-guard", pathLabel, "account_inactive");
+    return null;
+  }
 
   const isProd =
     process.env.NODE_ENV === "production" || Boolean(process.env.K_SERVICE);
@@ -228,6 +295,26 @@ export async function getSysadminAuthenticatedContext(): Promise<AuthenticatedCo
     ) {
       return ctx;
     }
+    if (!adminUser) {
+      logSysadminGuardDenied("auth-guard", pathLabel, "user_not_found");
+    } else if (!adminUser.isActive || adminUser.isSuspended) {
+      logSysadminGuardDenied("auth-guard", pathLabel, "account_inactive");
+    } else if (adminUser.systemRole !== "SYSADMIN") {
+      logSysadminGuardDenied("auth-guard", pathLabel, "role_mismatch");
+    } else if (!isAllowedSysadminEmail(adminUser.email)) {
+      logSysadminGuardDenied("auth-guard", pathLabel, "email_mismatch");
+    } else if (isProd && !adminUser.googleSub) {
+      logSysadminGuardDenied("auth-guard", pathLabel, "missing_google_sub");
+    }
+    return null;
+  }
+
+  if (ctx.user.systemRole !== "SYSADMIN") {
+    logSysadminGuardDenied("auth-guard", pathLabel, "role_mismatch");
+  } else if (!isAllowedSysadminEmail(ctx.user.email)) {
+    logSysadminGuardDenied("auth-guard", pathLabel, "email_mismatch");
+  } else if (isProd && !ctx.user.googleSub) {
+    logSysadminGuardDenied("auth-guard", pathLabel, "missing_google_sub");
   }
   return null;
 }
