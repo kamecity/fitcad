@@ -9,6 +9,9 @@ import {
   Sparkles,
 } from "lucide-react";
 import {
+  getPublicPlanPriceDisplay,
+  isPubliclyAvailablePlan,
+  PAID_PLANS_COMING_SOON,
   PLAN_DEFINITIONS,
   SELF_SERVICE_SUPPORT_POLICY_TEXT,
 } from "@/lib/plans";
@@ -59,7 +62,7 @@ export default function PublicLandingPage() {
           </h1>
 
           <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed">
-            FitCAD は、プラン図や施工図の作成から通り芯基準の2.5D空間干渉チェック、ピン留め質疑応答、協力会社へのQRコード図面共有までをシームレスにつなぐ建設実務向けクラウド CAD です。個人の Google アカウントですぐに無料で始められ、法人チームへの拡張にも対応しています。
+            FitCAD は、プラン図や施工図の作成から通り芯基準の2.5D空間干渉チェック、ピン留め質疑応答、協力会社へのQRコード図面共有までをシームレスにつなぐ建設実務向けクラウド CAD です。個人の Google アカウントですぐに無料プラン（10図面 / 10MB）から始められます。
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -67,18 +70,18 @@ export default function PublicLandingPage() {
               href="/login"
               className="rounded-xl bg-blue-600 hover:bg-blue-700 px-6 py-3.5 text-base font-bold text-white shadow-md transition"
             >
-              Googleアカウントで無料開始
+              無料で始める（10図面 / 10MB）
             </Link>
             <Link
               href="/pricing"
               className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 px-6 py-3.5 text-base font-bold transition"
             >
-              料金プラン詳細を見る
+              プラン詳細を見る
             </Link>
           </div>
 
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            クレジットカード登録不要で個人無料プラン（図面10枚・10MB / 月5回 2.5D干渉チェック）から利用開始できます。
+            クレジットカード登録不要で個人無料プラン（図面10枚・10MB / 月5回 2.5D干渉チェック）をご利用いただけます（有料プランは現在準備中です）。
           </div>
         </div>
 
@@ -309,45 +312,77 @@ export default function PublicLandingPage() {
       <section className="mx-auto max-w-7xl px-4 pb-16 space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h2 className="text-2xl sm:text-3xl font-bold">料金プラン概要</h2>
+            <h2 className="text-2xl sm:text-3xl font-bold">プラン概要</h2>
             <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
-              無料プランから月額110円（税込）の広告非表示プラン、干渉チェック無制限のプロプラン、法人シート課金まで全6プランを用意しています。
+              {PAID_PLANS_COMING_SOON
+                ? "現在は個人無料プラン（図面10枚・10MB / 2.5D干渉チェック月5回）のみ受け付けております。個人向け有料プランおよび法人向けプランは準備中（近日公開）です。"
+                : "無料プランから広告非表示プラン、干渉チェック無制限のプロプラン、法人シート課金まで全6プランを用意しています。"}
             </p>
           </div>
           <Link
             href="/pricing"
             className="text-sm font-bold text-blue-600 dark:text-blue-400 hover:underline"
           >
-            全6プランの比較表を見る →
+            全6プランの仕様比較表を見る →
           </Link>
         </div>
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {highlightedPlans.map((plan) => (
-            <div
-              key={plan.code}
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4"
-            >
-              <div className="space-y-2">
-                <span className="inline-block rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-[11px] font-bold">
-                  {plan.tenantType === "CORPORATE" ? "法人向け" : "個人向け"}
-                </span>
-                <h3 className="font-bold text-base">{plan.name}</h3>
-                <div className="text-xl font-extrabold text-blue-600 dark:text-blue-400">
-                  {plan.priceLabel}
-                </div>
-                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {plan.summary}
-                </p>
-              </div>
-              <Link
-                href="/pricing"
-                className="block text-center rounded-lg border border-slate-300 dark:border-slate-700 py-2 text-xs font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+          {highlightedPlans.map((plan) => {
+            const available = isPubliclyAvailablePlan(plan.code);
+            return (
+              <div
+                key={plan.code}
+                className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 bg-white dark:bg-slate-900 ${
+                  available
+                    ? "border-blue-600 ring-1 ring-blue-600"
+                    : "border-slate-200 dark:border-slate-800 opacity-85"
+                }`}
               >
-                詳細を確認
-              </Link>
-            </div>
-          ))}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-block rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-[11px] font-bold">
+                      {plan.tenantType === "CORPORATE" ? "法人向け" : "個人向け"}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                        available
+                          ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                          : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                      }`}
+                    >
+                      {available ? "受付中" : "準備中"}
+                    </span>
+                  </div>
+                  <h3 className="font-bold text-base">{plan.name}</h3>
+                  <div
+                    className={`text-xl font-extrabold ${
+                      available
+                        ? "text-blue-600 dark:text-blue-400"
+                        : "text-slate-500 dark:text-slate-400"
+                    }`}
+                  >
+                    {getPublicPlanPriceDisplay(plan)}
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {plan.summary}
+                  </p>
+                </div>
+                {available ? (
+                  <Link
+                    href="/login"
+                    className="block text-center rounded-lg bg-blue-600 hover:bg-blue-700 text-white py-2 text-xs font-bold transition"
+                  >
+                    無料で始める（10図面 / 10MB）
+                  </Link>
+                ) : (
+                  <span className="block text-center rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 py-2 text-xs font-bold cursor-not-allowed">
+                    準備中（近日公開）
+                  </span>
+                )}
+              </div>
+            );
+          })}
         </div>
 
         <div className="rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-900 dark:text-amber-200">

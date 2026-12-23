@@ -16,6 +16,7 @@ import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
 import type { EffectiveQuotaSummary } from "@/lib/quota";
 import {
   getPlanDefinition,
+  PAID_PLANS_COMING_SOON,
   SELF_SERVICE_SUPPORT_POLICY_TEXT,
 } from "@/lib/plans";
 
@@ -384,91 +385,101 @@ export function AdminClient({
               </div>
 
               <label className="font-semibold block pt-2">
-                契約シート上限の変更（増減時はStripeで自動日割り計算）
+                契約シート上限の変更
               </label>
               <div className="flex gap-2">
                 <input
                   type="number"
                   min={1}
                   max={2000}
+                  disabled={PAID_PLANS_COMING_SOON}
                   data-testid="admin-seat-input"
                   value={seatInput}
                   onChange={(e) => setSeatInput(e.target.value)}
-                  className="w-28 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm"
+                  className="w-28 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm disabled:opacity-50"
                 />
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || PAID_PLANS_COMING_SOON}
                   data-testid="admin-seat-save-btn"
                   onClick={handleUpdateSeats}
-                  className="rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-1.5 font-bold"
+                  className="rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-1.5 font-bold disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  シート数を更新
+                  {PAID_PLANS_COMING_SOON ? "準備中" : "シート数を更新"}
                 </button>
               </div>
             </div>
 
             <div className="space-y-2.5 text-xs">
-              <div className="font-semibold">プラン契約とお支払い管理（Stripe）</div>
-              <div className="flex flex-wrap gap-2">
-                {tenant.planCode !== "CORP_STANDARD" && (
-                  <>
+              <div className="font-semibold">プラン契約とお支払い管理</div>
+              {PAID_PLANS_COMING_SOON ? (
+                <div
+                  data-testid="admin-paid-coming-soon-banner"
+                  className="rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/40 p-3 font-semibold text-blue-900 dark:text-blue-200"
+                >
+                  有料プランは準備中です。新規プラン契約およびシート課金変更の受付を停止しております。
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {tenant.planCode !== "CORP_STANDARD" && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        data-testid="corp-checkout-card-btn"
+                        onClick={() => void handleStartCheckout("monthly", "card")}
+                        className="rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 font-bold"
+                      >
+                        法人Standardを契約（月額カード）
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        data-testid="corp-checkout-bank-btn"
+                        onClick={() =>
+                          void handleStartCheckout("annual", "bank_transfer")
+                        }
+                        className="rounded-lg border border-blue-600 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-slate-800 px-3.5 py-2 font-bold"
+                      >
+                        年額契約（銀行振込バーチャル口座 / カード）
+                      </button>
+                    </>
+                  )}
+                  {tenant.stripeCustomerId && (
                     <button
                       type="button"
                       disabled={busy}
-                      data-testid="corp-checkout-card-btn"
-                      onClick={() => void handleStartCheckout("monthly", "card")}
-                      className="rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 font-bold"
+                      onClick={handleOpenPortal}
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
                     >
-                      法人Standardを契約（月額カード）
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      data-testid="corp-checkout-bank-btn"
-                      onClick={() =>
-                        void handleStartCheckout("annual", "bank_transfer")
-                      }
-                      className="rounded-lg border border-blue-600 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-slate-800 px-3.5 py-2 font-bold"
-                    >
-                      年額契約（銀行振込バーチャル口座 / カード）
-                    </button>
-                  </>
-                )}
-                {tenant.stripeCustomerId && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleOpenPortal}
-                    className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
-                  >
-                    カード変更 / 領収書ダウンロード（Stripe Portal）
-                  </button>
-                )}
-                {tenant.stripeSubscriptionId &&
-                  tenant.stripeStatus !== "CANCEL_AT_PERIOD_END" &&
-                  tenant.stripeStatus !== "CANCELED" && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      data-testid="corp-cancel-sub-btn"
-                      onClick={() => void handleToggleCancel(false)}
-                      className="rounded-lg border border-rose-300 text-rose-700 dark:text-rose-300 px-3.5 py-2 font-semibold hover:bg-rose-50 dark:hover:bg-rose-950"
-                    >
-                      解約する（期間満了まで利用継続）
+                      カード変更 / 領収書ダウンロード（Stripe Portal）
                     </button>
                   )}
-                {tenant.stripeStatus === "CANCEL_AT_PERIOD_END" && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleToggleCancel(true)}
-                    className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 font-bold"
-                  >
-                    解約予約を取り消す
-                  </button>
-                )}
-              </div>
+                  {tenant.stripeSubscriptionId &&
+                    tenant.stripeStatus !== "CANCEL_AT_PERIOD_END" &&
+                    tenant.stripeStatus !== "CANCELED" && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        data-testid="corp-cancel-sub-btn"
+                        onClick={() => void handleToggleCancel(false)}
+                        className="rounded-lg border border-rose-300 text-rose-700 dark:text-rose-300 px-3.5 py-2 font-semibold hover:bg-rose-50 dark:hover:bg-rose-950"
+                      >
+                        解約する（期間満了まで利用継続）
+                      </button>
+                    )}
+                  {tenant.stripeStatus === "CANCEL_AT_PERIOD_END" && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleToggleCancel(true)}
+                      className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 font-bold"
+                    >
+                      解約予約を取り消す
+                    </button>
+                  )}
+                </div>
+              )}
               {tenant.currentPeriodEnd && (
                 <div className="text-[11px] text-slate-500">
                   現在の契約期間満了日:{" "}

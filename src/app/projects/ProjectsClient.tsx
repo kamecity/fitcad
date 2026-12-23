@@ -151,7 +151,15 @@ function ProjectIcon({
   return <Briefcase className={className} />;
 }
 
-export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
+export function ProjectsClient({
+  navUser,
+  hasCorporateWorkspace = false,
+  isPersonalWorkspace = true,
+}: {
+  navUser: NavUserSummary;
+  hasCorporateWorkspace?: boolean;
+  isPersonalWorkspace?: boolean;
+}) {
   const { t } = useAppPreferences();
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1398,14 +1406,10 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
                   className="mt-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-3 py-1.5 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center gap-2"
                 >
                   <span>
-                    登録図面数または保管容量の上限に達しています。不要な図面を削除するか、法人ワークスペースへの切替または有料プランへの移行をご検討ください。
+                    {hasCorporateWorkspace && isPersonalWorkspace
+                      ? "登録図面数または保管容量の上限に達しています。不要な図面を削除するか、上部ヘッダーから所属法人ワークスペースへ切り替えてご利用ください。"
+                      : "登録図面数または保管容量の上限に達しています。不要な図面を削除して空き枠を確保してください。"}
                   </span>
-                  <Link
-                    href="/settings"
-                    className="font-bold text-blue-700 dark:text-blue-300 underline whitespace-nowrap"
-                  >
-                    契約設定を開く →
-                  </Link>
                 </div>
               )}
           </div>
@@ -3596,7 +3600,9 @@ export function ProjectsClient({ navUser }: { navUser: NavUserSummary }) {
 
               {overLimit && (
                 <div className="rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/60 p-2.5 text-[11px] font-semibold text-red-700 dark:text-red-300">
-                  図面数または保管容量の上限を超えるため実行できません。不要な図面を削除するか、法人ワークスペースまたは有料プラン（契約設定）への移行をご検討ください。
+                  {hasCorporateWorkspace && isPersonalWorkspace
+                    ? "図面数または保管容量の上限を超えるため実行できません。不要な図面を削除するか、所属法人ワークスペースへ切り替えてから実行してください。"
+                    : "図面数または保管容量の上限を超えるため実行できません。不要な図面を削除して空き枠を確保してください。"}
                 </div>
               )}
 

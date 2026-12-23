@@ -19,6 +19,8 @@ import {
 import type { EffectiveQuotaSummary } from "@/lib/quota";
 import {
   getPlanDefinition,
+  getPublicPlanPriceDisplay,
+  PAID_PLANS_COMING_SOON,
   PLAN_DEFINITIONS,
   SELF_SERVICE_SUPPORT_POLICY_TEXT,
 } from "@/lib/plans";
@@ -370,50 +372,65 @@ export function SettingsClient({
               <div>
                 <h2 className="font-bold text-base flex items-center gap-2">
                   <CreditCard className="h-4 w-4 text-blue-600" />
-                  <span>個人プラン変更・お支払い管理（Stripe クレジットカード決済）</span>
+                  <span>
+                    {PAID_PLANS_COMING_SOON
+                      ? "個人プラン確認（有料プランは準備中です）"
+                      : "個人プラン変更・お支払い管理（Stripe クレジットカード決済）"}
+                  </span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  契約状態: <span className="font-mono font-bold">{tenant.stripeStatus}</span>
-                  {tenant.currentPeriodEnd &&
-                    `（期間満了日: ${new Date(tenant.currentPeriodEnd).toLocaleDateString("ja-JP")}）`}
+                  {PAID_PLANS_COMING_SOON
+                    ? "現在は個人無料プラン（10図面 / 10MB）のみ提供中です。有料プランは準備中です。"
+                    : `契約状態: ${tenant.stripeStatus}`}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2 text-xs">
-                {tenant.stripeCustomerId && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleOpenPortal}
-                    className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
-                  >
-                    カード変更 / 領収書ダウンロード
-                  </button>
-                )}
-                {tenant.stripeSubscriptionId &&
-                  tenant.stripeStatus !== "CANCEL_AT_PERIOD_END" &&
-                  tenant.stripeStatus !== "CANCELED" && (
+              {!PAID_PLANS_COMING_SOON && (
+                <div className="flex flex-wrap gap-2 text-xs">
+                  {tenant.stripeCustomerId && (
                     <button
                       type="button"
                       disabled={busy}
-                      data-testid="personal-cancel-sub-btn"
-                      onClick={() => void handleToggleCancel(false)}
-                      className="rounded-lg border border-rose-300 text-rose-700 dark:text-rose-300 px-3 py-1.5 font-semibold hover:bg-rose-50"
+                      onClick={handleOpenPortal}
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
                     >
-                      解約する（満了日まで継続）
+                      カード変更 / 領収書ダウンロード
                     </button>
                   )}
-                {tenant.stripeStatus === "CANCEL_AT_PERIOD_END" && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleToggleCancel(true)}
-                    className="rounded-lg bg-emerald-600 text-white px-3 py-1.5 font-bold"
-                  >
-                    解約予約を取り消す
-                  </button>
-                )}
-              </div>
+                  {tenant.stripeSubscriptionId &&
+                    tenant.stripeStatus !== "CANCEL_AT_PERIOD_END" &&
+                    tenant.stripeStatus !== "CANCELED" && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        data-testid="personal-cancel-sub-btn"
+                        onClick={() => void handleToggleCancel(false)}
+                        className="rounded-lg border border-rose-300 text-rose-700 dark:text-rose-300 px-3 py-1.5 font-semibold hover:bg-rose-50"
+                      >
+                        解約する（満了日まで継続）
+                      </button>
+                    )}
+                  {tenant.stripeStatus === "CANCEL_AT_PERIOD_END" && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleToggleCancel(true)}
+                      className="rounded-lg bg-emerald-600 text-white px-3 py-1.5 font-bold"
+                    >
+                      解約予約を取り消す
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
+
+            {PAID_PLANS_COMING_SOON && (
+              <div
+                data-testid="settings-paid-coming-soon-banner"
+                className="rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 p-3 text-xs font-semibold text-blue-900 dark:text-blue-200"
+              >
+                有料プランは準備中です。現在は個人無料プラン（10図面 / 10MB）のみご利用いただけます。
+              </div>
+            )}
 
             <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
               {PERSONAL_PLAN_CODES.map((code) => {
@@ -425,13 +442,19 @@ export function SettingsClient({
                     className={`rounded-xl border p-4 flex flex-col justify-between gap-3 ${
                       isCurrent
                         ? "border-blue-600 bg-blue-50/50 dark:bg-blue-950/30"
-                        : "border-slate-200 dark:border-slate-800"
+                        : "border-slate-200 dark:border-slate-800 opacity-85"
                     }`}
                   >
                     <div className="space-y-1.5">
                       <div className="font-bold text-sm">{def.name}</div>
-                      <div className="text-base font-extrabold text-blue-700 dark:text-blue-300">
-                        {def.priceLabel}
+                      <div
+                        className={`text-base font-extrabold ${
+                          isCurrent || !PAID_PLANS_COMING_SOON
+                            ? "text-blue-700 dark:text-blue-300"
+                            : "text-slate-500 dark:text-slate-400"
+                        }`}
+                      >
+                        {getPublicPlanPriceDisplay(def)}
                       </div>
                       <p className="text-slate-500 leading-relaxed">{def.summary}</p>
                     </div>
@@ -439,6 +462,15 @@ export function SettingsClient({
                       <span className="block text-center rounded-lg bg-slate-200 dark:bg-slate-800 py-1.5 font-bold">
                         現在のプラン
                       </span>
+                    ) : PAID_PLANS_COMING_SOON ? (
+                      <button
+                        type="button"
+                        disabled
+                        data-testid={`personal-upgrade-${code}`}
+                        className="w-full rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 py-1.5 font-bold cursor-not-allowed"
+                      >
+                        有料プランは準備中です
+                      </button>
                     ) : def.isPaid ? (
                       <button
                         type="button"
@@ -710,58 +742,67 @@ export function SettingsClient({
             <div>
               <h2 className="font-bold text-base flex items-center gap-2">
                 <Building2 className="h-4 w-4 text-indigo-600" />
-                <span>新規法人ワークスペースを開設（個人 → 法人OWNER）</span>
+                <span>新規法人ワークスペースを開設（準備中）</span>
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                チームでの図面共有や招待リンク運用を行う法人テナントを新規作成します。開設後もヘッダーから個人ワークスペースと法人ワークスペースを自由に切り替えられます。
+                チームでの図面共有や招待リンク運用を行う法人向けプランは現在準備中です。
               </p>
             </div>
-            <form onSubmit={handleCreateCorporateWorkspace} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-medium mb-1">会社名 / 法人名称</label>
-                <input
-                  type="text"
-                  required
-                  minLength={2}
-                  data-testid="create-corp-name-input"
-                  placeholder="例: 株式会社大井施工パートナーズ"
-                  value={newCorpName}
-                  onChange={(e) => setNewCorpName(e.target.value)}
-                  className="w-full max-w-md rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
-                />
+            {PAID_PLANS_COMING_SOON ? (
+              <div
+                data-testid="settings-corp-coming-soon-banner"
+                className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 text-xs text-slate-600 dark:text-slate-300"
+              >
+                有料プランおよび新規法人ワークスペースの開設は準備中です（近日公開）。
               </div>
-              <div className="space-y-1.5">
-                <div className="font-medium">既存の個人図面・2.5Dモデルの扱い</div>
-                <label className="flex items-center gap-2 cursor-pointer">
+            ) : (
+              <form onSubmit={handleCreateCorporateWorkspace} className="space-y-4 text-xs">
+                <div>
+                  <label className="block font-medium mb-1">会社名 / 法人名称</label>
                   <input
-                    type="radio"
-                    name="migratePersonalData"
-                    checked={migrateMode === "keep"}
-                    onChange={() => setMigrateMode("keep")}
+                    type="text"
+                    required
+                    minLength={2}
+                    data-testid="create-corp-name-input"
+                    placeholder="例: 株式会社大井施工パートナーズ"
+                    value={newCorpName}
+                    onChange={(e) => setNewCorpName(e.target.value)}
+                    className="w-full max-w-md rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
                   />
-                  <span>個人ワークスペースにそのまま残す（法人側は空の状態で開始）</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="migratePersonalData"
-                    checked={migrateMode === "migrate"}
-                    onChange={() => setMigrateMode("migrate")}
-                  />
-                  <span>既存の個人図面・フォルダ・2.5Dモデルをすべて新法人へ移行する</span>
-                </label>
-              </div>
-              <div>
-                <button
-                  type="submit"
-                  disabled={busy}
-                  data-testid="create-corp-submit-btn"
-                  className="rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 font-bold"
-                >
-                  法人ワークスペースを開設する
-                </button>
-              </div>
-            </form>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="font-medium">既存の個人図面・2.5Dモデルの扱い</div>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="migratePersonalData"
+                      checked={migrateMode === "keep"}
+                      onChange={() => setMigrateMode("keep")}
+                    />
+                    <span>個人ワークスペースにそのまま残す（法人側は空の状態で開始）</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="migratePersonalData"
+                      checked={migrateMode === "migrate"}
+                      onChange={() => setMigrateMode("migrate")}
+                    />
+                    <span>既存の個人図面・フォルダ・2.5Dモデルをすべて新法人へ移行する</span>
+                  </label>
+                </div>
+                <div>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    data-testid="create-corp-submit-btn"
+                    className="rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 font-bold"
+                  >
+                    法人ワークスペースを開設する
+                  </button>
+                </div>
+              </form>
+            )}
           </section>
         )}
       </main>

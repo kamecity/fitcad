@@ -22,6 +22,32 @@ export const FOUR_CATEGORY_LABELS: Record<FourPlanCategory, string> = {
 export const SELF_SERVICE_SUPPORT_POLICY_TEXT =
   "個別サポートは大手法人契約を除き非対応となっております（FAQおよび自動操作マニュアル・AIガイド対応のみ）。";
 
+/**
+ * 当面の間、価格表示と有料プラン（個人有料・法人プラン）の新規申込を停止し、
+ * 無料ユーザー（PERSONAL_FREE: 10図面 / 10MB）のみ受け入れるフラグ。
+ * 将来の有料プラン提供開始時は false に切り替えるだけで既存定義・課金UIを再開可能。
+ */
+export const PAID_PLANS_COMING_SOON = true;
+
+export const PAID_PLANS_COMING_SOON_MESSAGE = "現在、有料プランは準備中です";
+
+export function isPubliclyAvailablePlan(planCode?: PlanCode | string | null): boolean {
+  if (PAID_PLANS_COMING_SOON) {
+    return planCode === "PERSONAL_FREE";
+  }
+  return true;
+}
+
+export function getPublicPlanPriceDisplay(plan: PlanDefinition): string {
+  if (plan.code === "PERSONAL_FREE") {
+    return PAID_PLANS_COMING_SOON ? "無料" : plan.priceLabel;
+  }
+  if (PAID_PLANS_COMING_SOON) {
+    return "準備中（近日公開）";
+  }
+  return plan.priceLabel;
+}
+
 export interface PlanDefinition {
   code: PlanCode;
   tenantType: TenantType;

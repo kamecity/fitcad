@@ -3,6 +3,10 @@ import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
+import {
+  PAID_PLANS_COMING_SOON,
+  PAID_PLANS_COMING_SOON_MESSAGE,
+} from "@/lib/plans";
 import { isStripeConfigured, stripeApiRequest } from "@/lib/stripe";
 
 /**
@@ -23,6 +27,12 @@ export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => ({}))) as {
     resume?: boolean;
   };
+  if (PAID_PLANS_COMING_SOON && body.resume === true) {
+    return NextResponse.json(
+      { error: PAID_PLANS_COMING_SOON_MESSAGE },
+      { status: 403 }
+    );
+  }
   const cancelAtPeriodEnd = !body.resume;
 
   if (!ctx.tenant.stripeSubscriptionId) {

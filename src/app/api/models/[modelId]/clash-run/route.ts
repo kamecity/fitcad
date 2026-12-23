@@ -3,7 +3,10 @@ import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
-import { getCurrentJstMonthKey } from "@/lib/plans";
+import {
+  getCurrentJstMonthKey,
+  PAID_PLANS_COMING_SOON,
+} from "@/lib/plans";
 
 /**
  * クライアント側（Web Worker）で完了した干渉チェック結果の軽量JSON保存および月間干渉チェック回数カウント
@@ -37,7 +40,9 @@ export async function POST(
   if (limit !== null && currentUsed >= limit) {
     return NextResponse.json(
       {
-        error: `今月（${currentMonth}）の干渉チェック上限（${limit}回）に達しました。無制限プラン（個人Pro / 法人Standard）へのアップグレードをご検討ください。`,
+        error: PAID_PLANS_COMING_SOON
+          ? `今月（${currentMonth}）の干渉チェック上限（${limit}回）に達しました（毎月1日に自動リセットされます / 有料プランは現在準備中です）。`
+          : `今月（${currentMonth}）の干渉チェック上限（${limit}回）に達しました。無制限プラン（個人Pro / 法人Standard）へのアップグレードをご検討ください。`,
         limitReached: true,
         usedCount: currentUsed,
         monthlyLimit: limit,

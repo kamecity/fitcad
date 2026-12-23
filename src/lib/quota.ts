@@ -68,13 +68,17 @@ export async function getOrCreateSystemConfig(): Promise<SystemConfig> {
 
 export function buildQuotaExceededMessage(
   kind: "drawings" | "storage",
-  limitLabel?: string
+  limitLabel?: string,
+  options?: { hasCorporateWorkspace?: boolean }
 ): string {
   const target =
     kind === "drawings"
       ? `図面登録数の上限${limitLabel ? `（${limitLabel}）` : ""}`
       : `保管容量の上限${limitLabel ? `（${limitLabel}）` : ""}`;
-  return `${target}に達しています。不要な図面を削除するか、法人ワークスペースまたは有料プラン（契約設定 /settings）への移行をご検討ください。`;
+  if (options?.hasCorporateWorkspace) {
+    return `${target}に達しています。不要な図面を削除するか、所属している法人ワークスペースへ切り替えてご利用ください。`;
+  }
+  return `${target}に達しています。不要な図面を削除して空き枠を確保してください。`;
 }
 
 export function resolveLayer1PlanDefaults(

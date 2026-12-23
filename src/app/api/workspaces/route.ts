@@ -4,6 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 import {
+  PAID_PLANS_COMING_SOON,
+  PAID_PLANS_COMING_SOON_MESSAGE,
+} from "@/lib/plans";
+import {
   generateUniqueTenantCode,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
@@ -61,6 +65,13 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
   if (!ctx) return createStealth404Response();
+
+  if (PAID_PLANS_COMING_SOON) {
+    return NextResponse.json(
+      { error: PAID_PLANS_COMING_SOON_MESSAGE },
+      { status: 403 }
+    );
+  }
 
   const body = (await request.json().catch(() => ({}))) as {
     companyName?: string;

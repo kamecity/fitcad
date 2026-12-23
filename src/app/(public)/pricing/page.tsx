@@ -3,15 +3,18 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Check, HelpCircle } from "lucide-react";
 import {
+  getPublicPlanPriceDisplay,
+  isPubliclyAvailablePlan,
+  PAID_PLANS_COMING_SOON,
   PLAN_DEFINITIONS,
   SELF_SERVICE_SUPPORT_POLICY_TEXT,
   type PlanDefinition,
 } from "@/lib/plans";
 
 export const metadata: Metadata = {
-  title: "料金プラン詳細 | FitCAD",
+  title: "プラン一覧 | FitCAD",
   description:
-    "FitCADの個人向け4プラン・法人向け2プランの料金と利用上限（図面枚数、容量、2.5D干渉チェック回数）の比較一覧",
+    "FitCADの個人無料プラン（10図面 / 10MB）および準備中の上位・法人プランの利用上限比較一覧",
 };
 
 const PERSONAL_PLANS: PlanDefinition[] = [
@@ -41,15 +44,28 @@ export default function PricingPage() {
     <div className="mx-auto max-w-7xl px-4 py-12 space-y-12">
       <div className="space-y-3 max-w-3xl">
         <span className="inline-block rounded-full bg-blue-100 dark:bg-blue-950 px-3 py-1 text-xs font-bold text-blue-700 dark:text-blue-300">
-          全6プラン（税込表記）
+          {PAID_PLANS_COMING_SOON
+            ? "現在は個人無料プランのみ受付中（有料プラン・法人プランは準備中）"
+            : "全6プラン"}
         </span>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
-          料金プラン詳細
+          プラン詳細
         </h1>
         <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
-          個人での図面作成から法人現場チームでの複数名運用まで、用途に合わせていつでもプラン変更やシート増減が可能です。有料プランを解約した場合も現在の契約期間満了日までそのまま利用でき、満了後は図面データを維持したまま自動で無料プランへ移行します。
+          {PAID_PLANS_COMING_SOON
+            ? "現在、FitCAD は個人無料プラン（登録図面10枚 / 保管容量10MB / 2.5D干渉チェック月5回）のみ新規登録を受け付けております。個人向け有料プラン（広告非表示・上位容量）および法人向けプランは準備中（近日公開）です。"
+            : "個人での図面作成から法人現場チームでの複数名運用まで、用途に合わせてプランを選択できます。"}
         </p>
       </div>
+
+      {PAID_PLANS_COMING_SOON && (
+        <div
+          data-testid="pricing-coming-soon-banner"
+          className="rounded-xl border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 p-4 text-xs sm:text-sm font-semibold text-blue-900 dark:text-blue-200"
+        >
+          現在お申し込み可能なのは「個人無料（Free）（10図面 / 10MB）」のみです。有料プランおよび法人プランは準備中（近日公開）のため、新規お申し込みを停止しております。
+        </div>
+      )}
 
       {/* Self-service support policy */}
       <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 text-xs sm:text-sm font-medium text-amber-900 dark:text-amber-200">
@@ -61,166 +77,201 @@ export default function PricingPage() {
         <div>
           <h2 className="text-xl font-bold">個人向けプラン（1名固定）</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            クレジットカード決済（Stripe）に対応しています。ログイン後の「契約設定」画面からいつでも変更可能です。
+            {PAID_PLANS_COMING_SOON
+              ? "現在は「個人無料（Free）」のみご利用いただけます。上位プランは準備中です。"
+              : "ログイン後の「契約設定」画面からいつでも変更可能です。"}
           </p>
         </div>
 
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {PERSONAL_PLANS.map((plan) => (
-            <div
-              key={plan.code}
-              className={`rounded-2xl border p-5 flex flex-col justify-between gap-5 bg-white dark:bg-slate-900 ${
-                plan.code === "PERSONAL_PRO"
-                  ? "border-blue-600 ring-1 ring-blue-600"
-                  : "border-slate-200 dark:border-slate-800"
-              }`}
-            >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-bold text-base">{plan.name}</h3>
-                  {plan.code === "PERSONAL_PRO" && (
-                    <span className="rounded-full bg-blue-600 text-white px-2.5 py-0.5 text-[10px] font-bold">
-                      推奨
-                    </span>
-                  )}
-                </div>
-                <div className="text-2xl font-extrabold text-blue-600 dark:text-blue-400">
-                  {plan.priceLabel}
-                </div>
-                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {plan.summary}
-                </p>
-                <ul className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300">
-                  <li className="flex items-center gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>広告表示: {plan.isAdHidden ? "なし（非表示）" : "あり"}</span>
-                  </li>
-                  <li className="flex items-center gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>
-                      2.5D干渉チェック:{" "}
-                      {plan.clashCheckMonthlyLimit === null
-                        ? "無制限"
-                        : `月 ${plan.clashCheckMonthlyLimit} 回まで`}
-                    </span>
-                  </li>
-                  <li className="flex items-center gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>登録図面数: 最大 {plan.defaultMaxDrawings.toLocaleString()} 枚</span>
-                  </li>
-                  <li className="flex items-center gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>保管容量: {formatStorage(plan.defaultStorageLimitMb)}</span>
-                  </li>
-                  <li className="flex items-center gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>2.5Dモデルセット: 最大 {plan.defaultModelLimit} 件</span>
-                  </li>
-                </ul>
-              </div>
-
-              <Link
-                href="/login"
-                className="block text-center rounded-xl bg-blue-600 hover:bg-blue-700 text-white py-2.5 text-xs font-bold transition"
+          {PERSONAL_PLANS.map((plan) => {
+            const available = isPubliclyAvailablePlan(plan.code);
+            return (
+              <div
+                key={plan.code}
+                className={`rounded-2xl border p-5 flex flex-col justify-between gap-5 bg-white dark:bg-slate-900 ${
+                  available
+                    ? "border-blue-600 ring-1 ring-blue-600"
+                    : "border-slate-200 dark:border-slate-800 opacity-85"
+                }`}
               >
-                {plan.isPaid ? "ログインして選択" : "無料で始める"}
-              </Link>
-            </div>
-          ))}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-bold text-base">{plan.name}</h3>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold shrink-0 ${
+                        available
+                          ? "bg-blue-600 text-white"
+                          : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                      }`}
+                    >
+                      {available ? "受付中" : "準備中"}
+                    </span>
+                  </div>
+                  <div
+                    className={`text-2xl font-extrabold ${
+                      available
+                        ? "text-blue-600 dark:text-blue-400"
+                        : "text-slate-500 dark:text-slate-400"
+                    }`}
+                  >
+                    {getPublicPlanPriceDisplay(plan)}
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {plan.summary}
+                  </p>
+                  <ul className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300">
+                    <li className="flex items-center gap-1.5">
+                      <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span>広告表示: {plan.isAdHidden ? "なし（非表示）" : "あり"}</span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span>
+                        2.5D干渉チェック:{" "}
+                        {plan.clashCheckMonthlyLimit === null
+                          ? "無制限"
+                          : `月 ${plan.clashCheckMonthlyLimit} 回まで`}
+                      </span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span>登録図面数: 最大 {plan.defaultMaxDrawings.toLocaleString()} 枚</span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span>保管容量: {formatStorage(plan.defaultStorageLimitMb)}</span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span>2.5Dモデルセット: 最大 {plan.defaultModelLimit} 件</span>
+                    </li>
+                  </ul>
+                </div>
+
+                {available ? (
+                  <Link
+                    href="/login"
+                    data-testid="pricing-start-free-btn"
+                    className="block text-center rounded-xl bg-blue-600 hover:bg-blue-700 text-white py-2.5 text-xs font-bold transition"
+                  >
+                    無料で始める（10図面 / 10MB）
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    data-testid={`pricing-coming-soon-${plan.code}`}
+                    className="w-full rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 py-2.5 text-xs font-bold cursor-not-allowed"
+                  >
+                    準備中（近日公開）
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       </section>
 
       {/* Corporate 2 Plans */}
       <section className="space-y-4">
         <div>
-          <h2 className="text-xl font-bold">法人向けプラン（チーム共有と招待リンク管理）</h2>
+          <h2 className="text-xl font-bold">法人向けプラン（準備中・近日公開）</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            社員や外注パートナー個人の Google アカウントを招待リンクで追加でき、退職や外注終了時は管理画面（/admin）から即座にアクセス遮断が可能です。
+            社員や外注パートナー個人の Google アカウントを招待リンクで追加し、管理画面（/admin）からアクセス制御を行える法人チーム向けプランは現在準備中です。
           </p>
         </div>
 
         <div className="grid md:grid-cols-2 gap-5">
-          {CORP_PLANS.map((plan) => (
-            <div
-              key={plan.code}
-              className={`rounded-2xl border p-6 flex flex-col justify-between gap-5 bg-white dark:bg-slate-900 ${
-                plan.code === "CORP_STANDARD"
-                  ? "border-indigo-600 ring-1 ring-indigo-600"
-                  : "border-slate-200 dark:border-slate-800"
-              }`}
-            >
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-bold text-lg">{plan.name}</h3>
-                  {plan.code === "CORP_STANDARD" && (
-                    <span className="rounded-full bg-indigo-600 text-white px-2.5 py-0.5 text-[10px] font-bold">
-                      法人本番向け
-                    </span>
-                  )}
-                </div>
-                <div className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400">
-                  {plan.priceLabel}
-                </div>
-                {plan.annualPriceYen && (
-                  <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    年額プラン: 1シート 年額 {plan.annualPriceYen.toLocaleString()}円（税込） / クレジットカードおよび銀行振込（バーチャル口座）対応
-                  </div>
-                )}
-                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {plan.summary}
-                </p>
-                <ul className="grid sm:grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300">
-                  <li className="flex items-center gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>
-                      シート数:{" "}
-                      {plan.code === "CORP_FREE"
-                        ? "最大 3 名まで"
-                        : "1名〜任意増減（自動日割り精算）"}
-                    </span>
-                  </li>
-                  <li className="flex items-center gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>広告表示: {plan.isAdHidden ? "なし（非表示）" : "あり"}</span>
-                  </li>
-                  <li className="flex items-center gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>
-                      2.5D干渉チェック:{" "}
-                      {plan.clashCheckMonthlyLimit === null
-                        ? "無制限"
-                        : `月 ${plan.clashCheckMonthlyLimit} 回まで`}
-                    </span>
-                  </li>
-                  <li className="flex items-center gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>登録図面数: 最大 {plan.defaultMaxDrawings.toLocaleString()} 枚</span>
-                  </li>
-                  <li className="flex items-center gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>保管容量: {formatStorage(plan.defaultStorageLimitMb)}</span>
-                  </li>
-                  <li className="flex items-center gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>招待リンクと退職者即時遮断（REVOKED）</span>
-                  </li>
-                </ul>
-              </div>
-
-              <Link
-                href="/login"
-                className="block text-center rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 text-xs font-bold transition"
+          {CORP_PLANS.map((plan) => {
+            const available = isPubliclyAvailablePlan(plan.code);
+            return (
+              <div
+                key={plan.code}
+                className="rounded-2xl border border-slate-200 dark:border-slate-800 p-6 flex flex-col justify-between gap-5 bg-white dark:bg-slate-900 opacity-85"
               >
-                ログインして法人ワークスペースを開設
-              </Link>
-            </div>
-          ))}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-bold text-lg">{plan.name}</h3>
+                    <span className="rounded-full bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400 px-2.5 py-0.5 text-[10px] font-bold">
+                      準備中
+                    </span>
+                  </div>
+                  <div className="text-2xl font-extrabold text-slate-500 dark:text-slate-400">
+                    {getPublicPlanPriceDisplay(plan)}
+                  </div>
+                  {!PAID_PLANS_COMING_SOON && plan.annualPriceYen && (
+                    <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      年額プラン対応
+                    </div>
+                  )}
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {plan.summary}
+                  </p>
+                  <ul className="grid sm:grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300">
+                    <li className="flex items-center gap-1.5">
+                      <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span>
+                        シート数:{" "}
+                        {plan.code === "CORP_FREE"
+                          ? "最大 3 名まで"
+                          : "1名〜任意増減"}
+                      </span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span>広告表示: {plan.isAdHidden ? "なし（非表示）" : "あり"}</span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span>
+                        2.5D干渉チェック:{" "}
+                        {plan.clashCheckMonthlyLimit === null
+                          ? "無制限"
+                          : `月 ${plan.clashCheckMonthlyLimit} 回まで`}
+                      </span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span>登録図面数: 最大 {plan.defaultMaxDrawings.toLocaleString()} 枚</span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span>保管容量: {formatStorage(plan.defaultStorageLimitMb)}</span>
+                    </li>
+                    <li className="flex items-center gap-1.5">
+                      <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span>招待リンクと退職者即時遮断（REVOKED）</span>
+                    </li>
+                  </ul>
+                </div>
+
+                {available ? (
+                  <Link
+                    href="/login"
+                    className="block text-center rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 text-xs font-bold transition"
+                  >
+                    ログインして法人ワークスペースを開設
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    data-testid={`pricing-coming-soon-${plan.code}`}
+                    className="w-full rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 py-2.5 text-xs font-bold cursor-not-allowed"
+                  >
+                    準備中（近日公開）
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       </section>
 
       {/* Full 6-Plan Comparison Table */}
       <section className="space-y-4">
-        <h2 className="text-xl font-bold">全6プラン機能比較表</h2>
+        <h2 className="text-xl font-bold">全6プラン仕様比較表</h2>
         <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
           <table className="w-full text-xs border-collapse min-w-[760px]">
             <thead>
@@ -229,8 +280,14 @@ export default function PricingPage() {
                 {ALL_PLANS.map((p) => (
                   <th key={p.code} className="p-3.5 font-bold">
                     <div>{p.name}</div>
-                    <div className="text-[11px] font-mono text-blue-600 dark:text-blue-400 mt-0.5">
-                      {p.priceLabel}
+                    <div
+                      className={`text-[11px] font-mono mt-0.5 ${
+                        isPubliclyAvailablePlan(p.code)
+                          ? "text-blue-600 dark:text-blue-400"
+                          : "text-slate-500 dark:text-slate-400"
+                      }`}
+                    >
+                      {getPublicPlanPriceDisplay(p)}
                     </div>
                   </th>
                 ))}
@@ -316,14 +373,12 @@ export default function PricingPage() {
                 ))}
               </tr>
               <tr>
-                <td className="p-3.5 font-semibold">お支払い方法</td>
+                <td className="p-3.5 font-semibold">提供ステータス</td>
                 {ALL_PLANS.map((p) => (
                   <td key={p.code} className="p-3.5">
-                    {!p.isPaid
-                      ? "無料（決済不要）"
-                      : p.allowsBankTransferAnnual
-                        ? "クレジットカード / 年額銀行振込"
-                        : "クレジットカード"}
+                    {isPubliclyAvailablePlan(p.code)
+                      ? "無料（現在受付中）"
+                      : "準備中（近日公開）"}
                   </td>
                 ))}
               </tr>

@@ -4,7 +4,12 @@ import type { PlanCode } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
-import { getPlanDefinition, PLAN_DEFINITIONS } from "@/lib/plans";
+import {
+  getPlanDefinition,
+  PAID_PLANS_COMING_SOON,
+  PAID_PLANS_COMING_SOON_MESSAGE,
+  PLAN_DEFINITIONS,
+} from "@/lib/plans";
 import { resolveModelPublicOrigin } from "@/lib/model-set-helper";
 import {
   buildTenantUpdateForPlan,
@@ -16,6 +21,13 @@ import {
 export async function POST(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
   if (!ctx) return createStealth404Response();
+
+  if (PAID_PLANS_COMING_SOON) {
+    return NextResponse.json(
+      { error: PAID_PLANS_COMING_SOON_MESSAGE },
+      { status: 403 }
+    );
+  }
 
   if (ctx.membershipRole !== "OWNER" && ctx.membershipRole !== "ADMIN") {
     return NextResponse.json(

@@ -3,6 +3,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { LEGAL_INFO } from "@/lib/legal";
 import {
+  getPublicPlanPriceDisplay,
+  PAID_PLANS_COMING_SOON,
   PLAN_DEFINITIONS,
   SELF_SERVICE_SUPPORT_POLICY_TEXT,
 } from "@/lib/plans";
@@ -52,41 +54,45 @@ export default function LegalNoticePage() {
       ),
     },
     {
-      label: "販売価格（税込）",
-      content: (
+      label: "販売価格",
+      content: PAID_PLANS_COMING_SOON ? (
+        <div className="space-y-1.5">
+          <p>
+            現在は「{PLAN_DEFINITIONS.PERSONAL_FREE.name}（無料 / 10図面・10MB）」のみ提供しております。
+          </p>
+          <p className="text-xs text-slate-500">
+            有料プランおよび法人プランは現在準備中（近日公開）です。提供開始時に販売価格を本ページおよび{" "}
+            <Link href="/pricing" className="text-blue-600 hover:underline">
+              プラン詳細ページ
+            </Link>{" "}
+            に掲載いたします。
+          </p>
+        </div>
+      ) : (
         <ul className="list-disc pl-5 space-y-1">
           <li>
             {PLAN_DEFINITIONS.PERSONAL_FREE.name}:{" "}
-            {PLAN_DEFINITIONS.PERSONAL_FREE.priceLabel}
+            {getPublicPlanPriceDisplay(PLAN_DEFINITIONS.PERSONAL_FREE)}
           </li>
           <li>
             {PLAN_DEFINITIONS.PERSONAL_ADFREE.name}:{" "}
-            {PLAN_DEFINITIONS.PERSONAL_ADFREE.priceLabel}
+            {getPublicPlanPriceDisplay(PLAN_DEFINITIONS.PERSONAL_ADFREE)}
           </li>
           <li>
             {PLAN_DEFINITIONS.PERSONAL_PRO.name}:{" "}
-            {PLAN_DEFINITIONS.PERSONAL_PRO.priceLabel}
+            {getPublicPlanPriceDisplay(PLAN_DEFINITIONS.PERSONAL_PRO)}
           </li>
           <li>
             {PLAN_DEFINITIONS.PERSONAL_MAX.name}:{" "}
-            {PLAN_DEFINITIONS.PERSONAL_MAX.priceLabel}
+            {getPublicPlanPriceDisplay(PLAN_DEFINITIONS.PERSONAL_MAX)}
           </li>
           <li>
             {PLAN_DEFINITIONS.CORP_FREE.name}:{" "}
-            {PLAN_DEFINITIONS.CORP_FREE.priceLabel}
+            {getPublicPlanPriceDisplay(PLAN_DEFINITIONS.CORP_FREE)}
           </li>
           <li>
             {PLAN_DEFINITIONS.CORP_STANDARD.name}:{" "}
-            {PLAN_DEFINITIONS.CORP_STANDARD.priceLabel}（年額契約時は 1シート 年額{" "}
-            {PLAN_DEFINITIONS.CORP_STANDARD.annualPriceYen?.toLocaleString()}
-            円（税込））
-          </li>
-          <li className="text-xs text-slate-500">
-            詳細は{" "}
-            <Link href="/pricing" className="text-blue-600 hover:underline">
-              料金プランページ
-            </Link>{" "}
-            をご参照ください。
+            {getPublicPlanPriceDisplay(PLAN_DEFINITIONS.CORP_STANDARD)}
           </li>
         </ul>
       ),

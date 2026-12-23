@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
+import { prisma } from "@/lib/prisma";
 import { ProjectsClient } from "./ProjectsClient";
 
 export default async function ProjectsPage() {
@@ -8,8 +9,18 @@ export default async function ProjectsPage() {
     notFound();
   }
 
+  const corpCount = await prisma.membership.count({
+    where: {
+      userId: ctx.user.id,
+      status: "ACTIVE",
+      tenant: { isActive: true, tenantType: "CORPORATE" },
+    },
+  });
+
   return (
     <ProjectsClient
+      hasCorporateWorkspace={corpCount > 0}
+      isPersonalWorkspace={ctx.tenant.tenantType === "PERSONAL"}
       navUser={{
         displayName: ctx.user.displayName,
         email: ctx.user.email,
