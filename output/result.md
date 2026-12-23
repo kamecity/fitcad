@@ -2136,3 +2136,59 @@
 - `src/app/sysadmin/SysadminClient.tsx`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+---
+
+## 41. UI・操作性・広告配置の一括更新（ツール配置端末設定 / JWWスタイルモード / 共有ビュー整理 / 計測ピンドラッグ）（2026-12-23）
+
+### 実施概要（知財クリーンルームポリシー遵守）
+- 他社登録商標を排除するため、UI・コード・設定値上の操作モード名は **`JWWスタイル`**（内部値 `jww_style`）に統一しました。変更・新規全14ファイルで他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad`）ゼロを確認済みです。
+1. **ツール配置・サブツール配置の端末設定（`localStorage`）＆無料プランPCワイド画面サイド広告枠**
+   - `src/lib/editor-layout.ts`（新規）：`fitcad_editor_layout_v1` / `fitcad_operation_mode_v1` の読込・保存・正規化ヘルパーを実装。
+   - `CadEditorClient.tsx`：ヘッダーに設定歯車ボタン（`editor-settings-gear-btn`）を追加し、ポップオーバー内で以下を即時切替・端末保存可能にしました。
+     - メインツールバー配置：`上` / `下` / `非表示`（非表示時も設定歯車と下端ステータスバー/コマンド入力は常時維持）
+     - サブツール配置：`右` / `左`
+     - サブツール表示方式：`常時並列`（デスクトップ幅でキャンバス余白を連動調整し非重複化） / `オーバーレイ`
+   - `src/components/AdSlot.tsx`（`EditorWideSideAdColumn` 追加）・`src/app/editor/[drawingId]/page.tsx`：無料プラン（広告表示対象）かつ `1440px` 以上の PC 画面でのみ、**サブツール配置とは反対側の外端**に独立カラム（`180px`）として広告枠を表示。ノートPC/タブレット/スマホ幅や広告非表示プラン（Mini/Basic/Pro 等）では一切描画しません。
+2. **JWWスタイルモード（個人設定）**
+   - `src/lib/device-settings.ts`（`operationMode` 追加・DBマイグレーション不要）・`AppPreferencesProvider.tsx`・`DeviceSettingsClient.tsx`・`SettingsClient.tsx`：未ログイン時は `localStorage`、ログイン時は `User.deviceSettings` へ保存。
+   - `JWWスタイル` 選択時のみ有効化：
+     - 画面上部の細い1行コントロールバー（`移動` / `複写` 切替、`倍率`、`角度(°)`、`オフセット(mm)`）
+     - 下端ステータスバーの短い操作ガイド（`始点を指示` / `基点を指示` / `移動先を指示` 等）
+     - 移動・複写時の2点クリック確定＋基準点中心の倍率/角度変換（`scaleEntityAround` / `rotateEntity`）
+     - 右クリックでの端点/交点スナップ読取（`findEndpointOrIntersectionSnap`）とブラウザ標準メニュー抑止
+     - 両ボタンドラッグ（`buttons & 3 === 3`）での拡大縮小・パン操作
+3. **未ログイン共有ビュー（`/v/[token]`）のUI整理**
+   - `PublicQrViewerClient.tsx`：ヘッダーを1行化し、`QR閲覧専用ビュー`・版固定/リビジョンバッジ・ファイル名ブロック・`共有` ボタンを撤去。言語切替・テーマ切替・コメント表示切替・サブツール配置・操作モード・アカウント保存導線を `設定（歯車）` ポップオーバーへ集約。
+   - `src/lib/guest-promotion-client.ts`・`src/app/guest/GuestPortalClient.tsx`：未ログイン時の閲覧履歴をブラウザ `localStorage`（`fitcad_guest_view_history_v1`）へ保存し、ヘッダー左端に `図面一覧` 動線を配置（`/guest` でサーバー履歴と統合表示）。
+   - スマホ幅ではレイヤー・コメントパネルを初期閉・オーバーレイ表示とし、`コメント追加` を ON にした時点で開いているパネルを自動閉鎖します。
+4. **2点間距離計測ピンのドラッグ微調整**
+   - `src/lib/cad/renderer.ts`：`hitTestMeasurePinScreen` を追加し、始点・終点ピンを視認性の高いハンドル形状（7px＋白枠）で描画。
+   - `CadEditorClient.tsx`（編集/閲覧モード・マウス/タッチ）および `PublicQrViewerClient.tsx`（マウス/タッチ）で、配置済み始点・終点ピンを後からドラッグ移動でき、ドラッグ中も計測距離（mm / ΔX / ΔY）をリアルタイム更新します。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い新規起動なし。
+- 知財チェック：変更・新規全14ファイルで他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad`）**0件**確認。
+- 静的検証：`npx next typegen` / `npm run generate:manual`（`sig=3ff85c995978`） / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（警告1件解消後エラー0・警告0） / `npm run verify:jww`（公式サンプル15件含む全通過） / `npm run build`（全66ルート）すべて PASS。
+- GitHub `origin/main` プッシュ（コミット `1936eb5`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `0e703f3d-536f-4c51-8388-f5f3247f0598`）`SUCCESS`（`2026-12-23T09:45:00Z`）
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00011-pjj`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 疎通確認**：`/` `200`、`/pricing` `200`、`/login` `200`、無効 `/v/invalid-token-check` `404`（`0 bytes`）、未認証 `/projects` `404`（`0 bytes`）。
+- ※認証後エディタ画面および有効な共有トークンでのマウス/タッチ実機操作（配置切替リロード保持・1440px広告枠・JWWスタイル操作・計測ピンドラッグ）は、ローカルサーバー未起動かつ Chrome リモートデバッグ未有効のため自動ブラウザ操作未実施（本番 `https://fitcad.app` での手動確認対象）。
+
+### 変更・新規作成ファイル一覧
+- `src/lib/editor-layout.ts`（新規）
+- `src/lib/device-settings.ts`
+- `src/lib/guest-promotion-client.ts`
+- `src/lib/cad/geometry.ts`
+- `src/lib/cad/renderer.ts`
+- `src/components/AdSlot.tsx`
+- `src/components/AppPreferencesProvider.tsx`
+- `src/components/EditorCommentsAndModals.tsx`
+- `src/app/device-settings/DeviceSettingsClient.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/guest/GuestPortalClient.tsx`
+- `src/app/editor/[drawingId]/page.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
