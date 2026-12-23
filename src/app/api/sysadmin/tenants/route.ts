@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import type { PlanType, TenantType } from "@prisma/client";
+import type { PlanCode, PlanType, TenantType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getSysadminAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 import { generateUniqueTenantCode, MB_BYTES } from "@/lib/quota";
+import { getPlanDefinition, PLAN_DEFINITIONS } from "@/lib/plans";
 
 export async function POST(request: NextRequest) {
   const ctx = await getSysadminAuthenticatedContext();
@@ -14,8 +15,10 @@ export async function POST(request: NextRequest) {
     name?: string;
     tenantType?: TenantType;
     planType?: PlanType;
+    planCode?: PlanCode;
     adminEmail?: string;
     adminName?: string;
+    maxUsers?: number;
     maxBillableSeats?: number;
     customTenantNumber?: string;
     quotaMaxDrawings?: number | null;
@@ -25,10 +28,29 @@ export async function POST(request: NextRequest) {
   const name = (body.name || "").trim();
   const adminEmail = (body.adminEmail || "").trim().toLowerCase();
   const adminName = (body.adminName || "テナント管理者").trim();
-  const tenantType: TenantType = body.tenantType || "CORPORATE";
+
+  const explicitPlanDef =
+    body.planCode && body.planCode in PLAN_DEFINITIONS
+      ? getPlanDefinition(body.planCode)
+      : null;
+
+  const tenantType: TenantType =
+    explicitPlanDef?.tenantType || body.tenantType || "CORPORATE";
   const planType: PlanType =
+    explicitPlanDef?.legacyPlanType ||
     body.planType ||
     (tenantType === "CORPORATE" ? "CORPORATE_FREE" : "PERSONAL_FREE");
+
+  const resolvedPlanCode: PlanCode =
+    explicitPlanDef?.code ||
+    (planType === "CORPORATE_PAID"
+      ? "CORP_STANDARD"
+      : planType === "CORPORATE_FREE"
+        ? "CORP_FREE"
+        : planType === "PERSONAL_PAID"
+          ? "PERSONAL_PRO"
+          : "PERSONAL_FREE");
+  const resolvedPlanDef = getPlanDefinition(resolvedPlanCode);
 
   if (!name || !adminEmail) {
     return NextResponse.json(
@@ -58,17 +80,15 @@ export async function POST(request: NextRequest) {
   }
 
   const created = await prisma.$transaction(async (tx) => {
+    const requestedMaxUsers =
+      typeof body.maxUsers === "number" && body.maxUsers > 0
+        ? Math.floor(body.maxUsers)
+        : typeof body.maxBillableSeats === "number" && body.maxBillableSeats > 0
+          ? Math.floor(body.maxBillableSeats)
+          : resolvedPlanDef.defaultSeatLimit;
     const seats =
-      tenantType === "PERSONAL" ? 1 : Math.max(1, body.maxBillableSeats || 5);
-    const planCode =
-      planType === "CORPORATE_PAID"
-        ? "CORP_STANDARD"
-        : planType === "CORPORATE_FREE"
-          ? "CORP_FREE"
-          : planType === "PERSONAL_PAID"
-            ? "PERSONAL_PRO"
-            : "PERSONAL_FREE";
-    const isPaid = planType === "CORPORATE_PAID" || planType === "PERSONAL_PAID";
+      tenantType === "PERSONAL" ? 1 : Math.max(1, requestedMaxUsers);
+    const isPaid = resolvedPlanDef.isPaid;
 
     const tenant = await tx.tenant.create({
       data: {
@@ -78,11 +98,13 @@ export async function POST(request: NextRequest) {
         name,
         tenantType,
         planType,
-        planCode,
+        planCode: resolvedPlanCode,
         isAdHidden: isPaid,
         seatLimit: seats,
         maxBillableSeats: seats,
-        clashCheckMonthlyLimit: isPaid ? null : 5,
+        storageLimitMb: resolvedPlanDef.defaultStorageLimitMb,
+        modelLimit: resolvedPlanDef.defaultModelLimit,
+        clashCheckMonthlyLimit: resolvedPlanDef.clashCheckMonthlyLimit,
         quotaMaxDrawings:
           typeof body.quotaMaxDrawings === "number" && body.quotaMaxDrawings > 0
             ? body.quotaMaxDrawings
@@ -138,6 +160,8 @@ export async function POST(request: NextRequest) {
       tenantCode: created.tenantCode,
       name: created.name,
       planType: created.planType,
+      planCode: created.planCode,
+      seatLimit: created.seatLimit,
     },
   });
 }

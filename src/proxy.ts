@@ -84,7 +84,7 @@ const SYSADMIN_AUTH_API_PATHS = new Set([
   "/api/sysadmin/auth/dev-login",
 ]);
 const SYSADMIN_API_PATTERNS = [
-  /^\/api\/sysadmin\/(overview|tenants|quotas|billing|ads|devices|impersonate|stop-impersonate|api-config)$/,
+  /^\/api\/sysadmin\/(overview|tenants|quotas|billing|ads|devices|impersonate|stop-impersonate|api-config|legal)$/,
   /^\/api\/sysadmin\/tenants\/[A-Za-z0-9_-]+$/,
   /^\/api\/sysadmin\/users\/[A-Za-z0-9_-]+$/,
   /^\/api\/sysadmin\/projects\/external-sync$/,

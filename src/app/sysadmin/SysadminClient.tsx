@@ -2,12 +2,36 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Copy, KeyRound, LogOut, Search, ShieldAlert, ShieldCheck } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  KeyRound,
+  LogOut,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
 import {
   FOUR_CATEGORY_LABELS,
   PLAN_DEFINITIONS,
+  SYSADMIN_PLAN_OPTIONS,
   type FourPlanCategory,
 } from "@/lib/plans";
+import { DEFAULT_LEGAL_NOTICE, type LegalNoticeConfig } from "@/lib/legal";
+
+interface SysTenantMember {
+  membershipId: string;
+  userId: string;
+  displayName: string;
+  email: string;
+  role: string;
+  membershipStatus: string;
+  isSuspended: boolean;
+  lastLoginAt: string | null;
+}
 
 interface DirectoryRow {
   membershipId: string;
@@ -83,6 +107,7 @@ interface SysTenantRow {
     lastLoginAt: string | null;
     isBillable: boolean;
   }>;
+  members: SysTenantMember[];
 }
 
 interface SysOverview {
@@ -98,6 +123,7 @@ interface SysOverview {
     corporatePaidMaxDrawings: number;
     corporatePaidMaxDbMb: number;
   };
+  legalNotice: LegalNoticeConfig;
   tenants: SysTenantRow[];
   directoryRows: DirectoryRow[];
   billingRecords: Array<{
@@ -150,21 +176,23 @@ export function SysadminClient({
   sysadminUser: {
     displayName: string;
     email: string;
-    gateVia: "ip" | "env_device" | "db_device";
   };
 }) {
   const router = useRouter();
   const [data, setData] = useState<SysOverview | null>(null);
   const [activeTab, setActiveTab] = useState<
-    "directory" | "api_gateway" | "quotas" | "billing" | "ads" | "devices"
+    "directory" | "api_gateway" | "quotas" | "billing" | "ads" | "devices" | "legal"
   >("directory");
   const [msg, setMsg] = useState<string | null>(null);
 
-  // 4-Category Multi-Select & Unified Search
+  // 4-Category Multi-Select, Unified Search & Accordion
   const [selectedCategories, setSelectedCategories] = useState<Set<FourPlanCategory>>(
     () => new Set(ALL_CATEGORIES)
   );
   const [searchQuery, setSearchQuery] = useState("");
+  const [expandedTenantIds, setExpandedTenantIds] = useState<Set<string>>(
+    () => new Set()
+  );
   const [editingTenantId, setEditingTenantId] = useState<string | null>(null);
 
   // Newly issued API key banner (shown once!)
@@ -178,8 +206,12 @@ export function SysadminClient({
   const [newName, setNewName] = useState("");
   const [newAdminEmail, setNewAdminEmail] = useState("");
   const [newAdminName, setNewAdminName] = useState("契約管理者");
-  const [newPlan, setNewPlan] = useState("CORPORATE_FREE");
-  const [newSeats, setNewSeats] = useState(5);
+  const [newPlanCode, setNewPlanCode] = useState("CORP_FREE");
+  const [newMaxUsers, setNewMaxUsers] = useState(5);
+
+  // Legal notice editor state
+  const [legalForm, setLegalForm] = useState<LegalNoticeConfig>(DEFAULT_LEGAL_NOTICE);
+  const [savingLegal, setSavingLegal] = useState(false);
 
   // Bulk quota state
   const [bulkPlan, setBulkPlan] = useState("PERSONAL_FREE");
@@ -207,6 +239,9 @@ export function SysadminClient({
     if (res.ok) {
       const json = (await res.json()) as SysOverview;
       setData(json);
+      if (json.legalNotice) {
+        setLegalForm(json.legalNotice);
+      }
       if (!billTenantId && json.tenants.length > 0) {
         setBillTenantId(json.tenants[0].id);
       }
@@ -219,6 +254,9 @@ export function SysadminClient({
       if (!active || !res.ok) return;
       const json = (await res.json()) as SysOverview;
       setData(json);
+      if (json.legalNotice) {
+        setLegalForm(json.legalNotice);
+      }
       if (json.tenants.length > 0) {
         setBillTenantId((prev) => prev || json.tenants[0].id);
       }
@@ -237,6 +275,15 @@ export function SysadminClient({
     });
   };
 
+  const toggleTenantExpanded = (tenantId: string) => {
+    setExpandedTenantIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(tenantId)) next.delete(tenantId);
+      else next.add(tenantId);
+      return next;
+    });
+  };
+
   const tenantMap = useMemo(() => {
     const map = new Map<string, SysTenantRow>();
     for (const t of data?.tenants || []) {
@@ -245,38 +292,70 @@ export function SysadminClient({
     return map;
   }, [data]);
 
-  const filteredDirectoryRows = useMemo(() => {
+  const filteredTenants = useMemo(() => {
     if (!data) return [];
     const q = searchQuery.trim().toLowerCase();
-    return data.directoryRows.filter((row) => {
-      if (!selectedCategories.has(row.fourCategory)) return false;
+    return data.tenants.filter((t) => {
+      if (!selectedCategories.has(t.fourCategory)) return false;
       if (!q) return true;
-      return (
-        row.userName.toLowerCase().includes(q) ||
-        row.email.toLowerCase().includes(q) ||
-        row.tenantName.toLowerCase().includes(q) ||
-        row.tenantNumber.toLowerCase().includes(q) ||
-        row.tenantCode.toLowerCase().includes(q)
+      if (
+        t.name.toLowerCase().includes(q) ||
+        t.tenantNumber.toLowerCase().includes(q) ||
+        t.tenantCode.toLowerCase().includes(q) ||
+        t.planCode.toLowerCase().includes(q) ||
+        t.planName.toLowerCase().includes(q)
+      ) {
+        return true;
+      }
+      return (t.members || []).some(
+        (m) =>
+          m.displayName.toLowerCase().includes(q) ||
+          m.email.toLowerCase().includes(q)
       );
     });
   }, [data, selectedCategories, searchQuery]);
 
+  const handleSaveLegalNotice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingLegal(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/sysadmin/legal", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(legalForm),
+      });
+      const out = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        legalNotice?: LegalNoticeConfig;
+        error?: string;
+      };
+      if (!res.ok || !out.ok) {
+        setMsg(out.error || "特商法表記の保存に失敗しました。");
+        return;
+      }
+      if (out.legalNotice) {
+        setLegalForm(out.legalNotice);
+      }
+      setMsg("特定商取引法に基づく表記を保存し、公開ページへ即時反映しました。");
+    } finally {
+      setSavingLegal(false);
+    }
+  };
+
   const handleIssueTenant = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg(null);
-    const tenantType = newPlan.startsWith("CORPORATE")
-      ? "CORPORATE"
-      : "PERSONAL";
+    const isPersonal = newPlanCode.startsWith("PERSONAL_");
     const res = await fetch("/api/sysadmin/tenants", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: newName,
-        tenantType,
-        planType: newPlan,
+        planCode: newPlanCode,
         adminEmail: newAdminEmail,
         adminName: newAdminName,
-        maxBillableSeats: newSeats,
+        maxUsers: isPersonal ? 1 : Math.max(1, newMaxUsers),
       }),
     });
     const out = (await res.json()) as {
@@ -500,9 +579,6 @@ export function SysadminClient({
               <div className="font-bold text-base leading-tight">
                 FitCAD システム管理
               </div>
-              <div className="text-[11px] text-slate-400">
-                専用セッション分離稼働中（{sysadminUser.gateVia === "ip" ? "許可固定IP" : "承認済み端末"}）
-              </div>
             </div>
           </div>
 
@@ -534,9 +610,6 @@ export function SysadminClient({
             <h1 className="text-2xl font-bold">
               FitCAD システム管理コンソール
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              許可固定IPまたは承認済み端末のOR条件および専用セッション Cookie で保護中（未認可時は0バイト404応答）
-            </p>
           </div>
           {msg && (
             <div className="rounded-lg bg-purple-50 dark:bg-purple-950 border border-purple-300 dark:border-purple-800 px-3.5 py-2 text-xs font-medium text-purple-800 dark:text-purple-200">
@@ -549,12 +622,13 @@ export function SysadminClient({
         <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 text-xs font-semibold">
           {(
             [
-              ["directory", "ユーザーとテナント一元管理（4分類検索）"],
+              ["directory", "テナントとユーザー管理"],
               ["api_gateway", "外部API公開制御 / ooicp連携窓口"],
-              ["quotas", "3層クォータデフォルト設定"],
+              ["quotas", "3層クォータ規定値"],
               ["billing", "法人入金消込履歴"],
               ["ads", "無料枠広告管理"],
               ["devices", "承認済み端末管理"],
+              ["legal", "特商法表記"],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -627,7 +701,7 @@ export function SysadminClient({
                   <div className="rounded-xl border-2 border-purple-500 bg-white dark:bg-slate-900 p-5 space-y-4 text-xs">
                     <div className="flex items-center justify-between">
                       <div className="font-bold text-sm">
-                        個別クォータ・干渉チェック上限設定: {editingTenant.name} (6桁番号:{" "}
+                        個別クォータと干渉チェック上限設定: {editingTenant.name} (6桁番号:{" "}
                         {editingTenant.tenantNumber})
                       </div>
                       <button
@@ -640,23 +714,42 @@ export function SysadminClient({
                     </div>
                     <div className="grid sm:grid-cols-5 gap-3 items-end">
                       <div>
-                        <label className="block mb-1 font-medium">プランコード</label>
+                        <label className="block mb-1 font-medium">プラン</label>
                         <select
                           defaultValue={editingTenant.planCode}
                           id={`plan-select-${editingTenant.id}`}
                           className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
                         >
-                          {Object.values(PLAN_DEFINITIONS)
-                            .filter((p) => p.tenantType === editingTenant.tenantType)
-                            .map((p) => (
-                              <option key={p.code} value={p.code}>
-                                {p.name}
-                              </option>
-                            ))}
+                          {(() => {
+                            const tType =
+                              editingTenant.tenantType === "CORPORATE"
+                                ? "CORPORATE"
+                                : "PERSONAL";
+                            const opts = SYSADMIN_PLAN_OPTIONS[tType];
+                            const hasCurrent = opts.some(
+                              (o) => o.code === editingTenant.planCode
+                            );
+                            return (
+                              <>
+                                {opts.map((opt) => (
+                                  <option key={opt.code} value={opt.code}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                                {!hasCurrent && (
+                                  <option value={editingTenant.planCode}>
+                                    {PLAN_DEFINITIONS[
+                                      editingTenant.planCode as keyof typeof PLAN_DEFINITIONS
+                                    ]?.name || editingTenant.planCode}
+                                  </option>
+                                )}
+                              </>
+                            );
+                          })()}
                         </select>
                       </div>
                       <div>
-                        <label className="block mb-1 font-medium">シート上限</label>
+                        <label className="block mb-1 font-medium">最大ユーザー数</label>
                         <input
                           type="number"
                           min={1}
@@ -768,121 +861,231 @@ export function SysadminClient({
                   </div>
                 )}
 
-                {/* Unified Cross-Table */}
+                {/* Tenant-Centric Accordion Table */}
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 bg-slate-50/70 dark:bg-slate-950/50">
+                        <th className="p-3 w-8"></th>
                         <th className="p-3">4分類</th>
-                        <th className="p-3">ユーザー / メール</th>
                         <th className="p-3">テナント (6桁番号)</th>
-                        <th className="p-3">プラン名 / ロール</th>
-                        <th className="p-3">人数</th>
+                        <th className="p-3">プラン</th>
+                        <th className="p-3">ユーザー数</th>
                         <th className="p-3">利用クォータ / 干渉回数</th>
                         <th className="p-3">Stripe状態</th>
-                        <th className="p-3">最終ログイン</th>
                         <th className="p-3 text-right">操作</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {filteredDirectoryRows.map((row) => {
-                        const tInfo = tenantMap.get(row.tenantId);
-                        return (
-                          <tr
-                            key={row.membershipId}
-                            className={
-                              row.isSuspended ||
-                              !row.tenantActive ||
-                              row.membershipStatus === "REVOKED"
-                                ? "opacity-55 bg-rose-50/30 dark:bg-rose-950/10"
-                                : ""
-                            }
-                          >
-                            <td className="p-3 whitespace-nowrap">
-                              <span
-                                className={`rounded-full px-2.5 py-0.5 font-bold ${CATEGORY_BADGE_STYLES[row.fourCategory]}`}
-                              >
-                                {row.fourCategoryLabel}
-                              </span>
-                            </td>
-                            <td className="p-3">
-                              <div className="font-semibold">{row.userName}</div>
-                              <div className="text-slate-500">{row.email}</div>
-                            </td>
-                            <td className="p-3">
-                              <div className="font-semibold">{row.tenantName}</div>
-                              <div className="font-mono text-slate-500">
-                                #{row.tenantNumber} ({row.tenantCode})
-                              </div>
-                            </td>
-                            <td className="p-3">
-                              <div className="font-bold">{row.planCode}</div>
-                              <div className="text-slate-500">
-                                {row.role} ({row.membershipStatus})
-                              </div>
-                            </td>
-                            <td className="p-3 whitespace-nowrap font-mono">
-                              {tInfo?.billableSeats ?? 1} / {row.seatLimit}
-                            </td>
-                            <td className="p-3 whitespace-nowrap">
-                              <div>
-                                図面: {row.usedDrawingCount} / {row.maxDrawings}
-                              </div>
-                              <div className="text-slate-500">
-                                {row.usedDbMb} / {row.storageLimitMb} MB | 干渉:{" "}
-                                {row.clashCheckUsedCount} /{" "}
-                                {row.clashCheckMonthlyLimit === null
-                                  ? "無制限"
-                                  : row.clashCheckMonthlyLimit}
-                              </div>
-                            </td>
-                            <td className="p-3 whitespace-nowrap">
-                              <span className="font-mono font-semibold">
-                                {row.stripeStatus}
-                              </span>
-                            </td>
-                            <td className="p-3 whitespace-nowrap text-slate-500">
-                              {row.lastLoginAt
-                                ? new Date(row.lastLoginAt).toLocaleString("ja-JP")
-                                : "-"}
-                            </td>
-                            <td className="p-3 whitespace-nowrap text-right space-x-1.5">
-                              <button
-                                type="button"
-                                data-testid={`sysadmin-edit-tenant-${row.tenantNumber}`}
-                                onClick={() => setEditingTenantId(row.tenantId)}
-                                className="rounded border border-purple-300 dark:border-purple-700 px-2 py-1 font-semibold text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950"
-                              >
-                                上限変更
-                              </button>
-                              <button
-                                type="button"
-                                data-testid={`sysadmin-suspend-user-${row.userId}`}
-                                onClick={() =>
-                                  void handleToggleSuspendUser(
-                                    row.userId,
-                                    !row.isSuspended
-                                  )
-                                }
-                                className={`rounded border px-2 py-1 font-semibold ${
-                                  row.isSuspended
-                                    ? "border-emerald-400 text-emerald-700"
-                                    : "border-rose-300 text-rose-700"
+                      {filteredTenants.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="p-6 text-center text-slate-400">
+                            条件に一致するテナントはありません。
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredTenants.map((tenant) => {
+                          const q = searchQuery.trim().toLowerCase();
+                          const memberMatchesQuery =
+                            q.length > 0 &&
+                            (tenant.members || []).some(
+                              (m) =>
+                                m.displayName.toLowerCase().includes(q) ||
+                                m.email.toLowerCase().includes(q)
+                            );
+                          const isExpanded =
+                            expandedTenantIds.has(tenant.id) || memberMatchesQuery;
+                          const usedDbMb = Number(
+                            (tenant.usedDbBytes / (1024 * 1024)).toFixed(2)
+                          );
+                          return (
+                            <React.Fragment key={tenant.id}>
+                              <tr
+                                data-testid={`sysadmin-tenant-row-${tenant.tenantNumber}`}
+                                onClick={() => toggleTenantExpanded(tenant.id)}
+                                className={`cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 transition ${
+                                  !tenant.isActive
+                                    ? "opacity-55 bg-rose-50/30 dark:bg-rose-950/10"
+                                    : ""
                                 }`}
                               >
-                                {row.isSuspended ? "再開" : "停止"}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleImpersonate(row.userId)}
-                                className="rounded bg-slate-800 hover:bg-slate-700 text-white px-2 py-1 font-semibold"
-                              >
-                                代理
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
+                                <td className="p-3 text-slate-400">
+                                  {isExpanded ? (
+                                    <ChevronDown className="h-4 w-4" />
+                                  ) : (
+                                    <ChevronRight className="h-4 w-4" />
+                                  )}
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  <span
+                                    className={`rounded-full px-2.5 py-0.5 font-bold ${CATEGORY_BADGE_STYLES[tenant.fourCategory]}`}
+                                  >
+                                    {tenant.fourCategoryLabel}
+                                  </span>
+                                </td>
+                                <td className="p-3">
+                                  <div className="font-semibold">
+                                    {tenant.name}
+                                    {!tenant.isActive && (
+                                      <span className="ml-2 rounded bg-rose-100 text-rose-700 px-1.5 py-0.5 text-[10px] font-bold">
+                                        停止中
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="font-mono text-slate-500">
+                                    #{tenant.tenantNumber} ({tenant.tenantCode})
+                                  </div>
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  <div className="font-bold">{tenant.planName}</div>
+                                  <div className="font-mono text-[11px] text-slate-500">
+                                    {tenant.planCode}
+                                  </div>
+                                </td>
+                                <td className="p-3 whitespace-nowrap font-mono">
+                                  {tenant.billableSeats} / {tenant.seatLimit} 名
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  <div>
+                                    図面: {tenant.usedDrawingCount} /{" "}
+                                    {tenant.effectiveMaxDrawings}
+                                  </div>
+                                  <div className="text-slate-500">
+                                    {usedDbMb} / {tenant.storageLimitMb} MB | 干渉:{" "}
+                                    {tenant.clashCheckUsedCount} /{" "}
+                                    {tenant.clashCheckMonthlyLimit === null
+                                      ? "無制限"
+                                      : tenant.clashCheckMonthlyLimit}
+                                  </div>
+                                </td>
+                                <td className="p-3 whitespace-nowrap">
+                                  <span className="font-mono font-semibold">
+                                    {tenant.stripeStatus}
+                                  </span>
+                                </td>
+                                <td
+                                  className="p-3 whitespace-nowrap text-right"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <button
+                                    type="button"
+                                    data-testid={`sysadmin-edit-tenant-${tenant.tenantNumber}`}
+                                    onClick={() => setEditingTenantId(tenant.id)}
+                                    className="rounded border border-purple-300 dark:border-purple-700 px-2.5 py-1 font-semibold text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950"
+                                  >
+                                    上限変更
+                                  </button>
+                                </td>
+                              </tr>
+                              {isExpanded && (
+                                <tr
+                                  data-testid={`sysadmin-tenant-members-${tenant.tenantNumber}`}
+                                  className="bg-slate-50/90 dark:bg-slate-950/60"
+                                >
+                                  <td colSpan={8} className="p-3 pl-10">
+                                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+                                      <table className="w-full text-left text-xs border-collapse">
+                                        <thead>
+                                          <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 text-[11px]">
+                                            <th className="px-3 py-2">表示名</th>
+                                            <th className="px-3 py-2">Google メール</th>
+                                            <th className="px-3 py-2">ロール</th>
+                                            <th className="px-3 py-2">状態</th>
+                                            <th className="px-3 py-2">最終ログイン</th>
+                                            <th className="px-3 py-2 text-right">操作</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                          {(tenant.members || []).length === 0 ? (
+                                            <tr>
+                                              <td
+                                                colSpan={6}
+                                                className="px-3 py-3 text-slate-400"
+                                              >
+                                                所属ユーザーはまだ登録されていません。
+                                              </td>
+                                            </tr>
+                                          ) : (
+                                            (tenant.members || []).map((m) => (
+                                              <tr
+                                                key={m.membershipId}
+                                                className={
+                                                  m.isSuspended ||
+                                                  m.membershipStatus === "REVOKED"
+                                                    ? "opacity-60"
+                                                    : ""
+                                                }
+                                              >
+                                                <td className="px-3 py-2 font-semibold">
+                                                  {m.displayName}
+                                                </td>
+                                                <td className="px-3 py-2 font-mono text-slate-500">
+                                                  {m.email}
+                                                </td>
+                                                <td className="px-3 py-2 whitespace-nowrap">
+                                                  {tenant.tenantType === "PERSONAL"
+                                                    ? "本人 (OWNER)"
+                                                    : m.role}
+                                                </td>
+                                                <td className="px-3 py-2 whitespace-nowrap">
+                                                  {m.isSuspended ? (
+                                                    <span className="rounded bg-rose-100 text-rose-700 px-1.5 py-0.5 text-[10px] font-bold">
+                                                      停止中
+                                                    </span>
+                                                  ) : (
+                                                    <span className="rounded bg-emerald-100 text-emerald-800 px-1.5 py-0.5 text-[10px] font-bold">
+                                                      {m.membershipStatus}
+                                                    </span>
+                                                  )}
+                                                </td>
+                                                <td className="px-3 py-2 whitespace-nowrap text-slate-500">
+                                                  {m.lastLoginAt
+                                                    ? new Date(
+                                                        m.lastLoginAt
+                                                      ).toLocaleString("ja-JP")
+                                                    : "-"}
+                                                </td>
+                                                <td className="px-3 py-2 whitespace-nowrap text-right space-x-1.5">
+                                                  <button
+                                                    type="button"
+                                                    data-testid={`sysadmin-suspend-user-${m.userId}`}
+                                                    onClick={() =>
+                                                      void handleToggleSuspendUser(
+                                                        m.userId,
+                                                        !m.isSuspended
+                                                      )
+                                                    }
+                                                    className={`rounded border px-2 py-1 font-semibold ${
+                                                      m.isSuspended
+                                                        ? "border-emerald-400 text-emerald-700"
+                                                        : "border-rose-300 text-rose-700"
+                                                    }`}
+                                                  >
+                                                    {m.isSuspended ? "再開" : "停止"}
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      void handleImpersonate(m.userId)
+                                                    }
+                                                    className="rounded bg-slate-800 hover:bg-slate-700 text-white px-2 py-1 font-semibold"
+                                                  >
+                                                    代理ログイン
+                                                  </button>
+                                                </td>
+                                              </tr>
+                                            ))
+                                          )}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
+                            </React.Fragment>
+                          );
+                        })
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -904,11 +1107,14 @@ export function SysadminClient({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs mb-1">初期管理者メール</label>
+                    <label className="block text-xs mb-1">
+                      初期管理者 Google メール
+                    </label>
                     <input
                       type="email"
                       required
-                      placeholder="admin@example.co.jp"
+                      placeholder="google-account@gmail.com"
+                      title="Googleログインに使用するアカウントのメールアドレスを入力してください"
                       value={newAdminEmail}
                       onChange={(e) => setNewAdminEmail(e.target.value)}
                       className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
@@ -927,28 +1133,49 @@ export function SysadminClient({
                   <div>
                     <label className="block text-xs mb-1">初期プラン</label>
                     <select
-                      value={newPlan}
-                      onChange={(e) => setNewPlan(e.target.value)}
+                      data-testid="sysadmin-new-plan-select"
+                      value={newPlanCode}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setNewPlanCode(next);
+                        if (next.startsWith("PERSONAL_")) {
+                          setNewMaxUsers(1);
+                        } else if (newMaxUsers <= 1) {
+                          setNewMaxUsers(5);
+                        }
+                      }}
                       className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
                     >
-                      <option value="CORPORATE_FREE">法人無料トライアル</option>
-                      <option value="CORPORATE_PAID">法人有料</option>
-                      <option value="PERSONAL_FREE">個人無料</option>
-                      <option value="PERSONAL_PAID">個人有料</option>
+                      <optgroup label="法人">
+                        {SYSADMIN_PLAN_OPTIONS.CORPORATE.map((opt) => (
+                          <option key={opt.code} value={opt.code}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="個人">
+                        {SYSADMIN_PLAN_OPTIONS.PERSONAL.map((opt) => (
+                          <option key={opt.code} value={opt.code}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </optgroup>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs mb-1">最大シート数</label>
+                    <label className="block text-xs mb-1">最大ユーザー数</label>
                     <input
                       type="number"
                       min={1}
-                      value={newSeats}
-                      onChange={(e) => setNewSeats(Number(e.target.value))}
-                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
+                      disabled={newPlanCode.startsWith("PERSONAL_")}
+                      value={newPlanCode.startsWith("PERSONAL_") ? 1 : newMaxUsers}
+                      onChange={(e) => setNewMaxUsers(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60 px-2.5 py-1.5 text-xs"
                     />
                   </div>
                   <button
                     type="submit"
+                    data-testid="sysadmin-issue-tenant-btn"
                     className="rounded-lg bg-purple-600 hover:bg-purple-700 px-4 py-2 text-xs font-bold text-white"
                   >
                     テナント新規発行
@@ -1571,6 +1798,292 @@ export function SysadminClient({
                   </table>
                 </div>
               </div>
+            )}
+
+            {/* TAB 7: Legal Notice Editor (/legal) */}
+            {activeTab === "legal" && (
+              <form
+                onSubmit={handleSaveLegalNotice}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+                  <div>
+                    <h2 className="text-base font-bold">
+                      特定商取引法に基づく表記
+                    </h2>
+                  </div>
+                  <a
+                    href="/legal"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>公開ページを確認</span>
+                  </a>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block mb-1 font-semibold">販売事業者名</label>
+                    <input
+                      type="text"
+                      required
+                      data-testid="legal-input-sellerName"
+                      value={legalForm.sellerName}
+                      onChange={(e) =>
+                        setLegalForm({ ...legalForm, sellerName: e.target.value })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-1 font-semibold">運営統括責任者</label>
+                    <input
+                      type="text"
+                      required
+                      value={legalForm.representativeName}
+                      onChange={(e) =>
+                        setLegalForm({
+                          ...legalForm,
+                          representativeName: e.target.value,
+                        })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-1 font-semibold">郵便番号</label>
+                    <input
+                      type="text"
+                      required
+                      value={legalForm.postalCode}
+                      onChange={(e) =>
+                        setLegalForm({ ...legalForm, postalCode: e.target.value })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-1 font-semibold">最終更新日</label>
+                    <input
+                      type="text"
+                      required
+                      value={legalForm.effectiveDate}
+                      onChange={(e) =>
+                        setLegalForm({
+                          ...legalForm,
+                          effectiveDate: e.target.value,
+                        })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block mb-1 font-semibold">所在地</label>
+                    <input
+                      type="text"
+                      required
+                      value={legalForm.address}
+                      onChange={(e) =>
+                        setLegalForm({ ...legalForm, address: e.target.value })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-1 font-semibold">電話番号</label>
+                    <input
+                      type="text"
+                      required
+                      value={legalForm.contactPhone}
+                      onChange={(e) =>
+                        setLegalForm({
+                          ...legalForm,
+                          contactPhone: e.target.value,
+                        })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-1 font-semibold">メールアドレス</label>
+                    <input
+                      type="email"
+                      required
+                      value={legalForm.contactEmail}
+                      onChange={(e) =>
+                        setLegalForm({
+                          ...legalForm,
+                          contactEmail: e.target.value,
+                        })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-1 font-semibold">サービス名</label>
+                    <input
+                      type="text"
+                      required
+                      value={legalForm.serviceName}
+                      onChange={(e) =>
+                        setLegalForm({ ...legalForm, serviceName: e.target.value })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="block mb-1 font-semibold">販売URL</label>
+                    <input
+                      type="text"
+                      required
+                      value={legalForm.publicUrl}
+                      onChange={(e) =>
+                        setLegalForm({ ...legalForm, publicUrl: e.target.value })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block mb-1 font-semibold">受付時間</label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={legalForm.businessHours}
+                      onChange={(e) =>
+                        setLegalForm({
+                          ...legalForm,
+                          businessHours: e.target.value,
+                        })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block mb-1 font-semibold">
+                      商品代金以外の必要料金
+                    </label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={legalForm.additionalFees}
+                      onChange={(e) =>
+                        setLegalForm({
+                          ...legalForm,
+                          additionalFees: e.target.value,
+                        })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block mb-1 font-semibold">支払方法</label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={legalForm.paymentMethods}
+                      onChange={(e) =>
+                        setLegalForm({
+                          ...legalForm,
+                          paymentMethods: e.target.value,
+                        })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block mb-1 font-semibold">支払時期</label>
+                    <textarea
+                      rows={3}
+                      required
+                      value={legalForm.paymentTiming}
+                      onChange={(e) =>
+                        setLegalForm({
+                          ...legalForm,
+                          paymentTiming: e.target.value,
+                        })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block mb-1 font-semibold">
+                      役務または商品の引渡時期
+                    </label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={legalForm.deliveryTiming}
+                      onChange={(e) =>
+                        setLegalForm({
+                          ...legalForm,
+                          deliveryTiming: e.target.value,
+                        })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block mb-1 font-semibold">
+                      解約および返品と返金に関する条件
+                    </label>
+                    <textarea
+                      rows={4}
+                      required
+                      value={legalForm.cancellationPolicy}
+                      onChange={(e) =>
+                        setLegalForm({
+                          ...legalForm,
+                          cancellationPolicy: e.target.value,
+                        })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block mb-1 font-semibold">サポート体制</label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={legalForm.supportPolicy}
+                      onChange={(e) =>
+                        setLegalForm({
+                          ...legalForm,
+                          supportPolicy: e.target.value,
+                        })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block mb-1 font-semibold">動作環境</label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={legalForm.operatingEnvironment}
+                      onChange={(e) =>
+                        setLegalForm({
+                          ...legalForm,
+                          operatingEnvironment: e.target.value,
+                        })
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="submit"
+                    disabled={savingLegal}
+                    data-testid="sysadmin-save-legal-btn"
+                    className="rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-50 px-5 py-2 font-bold text-white"
+                  >
+                    {savingLegal ? "保存中..." : "特商法表記を保存"}
+                  </button>
+                </div>
+              </form>
             )}
           </>
         )}

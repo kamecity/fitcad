@@ -51,9 +51,14 @@ enum DrawingCommentStatus {
 enum PlanCode {
   PERSONAL_FREE
   PERSONAL_ADFREE
+  PERSONAL_MINI
+  PERSONAL_BASIC
   PERSONAL_PRO
   PERSONAL_MAX
   CORP_FREE
+  CORP_MINI
+  CORP_BASIC
+  CORP_PRO
   CORP_STANDARD
 }
 
@@ -90,6 +95,7 @@ model SystemConfig {
   corporatePaidMaxDbBytes  BigInt   @default(107374182400) // 100 GB
   externalApiEnabled       Boolean  @default(false) // 全体スイッチ: 外部 API 公開可否（既定 OFF）
   defaultLanguage          String   @default("ja")
+  legalNoticeJson          Json?
   updatedAt                DateTime @updatedAt
 }
 

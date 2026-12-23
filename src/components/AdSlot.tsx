@@ -10,8 +10,13 @@ export function isAdPlanEligible(planType?: string | null, showsAds?: boolean): 
     planType === "PERSONAL_PAID" ||
     planType === "CORPORATE_PAID" ||
     planType === "PERSONAL_ADFREE" ||
+    planType === "PERSONAL_MINI" ||
+    planType === "PERSONAL_BASIC" ||
     planType === "PERSONAL_PRO" ||
     planType === "PERSONAL_MAX" ||
+    planType === "CORP_MINI" ||
+    planType === "CORP_BASIC" ||
+    planType === "CORP_PRO" ||
     planType === "CORP_STANDARD"
   ) {
     return false;

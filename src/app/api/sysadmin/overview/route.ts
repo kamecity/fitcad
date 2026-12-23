@@ -14,6 +14,7 @@ import {
   getPlanDefinition,
   resolveFourCategory,
 } from "@/lib/plans";
+import { normalizeLegalNoticeConfig } from "@/lib/legal";
 
 export async function GET() {
   const ctx = await getSysadminAuthenticatedContext();
@@ -88,6 +89,7 @@ export async function GET() {
       ),
       defaultLanguage: sysConfig.defaultLanguage,
     },
+    legalNotice: normalizeLegalNoticeConfig(sysConfig.legalNoticeJson),
     tenants: tenants.map((t) => {
       const layer1 = resolveLayer1PlanDefaults(sysConfig, t.planType);
       const planDef = getPlanDefinition(t.planCode);
@@ -102,6 +104,38 @@ export async function GET() {
       const seatLimit = Math.max(1, t.seatLimit || t.maxBillableSeats || 1);
       const clashUsedCount =
         t.clashCheckUsedMonth === currentMonth ? t.clashCheckUsedCount : 0;
+
+      const memberUserIds = new Set<string>();
+      const members = t.memberships.map((m) => {
+        memberUserIds.add(m.user.id);
+        return {
+          membershipId: m.id,
+          userId: m.user.id,
+          displayName: m.user.displayName,
+          email: m.user.email,
+          role: m.role as string,
+          membershipStatus: m.status as string,
+          isSuspended: m.user.isSuspended || !m.user.isActive,
+          lastLoginAt: m.user.lastLoginAt,
+        };
+      });
+      for (const u of t.users) {
+        if (!memberUserIds.has(u.id)) {
+          members.push({
+            membershipId: `legacy-${u.id}`,
+            userId: u.id,
+            displayName: u.displayName,
+            email: u.email,
+            role:
+              u.tenantRole === "ADMIN_AND_USER" || u.tenantRole === "ADMIN_ONLY"
+                ? "OWNER"
+                : "MEMBER",
+            membershipStatus: u.isActive ? "ACTIVE" : "REVOKED",
+            isSuspended: u.isSuspended || !u.isActive,
+            lastLoginAt: u.lastLoginAt,
+          });
+        }
+      }
 
       return {
         id: t.id,
@@ -166,6 +200,7 @@ export async function GET() {
           isBillable:
             u.isActive && !u.isSuspended && hasCadLicenseRole(u.tenantRole),
         })),
+        members,
       };
     }),
     directoryRows: memberships.map((m) => {

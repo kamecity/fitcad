@@ -24,7 +24,6 @@ export default async function SysadminPage() {
       sysadminUser={{
         displayName: ctx.user.displayName,
         email: ctx.user.email,
-        gateVia: ctx.gateVia,
       }}
     />
   );

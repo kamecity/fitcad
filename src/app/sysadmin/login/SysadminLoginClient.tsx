@@ -2,26 +2,19 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Lock, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import { signInWithGoogleMinimalScope } from "@/lib/firebase-client";
 
 export function SysadminLoginClient({
   firebaseReady,
   showDevLogin,
-  gateVia,
 }: {
   firebaseReady: boolean;
   showDevLogin: boolean;
-  gateVia: "ip" | "env_device" | "db_device";
 }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const gateLabel =
-    gateVia === "ip"
-      ? "許可固定IPで到達確認済み"
-      : "承認済み管理端末で到達確認済み";
 
   const handleGoogleLogin = async () => {
     setErrorMsg(null);
@@ -93,13 +86,6 @@ export function SysadminLoginClient({
           <h1 className="text-xl font-bold tracking-tight">
             FitCAD システム管理ログイン
           </h1>
-          <p className="text-xs text-slate-400 leading-relaxed">
-            許可された管理者Googleアカウントのみでサインインできます。通常ユーザーセッションとは完全に分離されています。
-          </p>
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-3 py-1 text-[11px] font-semibold text-emerald-300">
-            <Lock className="h-3 w-3" />
-            <span>{gateLabel}</span>
-          </div>
         </div>
 
         {errorMsg && (

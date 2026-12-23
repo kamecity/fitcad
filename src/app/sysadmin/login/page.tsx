@@ -26,7 +26,6 @@ export default async function SysadminLoginPage() {
     <SysadminLoginClient
       firebaseReady={isFirebaseClientConfigured()}
       showDevLogin={isLocalDevLoginEnabled()}
-      gateVia={gate.via}
     />
   );
 }
