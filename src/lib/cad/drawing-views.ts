@@ -78,16 +78,20 @@ export type ExtractedEntityCategory =
   | "dimension"
   | "gridAxis"
   | "dashed"
+  | "hatching"
   | "annotation"
   | "sheetFrame"
   | "symbolBox"
   | "crossDiag";
+
+export type ModelPartStatus = "cropping" | "selecting" | "done";
 
 export interface DrawingViewEntityFilter {
   includeDesignLines: boolean;
   includeDimensions: boolean;
   includeGridAxes: boolean;
   includeDashedLines: boolean;
+  includeHatching: boolean;
   includeSheetFrame: boolean;
   includeSymbolBoxes: boolean;
   includeCrossDiags: boolean;
@@ -101,6 +105,7 @@ export const DEFAULT_VIEW_ENTITY_FILTER: DrawingViewEntityFilter = {
   includeDimensions: false,
   includeGridAxes: false,
   includeDashedLines: true,
+  includeHatching: false,
   includeSheetFrame: false,
   includeSymbolBoxes: false,
   includeCrossDiags: false,
@@ -162,6 +167,10 @@ export interface DrawingViewDefinition {
   scale: DrawingViewScaleCalibration;
   entityFilter?: DrawingViewEntityFilter;
   excludedEntityIds?: string[];
+  gridLabels?: Record<string, string>;
+  gridExcludedIds?: string[];
+  promotedGridEntityIds?: string[];
+  partStatus?: ModelPartStatus;
   canvasPosition?: CanvasPosition | null;
   layoutSlot?: PreModelSlotId | null;
   gridConnections?: PreModelGridConnection[];
@@ -330,6 +339,10 @@ export function normalizeEntityFilter(raw?: unknown): DrawingViewEntityFilter {
       typeof obj.includeDashedLines === "boolean"
         ? obj.includeDashedLines
         : DEFAULT_VIEW_ENTITY_FILTER.includeDashedLines,
+    includeHatching:
+      typeof obj.includeHatching === "boolean"
+        ? obj.includeHatching
+        : DEFAULT_VIEW_ENTITY_FILTER.includeHatching,
     includeSheetFrame:
       typeof obj.includeSheetFrame === "boolean"
         ? obj.includeSheetFrame
@@ -561,6 +574,50 @@ export function normalizeDrawingViews(
       }
     }
 
+    let gridLabels: Record<string, string> | undefined;
+    if (obj.gridLabels && typeof obj.gridLabels === "object" && !Array.isArray(obj.gridLabels)) {
+      const cleaned: Record<string, string> = {};
+      let cnt = 0;
+      for (const [k, v] of Object.entries(obj.gridLabels as Record<string, unknown>)) {
+        if (cnt >= 64) break;
+        const key = k.trim().slice(0, 80);
+        const val = typeof v === "string" ? v.trim().slice(0, 24) : "";
+        if (key && val) {
+          cleaned[key] = val;
+          cnt += 1;
+        }
+      }
+      if (cnt > 0) gridLabels = cleaned;
+    }
+
+    const gridExcludedIds = Array.isArray(obj.gridExcludedIds)
+      ? Array.from(
+          new Set(
+            obj.gridExcludedIds
+              .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+              .map((id) => id.trim().slice(0, 120))
+              .slice(0, 512)
+          )
+        )
+      : [];
+
+    const promotedGridEntityIds = Array.isArray(obj.promotedGridEntityIds)
+      ? Array.from(
+          new Set(
+            obj.promotedGridEntityIds
+              .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+              .map((id) => id.trim().slice(0, 120))
+              .slice(0, 512)
+          )
+        )
+      : [];
+
+    const rawStatus = typeof obj.partStatus === "string" ? obj.partStatus.trim() : "";
+    const partStatus: ModelPartStatus | undefined =
+      rawStatus === "cropping" || rawStatus === "selecting" || rawStatus === "done"
+        ? rawStatus
+        : undefined;
+
     out.push({
       id: viewId,
       label,
@@ -580,6 +637,10 @@ export function normalizeDrawingViews(
       },
       entityFilter: normalizeEntityFilter(obj.entityFilter),
       ...(excludedEntityIds.length > 0 ? { excludedEntityIds } : {}),
+      ...(gridLabels ? { gridLabels } : {}),
+      ...(gridExcludedIds.length > 0 ? { gridExcludedIds } : {}),
+      ...(promotedGridEntityIds.length > 0 ? { promotedGridEntityIds } : {}),
+      ...(partStatus ? { partStatus } : {}),
       ...(canvasPosition !== undefined ? { canvasPosition } : {}),
       ...(layoutSlot ? { layoutSlot } : {}),
       ...(gridConnections.length > 0 ? { gridConnections } : {}),
@@ -692,6 +753,9 @@ export function classifyEntityForExtraction(
   if (effStyle === "center" || /通り|芯|grid|axis|center/i.test(layerName)) {
     return "gridAxis";
   }
+  if (/ハッチ|斜線|網掛|塗り|hatch|pattern|shade|fill/i.test(layerName)) {
+    return "hatching";
+  }
   if (
     ent.id.startsWith("jww-dim-") ||
     /寸法|注記|文字|引出|補助|dim|note|annot|aux/i.test(layerName) ||
@@ -709,6 +773,7 @@ export interface NonStructuralAnalysis {
   sheetFrameIds: Set<string>;
   symbolBoxIds: Set<string>;
   crossDiagIds: Set<string>;
+  hatchingIds: Set<string>;
 }
 
 interface RawSegRec {
@@ -965,6 +1030,7 @@ export function analyzeNonStructuralEntities(
   const sheetFrameIds = new Set<string>();
   const symbolBoxIds = new Set<string>();
   const crossDiagIds = new Set<string>();
+  const hatchingIds = new Set<string>();
 
   const entities = cadData?.entities || [];
   const layerMap = new Map<string, CadLayer>();
@@ -1391,12 +1457,85 @@ export function analyzeNonStructuralEntities(
         }
       }
     }
+    // Rule 6: Geometric parallel diagonal hatching (>= 4 evenly spaced parallel diagonal lines)
+    const maxHatchLen = Math.max(docMaxDim * 0.35, 100);
+    const maxHatchSpacing = Math.max(docMaxDim * 0.04, 400);
+    const hatchBuckets = new Map<
+      number,
+      { entId: string; normalOff: number; alongOff: number; len: number }[]
+    >();
+    for (const s of diagSegs) {
+      if (s.len < 2 || s.len > maxHatchLen) continue;
+      if (crossDiagIds.has(s.entId) || sheetFrameIds.has(s.entId)) continue;
+      let deg = (Math.atan2(s.y2 - s.y1, s.x2 - s.x1) * 180) / Math.PI;
+      if (deg < 0) deg += 180;
+      if (deg >= 180) deg -= 180;
+      // Ignore near-horizontal / near-vertical lines (within 8 deg)
+      if (deg < 8 || deg > 172 || (deg > 82 && deg < 98)) continue;
+      const bin = Math.round(deg / 3) * 3;
+      const rad = (bin * Math.PI) / 180;
+      const nx = -Math.sin(rad);
+      const ny = Math.cos(rad);
+      const ux = Math.cos(rad);
+      const uy = Math.sin(rad);
+      const mx = (s.x1 + s.x2) / 2;
+      const my = (s.y1 + s.y2) / 2;
+      const list = hatchBuckets.get(bin) || [];
+      list.push({
+        entId: s.entId,
+        normalOff: mx * nx + my * ny,
+        alongOff: mx * ux + my * uy,
+        len: s.len,
+      });
+      hatchBuckets.set(bin, list);
+    }
+
+    for (const bucket of hatchBuckets.values()) {
+      if (bucket.length < 4) continue;
+      bucket.sort((a, b) => a.normalOff - b.normalOff);
+      // Group consecutive lines with close normal offset and nearby along-axis position
+      let run: typeof bucket = [bucket[0]];
+      const flushRun = () => {
+        if (run.length < 4) return;
+        const spacings: number[] = [];
+        for (let k = 1; k < run.length; k++) {
+          const sp = run[k].normalOff - run[k - 1].normalOff;
+          if (sp > 0.5) spacings.push(sp);
+        }
+        if (spacings.length < 3) return;
+        spacings.sort((a, b) => a - b);
+        const median = spacings[Math.floor(spacings.length / 2)];
+        if (median <= 0.5 || median > maxHatchSpacing) return;
+        const regularCount = spacings.filter(
+          (sp) => sp >= median * 0.4 && sp <= median * 2.5
+        ).length;
+        if (regularCount >= Math.max(3, Math.floor(spacings.length * 0.65))) {
+          for (const item of run) hatchingIds.add(item.entId);
+        }
+      };
+
+      for (let k = 1; k < bucket.length; k++) {
+        const prev = run[run.length - 1];
+        const curr = bucket[k];
+        const dNorm = curr.normalOff - prev.normalOff;
+        const dAlong = Math.abs(curr.alongOff - prev.alongOff);
+        const alongLimit = Math.max(prev.len, curr.len) * 1.8;
+        if (dNorm > 0.5 && dNorm <= maxHatchSpacing && dAlong <= alongLimit) {
+          run.push(curr);
+        } else {
+          flushRun();
+          run = [curr];
+        }
+      }
+      flushRun();
+    }
   }
 
   const result: NonStructuralAnalysis = {
     sheetFrameIds,
     symbolBoxIds,
     crossDiagIds,
+    hatchingIds,
   };
   nonStructuralCache.set(cadData, result);
   return result;
@@ -1408,10 +1547,16 @@ export function classifyEntityWithContext(
   analysis?: NonStructuralAnalysis
 ): ExtractedEntityCategory {
   const base = classifyEntityForExtraction(ent, layerMap);
-  if (base === "annotation" || base === "gridAxis" || base === "dimension") {
+  if (
+    base === "annotation" ||
+    base === "gridAxis" ||
+    base === "dimension" ||
+    base === "hatching"
+  ) {
     return base;
   }
   if (analysis) {
+    if (analysis.hatchingIds.has(ent.id)) return "hatching";
     if (analysis.sheetFrameIds.has(ent.id)) return "sheetFrame";
     if (analysis.crossDiagIds.has(ent.id)) return "crossDiag";
     if (analysis.symbolBoxIds.has(ent.id)) return "symbolBox";
@@ -1520,6 +1665,7 @@ export interface ExtractionCategoryCounts {
   dimension: number;
   gridAxis: number;
   dashed: number;
+  hatching: number;
   sheetFrame: number;
   symbolBox: number;
   crossDiag: number;
@@ -1646,6 +1792,7 @@ export function extractCroppedSegmentsAndCircles(
     maxCircles?: number;
     filter?: Partial<DrawingViewEntityFilter>;
     excludedEntityIds?: string[];
+    promotedGridEntityIds?: string[];
   }
 ): {
   segments: CroppedSegment2D[];
@@ -1658,6 +1805,7 @@ export function extractCroppedSegmentsAndCircles(
   const maxCircles = opts?.maxCircles ?? 80;
   const f = normalizeEntityFilter(opts?.filter);
   const manualExcludedSet = new Set(opts?.excludedEntityIds || []);
+  const promotedGridSet = new Set(opts?.promotedGridEntityIds || []);
   const excludedLayerSet = new Set(f.excludedLayerIds);
   const excludedColorSet = new Set(f.excludedColors.map((c) => normalizeColorKey(c)));
   const excludedStyleSet = new Set(f.excludedLineStyles.map((s) => s.toLowerCase()));
@@ -1681,6 +1829,7 @@ export function extractCroppedSegmentsAndCircles(
     dimension: 0,
     gridAxis: 0,
     dashed: 0,
+    hatching: 0,
     sheetFrame: 0,
     symbolBox: 0,
     crossDiag: 0,
@@ -1698,9 +1847,13 @@ export function extractCroppedSegmentsAndCircles(
   };
 
   for (const ent of entities) {
-    const category = classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
+    let category = classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
     if (category === "annotation") continue;
     if (!entityIntersectsBounds(ent, minX, maxX, minY, maxY, bounds)) continue;
+
+    if (promotedGridSet.has(ent.id) && category !== "hatching") {
+      category = "gridAxis";
+    }
 
     if (manualExcludedSet.has(ent.id)) {
       counts.excludedManually += 1;
@@ -1732,6 +1885,7 @@ export function extractCroppedSegmentsAndCircles(
       (category === "gridAxis" && !f.includeGridAxes) ||
       (category === "dashed" && !f.includeDashedLines) ||
       (category === "design" && !f.includeDesignLines) ||
+      (category === "hatching" && !f.includeHatching) ||
       (category === "sheetFrame" && !f.includeSheetFrame) ||
       (category === "symbolBox" && !f.includeSymbolBoxes) ||
       (category === "crossDiag" && !f.includeCrossDiags)

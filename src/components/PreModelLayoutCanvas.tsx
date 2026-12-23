@@ -544,10 +544,39 @@ export function PreModelLayoutCanvas({
         toGridId,
         toLabel,
       };
-      commitAllViews(attachGridConnectionsToViews(allViews, [...connections, newConn]));
-      setNotice(`通り芯「${fromLabel}」と「${toLabel}」を接続しました。`);
+      const nextConns = [...connections, newConn];
+      let nextViews = attachGridConnectionsToViews(allViews, nextConns);
+      const { viewAlignments: nextAlignments } = evaluatePreModelAlignment(
+        nextViews,
+        geometryByViewId,
+        nextConns
+      );
+      let autoNotice = `通り芯「${fromLabel}」と「${toLabel}」を接続しました。`;
+      for (const al of nextAlignments.values()) {
+        if (
+          al.connectionCount >= 2 &&
+          al.recommendedCalibrationFactor &&
+          al.recommendedScaleDenominator
+        ) {
+          const tv = nextViews.find((v) => v.id === al.targetViewId);
+          if (al.inconsistentDrawing) {
+            autoNotice = `図面不整合（通り芯スパン不一致）を検出しました（${tv?.label || "パーツ"}: ${al.summary}）。`;
+          } else if (al.status === "mismatch") {
+            nextViews = applyRecommendedAlignmentToViews(
+              nextViews,
+              al.targetViewId,
+              al,
+              geometryByViewId,
+              nextConns
+            );
+            autoNotice = `通り芯スパン比から「${tv?.label || "パーツ"}」の縮尺を 1/${al.recommendedScaleDenominator} へ自動調整しました。`;
+          }
+        }
+      }
+      commitAllViews(nextViews);
+      setNotice(autoNotice);
     },
-    [readOnly, connections, allViews, commitAllViews, setNotice]
+    [readOnly, connections, allViews, geometryByViewId, commitAllViews, setNotice]
   );
 
   const removeConnection = useCallback(
@@ -1942,32 +1971,46 @@ export function PreModelLayoutCanvas({
                   return (
                     <div
                       key={al.targetViewId}
-                      className="flex items-center justify-between gap-1 rounded border border-rose-800 bg-rose-950/60 px-1.5 py-1 text-rose-200"
+                      data-testid={al.inconsistentDrawing ? "premodel-inconsistent-warning" : undefined}
+                      className={`rounded border px-1.5 py-1 space-y-1 ${
+                        al.inconsistentDrawing
+                          ? "border-red-500 bg-red-950/80 text-red-100"
+                          : "border-rose-800 bg-rose-950/60 text-rose-200"
+                      }`}
                     >
-                      <span className="truncate font-semibold">
-                        {tv?.label || "パーツ"}: {al.summary}
-                      </span>
-                      {!readOnly && al.recommendedScaleDenominator && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const updated = applyRecommendedAlignmentToViews(
-                              allViews,
-                              al.targetViewId,
-                              al,
-                              geometryByViewId,
-                              connections
-                            );
-                            commitAllViews(updated);
-                            setNotice(
-                              `「${tv?.label || ""}」の縮尺を 1/${al.recommendedScaleDenominator} へ自動補正しました。`
-                            );
-                          }}
-                          className="shrink-0 inline-flex items-center gap-0.5 rounded bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 text-[9px] font-bold text-white"
-                        >
-                          <RotateCcw className="h-2.5 w-2.5" />
-                          <span>縮尺を自動補正</span>
-                        </button>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate font-bold">
+                          {al.inconsistentDrawing
+                            ? `図面不整合（通り芯スパン不一致）: ${tv?.label || "パーツ"}`
+                            : `${tv?.label || "パーツ"}: ${al.summary}`}
+                        </span>
+                        {!readOnly && al.recommendedScaleDenominator && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const updated = applyRecommendedAlignmentToViews(
+                                allViews,
+                                al.targetViewId,
+                                al,
+                                geometryByViewId,
+                                connections
+                              );
+                              commitAllViews(updated);
+                              setNotice(
+                                `「${tv?.label || ""}」の縮尺を通り芯スパン比から 1/${al.recommendedScaleDenominator} へ自動調整しました。`
+                              );
+                            }}
+                            className="shrink-0 inline-flex items-center gap-0.5 rounded bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 text-[9px] font-bold text-white"
+                          >
+                            <RotateCcw className="h-2.5 w-2.5" />
+                            <span>縮尺を自動調整</span>
+                          </button>
+                        )}
+                      </div>
+                      {al.inconsistentDrawing && (
+                        <div className="text-[9px] text-red-200">
+                          {al.summary}（元図面の通り芯間隔を確認してください）
+                        </div>
                       )}
                     </div>
                   );

@@ -369,6 +369,7 @@ export function build25DScene(
             maxCircles: 80,
             filter: view.entityFilter,
             excludedEntityIds: view.excludedEntityIds,
+            promotedGridEntityIds: view.promotedGridEntityIds,
           }
         );
         if (cropped.segments.length === 0 && cropped.circles.length === 0) {
@@ -564,6 +565,7 @@ export function build25DScene(
         return (
           cat !== "dimension" &&
           cat !== "gridAxis" &&
+          cat !== "hatching" &&
           cat !== "sheetFrame" &&
           cat !== "symbolBox" &&
           cat !== "crossDiag"

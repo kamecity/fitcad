@@ -138,6 +138,7 @@ export interface ViewPairAlignment {
   recommendedCalibrationFactor: number | null;
   recommendedScaleDenominator: number | null;
   status: "none" | "single" | "ok" | "mismatch";
+  inconsistentDrawing: boolean;
   maxDiffMm: number;
   summary: string;
   anchorOffsetLocal: { dx: number; dy: number } | null;
@@ -315,6 +316,8 @@ export function extractPreModelViewGeometry(
 
   const f = normalizeEntityFilter(view.entityFilter);
   const manualExcludedSet = new Set(view.excludedEntityIds || []);
+  const gridExcludedSet = new Set(view.gridExcludedIds || []);
+  const promotedGridSet = new Set(view.promotedGridEntityIds || []);
   const excludedLayerSet = new Set(f.excludedLayerIds);
   const excludedColorSet = new Set(f.excludedColors.map((c) => normalizeColorKey(c)));
   const excludedStyleSet = new Set(f.excludedLineStyles.map((s) => s.toLowerCase()));
@@ -382,11 +385,12 @@ export function extractPreModelViewGeometry(
   for (const ent of cadData?.entities || []) {
     if (manualExcludedSet.has(ent.id)) continue;
     const cat = classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
-    // モデル前配置では寸法線・テキスト・注記を常に除外する
+    // モデル前配置では寸法線、テキスト、注記を常に除外する
     if (cat === "dimension" || cat === "annotation") continue;
 
-    if (cat === "gridAxis") {
-      if (excludedLayerSet.has(ent.layerId)) continue;
+    const isPromotedGrid = promotedGridSet.has(ent.id);
+    if ((cat === "gridAxis" || isPromotedGrid) && cat !== "hatching") {
+      if (excludedLayerSet.has(ent.layerId) || gridExcludedSet.has(ent.id)) continue;
       if (ent.type === "line" || ent.type === "gridAxis") {
         const clipped = clipSegmentToRect(ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, bounds);
         if (!clipped) continue;
@@ -427,6 +431,7 @@ export function extractPreModelViewGeometry(
       excludedStyleSet.has(attrs.lineStyle) ||
       (cat === "design" && !f.includeDesignLines) ||
       (cat === "dashed" && !f.includeDashedLines) ||
+      (cat === "hatching" && !f.includeHatching) ||
       (cat === "sheetFrame" && !f.includeSheetFrame) ||
       (cat === "symbolBox" && !f.includeSymbolBoxes) ||
       (cat === "crossDiag" && !f.includeCrossDiags);
@@ -511,10 +516,18 @@ export function extractPreModelViewGeometry(
     }
   }
 
-  const gridLines =
+  const rawGridLines =
     gridFrags.length > 0
       ? mergeOrthogonalFrags(view.id, gridFrags, width, height, false)
       : mergeOrthogonalFrags(view.id, fallbackRefFrags, width, height, true);
+
+  const labelOverrides = view.gridLabels || {};
+  const gridLines = rawGridLines
+    .filter((g) => !gridExcludedSet.has(g.id))
+    .map((g) => {
+      const override = labelOverrides[g.id]?.trim();
+      return override ? { ...g, label: override } : g;
+    });
 
   return {
     viewId: view.id,
@@ -704,6 +717,7 @@ export function evaluatePreModelAlignment(
         recommendedCalibrationFactor: null,
         recommendedScaleDenominator: null,
         status: "single",
+        inconsistentDrawing: false,
         maxDiffMm: 0,
         summary: "1本接続済み（もう1本接続で自動判定）",
         anchorOffsetLocal: null,
@@ -821,8 +835,8 @@ export function evaluatePreModelAlignment(
       if (scaleMismatch || ratioMismatch) {
         const pct = Math.round((p.realTargetMm / p.realBaseMm - 1) * 1000) / 10;
         const msg = ratioMismatch
-          ? `比率不一致 (${formatSignedMm(internalDiffMm)})`
-          : `ズレ ${formatSignedMm(p.diffMm)}（推奨 1/${recommendedScaleDenominator}）`;
+          ? `図面不整合（通り芯スパン不一致 ${formatSignedMm(internalDiffMm)}）`
+          : `縮尺差 ${formatSignedMm(p.diffMm)}（自動算出 1/${recommendedScaleDenominator}）`;
         for (const idx of [p.i, p.j]) {
           if (!perItemStatus[idx].mismatch || absDiff >= Math.abs(perItemStatus[idx].diffMm)) {
             perItemStatus[idx] = {
@@ -874,13 +888,14 @@ export function evaluatePreModelAlignment(
       recommendedCalibrationFactor,
       recommendedScaleDenominator,
       status: overallStatus,
+      inconsistentDrawing: anyRatioMismatch,
       maxDiffMm: worstDiffMm,
       summary:
         overallStatus === "ok"
           ? `整合OK（${items.length}本接続）`
           : anyRatioMismatch
-            ? `比率不一致（最大 ${formatSignedMm(worstDiffMm)}）`
-            : `スパンズレ ${formatSignedMm(worstDiffMm)}（推奨 1/${recommendedScaleDenominator}）`,
+            ? `図面不整合（通り芯スパン不一致 最大 ${formatSignedMm(worstDiffMm)}）`
+            : `縮尺差 ${formatSignedMm(worstDiffMm)}（自動算出 1/${recommendedScaleDenominator}）`,
       anchorOffsetLocal,
     });
   }
@@ -924,7 +939,7 @@ export function applyRecommendedAlignmentToViews(
       ...v,
       scale: {
         ...v.scale,
-        calibrationMode: "two_point",
+        calibrationMode: "scale",
         calibrationFactor:
           Math.round(alignment.recommendedCalibrationFactor! * 10000) / 10000,
         scaleDenominator: alignment.recommendedScaleDenominator!,
