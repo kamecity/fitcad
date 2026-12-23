@@ -1854,3 +1854,36 @@
 - `src/app/api/models/[modelId]/clash-run/route.ts`
 - `src/generated/manual-data.json`
 - `output/result.md`
+
+
+## 35. `/sysadmin` 0バイト HTTP 404 遮断の原因調査・堅牢化・非PII拒否理由ログ追加
+
+### 原因特定結果
+1. **主原因（未ログイン状態での直接アクセス＝`no_session`）**
+   - 本番 Cloud Run のアクセスログを確認したところ、`https://fitcad.app` への `POST /api/auth/google`（Google ログイン完了リクエスト）は 0 件であり、`06:10:07Z` の `GET https://fitcad.app/api/auth/me` も未認証応答、`05:58:15Z` には Firebase 承認ドメイン外の `*.run.app` 側で `/login` が開かれていた。
+   - `06:14:11Z`・`06:18:51Z` の `GET https://fitcad.app/sysadmin` は **`fitcad_session` Cookie なし**で到達しており、`src/proxy.ts` はセキュリティ設計どおり **「`ADMIN_ALLOWED_IPS` かつ有効な署名済み `fitcad_session` Cookie（Google OAuth `ryosuke.kamei@gmail.com` / `SYSADMIN`）の AND 条件」** を満たさないため `/login` へリダイレクトせず DB 参照前に即座に **0バイト HTTP 404**（`0.005s`）を返していた。
+2. **確認済みの正常項目**
+   - `X-Forwarded-For` 解析（Cloud Run / GFE が末尾へ付与する IP 取得、`::ffff:`・ポート・角括弧除去）および実行時 `process.env.ADMIN_ALLOWED_IPS`（`43.244.58.126`）は正常動作。
+   - Firebase Auth の Google ログイン（`enabled: true`）および承認済みドメイン（`fitcad.app`）登録、Secret Manager シークレット（`FITCAD_SESSION_SECRET` / `NEXT_PUBLIC_FIREBASE_API_KEY` / `DATABASE_URL` の末尾改行なし）も正常。
+
+### 実施した最小修正（セキュリティ条件は一切緩和なし）
+- `src/lib/auth-guard.ts`：
+  - `getAllowedSysadminEmail()` を追加し、環境変数 `SYSADMIN_EMAIL` / `INITIAL_SYSADMIN_EMAIL`（Cloud Run に設定済み）を参照したうえで既定値 `ryosuke.kamei@gmail.com` と比較（小文字・トリム正規化）。
+  - `normalizeIp()` に前後引用符（`"` / `'`）と `/32` CIDR 接尾辞の除去を追加。
+  - 非 PII の拒否理由ログ関数 `logSysadminGuardDenied()`（`ip_mismatch` / `no_session` / `invalid_session` / `user_not_found` / `account_inactive` / `role_mismatch` / `email_mismatch` / `missing_google_sub`。IP・メール・Cookie・トークン・ユーザーIDは一切非出力）を追加し、`getSysadminAuthenticatedContext()` の全拒否分岐へ組み込み。
+- `src/proxy.ts`：
+  - `/sysadmin`・`/api/sysadmin/*` の拒否分岐で `logSysadminGuardDenied("proxy", path, reason, ...)` を出力してから従来どおり `createStealth404Response()`（0バイト HTTP 404）を返すように変更。
+
+### 検証・本番デプロイ結果
+- ローカル検証：`npm run generate:manual` / `npm run verify:i18n` / `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build` すべて PASS
+- ローカル E2E（`verify-sysadmin-guard.mjs`）：`no_session` / `ip_mismatch` / `invalid_session` / `role_mismatch` すべて 0バイト HTTP 404＋非PIIログ出力、`::ffff:43.244.58.126` および `10.0.0.1, 43.244.58.126` からの管理者アクセス HTTP 200、`/admin` の外部 IP（`203.0.113.99`）からの HTTP 200 を確認。
+- GitHub `origin/main` プッシュ（コミット `034f457`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `7f36e0eb-a8f9-4f15-9a51-8d1e811525b9`）`SUCCESS`
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00005-mnk`**
+- **本番 Cloud Logging 実測（`https://fitcad.app/sysadmin` 未認証プローブ）**：
+  - `STATUS=404` / `bytes=0` / `REMOTE_IP=43.244.58.126`
+  - `[sysadmin-guard] denied {"source":"proxy","path":"/sysadmin","reason":"no_session"}`（**`43.244.58.126` は IP チェックを通過し、セッション未付与のみで遮断されていることを本番ログで実証**）
+
+### 変更ファイル一覧
+- `src/lib/auth-guard.ts`
+- `src/proxy.ts`
+- `output/result.md`
