@@ -43,7 +43,7 @@ export function formatGuestCommentAuthor(params: {
   const name = (params.guestName || "").trim();
   const title = (params.guestTitle || "").trim();
   if (!name && !title) {
-    return "ゲスト";
+    return "匿名";
   }
   if (name && title) {
     return `${name}（${title}）`.slice(0, 120);
@@ -51,5 +51,5 @@ export function formatGuestCommentAuthor(params: {
   if (name) {
     return name.slice(0, 120);
   }
-  return `ゲスト（${title}）`.slice(0, 120);
+  return `匿名（${title}）`.slice(0, 120);
 }

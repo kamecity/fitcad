@@ -33,6 +33,7 @@ import { AdSlot } from "@/components/AdSlot";
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
 import { formatUpdatedAtJst } from "@/lib/format-jst-date";
 import type { EffectiveQuotaSummary } from "@/lib/quota";
+import { normalizeSysadminPlanCode } from "@/lib/sysadmin-plans";
 import {
   resolveEffectiveDrawingTitle,
   type NewDrawingInitialState,
@@ -159,12 +160,16 @@ export function ProjectsClient({
   hasCorporateWorkspace = false,
   isPersonalWorkspace = true,
   showsAds,
+  planCode,
 }: {
   navUser: NavUserSummary;
   hasCorporateWorkspace?: boolean;
   isPersonalWorkspace?: boolean;
   showsAds?: boolean;
+  planCode?: string;
 }) {
+  const showDrawingNumberColumn =
+    normalizeSysadminPlanCode(planCode) === "CORP_PRO";
   const { t } = useAppPreferences();
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -2039,11 +2044,11 @@ export function ProjectsClient({
                     : "この場所には図面がありません。「新規図面」または「図面取込」、あるいは左ツリーへのドラッグ＆ドロップで図面を配置できます。"}
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto fitcad-table-scroll">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-[11px] font-semibold text-slate-500">
-                        <th className="w-8 py-2 pl-3 pr-1">
+                        <th className="w-7 py-2 pl-2.5 pr-1">
                           <input
                             type="checkbox"
                             aria-label="すべて選択"
@@ -2065,49 +2070,51 @@ export function ProjectsClient({
                             className="h-3.5 w-3.5 rounded border-slate-300"
                           />
                         </th>
-                        <th
-                          className="py-2 px-2 whitespace-nowrap"
-                          aria-sort={
-                            sortField === "drawingNumber"
-                              ? sortDirection === "asc"
-                                ? "ascending"
-                                : "descending"
-                              : "none"
-                          }
-                        >
-                          <button
-                            type="button"
-                            data-testid="sort-col-drawingNumber"
-                            data-sort-dir={
+                        {showDrawingNumberColumn && (
+                          <th
+                            className="py-2 px-1.5 whitespace-nowrap"
+                            aria-sort={
                               sortField === "drawingNumber"
-                                ? sortDirection
+                                ? sortDirection === "asc"
+                                  ? "ascending"
+                                  : "descending"
                                 : "none"
                             }
-                            onClick={() => handleToggleSort("drawingNumber")}
-                            className={`inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 transition ${
-                              sortField === "drawingNumber"
-                                ? "text-blue-600 dark:text-blue-400 font-bold"
-                                : ""
-                            }`}
                           >
-                            <span>図面番号</span>
-                            {sortField === "drawingNumber" ? (
-                              <span
-                                aria-hidden="true"
-                                className="text-[10px] leading-none"
-                              >
-                                {sortDirection === "asc" ? "▲" : "▼"}
-                              </span>
-                            ) : (
-                              <ArrowUpDown
-                                aria-hidden="true"
-                                className="h-3 w-3 opacity-45"
-                              />
-                            )}
-                          </button>
-                        </th>
+                            <button
+                              type="button"
+                              data-testid="sort-col-drawingNumber"
+                              data-sort-dir={
+                                sortField === "drawingNumber"
+                                  ? sortDirection
+                                  : "none"
+                              }
+                              onClick={() => handleToggleSort("drawingNumber")}
+                              className={`inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 transition ${
+                                sortField === "drawingNumber"
+                                  ? "text-blue-600 dark:text-blue-400 font-bold"
+                                  : ""
+                              }`}
+                            >
+                              <span>図面番号</span>
+                              {sortField === "drawingNumber" ? (
+                                <span
+                                  aria-hidden="true"
+                                  className="text-[10px] leading-none"
+                                >
+                                  {sortDirection === "asc" ? "▲" : "▼"}
+                                </span>
+                              ) : (
+                                <ArrowUpDown
+                                  aria-hidden="true"
+                                  className="h-3 w-3 opacity-45"
+                                />
+                              )}
+                            </button>
+                          </th>
+                        )}
                         <th
-                          className="py-2 px-2"
+                          className="py-2 px-1.5"
                           aria-sort={
                             sortField === "title"
                               ? sortDirection === "asc"
@@ -2229,12 +2236,14 @@ export function ProjectsClient({
                                 className="h-3.5 w-3.5 rounded border-slate-300 disabled:opacity-40"
                               />
                             </td>
-                            <td className="py-1.5 px-2 align-middle whitespace-nowrap">
-                              <span className="rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 px-1.5 py-0.5 font-mono text-[11px] font-bold">
-                                {d.drawingNumber}
-                              </span>
-                            </td>
-                            <td className="py-1.5 px-2 align-middle max-w-[300px]">
+                            {showDrawingNumberColumn && (
+                              <td className="py-1.5 px-1.5 align-middle whitespace-nowrap">
+                                <span className="rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 px-1.5 py-0.5 font-mono text-[11px] font-bold">
+                                  {d.drawingNumber}
+                                </span>
+                              </td>
+                            )}
+                            <td className="py-1.5 px-1.5 align-middle w-full max-w-[180px] sm:max-w-[220px] lg:max-w-[260px] xl:max-w-[340px]">
                               <div className="flex items-center gap-1.5 truncate">
                                 <span
                                   className="font-bold truncate"
@@ -2374,10 +2383,10 @@ export function ProjectsClient({
                                       onClick={() => void openShareDrawingModal(d)}
                                       title="共有"
                                       aria-label="共有"
-                                      className="inline-flex items-center justify-center gap-1 rounded border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 p-1.5 lg:px-2 lg:py-1 text-[11px] font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                                      className="inline-flex items-center justify-center gap-1 rounded border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 p-1 xl:px-2 xl:py-1 text-[11px] font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950"
                                     >
-                                      <Share2 className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
-                                      <span className="hidden lg:inline">共有</span>
+                                      <Share2 className="h-3.5 w-3.5 xl:h-3 xl:w-3" />
+                                      <span className="hidden xl:inline">共有</span>
                                     </button>
                                     {d.canToggleProtect && (
                                       <button
@@ -2417,10 +2426,10 @@ export function ProjectsClient({
                                         onClick={() => openEditModal(d)}
                                         title="編集"
                                         aria-label="編集"
-                                        className="inline-flex items-center justify-center gap-1 rounded border border-slate-300 dark:border-slate-700 p-1.5 lg:px-2 lg:py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                        className="inline-flex items-center justify-center gap-1 rounded border border-slate-300 dark:border-slate-700 p-1 xl:px-2 xl:py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                                       >
-                                        <Pencil className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
-                                        <span className="hidden lg:inline">編集</span>
+                                        <Pencil className="h-3.5 w-3.5 xl:h-3 xl:w-3" />
+                                        <span className="hidden xl:inline">編集</span>
                                       </button>
                                     )}
                                   </>

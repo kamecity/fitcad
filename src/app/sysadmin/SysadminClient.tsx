@@ -15,11 +15,13 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import {
-  FOUR_CATEGORY_LABELS,
   type FourPlanCategory,
 } from "@/lib/plans";
 import {
+  ALL_UNIFIED_PLAN_CODES,
   DEFAULT_UNIFIED_PLAN_QUOTAS,
+  formatSysadminPlanWithKana,
+  getSysadminPlanKana,
   getSysadminPlanLabel,
   normalizeSysadminPlanCode,
   SYSADMIN_PLAN_OPTIONS,
@@ -179,18 +181,11 @@ interface SysOverview {
   }>;
 }
 
-const ALL_CATEGORIES: FourPlanCategory[] = [
-  "PERSONAL_FREE",
-  "PERSONAL_PAID",
-  "CORP_FREE",
-  "CORP_PAID",
-];
-
-const CATEGORY_BADGE_STYLES: Record<FourPlanCategory, string> = {
-  PERSONAL_FREE: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
-  PERSONAL_PAID: "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300",
-  CORP_FREE: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
-  CORP_PAID: "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300",
+const PLAN_BADGE_STYLES: Record<UnifiedPlanCode, string> = {
+  CORP_FREE: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+  CORP_MINI: "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300",
+  CORP_BASIC: "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300",
+  CORP_PRO: "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300",
 };
 
 export function SysadminClient({
@@ -208,9 +203,9 @@ export function SysadminClient({
   >("directory");
   const [msg, setMsg] = useState<string | null>(null);
 
-  // 4-Category Multi-Select, Unified Search & Accordion
-  const [selectedCategories, setSelectedCategories] = useState<Set<FourPlanCategory>>(
-    () => new Set(ALL_CATEGORIES)
+  // 4-Plan Multi-Select, Unified Search & Accordion
+  const [selectedPlans, setSelectedPlans] = useState<Set<UnifiedPlanCode>>(
+    () => new Set(ALL_UNIFIED_PLAN_CODES)
   );
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedTenantIds, setExpandedTenantIds] = useState<Set<string>>(
@@ -313,11 +308,11 @@ export function SysadminClient({
     };
   }, []);
 
-  const toggleCategory = (cat: FourPlanCategory) => {
-    setSelectedCategories((prev) => {
+  const togglePlanFilter = (planCode: UnifiedPlanCode) => {
+    setSelectedPlans((prev) => {
       const next = new Set(prev);
-      if (next.has(cat)) next.delete(cat);
-      else next.add(cat);
+      if (next.has(planCode)) next.delete(planCode);
+      else next.add(planCode);
       return next;
     });
   };
@@ -343,14 +338,15 @@ export function SysadminClient({
     if (!data) return [];
     const q = searchQuery.trim().toLowerCase();
     return data.tenants.filter((t) => {
-      if (!selectedCategories.has(t.fourCategory)) return false;
+      const unified = normalizeSysadminPlanCode(t.planCode);
+      if (!selectedPlans.has(unified)) return false;
       if (!q) return true;
       if (
         t.name.toLowerCase().includes(q) ||
         t.tenantNumber.toLowerCase().includes(q) ||
         t.tenantCode.toLowerCase().includes(q) ||
-        t.planCode.toLowerCase().includes(q) ||
-        t.planName.toLowerCase().includes(q)
+        getSysadminPlanLabel(t.planCode).toLowerCase().includes(q) ||
+        getSysadminPlanKana(t.planCode).toLowerCase().includes(q)
       ) {
         return true;
       }
@@ -360,7 +356,7 @@ export function SysadminClient({
           m.email.toLowerCase().includes(q)
       );
     });
-  }, [data, selectedCategories, searchQuery]);
+  }, [data, selectedPlans, searchQuery]);
 
   const handleSaveLegalNotice = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -786,24 +782,24 @@ export function SysadminClient({
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span className="font-bold text-slate-600 dark:text-slate-300">
-                        4分類フィルタ（複数選択可）:
+                        プランフィルタ（複数選択可）:
                       </span>
-                      {ALL_CATEGORIES.map((cat) => {
-                        const active = selectedCategories.has(cat);
+                      {SYSADMIN_PLAN_OPTIONS.map((opt) => {
+                        const active = selectedPlans.has(opt.code);
                         return (
                           <button
-                            key={cat}
+                            key={opt.code}
                             type="button"
-                            data-testid={`sysadmin-filter-${cat}`}
+                            data-testid={`sysadmin-filter-${opt.code}`}
                             aria-pressed={active}
-                            onClick={() => toggleCategory(cat)}
+                            onClick={() => togglePlanFilter(opt.code)}
                             className={`rounded-full px-3 py-1 font-bold border transition ${
                               active
                                 ? "border-purple-600 bg-purple-600 text-white"
                                 : "border-slate-300 dark:border-slate-700 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
                             }`}
                           >
-                            {FOUR_CATEGORY_LABELS[cat]}
+                            {opt.label}
                           </button>
                         );
                       })}
@@ -872,7 +868,7 @@ export function SysadminClient({
                         >
                           {SYSADMIN_PLAN_OPTIONS.map((opt) => (
                             <option key={opt.code} value={opt.code}>
-                              {opt.label}
+                              {opt.label}（{opt.kana}）
                             </option>
                           ))}
                         </select>
@@ -999,7 +995,6 @@ export function SysadminClient({
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 bg-slate-50/70 dark:bg-slate-950/50">
                         <th className="p-3 w-8"></th>
-                        <th className="p-3">4分類</th>
                         <th className="p-3">テナント (6桁番号)</th>
                         <th className="p-3">プラン</th>
                         <th className="p-3">ユーザー数</th>
@@ -1011,7 +1006,7 @@ export function SysadminClient({
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {filteredTenants.length === 0 ? (
                         <tr>
-                          <td colSpan={8} className="p-6 text-center text-slate-400">
+                          <td colSpan={7} className="p-6 text-center text-slate-400">
                             条件に一致するテナントはありません。
                           </td>
                         </tr>
@@ -1029,6 +1024,9 @@ export function SysadminClient({
                             expandedTenantIds.has(tenant.id) || memberMatchesQuery;
                           const usedDbMb = Number(
                             (tenant.usedDbBytes / (1024 * 1024)).toFixed(2)
+                          );
+                          const unifiedPlan = normalizeSysadminPlanCode(
+                            tenant.planCode
                           );
                           return (
                             <React.Fragment key={tenant.id}>
@@ -1048,13 +1046,6 @@ export function SysadminClient({
                                     <ChevronRight className="h-4 w-4" />
                                   )}
                                 </td>
-                                <td className="p-3 whitespace-nowrap">
-                                  <span
-                                    className={`rounded-full px-2.5 py-0.5 font-bold ${CATEGORY_BADGE_STYLES[tenant.fourCategory]}`}
-                                  >
-                                    {tenant.fourCategoryLabel}
-                                  </span>
-                                </td>
                                 <td className="p-3">
                                   <div className="font-semibold">
                                     {tenant.name}
@@ -1069,10 +1060,12 @@ export function SysadminClient({
                                   </div>
                                 </td>
                                 <td className="p-3 whitespace-nowrap">
-                                  <div className="font-bold">{tenant.planName}</div>
-                                  <div className="font-mono text-[11px] text-slate-500">
-                                    {tenant.planCode}
-                                  </div>
+                                  <span
+                                    title={tenant.planCode}
+                                    className={`inline-block rounded-full px-2.5 py-0.5 font-bold ${PLAN_BADGE_STYLES[unifiedPlan]}`}
+                                  >
+                                    {getSysadminPlanLabel(unifiedPlan)}
+                                  </span>
                                 </td>
                                 <td className="p-3 whitespace-nowrap font-mono">
                                   {tenant.billableSeats} / {tenant.seatLimit} 名
@@ -1122,7 +1115,7 @@ export function SysadminClient({
                                   data-testid={`sysadmin-tenant-members-${tenant.tenantNumber}`}
                                   className="bg-slate-50/90 dark:bg-slate-950/60"
                                 >
-                                  <td colSpan={8} className="p-3 pl-10">
+                                  <td colSpan={7} className="p-3 pl-10">
                                     <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
                                       <table className="w-full text-left text-xs border-collapse">
                                         <thead>
@@ -1583,8 +1576,9 @@ export function SysadminClient({
                             DEFAULT_UNIFIED_PLAN_QUOTAS[opt.code];
                           return (
                             <tr key={opt.code}>
-                              <td className="py-2.5 pr-3 font-bold">
-                                {opt.label}
+                              <td className="py-2.5 pr-3">
+                                <div className="font-bold leading-tight">{opt.label}</div>
+                                <div className="text-[10px] text-slate-500">{opt.kana}</div>
                               </td>
                               <td className="py-2.5 px-3">
                                 <input
@@ -2320,30 +2314,48 @@ export function SysadminClient({
                 onSubmit={(e) => void handleSaveContractChange(e)}
                 className="space-y-4"
               >
-                <div className="grid sm:grid-cols-2 gap-3">
+                <div className="space-y-3">
                   <div>
-                    <label className="block mb-1 font-semibold">プラン変更</label>
-                    <select
+                    <label className="block mb-1.5 font-semibold">プラン変更</label>
+                    <div
                       data-testid="contract-modal-plan-select"
-                      value={contractPlanCode}
-                      onChange={(e) => {
-                        const next = e.target.value as UnifiedPlanCode;
-                        setContractPlanCode(next);
-                        if (contractPriceMode === "standard") {
-                          setContractCustomYen(
-                            String(resolveStandardMonthlyYen(next))
-                          );
-                        }
-                      }}
-                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                      className="grid grid-cols-2 sm:grid-cols-4 gap-2"
                     >
-                      {SYSADMIN_PLAN_OPTIONS.map((opt) => (
-                        <option key={opt.code} value={opt.code}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
+                      {SYSADMIN_PLAN_OPTIONS.map((opt) => {
+                        const selected = contractPlanCode === opt.code;
+                        return (
+                          <button
+                            key={opt.code}
+                            type="button"
+                            data-testid={`contract-modal-plan-${opt.code}`}
+                            aria-pressed={selected}
+                            onClick={() => {
+                              setContractPlanCode(opt.code);
+                              if (contractPriceMode === "standard") {
+                                setContractCustomYen(
+                                  String(resolveStandardMonthlyYen(opt.code))
+                                );
+                              }
+                            }}
+                            className={`rounded-lg border px-2.5 py-2 text-center transition ${
+                              selected
+                                ? "border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 ring-1 ring-indigo-600"
+                                : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700"
+                            }`}
+                          >
+                            <div className="font-bold text-sm leading-tight">
+                              {opt.label}
+                            </div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              {opt.kana}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
+
+                  <div className="grid sm:grid-cols-2 gap-3">
 
                   <div>
                     <label className="block mb-1 font-semibold">
@@ -2463,6 +2475,7 @@ export function SysadminClient({
                       </label>
                     </div>
                   </div>
+                  </div>
                 </div>
 
                 {/* Before -> After Diff Summary */}
@@ -2479,8 +2492,8 @@ export function SysadminClient({
                   </div>
                   <div>
                     プラン:{" "}
-                    <b>{getSysadminPlanLabel(beforePlanCode)}</b> →{" "}
-                    <b>{getSysadminPlanLabel(contractPlanCode)}</b>
+                    <b>{formatSysadminPlanWithKana(beforePlanCode)}</b> →{" "}
+                    <b>{formatSysadminPlanWithKana(contractPlanCode)}</b>
                   </div>
                   <div>
                     料金:{" "}

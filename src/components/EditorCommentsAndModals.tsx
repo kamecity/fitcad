@@ -265,7 +265,7 @@ export function NewPinCommentDialog({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  名前（任意）
+                  表示名（任意）
                 </label>
                 <input
                   type="text"
@@ -273,7 +273,7 @@ export function NewPinCommentDialog({
                   data-testid="guest-comment-name-input"
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
-                  placeholder="例: 山田太郎"
+                  placeholder="例: 施工組 施工太郎"
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
                 />
               </div>
@@ -287,13 +287,13 @@ export function NewPinCommentDialog({
                   data-testid="guest-comment-title-input"
                   value={guestTitle}
                   onChange={(e) => setGuestTitle(e.target.value)}
-                  placeholder="例: 山田電設 職長"
+                  placeholder="例: 職長"
                   className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
                 />
               </div>
             </div>
             <p className="text-[10px] text-slate-500">
-              空欄のまま送信すると「ゲスト」として表示されます。
+              空欄のまま送信すると「匿名」として表示されます。入力した名前は次回以降自動入力されます。
             </p>
           </div>
         )}
@@ -590,7 +590,7 @@ export function CommentsListDrawer({
       {guestMode && canComment && (
         <div className="shrink-0 px-3 py-2 border-b border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 space-y-1.5">
           <div className="text-[10px] font-bold text-amber-800 dark:text-amber-300">
-            返信時の表示名（任意・空欄のまま送信すると「ゲスト」と表示されます）
+            返信時の表示名（任意 / 空欄時は「匿名」と表示）
           </div>
           <div className="grid grid-cols-2 gap-1.5">
             <input
@@ -599,7 +599,7 @@ export function CommentsListDrawer({
               data-testid="guest-drawer-name-input"
               value={guestReplyName}
               onChange={(e) => setGuestReplyNameOverride(e.target.value)}
-              placeholder="名前（任意）"
+              placeholder="例: 施工組 施工太郎"
               className="w-full rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-800 px-2 py-1 text-[11px]"
             />
             <input

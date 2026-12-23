@@ -10,7 +10,7 @@ import {
 export const metadata: Metadata = {
   title: "プラン一覧 | FitCAD",
   description:
-    "FitCADの無料トライアルおよび準備中のMini、Basic、Proプランの利用構成比較一覧",
+    "FitCADのTrial（トライアル）および準備中のMini（ミニ）、Basic（ベーシック）、Pro（プロ）プランの利用構成比較一覧",
 };
 
 export default function PricingPage() {
@@ -18,13 +18,13 @@ export default function PricingPage() {
     <div className="mx-auto max-w-7xl px-4 py-12 space-y-12">
       <div className="space-y-3 max-w-3xl">
         <span className="inline-block rounded-full bg-blue-100 dark:bg-blue-950 px-3 py-1 text-xs font-bold text-blue-700 dark:text-blue-300">
-          無料トライアル受付中（有料プランは準備中）
+          Trial（トライアル）受付中（有料プランは準備中）
         </span>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
           プラン詳細
         </h1>
         <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
-          機能確認や1対1の図面共有から、広告なしの実務使い切り運用、複数現場レビュー管理、管理専用ユーザーを含む組織運用まで4つのプランを用意しています。現在は無料トライアルのみ新規受付中であり、Mini、Basic、Pro の料金は準備中です。
+          機能確認や1対1の図面共有から、広告なしの実務使い切り運用、複数現場レビュー管理、管理専用ユーザーを含む組織運用まで4つのプランを用意しています。現在は Trial（トライアル）のみ新規受付中であり、Mini、Basic、Pro の料金は準備中です。
         </p>
       </div>
 
@@ -32,7 +32,7 @@ export default function PricingPage() {
         data-testid="pricing-coming-soon-banner"
         className="rounded-xl border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 p-4 text-xs sm:text-sm font-semibold text-blue-900 dark:text-blue-200"
       >
-        現在お申し込み可能なのは無料トライアルのみです。Mini、Basic、Pro は公開準備中のため金額表示および新規お申し込みを停止しております。
+        現在お申し込み可能なのは Trial（トライアル）のみです。Mini、Basic、Pro は公開準備中のため金額表示および新規お申し込みを停止しております。
       </div>
 
       {/* Self-service support policy */}
@@ -54,8 +54,13 @@ export default function PricingPage() {
               }`}
             >
               <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="font-bold text-lg">{plan.name}</h2>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h2 className="font-bold text-lg leading-tight">{plan.name}</h2>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {plan.kana}
+                    </div>
+                  </div>
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold shrink-0 ${
                       plan.availableNow
@@ -150,9 +155,12 @@ export default function PricingPage() {
                 <th className="p-3.5 font-bold w-44">比較項目</th>
                 {PUBLIC_SHOWCASE_PLANS.map((p) => (
                   <th key={p.id} className="p-3.5 font-bold">
-                    <div>{p.name}</div>
+                    <div className="leading-tight">{p.name}</div>
+                    <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                      {p.kana}
+                    </div>
                     <div
-                      className={`text-[11px] font-semibold mt-0.5 ${
+                      className={`text-[11px] font-semibold mt-1 ${
                         p.availableNow
                           ? "text-blue-600 dark:text-blue-400"
                           : "text-slate-500 dark:text-slate-400"

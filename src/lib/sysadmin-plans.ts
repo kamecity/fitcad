@@ -47,17 +47,26 @@ export const DEFAULT_UNIFIED_PLAN_QUOTAS: Record<
 export interface SysadminPlanOption {
   code: UnifiedPlanCode;
   label: string;
+  kana: string;
 }
 
 /**
  * システム管理画面（/sysadmin）専用の統一4プラン選択肢。
- * 法人と個人の区分および価格表記を含めず、4プラン名のみで表示する。
+ * 英語メイン（Trial / Mini / Basic / Pro）＋サブ表記カタカナを定義し、
+ * 法人と個人の区分および価格表記を含めない。
  */
 export const SYSADMIN_PLAN_OPTIONS: SysadminPlanOption[] = [
-  { code: "CORP_FREE", label: "無料トライアル" },
-  { code: "CORP_MINI", label: "Mini" },
-  { code: "CORP_BASIC", label: "Basic" },
-  { code: "CORP_PRO", label: "Pro" },
+  { code: "CORP_FREE", label: "Trial", kana: "トライアル" },
+  { code: "CORP_MINI", label: "Mini", kana: "ミニ" },
+  { code: "CORP_BASIC", label: "Basic", kana: "ベーシック" },
+  { code: "CORP_PRO", label: "Pro", kana: "プロ" },
+];
+
+export const ALL_UNIFIED_PLAN_CODES: UnifiedPlanCode[] = [
+  "CORP_FREE",
+  "CORP_MINI",
+  "CORP_BASIC",
+  "CORP_PRO",
 ];
 
 export function expandUnifiedPlanToPlanCodes(
@@ -100,20 +109,35 @@ export function normalizeSysadminPlanCode(
 }
 
 export function getSysadminPlanLabel(planCode?: PlanCode | string | null): string {
-  switch (planCode) {
-    case "PERSONAL_FREE":
+  switch (normalizeSysadminPlanCode(planCode)) {
     case "CORP_FREE":
-      return "無料トライアル";
-    case "PERSONAL_MINI":
+      return "Trial";
     case "CORP_MINI":
       return "Mini";
-    case "PERSONAL_BASIC":
     case "CORP_BASIC":
       return "Basic";
-    case "PERSONAL_PRO":
     case "CORP_PRO":
       return "Pro";
     default:
       return getPlanDefinition(planCode).name;
   }
+}
+
+export function getSysadminPlanKana(planCode?: PlanCode | string | null): string {
+  switch (normalizeSysadminPlanCode(planCode)) {
+    case "CORP_FREE":
+      return "トライアル";
+    case "CORP_MINI":
+      return "ミニ";
+    case "CORP_BASIC":
+      return "ベーシック";
+    case "CORP_PRO":
+      return "プロ";
+  }
+}
+
+export function formatSysadminPlanWithKana(
+  planCode?: PlanCode | string | null
+): string {
+  return `${getSysadminPlanLabel(planCode)}（${getSysadminPlanKana(planCode)}）`;
 }

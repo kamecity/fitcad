@@ -133,7 +133,7 @@ export async function POST(
     );
   }
 
-  let effectiveAuthorName = "ゲスト";
+  let effectiveAuthorName = "匿名";
   let nextRawName = guest.displayName || "";
   let nextRawTitle = guest.guestTitle || "";
 

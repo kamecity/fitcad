@@ -326,8 +326,13 @@ export default function PublicLandingPage() {
               }`}
             >
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-bold text-base">{plan.name}</h3>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="font-bold text-base leading-tight">{plan.name}</h3>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {plan.kana}
+                    </div>
+                  </div>
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
                       plan.availableNow

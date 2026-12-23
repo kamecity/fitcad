@@ -28,6 +28,7 @@ export default async function ProjectsPage() {
       hasCorporateWorkspace={corpCount > 0}
       isPersonalWorkspace={ctx.tenant.tenantType === "PERSONAL"}
       showsAds={showsAds}
+      planCode={ctx.tenant.planCode}
       navUser={{
         displayName: ctx.user.displayName,
         email: ctx.user.email,

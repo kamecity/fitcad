@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import QRCode from "qrcode";
 import {
+  BookmarkPlus,
+  Check,
   FolderOpen,
   Layers,
   MapPin,
@@ -26,8 +28,10 @@ import {
 import type { CadDocument, Point2D } from "@/lib/cad/types";
 import { findBestSnapPoint } from "@/lib/cad/geometry";
 import {
+  readGuestCommentName,
   recordGuestShareVisitInLocalStorage,
   recordGuestViewHistory,
+  saveGuestCommentName,
 } from "@/lib/guest-promotion-client";
 import {
   computeDynamicZoomLimits,
@@ -137,6 +141,8 @@ export function PublicQrViewerClient({
   const [pinAddMode, setPinAddMode] = useState(false);
   const [pendingPinPoint, setPendingPinPoint] = useState<Point2D | null>(null);
   const [pinBusy, setPinBusy] = useState(false);
+  const [savingToAccount, setSavingToAccount] = useState(false);
+  const [savedToAccount, setSavedToAccount] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const dragRef = useRef<{
@@ -197,8 +203,10 @@ export function PublicQrViewerClient({
           } | null
         ) => {
           if (cancelled || !data) return;
-          setGuestDisplayName(data.guestDisplayName || "");
-          setGuestRawName(data.guestRawName || "");
+          const localName = !data.isAuthenticated ? readGuestCommentName() : "";
+          const resolvedRawName = data.guestRawName || localName || "";
+          setGuestDisplayName(data.guestDisplayName || localName || "");
+          setGuestRawName(resolvedRawName);
           setGuestTitle(data.guestTitle || "");
           setAuthenticatedAuthorLabel(data.authenticatedAuthorLabel || null);
           setIsAuthenticated(Boolean(data.isAuthenticated));
@@ -525,6 +533,9 @@ export function PublicQrViewerClient({
           setNotice(out.error || "コメント投稿に失敗しました。");
           return;
         }
+        if (guestNameInput !== undefined && !isAuthenticated) {
+          saveGuestCommentName(guestNameInput);
+        }
         if (out.guestDisplayName !== undefined) {
           setGuestDisplayName(out.guestDisplayName);
         }
@@ -545,8 +556,30 @@ export function PublicQrViewerClient({
         setPinBusy(false);
       }
     },
-    [token, pendingPinPoint]
+    [token, pendingPinPoint, isAuthenticated]
   );
+
+  const handleSaveToAccount = useCallback(async () => {
+    if (savingToAccount || savedToAccount) return;
+    setSavingToAccount(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/workspaces/claim-guest", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ drawingTokens: [token] }),
+      });
+      if (!res.ok) {
+        setNotice("アカウントへの保存に失敗しました。");
+        return;
+      }
+      setSavedToAccount(true);
+      setNotice("自分のアカウント（「他者から共有」）に保存しました。");
+    } finally {
+      setSavingToAccount(false);
+    }
+  }, [savingToAccount, savedToAccount, token]);
 
   const handleReplyGuestComment = useCallback(
     async (
@@ -582,6 +615,9 @@ export function PublicQrViewerClient({
         setNotice(out.error || "返信送信に失敗しました。");
         return;
       }
+      if (guestNameInput !== undefined && !isAuthenticated) {
+        saveGuestCommentName(guestNameInput);
+      }
       if (out.guestDisplayName !== undefined) {
         setGuestDisplayName(out.guestDisplayName);
       }
@@ -609,7 +645,7 @@ export function PublicQrViewerClient({
       );
       setNotice("返信を送信しました（ステータスが「回答あり」へ更新されました）。");
     },
-    [token]
+    [token, isAuthenticated]
   );
 
   const handleToggleGuestResolve = useCallback(
@@ -762,6 +798,50 @@ export function PublicQrViewerClient({
             <FolderOpen className="h-3.5 w-3.5" />
             <span>図面一覧</span>
           </Link>
+
+          {isAuthenticated ? (
+            <button
+              type="button"
+              data-testid="viewer-save-to-account-btn"
+              disabled={savingToAccount || savedToAccount}
+              onClick={() => void handleSaveToAccount()}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold shrink-0 transition ${
+                savedToAccount
+                  ? "border-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+                  : "border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50"
+              }`}
+              title="自分のアカウント（「他者から共有」）に保存"
+            >
+              {savedToAccount ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <BookmarkPlus className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {savedToAccount
+                  ? "保存済み"
+                  : savingToAccount
+                    ? "保存中..."
+                    : "アカウントに保存"}
+              </span>
+            </button>
+          ) : (
+            <Link
+              href="/login?promote=1"
+              data-testid="viewer-save-to-account-login-link"
+              onClick={() =>
+                recordGuestShareVisitInLocalStorage({
+                  drawingToken: token,
+                  displayName: guestRawName || guestDisplayName,
+                })
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 px-2.5 py-1.5 text-xs font-bold shrink-0 transition"
+              title="ログインして自分のアカウントに保存（閲覧とコメントはそのまま可能）"
+            >
+              <BookmarkPlus className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">アカウントに保存</span>
+            </Link>
+          )}
         </div>
 
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">

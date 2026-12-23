@@ -106,6 +106,7 @@ export interface PublicShowcasePlan {
   id: string;
   code: PlanCode;
   name: string;
+  kana: string;
   priceDisplay: string;
   availableNow: boolean;
   initialUsersLabel: string;
@@ -120,7 +121,8 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
   {
     id: "trial",
     code: "PERSONAL_FREE",
-    name: "無料トライアル",
+    name: "Trial",
+    kana: "トライアル",
     priceDisplay: "無料",
     availableNow: true,
     initialUsersLabel: "2ユーザー",
@@ -134,6 +136,7 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     id: "mini",
     code: "CORP_MINI",
     name: "Mini",
+    kana: "ミニ",
     priceDisplay: "準備中",
     availableNow: false,
     initialUsersLabel: "2ユーザー",
@@ -147,6 +150,7 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     id: "basic",
     code: "CORP_BASIC",
     name: "Basic",
+    kana: "ベーシック",
     priceDisplay: "準備中",
     availableNow: false,
     initialUsersLabel: "2ユーザー（追加可）",
@@ -161,6 +165,7 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     id: "pro",
     code: "CORP_PRO",
     name: "Pro",
+    kana: "プロ",
     priceDisplay: "準備中",
     availableNow: false,
     initialUsersLabel: "2ユーザー（追加可）",
