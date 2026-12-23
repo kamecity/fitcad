@@ -6,6 +6,7 @@ import {
   Crosshair,
   Crop,
   Hand,
+  LayoutGrid,
   Plus,
   RotateCcw,
   Ruler,
@@ -35,8 +36,11 @@ import {
   type DrawingViewDefinition,
   type DrawingViewEntityFilter,
   type DrawingViewKind,
+  type PreModelSlotId,
   type SectionOrientationAxis,
 } from "@/lib/cad/drawing-views";
+import { PREMODEL_SLOTS } from "@/lib/cad/premodel-layout";
+import { PreModelLayoutCanvas } from "@/components/PreModelLayoutCanvas";
 import {
   renderCadBaseScene,
   screenToWorld,
@@ -115,6 +119,7 @@ export function DrawingViewExtractorModal({
   );
 
   const [step, setStep] = useState<StepNo>(1);
+  const [workspaceMode, setWorkspaceMode] = useState<"crop" | "premodel" | "3d">("crop");
   const [views, setViews] = useState<DrawingViewDefinition[]>(
     () => drawing.drawingViews || []
   );
@@ -733,30 +738,77 @@ export function DrawingViewExtractorModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {([
-              [1, "ステップ1 領域切り出し"],
-              [2, "ステップ2 縮尺設定"],
-              [3, "ステップ3 結合基準と3D合成"],
-            ] as const).map(([no, label]) => (
+            {/* Primary Workspace Mode Toggle */}
+            <div className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-950 p-0.5 mr-1">
               <button
-                key={no}
                 type="button"
-                data-testid={`extractor-step-${no}`}
-                onClick={() => {
-                  setStep(no);
-                  if (no === 1) setToolMode("crop_new");
-                  if (no === 2) setToolMode("calibrate_2pt");
-                  if (no === 3) setToolMode("pick_anchor");
-                }}
-                className={`rounded-lg px-2.5 py-1 font-bold transition ${
-                  step === no
+                data-testid="extractor-mode-crop"
+                aria-pressed={workspaceMode === "crop"}
+                onClick={() => setWorkspaceMode("crop")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-bold transition ${
+                  workspaceMode === "crop"
                     ? "bg-sky-600 text-white"
-                    : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                    : "text-slate-300 hover:bg-slate-800"
                 }`}
               >
-                {label}
+                <Crop className="h-3.5 w-3.5" />
+                <span>切り出し</span>
               </button>
-            ))}
+              <button
+                type="button"
+                data-testid="extractor-mode-premodel"
+                aria-pressed={workspaceMode === "premodel"}
+                onClick={() => setWorkspaceMode("premodel")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-bold transition ${
+                  workspaceMode === "premodel"
+                    ? "bg-cyan-600 text-white"
+                    : "text-slate-300 hover:bg-slate-800"
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span>モデル前配置</span>
+              </button>
+              <button
+                type="button"
+                data-testid="extractor-mode-3d"
+                aria-pressed={workspaceMode === "3d"}
+                onClick={() => setWorkspaceMode("3d")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-bold transition ${
+                  workspaceMode === "3d"
+                    ? "bg-amber-600 text-white"
+                    : "text-slate-300 hover:bg-slate-800"
+                }`}
+              >
+                <Box className="h-3.5 w-3.5" />
+                <span>3Dモデル</span>
+              </button>
+            </div>
+
+            {workspaceMode === "crop" &&
+              ([
+                [1, "ステップ1 領域切り出し"],
+                [2, "ステップ2 縮尺設定"],
+                [3, "ステップ3 結合基準と3D合成"],
+              ] as const).map(([no, label]) => (
+                <button
+                  key={no}
+                  type="button"
+                  data-testid={`extractor-step-${no}`}
+                  onClick={() => {
+                    setStep(no);
+                    if (no === 1) setToolMode("crop_new");
+                    if (no === 2) setToolMode("calibrate_2pt");
+                    if (no === 3) setToolMode("pick_anchor");
+                  }}
+                  className={`rounded-lg px-2.5 py-1 font-bold transition ${
+                    step === no
+                      ? "bg-sky-600 text-white"
+                      : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
 
             {!readOnly && (
               <button
@@ -791,6 +843,68 @@ export function DrawingViewExtractorModal({
         )}
 
         {/* Body */}
+        {workspaceMode === "premodel" ? (
+          <PreModelLayoutCanvas
+            cadData={drawing.cadData}
+            views={views}
+            onChangeViews={setViews}
+            readOnly={readOnly}
+            onSwitchTo3D={() => setWorkspaceMode("3d")}
+          />
+        ) : workspaceMode === "3d" ? (
+          <div className="flex-1 min-h-0 flex flex-col bg-slate-950">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-1.5 text-[11px]">
+              <span className="inline-flex items-center gap-1.5 font-bold text-amber-300">
+                <Box className="h-3.5 w-3.5" />
+                <span>
+                  3Dモデル合成ビュー（伏図要素 {previewScene.boxes.length} / 断面 {previewScene.verticalPlanes.length}）
+                </span>
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShow3DLabels((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold transition ${
+                    show3DLabels
+                      ? "bg-amber-600/80 text-white"
+                      : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                  }`}
+                >
+                  <Tag className="h-3 w-3" />
+                  <span>{show3DLabels ? "ラベル: ON" : "ラベル: OFF"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewCamOverride(null)}
+                  className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[10px]"
+                >
+                  全体表示
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceMode("premodel")}
+                  className="inline-flex items-center gap-1 rounded bg-cyan-700 hover:bg-cyan-600 px-2.5 py-0.5 text-[10px] font-bold text-white"
+                >
+                  <LayoutGrid className="h-3 w-3" />
+                  <span>モデル前配置へ戻る</span>
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 min-h-0 relative">
+              <ModelViewer3DCanvas
+                scene={previewScene}
+                clashes={[]}
+                comments={[]}
+                camera={previewCam}
+                onChangeCamera={setPreviewCamOverride}
+                darkCanvas={true}
+                showClashes={false}
+                showViewLabels={show3DLabels}
+                commentDisplayMode="none"
+              />
+            </div>
+          </div>
+        ) : (
         <div className="flex-1 min-h-0 grid lg:grid-cols-12">
           {/* Left: 2D Canvas */}
           <div className="lg:col-span-7 flex flex-col min-h-[320px] border-r border-slate-800 bg-slate-950">
@@ -1196,6 +1310,40 @@ export function DrawingViewExtractorModal({
                       </select>
                     </label>
                   </div>
+
+                  <label className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-[10px] text-slate-400 shrink-0">モデル前配置スロット</span>
+                    <select
+                      value={selectedView.layoutSlot || ""}
+                      onChange={(e) => {
+                        const nextSlot = (e.target.value || undefined) as PreModelSlotId | undefined;
+                        setViews((prev) =>
+                          prev.map((item) => {
+                            if (item.id === selectedView.id) {
+                              if (nextSlot) return { ...item, layoutSlot: nextSlot };
+                              const rest = { ...item };
+                              delete rest.layoutSlot;
+                              return rest;
+                            }
+                            if (nextSlot && item.layoutSlot === nextSlot) {
+                              const rest = { ...item };
+                              delete rest.layoutSlot;
+                              return rest;
+                            }
+                            return item;
+                          })
+                        );
+                      }}
+                      className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
+                    >
+                      <option value="">未割り当て</option>
+                      {PREMODEL_SLOTS.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
 
                   {/* Entity Category & Layer Filter */}
                   <div
@@ -1732,6 +1880,14 @@ export function DrawingViewExtractorModal({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    onClick={() => setWorkspaceMode("premodel")}
+                    className="inline-flex items-center gap-1 rounded bg-cyan-700 hover:bg-cyan-600 px-2 py-0.5 text-[10px] font-bold text-white"
+                  >
+                    <LayoutGrid className="h-3 w-3" />
+                    <span>モデル前配置</span>
+                  </button>
+                  <button
+                    type="button"
                     data-testid="extractor-toggle-3d-labels"
                     aria-pressed={show3DLabels}
                     onClick={() => setShow3DLabels((v) => !v)}
@@ -1778,6 +1934,7 @@ export function DrawingViewExtractorModal({
             </div>
           </div>
         </div>
+        )}
       </div>
     </div>
   );

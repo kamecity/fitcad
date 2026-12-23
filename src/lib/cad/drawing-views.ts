@@ -3,6 +3,24 @@ import type { CadDocument, CadEntity, CadLayer } from "./types";
 export type DrawingViewKind = "plan" | "section" | "detail";
 export type SectionOrientationAxis = "X" | "Y";
 
+export type PreModelSlotId =
+  | "center"
+  | "top"
+  | "bottom"
+  | "left"
+  | "right"
+  | "top_right";
+
+export interface PreModelGridConnection {
+  id: string;
+  fromViewId: string;
+  fromGridId: string;
+  fromLabel?: string;
+  toViewId: string;
+  toGridId: string;
+  toLabel?: string;
+}
+
 export type DrawingViewDiscipline =
   | "ARCHITECTURAL"
   | "STRUCTURAL"
@@ -87,6 +105,8 @@ export interface DrawingViewDefinition {
   cropBounds: DrawingViewCropBounds;
   scale: DrawingViewScaleCalibration;
   entityFilter?: DrawingViewEntityFilter;
+  layoutSlot?: PreModelSlotId | null;
+  gridConnections?: PreModelGridConnection[];
   planAnchor?: PlanViewAnchor;
   sectionAnchor?: SectionViewAnchor;
 }
@@ -104,6 +124,14 @@ export const DRAWING_VIEW_KIND_OPTIONS: {
 export const VIEW_SCALE_PRESETS = [20, 30, 50, 100, 200] as const;
 
 const VALID_VIEW_KINDS = new Set<DrawingViewKind>(["plan", "section", "detail"]);
+const VALID_PREMODEL_SLOTS = new Set<PreModelSlotId>([
+  "center",
+  "top",
+  "bottom",
+  "left",
+  "right",
+  "top_right",
+]);
 const VALID_DISCIPLINES = new Set<DrawingViewDiscipline>([
   "ARCHITECTURAL",
   "STRUCTURAL",
@@ -358,6 +386,53 @@ export function normalizeDrawingViews(
       };
     }
 
+    const rawSlot = typeof obj.layoutSlot === "string" ? obj.layoutSlot.trim() : "";
+    const layoutSlot: PreModelSlotId | undefined = VALID_PREMODEL_SLOTS.has(
+      rawSlot as PreModelSlotId
+    )
+      ? (rawSlot as PreModelSlotId)
+      : undefined;
+
+    const gridConnections: PreModelGridConnection[] = [];
+    if (Array.isArray(obj.gridConnections)) {
+      for (let j = 0; j < obj.gridConnections.length && gridConnections.length < 64; j++) {
+        const gc = obj.gridConnections[j];
+        if (!gc || typeof gc !== "object") continue;
+        const g = gc as Record<string, unknown>;
+        const fromViewId =
+          typeof g.fromViewId === "string" ? g.fromViewId.trim().slice(0, 80) : "";
+        const fromGridId =
+          typeof g.fromGridId === "string" ? g.fromGridId.trim().slice(0, 80) : "";
+        const toViewId =
+          typeof g.toViewId === "string" ? g.toViewId.trim().slice(0, 80) : "";
+        const toGridId =
+          typeof g.toGridId === "string" ? g.toGridId.trim().slice(0, 80) : "";
+        if (!fromViewId || !fromGridId || !toViewId || !toGridId) continue;
+        if (fromViewId === toViewId) continue;
+        const id =
+          typeof g.id === "string" && g.id.trim()
+            ? g.id.trim().slice(0, 120)
+            : `conn-${fromViewId}-${fromGridId}-${toViewId}-${toGridId}`;
+        const fromLabel =
+          typeof g.fromLabel === "string" && g.fromLabel.trim()
+            ? g.fromLabel.trim().slice(0, 24)
+            : undefined;
+        const toLabel =
+          typeof g.toLabel === "string" && g.toLabel.trim()
+            ? g.toLabel.trim().slice(0, 24)
+            : undefined;
+        gridConnections.push({
+          id,
+          fromViewId,
+          fromGridId,
+          ...(fromLabel ? { fromLabel } : {}),
+          toViewId,
+          toGridId,
+          ...(toLabel ? { toLabel } : {}),
+        });
+      }
+    }
+
     out.push({
       id: viewId,
       label,
@@ -376,6 +451,8 @@ export function normalizeDrawingViews(
         ...(twoPoint ? { twoPoint } : {}),
       },
       entityFilter: normalizeEntityFilter(obj.entityFilter),
+      ...(layoutSlot ? { layoutSlot } : {}),
+      ...(gridConnections.length > 0 ? { gridConnections } : {}),
       ...(planAnchor ? { planAnchor } : {}),
       ...(sectionAnchor ? { sectionAnchor } : {}),
     });

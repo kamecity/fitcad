@@ -1,0 +1,844 @@
+import type { CadDocument, CadLayer } from "./types";
+import {
+  classifyEntityForExtraction,
+  clipSegmentToRect,
+  type DrawingViewDefinition,
+  type PreModelGridConnection,
+  type PreModelSlotId,
+} from "./drawing-views";
+
+export interface PreModelSlotMeta {
+  id: PreModelSlotId;
+  label: string;
+  placeholder: string;
+}
+
+export const PREMODEL_SLOTS: PreModelSlotMeta[] = [
+  {
+    id: "center",
+    label: "中央（平面図）",
+    placeholder: "中央（平面図 基準ビュー）",
+  },
+  {
+    id: "top",
+    label: "上側（断面 / 立面）",
+    placeholder: "上側（断面 / 立面）",
+  },
+  {
+    id: "bottom",
+    label: "下側（断面 / 立面）",
+    placeholder: "下側（断面 / 立面）",
+  },
+  {
+    id: "left",
+    label: "左側（断面 / 立面）",
+    placeholder: "左側（断面 / 立面）",
+  },
+  {
+    id: "right",
+    label: "右側（断面 / 立面）",
+    placeholder: "右側（断面 / 立面）",
+  },
+  {
+    id: "top_right",
+    label: "右上（伏図）",
+    placeholder: "右上（基礎伏図 / 床伏図）",
+  },
+];
+
+export interface PreModelSegment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  dashed?: boolean;
+}
+
+export interface PreModelCircle {
+  cx: number;
+  cy: number;
+  radius: number;
+}
+
+export interface ViewGridLine {
+  id: string;
+  viewId: string;
+  orientation: "vertical" | "horizontal" | "oblique";
+  posOnAxis: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  midX: number;
+  midY: number;
+  label: string;
+  isFallback?: boolean;
+}
+
+export interface PreModelViewGeometry {
+  viewId: string;
+  width: number;
+  height: number;
+  designSegments: PreModelSegment[];
+  designCircles: PreModelCircle[];
+  gridLines: ViewGridLine[];
+}
+
+export interface ConnectionCheckResult {
+  connectionId: string;
+  status: "single" | "ok" | "mismatch";
+  diffMm: number | null;
+  ratioDiffPct: number | null;
+  message: string;
+}
+
+export interface ViewPairAlignment {
+  targetViewId: string;
+  baseViewId: string;
+  connectionCount: number;
+  autoDisplayScaleRatio: number;
+  recommendedCalibrationFactor: number | null;
+  recommendedScaleDenominator: number | null;
+  status: "none" | "single" | "ok" | "mismatch";
+  maxDiffMm: number;
+  summary: string;
+  anchorOffsetLocal: { dx: number; dy: number } | null;
+}
+
+interface RawGridFrag {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  explicitLabel?: string;
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function formatSignedMm(mm: number): string {
+  const rounded = Math.round(mm);
+  return rounded > 0 ? `+${rounded}mm` : `${rounded}mm`;
+}
+
+function mergeOrthogonalFrags(
+  viewId: string,
+  frags: RawGridFrag[],
+  width: number,
+  height: number,
+  isFallback: boolean
+): ViewGridLine[] {
+  const tolV = Math.max(10, width * 0.015);
+  const tolH = Math.max(10, height * 0.015);
+
+  type Cluster = {
+    posSum: number;
+    count: number;
+    minSpan: number;
+    maxSpan: number;
+    label?: string;
+  };
+
+  const verts: Cluster[] = [];
+  const horizs: Cluster[] = [];
+  const obliques: RawGridFrag[] = [];
+
+  for (const frag of frags) {
+    const dx = Math.abs(frag.x2 - frag.x1);
+    const dy = Math.abs(frag.y2 - frag.y1);
+    if (dy >= 2 && dx <= Math.max(4, dy * 0.06)) {
+      const pos = (frag.x1 + frag.x2) / 2;
+      const yMin = Math.min(frag.y1, frag.y2);
+      const yMax = Math.max(frag.y1, frag.y2);
+      const hit = verts.find((c) => Math.abs(c.posSum / c.count - pos) <= tolV);
+      if (hit) {
+        hit.posSum += pos;
+        hit.count += 1;
+        hit.minSpan = Math.min(hit.minSpan, yMin);
+        hit.maxSpan = Math.max(hit.maxSpan, yMax);
+        if (!hit.label && frag.explicitLabel) hit.label = frag.explicitLabel;
+      } else {
+        verts.push({
+          posSum: pos,
+          count: 1,
+          minSpan: yMin,
+          maxSpan: yMax,
+          label: frag.explicitLabel,
+        });
+      }
+    } else if (dx >= 2 && dy <= Math.max(4, dx * 0.06)) {
+      const pos = (frag.y1 + frag.y2) / 2;
+      const xMin = Math.min(frag.x1, frag.x2);
+      const xMax = Math.max(frag.x1, frag.x2);
+      const hit = horizs.find((c) => Math.abs(c.posSum / c.count - pos) <= tolH);
+      if (hit) {
+        hit.posSum += pos;
+        hit.count += 1;
+        hit.minSpan = Math.min(hit.minSpan, xMin);
+        hit.maxSpan = Math.max(hit.maxSpan, xMax);
+        if (!hit.label && frag.explicitLabel) hit.label = frag.explicitLabel;
+      } else {
+        horizs.push({
+          posSum: pos,
+          count: 1,
+          minSpan: xMin,
+          maxSpan: xMax,
+          label: frag.explicitLabel,
+        });
+      }
+    } else {
+      obliques.push(frag);
+    }
+  }
+
+  verts.sort((a, b) => a.posSum / a.count - b.posSum / b.count);
+  horizs.sort((a, b) => a.posSum / a.count - b.posSum / b.count);
+
+  const out: ViewGridLine[] = [];
+
+  verts.slice(0, isFallback ? 6 : 24).forEach((c, idx) => {
+    const x = c.posSum / c.count;
+    out.push({
+      id: `grid-v-${idx}`,
+      viewId,
+      orientation: "vertical",
+      posOnAxis: x,
+      x1: x,
+      y1: c.minSpan,
+      x2: x,
+      y2: c.maxSpan,
+      midX: x,
+      midY: (c.minSpan + c.maxSpan) / 2,
+      label: c.label?.trim() || `X${idx + 1}`,
+      ...(isFallback ? { isFallback: true } : {}),
+    });
+  });
+
+  horizs.slice(0, isFallback ? 6 : 24).forEach((c, idx) => {
+    const y = c.posSum / c.count;
+    out.push({
+      id: `grid-h-${idx}`,
+      viewId,
+      orientation: "horizontal",
+      posOnAxis: y,
+      x1: c.minSpan,
+      y1: y,
+      x2: c.maxSpan,
+      y2: y,
+      midX: (c.minSpan + c.maxSpan) / 2,
+      midY: y,
+      label: c.label?.trim() || `Y${idx + 1}`,
+      ...(isFallback ? { isFallback: true } : {}),
+    });
+  });
+
+  if (!isFallback) {
+    obliques.slice(0, 8).forEach((f, idx) => {
+      out.push({
+        id: `grid-o-${idx}`,
+        viewId,
+        orientation: "oblique",
+        posOnAxis: Math.hypot((f.x1 + f.x2) / 2, (f.y1 + f.y2) / 2),
+        x1: f.x1,
+        y1: f.y1,
+        x2: f.x2,
+        y2: f.y2,
+        midX: (f.x1 + f.x2) / 2,
+        midY: (f.y1 + f.y2) / 2,
+        label: f.explicitLabel?.trim() || `G${idx + 1}`,
+      });
+    });
+  }
+
+  return out;
+}
+
+/**
+ * モデル前配置用に、寸法線・テキストを除外し「設計実線」と「通り芯」を分離抽出する。
+ * 座標はビュー切り出し領域の左下 (0, 0)〜(width, height) のローカル座標へ変換する。
+ */
+export function extractPreModelViewGeometry(
+  cadData: CadDocument,
+  view: DrawingViewDefinition
+): PreModelViewGeometry {
+  const bounds = view.cropBounds;
+  const minX = Math.min(bounds.x, bounds.x + bounds.width);
+  const minY = Math.min(bounds.y, bounds.y + bounds.height);
+  const width = Math.max(1, Math.abs(bounds.width));
+  const height = Math.max(1, Math.abs(bounds.height));
+  const maxX = minX + width;
+  const maxY = minY + height;
+
+  const layerMap = new Map<string, CadLayer>();
+  for (const l of cadData?.layers || []) {
+    layerMap.set(l.id, l);
+  }
+
+  const excludedLayerSet = new Set(view.entityFilter?.excludedLayerIds || []);
+  const designSegments: PreModelSegment[] = [];
+  const designCircles: PreModelCircle[] = [];
+  const gridFrags: RawGridFrag[] = [];
+  const fallbackRefFrags: RawGridFrag[] = [];
+
+  const pushDesign = (
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    dashed: boolean
+  ) => {
+    const clipped = clipSegmentToRect(ax, ay, bx, by, bounds);
+    if (!clipped) return;
+    if (Math.hypot(clipped.x2 - clipped.x1, clipped.y2 - clipped.y1) < 0.5) return;
+    const lx1 = clipped.x1 - minX;
+    const ly1 = clipped.y1 - minY;
+    const lx2 = clipped.x2 - minX;
+    const ly2 = clipped.y2 - minY;
+    if (designSegments.length < 480) {
+      designSegments.push({
+        x1: lx1,
+        y1: ly1,
+        x2: lx2,
+        y2: ly2,
+        ...(dashed ? { dashed: true } : {}),
+      });
+    }
+    const segLen = Math.hypot(lx2 - lx1, ly2 - ly1);
+    const dx = Math.abs(lx2 - lx1);
+    const dy = Math.abs(ly2 - ly1);
+    if (
+      (dy >= height * 0.6 && dx <= Math.max(4, dy * 0.04)) ||
+      (dx >= width * 0.6 && dy <= Math.max(4, dx * 0.04))
+    ) {
+      if (segLen >= Math.min(width, height) * 0.55) {
+        fallbackRefFrags.push({ x1: lx1, y1: ly1, x2: lx2, y2: ly2 });
+      }
+    }
+  };
+
+  for (const ent of cadData?.entities || []) {
+    if (excludedLayerSet.has(ent.layerId)) continue;
+    const cat = classifyEntityForExtraction(ent, layerMap);
+    // モデル前配置では寸法線・テキスト・注記を常に除外する
+    if (cat === "dimension" || cat === "annotation") continue;
+
+    if (cat === "gridAxis") {
+      if (ent.type === "line" || ent.type === "gridAxis") {
+        const clipped = clipSegmentToRect(ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, bounds);
+        if (!clipped) continue;
+        if (Math.hypot(clipped.x2 - clipped.x1, clipped.y2 - clipped.y1) < 2) continue;
+        gridFrags.push({
+          x1: clipped.x1 - minX,
+          y1: clipped.y1 - minY,
+          x2: clipped.x2 - minX,
+          y2: clipped.y2 - minY,
+          explicitLabel: ent.type === "gridAxis" ? ent.label : undefined,
+        });
+      } else if (ent.type === "polyline" && ent.points.length >= 2) {
+        for (let i = 1; i < ent.points.length; i++) {
+          const clipped = clipSegmentToRect(
+            ent.points[i - 1].x,
+            ent.points[i - 1].y,
+            ent.points[i].x,
+            ent.points[i].y,
+            bounds
+          );
+          if (!clipped) continue;
+          if (Math.hypot(clipped.x2 - clipped.x1, clipped.y2 - clipped.y1) < 2) continue;
+          gridFrags.push({
+            x1: clipped.x1 - minX,
+            y1: clipped.y1 - minY,
+            x2: clipped.x2 - minX,
+            y2: clipped.y2 - minY,
+          });
+        }
+      }
+      continue;
+    }
+
+    const isDashed = cat === "dashed";
+    if (ent.type === "line") {
+      pushDesign(ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, isDashed);
+    } else if (ent.type === "rect") {
+      const x0 = ent.x;
+      const y0 = ent.y;
+      const x1 = x0 + ent.width;
+      const y1 = y0 + ent.height;
+      pushDesign(x0, y0, x1, y0, isDashed);
+      pushDesign(x1, y0, x1, y1, isDashed);
+      pushDesign(x1, y1, x0, y1, isDashed);
+      pushDesign(x0, y1, x0, y0, isDashed);
+    } else if (ent.type === "polyline" && ent.points.length >= 2) {
+      for (let i = 1; i < ent.points.length; i++) {
+        pushDesign(
+          ent.points[i - 1].x,
+          ent.points[i - 1].y,
+          ent.points[i].x,
+          ent.points[i].y,
+          isDashed
+        );
+      }
+      if (ent.closed) {
+        const first = ent.points[0];
+        const last = ent.points[ent.points.length - 1];
+        pushDesign(last.x, last.y, first.x, first.y, isDashed);
+      }
+    } else if (ent.type === "circle") {
+      if (
+        designCircles.length < 80 &&
+        ent.center.x >= minX - ent.radius &&
+        ent.center.x <= maxX + ent.radius &&
+        ent.center.y >= minY - ent.radius &&
+        ent.center.y <= maxY + ent.radius
+      ) {
+        designCircles.push({
+          cx: ent.center.x - minX,
+          cy: ent.center.y - minY,
+          radius: ent.radius,
+        });
+      }
+    } else if (ent.type === "arc") {
+      const steps = 10;
+      const sweep =
+        ent.endAngle >= ent.startAngle
+          ? ent.endAngle - ent.startAngle
+          : Math.PI * 2 - (ent.startAngle - ent.endAngle);
+      for (let i = 0; i < steps; i++) {
+        const a0 = ent.startAngle + (sweep * i) / steps;
+        const a1 = ent.startAngle + (sweep * (i + 1)) / steps;
+        pushDesign(
+          ent.center.x + Math.cos(a0) * ent.radius,
+          ent.center.y + Math.sin(a0) * ent.radius,
+          ent.center.x + Math.cos(a1) * ent.radius,
+          ent.center.y + Math.sin(a1) * ent.radius,
+          isDashed
+        );
+      }
+    }
+  }
+
+  const gridLines =
+    gridFrags.length > 0
+      ? mergeOrthogonalFrags(view.id, gridFrags, width, height, false)
+      : mergeOrthogonalFrags(view.id, fallbackRefFrags, width, height, true);
+
+  return {
+    viewId: view.id,
+    width,
+    height,
+    designSegments,
+    designCircles,
+    gridLines,
+  };
+}
+
+export function collectGridConnections(
+  views: DrawingViewDefinition[]
+): PreModelGridConnection[] {
+  const validViewIds = new Set(views.map((v) => v.id));
+  const seen = new Set<string>();
+  const out: PreModelGridConnection[] = [];
+  for (const v of views) {
+    for (const c of v.gridConnections || []) {
+      if (!validViewIds.has(c.fromViewId) || !validViewIds.has(c.toViewId)) continue;
+      if (c.fromViewId === c.toViewId) continue;
+      if (seen.has(c.id)) continue;
+      seen.add(c.id);
+      out.push(c);
+    }
+  }
+  return out;
+}
+
+export function attachGridConnectionsToViews(
+  views: DrawingViewDefinition[],
+  connections: PreModelGridConnection[]
+): DrawingViewDefinition[] {
+  const byTarget = new Map<string, PreModelGridConnection[]>();
+  for (const c of connections) {
+    const arr = byTarget.get(c.toViewId) || [];
+    arr.push(c);
+    byTarget.set(c.toViewId, arr);
+  }
+  return views.map((v) => {
+    const list = byTarget.get(v.id);
+    if (!list || list.length === 0) {
+      const rest = { ...v };
+      delete rest.gridConnections;
+      return rest;
+    }
+    return { ...v, gridConnections: list };
+  });
+}
+
+export function autoAssignPreModelSlots(
+  views: DrawingViewDefinition[]
+): DrawingViewDefinition[] {
+  const used = new Set<PreModelSlotId>();
+  for (const v of views) {
+    if (v.layoutSlot) used.add(v.layoutSlot);
+  }
+  const next = views.map((v) => ({ ...v }));
+
+  const assignFirst = (
+    slot: PreModelSlotId,
+    predicate: (v: DrawingViewDefinition) => boolean
+  ) => {
+    if (used.has(slot)) return;
+    const target = next.find((v) => !v.layoutSlot && predicate(v));
+    if (target) {
+      target.layoutSlot = slot;
+      used.add(slot);
+    }
+  };
+
+  assignFirst("center", (v) => v.kind === "plan");
+  assignFirst("top_right", (v) => v.kind === "plan");
+  assignFirst("top", (v) => v.kind !== "plan");
+  assignFirst("bottom", (v) => v.kind !== "plan");
+  assignFirst("left", (v) => v.kind !== "plan");
+  assignFirst("right", (v) => v.kind !== "plan");
+
+  // Fill any remaining empty slots regardless of kind
+  for (const slot of ["center", "top", "right", "bottom", "left", "top_right"] as const) {
+    assignFirst(slot, () => true);
+  }
+
+  return next;
+}
+
+function computeGridPairSpan(a: ViewGridLine, b: ViewGridLine): number {
+  if (a.orientation === b.orientation && a.orientation !== "oblique") {
+    return Math.abs(b.posOnAxis - a.posOnAxis);
+  }
+  return Math.hypot(b.midX - a.midX, b.midY - a.midY);
+}
+
+/**
+ * 接続された通り芯ペア群から、ビュー間の自動表示縮尺比とスパン整合性を評価する。
+ */
+export function evaluatePreModelAlignment(
+  views: DrawingViewDefinition[],
+  geometryByViewId: Map<string, PreModelViewGeometry>,
+  connections: PreModelGridConnection[]
+): {
+  connectionResults: Map<string, ConnectionCheckResult>;
+  viewAlignments: Map<string, ViewPairAlignment>;
+} {
+  const viewMap = new Map(views.map((v) => [v.id, v] as const));
+  const centerView = views.find((v) => v.layoutSlot === "center") || null;
+
+  const connectionResults = new Map<string, ConnectionCheckResult>();
+  const viewAlignments = new Map<string, ViewPairAlignment>();
+
+  // Group connections by unordered pair, picking center view as base whenever present
+  type GroupItem = {
+    conn: PreModelGridConnection;
+    baseView: DrawingViewDefinition;
+    targetView: DrawingViewDefinition;
+    baseGrid: ViewGridLine;
+    targetGrid: ViewGridLine;
+  };
+  const groups = new Map<string, GroupItem[]>();
+
+  for (const conn of connections) {
+    const vA = viewMap.get(conn.fromViewId);
+    const vB = viewMap.get(conn.toViewId);
+    if (!vA || !vB) continue;
+    const gA = geometryByViewId.get(vA.id)?.gridLines.find((g) => g.id === conn.fromGridId);
+    const gB = geometryByViewId.get(vB.id)?.gridLines.find((g) => g.id === conn.toGridId);
+    if (!gA || !gB) continue;
+
+    let baseView = vA;
+    let targetView = vB;
+    let baseGrid = gA;
+    let targetGrid = gB;
+    if (centerView && vB.id === centerView.id && vA.id !== centerView.id) {
+      baseView = vB;
+      targetView = vA;
+      baseGrid = gB;
+      targetGrid = gA;
+    }
+
+    const key = `${baseView.id}::${targetView.id}`;
+    const arr = groups.get(key) || [];
+    arr.push({ conn, baseView, targetView, baseGrid, targetGrid });
+    groups.set(key, arr);
+  }
+
+  for (const items of groups.values()) {
+    const { baseView, targetView } = items[0];
+    if (items.length < 2) {
+      const only = items[0];
+      connectionResults.set(only.conn.id, {
+        connectionId: only.conn.id,
+        status: "single",
+        diffMm: null,
+        ratioDiffPct: null,
+        message: "もう1本接続すると縮尺と整合性を自動判定します",
+      });
+      viewAlignments.set(targetView.id, {
+        targetViewId: targetView.id,
+        baseViewId: baseView.id,
+        connectionCount: 1,
+        autoDisplayScaleRatio: 1,
+        recommendedCalibrationFactor: null,
+        recommendedScaleDenominator: null,
+        status: "single",
+        maxDiffMm: 0,
+        summary: "1本接続済み（もう1本接続で自動判定）",
+        anchorOffsetLocal: null,
+      });
+      continue;
+    }
+
+    const baseFactor =
+      Number.isFinite(baseView.scale?.calibrationFactor) &&
+      baseView.scale.calibrationFactor > 0
+        ? baseView.scale.calibrationFactor
+        : 1;
+    const targetFactor =
+      Number.isFinite(targetView.scale?.calibrationFactor) &&
+      targetView.scale.calibrationFactor > 0
+        ? targetView.scale.calibrationFactor
+        : 1;
+
+    type PairSpan = {
+      i: number;
+      j: number;
+      rawBase: number;
+      rawTarget: number;
+      realBaseMm: number;
+      realTargetMm: number;
+      diffMm: number;
+      relErr: number;
+      ratio: number;
+    };
+
+    const pairs: PairSpan[] = [];
+    for (let i = 0; i < items.length; i++) {
+      for (let j = i + 1; j < items.length; j++) {
+        const rawBase = computeGridPairSpan(items[i].baseGrid, items[j].baseGrid);
+        const rawTarget = computeGridPairSpan(items[i].targetGrid, items[j].targetGrid);
+        if (rawBase < 1 || rawTarget < 1) continue;
+        const realBaseMm = rawBase * baseFactor;
+        const realTargetMm = rawTarget * targetFactor;
+        const diffMm = Math.round(realTargetMm - realBaseMm);
+        const relErr = Math.abs(diffMm) / Math.max(100, realBaseMm);
+        pairs.push({
+          i,
+          j,
+          rawBase,
+          rawTarget,
+          realBaseMm,
+          realTargetMm,
+          diffMm,
+          relErr,
+          ratio: rawTarget / rawBase,
+        });
+      }
+    }
+
+    if (pairs.length === 0) {
+      for (const it of items) {
+        connectionResults.set(it.conn.id, {
+          connectionId: it.conn.id,
+          status: "single",
+          diffMm: null,
+          ratioDiffPct: null,
+          message: "間隔のある別の通り芯ペアを接続してください",
+        });
+      }
+      continue;
+    }
+
+    pairs.sort((a, b) => b.rawBase - a.rawBase);
+    const primary = pairs[0];
+    const autoDisplayScaleRatio = clamp(primary.rawBase / primary.rawTarget, 0.25, 4.0);
+    const recommendedCalibrationFactor = clamp(
+      (primary.rawBase * baseFactor) / primary.rawTarget,
+      0.01,
+      100
+    );
+    const recommendedScaleDenominator = Math.max(
+      1,
+      Math.round(
+        recommendedCalibrationFactor *
+          targetView.scale.sourceSheetScaleDenominator *
+          10
+      ) / 10
+    );
+
+    let maxAbsDiffMm = 0;
+    let worstDiffMm = 0;
+    let anyScaleMismatch = false;
+    let anyRatioMismatch = false;
+
+    const perItemStatus = items.map(() => ({
+      mismatch: false,
+      reason: "",
+      diffMm: 0,
+      ratioDiffPct: 0,
+    }));
+
+    for (const p of pairs) {
+      const absDiff = Math.abs(p.diffMm);
+      if (absDiff > maxAbsDiffMm) {
+        maxAbsDiffMm = absDiff;
+        worstDiffMm = p.diffMm;
+      }
+      const scaleMismatch = absDiff > 20 && p.relErr > 0.015;
+      const internalDiffMm = Math.round(
+        p.rawTarget * recommendedCalibrationFactor - p.realBaseMm
+      );
+      const internalRelErr =
+        Math.abs(p.ratio - primary.ratio) / Math.max(0.0001, primary.ratio);
+      const ratioMismatch =
+        pairs.length >= 2 && Math.abs(internalDiffMm) > 20 && internalRelErr > 0.02;
+
+      if (scaleMismatch) anyScaleMismatch = true;
+      if (ratioMismatch) anyRatioMismatch = true;
+
+      if (scaleMismatch || ratioMismatch) {
+        const pct = Math.round((p.realTargetMm / p.realBaseMm - 1) * 1000) / 10;
+        const msg = ratioMismatch
+          ? `比率不一致 (${formatSignedMm(internalDiffMm)})`
+          : `ズレ ${formatSignedMm(p.diffMm)}（推奨 1/${recommendedScaleDenominator}）`;
+        for (const idx of [p.i, p.j]) {
+          if (!perItemStatus[idx].mismatch || absDiff >= Math.abs(perItemStatus[idx].diffMm)) {
+            perItemStatus[idx] = {
+              mismatch: true,
+              reason: msg,
+              diffMm: ratioMismatch ? internalDiffMm : p.diffMm,
+              ratioDiffPct: pct,
+            };
+          }
+        }
+      }
+    }
+
+    const overallStatus: "ok" | "mismatch" =
+      anyScaleMismatch || anyRatioMismatch ? "mismatch" : "ok";
+
+    items.forEach((it, idx) => {
+      const st = perItemStatus[idx];
+      if (st.mismatch) {
+        connectionResults.set(it.conn.id, {
+          connectionId: it.conn.id,
+          status: "mismatch",
+          diffMm: st.diffMm,
+          ratioDiffPct: st.ratioDiffPct,
+          message: st.reason,
+        });
+      } else {
+        connectionResults.set(it.conn.id, {
+          connectionId: it.conn.id,
+          status: "ok",
+          diffMm: 0,
+          ratioDiffPct: 0,
+          message: "整合OK",
+        });
+      }
+    });
+
+    const anchorFirst = items[0];
+    const anchorOffsetLocal = {
+      dx: anchorFirst.baseGrid.midX - anchorFirst.targetGrid.midX,
+      dy: anchorFirst.baseGrid.midY - anchorFirst.targetGrid.midY,
+    };
+
+    viewAlignments.set(targetView.id, {
+      targetViewId: targetView.id,
+      baseViewId: baseView.id,
+      connectionCount: items.length,
+      autoDisplayScaleRatio,
+      recommendedCalibrationFactor,
+      recommendedScaleDenominator,
+      status: overallStatus,
+      maxDiffMm: worstDiffMm,
+      summary:
+        overallStatus === "ok"
+          ? `整合OK（${items.length}本接続）`
+          : anyRatioMismatch
+            ? `比率不一致（最大 ${formatSignedMm(worstDiffMm)}）`
+            : `スパンズレ ${formatSignedMm(worstDiffMm)}（推奨 1/${recommendedScaleDenominator}）`,
+      anchorOffsetLocal,
+    });
+  }
+
+  return { connectionResults, viewAlignments };
+}
+
+/**
+ * 通り芯ペアから算出された推奨縮尺係数と基準点を対象ビューへ適用し、3Dモデル合成へ反映する。
+ */
+export function applyRecommendedAlignmentToViews(
+  views: DrawingViewDefinition[],
+  targetViewId: string,
+  alignment: ViewPairAlignment,
+  geometryByViewId: Map<string, PreModelViewGeometry>,
+  connections: PreModelGridConnection[]
+): DrawingViewDefinition[] {
+  if (!alignment.recommendedCalibrationFactor || !alignment.recommendedScaleDenominator) {
+    return views;
+  }
+  const conn = connections.find(
+    (c) =>
+      (c.toViewId === targetViewId && c.fromViewId === alignment.baseViewId) ||
+      (c.fromViewId === targetViewId && c.toViewId === alignment.baseViewId)
+  );
+  const targetGeo = geometryByViewId.get(targetViewId);
+  const targetGrid =
+    conn && targetGeo
+      ? targetGeo.gridLines.find(
+          (g) => g.id === (conn.toViewId === targetViewId ? conn.toGridId : conn.fromGridId)
+        )
+      : undefined;
+
+  return views.map((v) => {
+    if (v.id !== targetViewId) return v;
+    const minX = Math.min(v.cropBounds.x, v.cropBounds.x + v.cropBounds.width);
+    const minY = Math.min(v.cropBounds.y, v.cropBounds.y + v.cropBounds.height);
+    const anchorX = targetGrid ? Math.round((minX + targetGrid.midX) * 10) / 10 : undefined;
+    const anchorY = targetGrid ? Math.round((minY + targetGrid.midY) * 10) / 10 : undefined;
+    return {
+      ...v,
+      scale: {
+        ...v.scale,
+        calibrationMode: "two_point",
+        calibrationFactor:
+          Math.round(alignment.recommendedCalibrationFactor! * 10000) / 10000,
+        scaleDenominator: alignment.recommendedScaleDenominator!,
+      },
+      ...(anchorX !== undefined && anchorY !== undefined
+        ? v.kind === "plan"
+          ? {
+              planAnchor: {
+                ...(v.planAnchor || {
+                  gridLabelX: "X1",
+                  gridLabelY: "Y1",
+                  elevationMm: -500,
+                  extrusionHeightMm: 500,
+                }),
+                x: anchorX,
+                y: anchorY,
+              },
+            }
+          : {
+              sectionAnchor: {
+                ...(v.sectionAnchor || {
+                  gridLabel: "X1",
+                  levelLabel: "GL",
+                  elevationMm: 0,
+                  orientationAxis: "X",
+                  planeOffsetMm: 0,
+                }),
+                x: anchorX,
+                y: anchorY,
+              },
+            }
+        : {}),
+    };
+  });
+}
