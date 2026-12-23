@@ -903,22 +903,39 @@ export function ProjectsClient({
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.currentTarget;
     const selectedFiles = Array.from(e.target.files || []);
-    e.target.value = "";
-    if (selectedFiles.length === 0) return;
-
-    const fd = new FormData();
-    for (const f of selectedFiles) {
-      fd.append("files", f);
-    }
-    const dest = resolveDefaultCreationDestination();
-    if (dest.projectId) fd.append("projectId", dest.projectId);
-    if (dest.folderId) fd.append("folderId", dest.folderId);
-
-    setImportingFiles(true);
-    setImportingFileCount(selectedFiles.length);
-    setStatusMsg(null);
     try {
+      if (selectedFiles.length === 0) return;
+
+      const validFiles: File[] = [];
+      const invalidFiles: File[] = [];
+      for (const f of selectedFiles) {
+        if (/\.(dxf|jww)$/i.test(f.name)) {
+          validFiles.push(f);
+        } else {
+          invalidFiles.push(f);
+        }
+      }
+
+      if (validFiles.length === 0) {
+        setStatusMsg(
+          `対象外のファイル形式のためスキップしました（${invalidFiles.length}件: DXF形式またはJWW形式のみ対応）`
+        );
+        return;
+      }
+
+      const fd = new FormData();
+      for (const f of validFiles) {
+        fd.append("files", f);
+      }
+      const dest = resolveDefaultCreationDestination();
+      if (dest.projectId) fd.append("projectId", dest.projectId);
+      if (dest.folderId) fd.append("folderId", dest.folderId);
+
+      setImportingFiles(true);
+      setImportingFileCount(validFiles.length);
+      setStatusMsg(null);
       const res = await fetch("/api/drawings/import", {
         method: "POST",
         body: fd,
@@ -939,10 +956,15 @@ export function ProjectsClient({
       }
 
       const importedCount = out.importedCount ?? (out.drawingId ? 1 : 0);
-      const skippedCount = out.skippedCount ?? 0;
+      const totalSkippedCount = invalidFiles.length + (out.skippedCount ?? 0);
       const parts: string[] = [`取込完了: ${importedCount}件`];
-      if (skippedCount > 0) {
-        parts.push(`スキップ: ${skippedCount}件`);
+      if (totalSkippedCount > 0) {
+        parts.push(`スキップ: ${totalSkippedCount}件`);
+      }
+      if (invalidFiles.length > 0) {
+        parts.push(
+          `対象外形式 ${invalidFiles.length}件: DXF形式またはJWW形式のみ対応`
+        );
       }
       if (out.quotaStopped) {
         parts.push("上限到達のため途中停止しました");
@@ -953,6 +975,7 @@ export function ProjectsClient({
       setStatusMsg(parts.join(" / "));
       await loadProjects();
     } finally {
+      inputEl.value = "";
       setImportingFiles(false);
       setImportingFileCount(0);
     }
@@ -1484,7 +1507,6 @@ export function ProjectsClient({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".dxf,.jww"
                   multiple
                   className="hidden"
                   onChange={handleImportFile}

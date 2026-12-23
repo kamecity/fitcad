@@ -10,10 +10,12 @@ import {
   ExternalLink,
   KeyRound,
   LogOut,
+  Plus,
   Search,
   ShieldAlert,
   ShieldCheck,
   UserPlus,
+  X,
 } from "lucide-react";
 import {
   type FourPlanCategory,
@@ -215,6 +217,16 @@ export function SysadminClient({
   const [editingTenantId, setEditingTenantId] = useState<string | null>(null);
   const [editingPlanCode, setEditingPlanCode] =
     useState<UnifiedPlanCode>("CORP_FREE");
+  const [editingSeatLimit, setEditingSeatLimit] = useState("2");
+  const [editingDrwLimit, setEditingDrwLimit] = useState("");
+  const [editingMbLimit, setEditingMbLimit] = useState("");
+  const [editingClashLimit, setEditingClashLimit] = useState("");
+  const [savingQuota, setSavingQuota] = useState(false);
+
+  // Create Tenant Modal state
+  const [showCreateTenantModal, setShowCreateTenantModal] = useState(false);
+  const [creatingTenant, setCreatingTenant] = useState(false);
+  const [createTenantError, setCreateTenantError] = useState<string | null>(null);
 
   // Contract & Pricing Change Modal state
   const [contractModalTenantId, setContractModalTenantId] = useState<
@@ -399,32 +411,40 @@ export function SysadminClient({
   const handleIssueTenant = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg(null);
-    const res = await fetch("/api/sysadmin/tenants", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: newName,
-        planCode: newPlanCode,
-        adminEmail: newAdminEmail,
-        adminName: newAdminName,
-        maxUsers: Math.max(1, newMaxUsers),
-      }),
-    });
-    const out = (await res.json()) as {
-      ok?: boolean;
-      tenant?: { tenantCode: string };
-      error?: string;
-    };
-    if (!res.ok) {
-      setMsg(out.error || "発行に失敗しました");
-      return;
+    setCreateTenantError(null);
+    setCreatingTenant(true);
+    try {
+      const res = await fetch("/api/sysadmin/tenants", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: newName,
+          planCode: newPlanCode,
+          adminEmail: newAdminEmail,
+          adminName: newAdminName,
+          maxUsers: Math.max(1, newMaxUsers),
+        }),
+      });
+      const out = (await res.json()) as {
+        ok?: boolean;
+        tenant?: { tenantCode: string };
+        error?: string;
+      };
+      if (!res.ok) {
+        setCreateTenantError(out.error || "発行に失敗しました");
+        return;
+      }
+      setNewName("");
+      setNewAdminEmail("");
+      setNewAdminName("契約管理者");
+      setNewPlanCode("CORP_FREE");
+      setNewMaxUsers(2);
+      setShowCreateTenantModal(false);
+      setMsg(`8桁テナントコード ${out.tenant?.tenantCode} を新規発行しました。`);
+      await loadOverview();
+    } finally {
+      setCreatingTenant(false);
     }
-    setNewName("");
-    setNewAdminEmail("");
-    setNewPlanCode("CORP_FREE");
-    setNewMaxUsers(2);
-    setMsg(`8桁テナントコード ${out.tenant?.tenantCode} を新規発行しました。`);
-    await loadOverview();
   };
 
   const handleImpersonate = async (userId: string) => {
@@ -463,7 +483,7 @@ export function SysadminClient({
     tenantId: string,
     patch: Record<string, unknown>,
     tenantNameForKey?: string
-  ) => {
+  ): Promise<boolean> => {
     setMsg(null);
     const res = await fetch(`/api/sysadmin/tenants/${tenantId}`, {
       method: "PATCH",
@@ -477,7 +497,7 @@ export function SysadminClient({
     };
     if (!res.ok) {
       setMsg(out.error || "テナント設定の更新に失敗しました。");
-      return;
+      return false;
     }
     if (out.issuedApiKey) {
       setNewlyIssuedKey({
@@ -488,6 +508,7 @@ export function SysadminClient({
     }
     setMsg("テナント設定を更新しました。");
     await loadOverview();
+    return true;
   };
 
   const handleToggleGlobalExternalApi = async (nextEnabled: boolean) => {
@@ -546,7 +567,59 @@ export function SysadminClient({
   const openEditTenantPanel = (tenant: SysTenantRow) => {
     setEditingTenantId(tenant.id);
     setEditingPlanCode(normalizeSysadminPlanCode(tenant.planCode));
+    setEditingSeatLimit(String(tenant.seatLimit));
+    setEditingDrwLimit(
+      tenant.quotaOverrideDrawings !== null && tenant.quotaOverrideDrawings !== undefined
+        ? String(tenant.quotaOverrideDrawings)
+        : ""
+    );
+    setEditingMbLimit(
+      tenant.quotaOverrideDbMb !== null && tenant.quotaOverrideDbMb !== undefined
+        ? String(tenant.quotaOverrideDbMb)
+        : ""
+    );
+    setEditingClashLimit(
+      tenant.clashCheckMonthlyLimit !== null && tenant.clashCheckMonthlyLimit !== undefined
+        ? String(tenant.clashCheckMonthlyLimit)
+        : ""
+    );
   };
+
+  const openCreateTenantModal = () => {
+    setCreateTenantError(null);
+    setNewName("");
+    setNewAdminEmail("");
+    setNewAdminName("契約管理者");
+    setNewPlanCode("CORP_FREE");
+    setNewMaxUsers(2);
+    setShowCreateTenantModal(true);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (contractModalTenantId) {
+        if (!savingContract) setContractModalTenantId(null);
+      } else if (addUserModalTenantId) {
+        if (!addingUser) setAddUserModalTenantId(null);
+      } else if (editingTenantId) {
+        if (!savingQuota) setEditingTenantId(null);
+      } else if (showCreateTenantModal) {
+        if (!creatingTenant) setShowCreateTenantModal(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    contractModalTenantId,
+    savingContract,
+    addUserModalTenantId,
+    addingUser,
+    editingTenantId,
+    savingQuota,
+    showCreateTenantModal,
+    creatingTenant,
+  ]);
 
   const openAddUserModal = (tenant: SysTenantRow) => {
     setAddUserModalTenantId(tenant.id);
@@ -862,189 +935,30 @@ export function SysadminClient({
                       })}
                     </div>
 
-                    <div className="relative flex-1 min-w-[260px] max-w-md">
-                      <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
-                      <input
-                        type="search"
-                        data-testid="sysadmin-directory-search"
-                        placeholder="表示名 / メール / 法人名 / 6桁テナント番号で検索"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-9 pr-3 py-1.5 text-xs"
-                      />
+                    <div className="flex flex-wrap items-center gap-2 flex-1 justify-end">
+                      <div className="relative flex-1 min-w-[240px] max-w-md">
+                        <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
+                        <input
+                          type="search"
+                          data-testid="sysadmin-directory-search"
+                          placeholder="表示名 / メール / 法人名 / 6桁テナント番号で検索"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-9 pr-3 py-1.5 text-xs"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="sysadmin-open-create-tenant-btn"
+                        onClick={openCreateTenantModal}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 px-3.5 py-1.5 text-xs font-bold text-white whitespace-nowrap"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>新規テナント作成</span>
+                      </button>
                     </div>
                   </div>
                 </div>
-
-                {/* Selected Tenant Detail Override Modal / Panel */}
-                {editingTenant && (() => {
-                  const planDefaultsMap =
-                    data.systemConfig.planDefaults ?? DEFAULT_UNIFIED_PLAN_QUOTAS;
-                  const selectedDefaults =
-                    planDefaultsMap[editingPlanCode] ??
-                    DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_FREE;
-                  const clashDefaultLabel =
-                    selectedDefaults.clashCheckMonthlyLimit === null
-                      ? "無制限"
-                      : String(selectedDefaults.clashCheckMonthlyLimit);
-                  return (
-                  <div className="rounded-xl border-2 border-purple-500 bg-white dark:bg-slate-900 p-5 space-y-4 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="font-bold text-sm">
-                        個別クォータと干渉チェック上限設定: {editingTenant.name} (6桁番号:{" "}
-                        {editingTenant.tenantNumber})
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => openContractModal(editingTenant)}
-                          className="rounded border border-indigo-400 bg-indigo-50 dark:bg-indigo-950/60 px-2.5 py-1 font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100"
-                        >
-                          契約・料金変更
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingTenantId(null)}
-                          className="text-slate-500 hover:text-slate-800 font-bold"
-                        >
-                          閉じる ✕
-                        </button>
-                      </div>
-                    </div>
-                    <div className="grid sm:grid-cols-5 gap-3 items-end">
-                      <div>
-                        <label className="block mb-1 font-medium">プラン</label>
-                        <select
-                          key={editingTenant.id}
-                          value={editingPlanCode}
-                          onChange={(e) =>
-                            setEditingPlanCode(e.target.value as UnifiedPlanCode)
-                          }
-                          id={`plan-select-${editingTenant.id}`}
-                          className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
-                        >
-                          {SYSADMIN_PLAN_OPTIONS.map((opt) => (
-                            <option key={opt.code} value={opt.code}>
-                              {opt.label}（{opt.kana}）
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block mb-1 font-medium">
-                          最大ユーザー数（既定: {selectedDefaults.maxUsers}）
-                        </label>
-                        <input
-                          type="number"
-                          min={1}
-                          defaultValue={editingTenant.seatLimit}
-                          id={`seat-override-${editingTenant.id}`}
-                          className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
-                        />
-                      </div>
-                      <div>
-                        <label className="block mb-1 font-medium">
-                          図面枚数上限（空=既定: {selectedDefaults.maxDrawings}）
-                        </label>
-                        <input
-                          type="number"
-                          placeholder={String(selectedDefaults.maxDrawings)}
-                          defaultValue={editingTenant.quotaOverrideDrawings ?? ""}
-                          id={`drw-override-${editingTenant.id}`}
-                          className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
-                        />
-                      </div>
-                      <div>
-                        <label className="block mb-1 font-medium">
-                          容量上限MB（空=既定: {selectedDefaults.maxDbMb}）
-                        </label>
-                        <input
-                          type="number"
-                          placeholder={String(selectedDefaults.maxDbMb)}
-                          defaultValue={editingTenant.quotaOverrideDbMb ?? ""}
-                          id={`mb-override-${editingTenant.id}`}
-                          className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
-                        />
-                      </div>
-                      <div>
-                        <label className="block mb-1 font-medium">
-                          月間干渉回数（空=無制限 / 既定: {clashDefaultLabel}）
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          placeholder="空欄で無制限"
-                          defaultValue={editingTenant.clashCheckMonthlyLimit ?? ""}
-                          id={`clash-override-${editingTenant.id}`}
-                          className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
-                        />
-                      </div>
-                    </div>
-                    <div className="flex justify-between items-center pt-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handlePatchTenant(editingTenant.id, {
-                            isActive: !editingTenant.isActive,
-                          })
-                        }
-                        className={`rounded px-3 py-1.5 font-bold ${
-                          editingTenant.isActive
-                            ? "bg-rose-100 text-rose-800"
-                            : "bg-emerald-100 text-emerald-800"
-                        }`}
-                      >
-                        {editingTenant.isActive
-                          ? "テナント全体を一時停止"
-                          : "テナントを再開"}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="sysadmin-save-tenant-override-btn"
-                        onClick={() => {
-                          const seatVal = Number(
-                            (
-                              document.getElementById(
-                                `seat-override-${editingTenant.id}`
-                              ) as HTMLInputElement
-                            )?.value
-                          );
-                          const drwRaw = (
-                            document.getElementById(
-                              `drw-override-${editingTenant.id}`
-                            ) as HTMLInputElement
-                          )?.value;
-                          const mbRaw = (
-                            document.getElementById(
-                              `mb-override-${editingTenant.id}`
-                            ) as HTMLInputElement
-                          )?.value;
-                          const clashRaw = (
-                            document.getElementById(
-                              `clash-override-${editingTenant.id}`
-                            ) as HTMLInputElement
-                          )?.value;
-
-                          void handlePatchTenant(editingTenant.id, {
-                            planCode: editingPlanCode,
-                            seatLimit: seatVal || selectedDefaults.maxUsers,
-                            quotaMaxDrawings: drwRaw ? Number(drwRaw) : null,
-                            storageLimitMb: mbRaw
-                              ? Number(mbRaw)
-                              : selectedDefaults.maxDbMb,
-                            quotaMaxDbMb: mbRaw ? Number(mbRaw) : null,
-                            clashCheckMonthlyLimit:
-                              clashRaw === "" ? null : Number(clashRaw),
-                          });
-                        }}
-                        className="rounded-lg bg-purple-600 hover:bg-purple-700 text-white px-4 py-1.5 font-bold"
-                      >
-                        上書き設定を保存
-                      </button>
-                    </div>
-                  </div>
-                  );
-                })()}
 
                 {/* Tenant-Centric Accordion Table */}
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
@@ -1164,7 +1078,7 @@ export function SysadminClient({
                                     onClick={() => openContractModal(tenant)}
                                     className="rounded border border-indigo-300 dark:border-indigo-700 px-2.5 py-1 font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950"
                                   >
-                                    契約・料金変更
+                                    契約変更
                                   </button>
                                   <button
                                     type="button"
@@ -1233,7 +1147,11 @@ export function SysadminClient({
                                                     </span>
                                                   ) : (
                                                     <span className="rounded bg-emerald-100 text-emerald-800 px-1.5 py-0.5 text-[10px] font-bold">
-                                                      {m.membershipStatus}
+                                                      {m.membershipStatus === "ACTIVE"
+                                                        ? "有効"
+                                                        : m.membershipStatus === "INVITED"
+                                                          ? "招待中"
+                                                          : "利用停止"}
                                                     </span>
                                                   )}
                                                 </td>
@@ -1288,85 +1206,6 @@ export function SysadminClient({
                     </tbody>
                   </table>
                 </div>
-
-                {/* Manual New Tenant Issuance */}
-                <form
-                  onSubmit={handleIssueTenant}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 grid sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end"
-                >
-                  <div>
-                    <label className="block text-xs mb-1">新規テナント名</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="例: 大井建設株式会社"
-                      value={newName}
-                      onChange={(e) => setNewName(e.target.value)}
-                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs mb-1">
-                      初期管理者 Google メール
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      placeholder="google-account@gmail.com"
-                      title="Googleログインに使用するアカウントのメールアドレスを入力してください"
-                      value={newAdminEmail}
-                      onChange={(e) => setNewAdminEmail(e.target.value)}
-                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs mb-1">初期管理者名</label>
-                    <input
-                      type="text"
-                      required
-                      value={newAdminName}
-                      onChange={(e) => setNewAdminName(e.target.value)}
-                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs mb-1">初期プラン</label>
-                    <select
-                      data-testid="sysadmin-new-plan-select"
-                      value={newPlanCode}
-                      onChange={(e) => setNewPlanCode(e.target.value)}
-                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
-                    >
-                      {SYSADMIN_PLAN_OPTIONS.map((opt) => (
-                        <option key={opt.code} value={opt.code}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs mb-1">最大ユーザー数</label>
-                    <input
-                      type="number"
-                      min={1}
-                      data-testid="sysadmin-new-max-users-input"
-                      value={newMaxUsers}
-                      onChange={(e) =>
-                        setNewMaxUsers(
-                          Math.max(1, Number(e.target.value) || 1)
-                        )
-                      }
-                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    data-testid="sysadmin-issue-tenant-btn"
-                    className="rounded-lg bg-purple-600 hover:bg-purple-700 px-4 py-2 text-xs font-bold text-white"
-                  >
-                    テナント新規発行
-                  </button>
-                </form>
               </div>
             )}
 
@@ -1443,7 +1282,7 @@ export function SysadminClient({
                         GET /api/external/v1/projects
                       </div>
                       <div className="font-sans text-slate-500 mt-0.5">
-                        案件・フォルダ・図面・モデルセット一覧取得
+                        案件、フォルダ、図面、モデルセット一覧取得
                       </div>
                     </div>
                     <div className="rounded bg-slate-50 dark:bg-slate-800 p-2.5">
@@ -2309,14 +2148,338 @@ export function SysadminClient({
         )}
       </main>
 
-      {/* Contract & Pricing Change Modal */}
+      {/* Quota Override Modal */}
+      {editingTenant && data && (() => {
+        const planDefaultsMap =
+          data.systemConfig.planDefaults ?? DEFAULT_UNIFIED_PLAN_QUOTAS;
+        const selectedDefaults =
+          planDefaultsMap[editingPlanCode] ??
+          DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_FREE;
+        const clashDefaultLabel =
+          selectedDefaults.clashCheckMonthlyLimit === null
+            ? "無制限"
+            : String(selectedDefaults.clashCheckMonthlyLimit);
+        return (
+          <div
+            data-testid="sysadmin-quota-modal"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sysadmin-quota-modal-title"
+            onClick={() => {
+              if (!savingQuota) setEditingTenantId(null);
+            }}
+          >
+            <div
+              className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4 text-xs my-8"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <h2
+                  id="sysadmin-quota-modal-title"
+                  className="text-base font-bold text-slate-900 dark:text-slate-100"
+                >
+                  上限設定：{editingTenant.name}（#{editingTenant.tenantNumber}）
+                </h2>
+                <button
+                  type="button"
+                  aria-label="閉じる"
+                  disabled={savingQuota}
+                  onClick={() => setEditingTenantId(null)}
+                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block mb-1 font-semibold">プラン</label>
+                  <select
+                    value={editingPlanCode}
+                    onChange={(e) =>
+                      setEditingPlanCode(e.target.value as UnifiedPlanCode)
+                    }
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                  >
+                    {SYSADMIN_PLAN_OPTIONS.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.label}（{opt.kana}）
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block mb-1 font-semibold">
+                    最大ユーザー数（既定: {selectedDefaults.maxUsers}）
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={editingSeatLimit}
+                    onChange={(e) => setEditingSeatLimit(e.target.value)}
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block mb-1 font-semibold">
+                    図面枚数上限（空欄で既定: {selectedDefaults.maxDrawings}）
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    placeholder={String(selectedDefaults.maxDrawings)}
+                    value={editingDrwLimit}
+                    onChange={(e) => setEditingDrwLimit(e.target.value)}
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block mb-1 font-semibold">
+                    容量上限MB（空欄で既定: {selectedDefaults.maxDbMb}）
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    placeholder={String(selectedDefaults.maxDbMb)}
+                    value={editingMbLimit}
+                    onChange={(e) => setEditingMbLimit(e.target.value)}
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block mb-1 font-semibold">
+                    月間干渉回数（空欄で無制限 / 既定: {clashDefaultLabel}）
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="空欄で無制限"
+                    value={editingClashLimit}
+                    onChange={(e) => setEditingClashLimit(e.target.value)}
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  disabled={savingQuota}
+                  onClick={() => {
+                    void (async () => {
+                      setSavingQuota(true);
+                      try {
+                        await handlePatchTenant(editingTenant.id, {
+                          isActive: !editingTenant.isActive,
+                        });
+                      } finally {
+                        setSavingQuota(false);
+                      }
+                    })();
+                  }}
+                  className={`rounded-lg px-3 py-2 font-bold ${
+                    editingTenant.isActive
+                      ? "bg-rose-100 text-rose-800 hover:bg-rose-200"
+                      : "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                  }`}
+                >
+                  {editingTenant.isActive
+                    ? "テナント全体を一時停止"
+                    : "テナントを再開"}
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingQuota}
+                    onClick={() => setEditingTenantId(null)}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="sysadmin-save-tenant-override-btn"
+                    disabled={savingQuota}
+                    onClick={() => {
+                      void (async () => {
+                        setSavingQuota(true);
+                        try {
+                          const seatVal = Number(editingSeatLimit);
+                          const drwRaw = editingDrwLimit.trim();
+                          const mbRaw = editingMbLimit.trim();
+                          const clashRaw = editingClashLimit.trim();
+                          const ok = await handlePatchTenant(editingTenant.id, {
+                            planCode: editingPlanCode,
+                            seatLimit: seatVal > 0 ? seatVal : selectedDefaults.maxUsers,
+                            quotaMaxDrawings: drwRaw ? Number(drwRaw) : null,
+                            storageLimitMb: mbRaw
+                              ? Number(mbRaw)
+                              : selectedDefaults.maxDbMb,
+                            quotaMaxDbMb: mbRaw ? Number(mbRaw) : null,
+                            clashCheckMonthlyLimit:
+                              clashRaw === "" ? null : Number(clashRaw),
+                          });
+                          if (ok) {
+                            setEditingTenantId(null);
+                          }
+                        } finally {
+                          setSavingQuota(false);
+                        }
+                      })();
+                    }}
+                    className="rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-40 px-4 py-2 font-bold text-white"
+                  >
+                    {savingQuota ? "保存中..." : "上書き設定を保存"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Create Tenant Modal */}
+      {showCreateTenantModal && (
+        <div
+          data-testid="sysadmin-create-tenant-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sysadmin-create-tenant-modal-title"
+          onClick={() => {
+            if (!creatingTenant) setShowCreateTenantModal(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4 text-xs my-8"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <h2
+                id="sysadmin-create-tenant-modal-title"
+                className="text-base font-bold text-slate-900 dark:text-slate-100"
+              >
+                新規テナント作成
+              </h2>
+              <button
+                type="button"
+                aria-label="閉じる"
+                disabled={creatingTenant}
+                onClick={() => setShowCreateTenantModal(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {createTenantError && (
+              <div className="rounded-lg border border-rose-300 bg-rose-50 dark:bg-rose-950/60 dark:border-rose-800 px-3 py-2 text-rose-700 dark:text-rose-300 font-medium">
+                {createTenantError}
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => void handleIssueTenant(e)}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block mb-1 font-semibold">新規テナント名</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="例: 大井建設株式会社"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                />
+              </div>
+              <div>
+                <label className="block mb-1 font-semibold">
+                  初期管理者 Google メール
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="google-account@gmail.com"
+                  title="Googleログインに使用するアカウントのメールアドレスを入力してください"
+                  value={newAdminEmail}
+                  onChange={(e) => setNewAdminEmail(e.target.value)}
+                  className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                />
+              </div>
+              <div>
+                <label className="block mb-1 font-semibold">初期管理者名</label>
+                <input
+                  type="text"
+                  required
+                  value={newAdminName}
+                  onChange={(e) => setNewAdminName(e.target.value)}
+                  className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                />
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block mb-1 font-semibold">初期プラン</label>
+                  <select
+                    data-testid="sysadmin-new-plan-select"
+                    value={newPlanCode}
+                    onChange={(e) => setNewPlanCode(e.target.value)}
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                  >
+                    {SYSADMIN_PLAN_OPTIONS.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block mb-1 font-semibold">最大ユーザー数</label>
+                  <input
+                    type="number"
+                    min={1}
+                    data-testid="sysadmin-new-max-users-input"
+                    value={newMaxUsers}
+                    onChange={(e) =>
+                      setNewMaxUsers(Math.max(1, Number(e.target.value) || 1))
+                    }
+                    className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={creatingTenant}
+                  onClick={() => setShowCreateTenantModal(false)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="submit"
+                  data-testid="sysadmin-issue-tenant-btn"
+                  disabled={creatingTenant}
+                  className="rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-40 px-5 py-2 font-bold text-white"
+                >
+                  {creatingTenant ? "作成中..." : "テナント新規発行"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add User Modal */}
       {addUserModalTenantId && data && (() => {
         const target = data.tenants.find((t) => t.id === addUserModalTenantId);
         if (!target) return null;
         const isOverLimit = target.billableSeats >= target.seatLimit;
         return (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+            data-testid="sysadmin-add-user-modal"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto"
             role="dialog"
             aria-modal="true"
             aria-labelledby="sysadmin-add-user-modal-title"
@@ -2325,7 +2488,7 @@ export function SysadminClient({
             }}
           >
             <div
-              className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4 text-xs"
+              className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4 text-xs my-8"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-3">
@@ -2342,11 +2505,12 @@ export function SysadminClient({
                 </div>
                 <button
                   type="button"
+                  aria-label="閉じる"
                   disabled={addingUser}
                   onClick={() => setAddUserModalTenantId(null)}
-                  className="text-slate-500 hover:text-slate-800 font-bold"
+                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                 >
-                  閉じる ✕
+                  <X className="h-4 w-4" />
                 </button>
               </div>
 
@@ -2470,7 +2634,7 @@ export function SysadminClient({
 
         return (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 overflow-y-auto"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto"
             role="dialog"
             aria-modal="true"
             aria-labelledby="sysadmin-contract-modal-title"
@@ -2488,7 +2652,7 @@ export function SysadminClient({
                     id="sysadmin-contract-modal-title"
                     className="text-base font-bold text-slate-900 dark:text-slate-100"
                   >
-                    契約・料金変更
+                    契約変更
                   </h2>
                   <p className="text-slate-500 mt-0.5">
                     対象テナント: {target.name}（#{target.tenantNumber}）
@@ -2496,11 +2660,12 @@ export function SysadminClient({
                 </div>
                 <button
                   type="button"
+                  aria-label="閉じる"
                   disabled={savingContract}
                   onClick={() => setContractModalTenantId(null)}
-                  className="text-slate-500 hover:text-slate-800 font-bold"
+                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                 >
-                  閉じる ✕
+                  <X className="h-4 w-4" />
                 </button>
               </div>
 

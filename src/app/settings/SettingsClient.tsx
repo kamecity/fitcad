@@ -170,7 +170,7 @@ export function SettingsClient({
       lastLoginAt: string | null;
     }>
   >([]);
-  const [memberSeatLimit, setMemberSeatLimit] = useState(1);
+  const [memberSeatLimit, setMemberSeatLimit] = useState<number | null>(null);
   const [memberActiveCount, setMemberActiveCount] = useState(0);
   const [memberLoading, setMemberLoading] = useState(false);
   const [memberNameInput, setMemberNameInput] = useState("");
@@ -228,7 +228,8 @@ export function SettingsClient({
   const activeOwnerCount = members.filter(
     (m) => m.role === "OWNER" && m.status === "ACTIVE"
   ).length;
-  const memberLimitReached = memberActiveCount >= memberSeatLimit;
+  const memberLimitReached =
+    memberSeatLimit !== null && memberActiveCount >= memberSeatLimit;
 
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -337,7 +338,7 @@ export function SettingsClient({
     if (res.ok) {
       setLanguage(prefLang);
       setStatusMsg(
-        `表示名・コメント肩書および出力既定値（${defaultOutputPaperSize} / ${defaultOutputScale}）を保存しました。`
+        `表示名、コメント肩書、出力既定値（${defaultOutputPaperSize} / ${defaultOutputScale}）を保存しました。`
       );
       router.refresh();
     }
@@ -480,10 +481,10 @@ export function SettingsClient({
             <div className="space-y-1">
               <div className="font-bold text-sm flex items-center gap-1.5 text-indigo-900 dark:text-indigo-200">
                 <ShieldCheck className="h-4 w-4" />
-                <span>法人契約プラン・シート数・招待リンク・請求管理は「管理画面」に集約されています</span>
+                <span>法人契約プラン、ユーザー数、招待リンク、請求管理は「管理画面」に集約されています</span>
               </div>
               <p className="text-xs text-indigo-700 dark:text-indigo-300">
-                この画面ではあなた個人の表示名・言語・出力既定値を設定できます。法人全体の契約管理やメンバー招待・退職者切り離しは上部メニューの「管理画面」から行えます。
+                この画面ではあなた個人の表示名、言語、出力既定値を設定できます。法人全体の契約管理やメンバー招待や退職者切り離しは上部メニューの「管理画面」から行えます。
               </p>
             </div>
             <Link
@@ -573,7 +574,7 @@ export function SettingsClient({
                   <span>
                     {PAID_PLANS_COMING_SOON
                       ? "個人プラン確認（有料プランは準備中です）"
-                      : "個人プラン変更・お支払い管理（Stripe クレジットカード決済）"}
+                      : "個人プラン変更とお支払い管理（Stripe クレジットカード決済）"}
                   </span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -721,7 +722,7 @@ export function SettingsClient({
                     : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 }`}
               >
-                利用中 {memberActiveCount} / {memberSeatLimit} 名
+                利用中 {memberActiveCount} / {memberSeatLimit ?? "-"} 名
               </span>
             </div>
 
@@ -906,7 +907,7 @@ export function SettingsClient({
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="font-bold text-base">アカウント・コメント肩書と出力既定設定</h2>
+              <h2 className="font-bold text-base">アカウントとコメント肩書、出力既定設定</h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 表示名（図面枠作成者欄およびコメント投稿者名と連動）、コメント表示用の肩書（個人枠と所属法人ごとに個別設定可）、表示言語（9言語）、出力時の既定用紙サイズと既定縮尺を管理します。
               </p>
@@ -1033,7 +1034,7 @@ export function SettingsClient({
             <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3">
               <div>
                 <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                  所属法人ごとのコメント表示用肩書（法人ごとに個別設定可・任意）
+                  所属法人ごとのコメント表示用肩書（法人ごとに個別設定可 / 任意）
                 </h3>
                 <p className="text-[11px] text-slate-500">
                   法人ワークスペースでコメントや返信を投稿すると「表示名（所属法人名 / 肩書）」（肩書未入力時は「表示名（所属法人名）」）が自動セットされます。
