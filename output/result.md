@@ -2747,3 +2747,44 @@
 - `src/components/PreModelLayoutCanvas.tsx`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 53. 除外表示の統一・ポップオーバーのホバープレビュー・文字と数字の3状態トグル実装（2026-12-24）
+
+### 実施概要
+1. **除外表示・ポップオーバー・文字と数字トグル（`src/components/DrawingViewExtractorModal.tsx`）**
+   - **除外表示の統一（既定完全非表示）**：`個別除外`（`excludedEntityIds`）と同属性の一括除外（色 / レイヤー / 線種 / 自動除外カテゴリ）を `exclusionReasonMap` に統合し、既定ではキャンバス上から非表示化。ツールバーの **`除外済みを薄く表示`** トグル（`toggle-show-excluded`、既定 OFF）を ON にした場合のみ薄いグレー（`rgba(148, 163, 184, 0.22)`）でゴースト表示し、クリック復元を可能に。
+   - **暗背景色反転対策**：`resolveEntityDisplayColor`（`src/lib/cad/geometry.ts`）が低輝度6桁 hex カラーを暗背景上で白系（`#f1f5f9`）へ反転するため、ゴースト除外線（`rgba(148, 163, 184, 0.22)`）、`通り芯` タブの非通り芯参照線（`rgba(148, 163, 184, 0.28)`）、`薄く` 表示の文字・数字（`rgba(148, 163, 184, 0.34)`）に `rgba(...)` を採用して確実に減光描画するよう統一。
+   - **ポップオーバーの状態明示・ホバープレビュー・文言統一（`extractor-attr-popover`）**：
+     - 上部に `popover-entity-status`（`状態：有効` / `状態：除外中（理由：...）`）を表示。
+     - `同じ色を除外` / `色を有効に戻す`、`同じレイヤーを除外` / `レイヤーを有効に戻す`、`同じ線種を除外` / `線種を有効に戻す` に文言を統一し、該当件数を併記。
+     - 各ボタンへのホバー（`onMouseEnter` / `onMouseLeave`）で、切り出し範囲内の同一属性要素（非表示の除外済み要素を含む）をピンク（`#ec4899`）で事前プレビュー表示。
+     - `cleanup-popover-restore-one`（`個別除外を復元`）および `cleanup-popover-exclude-one`（`この要素を個別除外 (Delete)`）を備え、選択確定・閉じ操作時にホバープレビューを解除。
+   - **`文字と数字` 3状態トグル（`toggle-text-display-mode`）**：線分と独立した `はっきり` / `薄く`（初期値） / `消す` の3状態トグル（表示形式：`文字と数字：薄く`）をツールバーに追加。`通り芯` タブのラベル表示は鮮明表示を維持。
+2. **モデル前配置キャンバスでの状態表示・ホバープレビュー連動（`src/components/PreModelLayoutCanvas.tsx`）**
+   - `premodel-attr-bar` に `premodel-attr-status`（`状態：有効` / `状態：除外中（理由：...）`）を追加し、属性切替ボタンの文言を `同じ色を除外` / `色を有効に戻す`、`同じレイヤーを除外` / `レイヤーを有効に戻す`、`同じ線種を除外` / `線種を有効に戻す` に統一。
+   - ホバー時に一致する SVG 設計線分および円を `#ec4899`（`strokeWidth: 2.6`, `strokeOpacity: 1`, 実線）で強調プレビュー。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 中黒・クリーンルーム商標チェック（`DrawingViewExtractorModal.tsx`, `PreModelLayoutCanvas.tsx`）：`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win` / `・` **0件**。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（0エラー / 1警告：`DrawingViewExtractorModal.tsx:518:6` `react-hooks/exhaustive-deps`）
+  - `npm run verify:jww`：PASS（公式サンプル15件 22,564図形同期 OK、拒否0件、巨大円0件）
+  - `npm run build`：PASS（全67ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- ビルド成果物 JS チャンク確認（`.next/static/chunks/*.js`）：`toggle-show-excluded` / `除外済みを薄く表示` / `toggle-text-display-mode` / `文字と数字` / `popover-entity-status` / `同じ色を除外` / `色を有効に戻す` / `同じレイヤーを除外` / `レイヤーを有効に戻す` / `premodel-attr-status` の全10トークン含有確認（`True`）。
+- GitHub `origin/main` プッシュ（コミット `9c7e27d`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `966dfc3b-0ba3-4fd5-bbe5-04d82424a91f`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00024-75m`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`, `55432 bytes`)・`/pricing` (`200`, `57416 bytes`)・`/faq` (`200`, `30639 bytes`)・`/login` (`200`, `9140 bytes`)
+  - 未認証 0バイト HTTP 404：`/clash-check`・`/projects`・`/nonexistent-check-t53` すべて `status=404`, `bytes=0`, `Content-Length: 0`, `cache-control: no-store`, `x-robots-tag: noindex, nofollow, noarchive`（`set-cookie` / `x-powered-by` 非付与）
+- ※認証後画面での `除外済みを薄く表示`・ポップオーバー状態表示とホバープレビュー・`文字と数字` 3状態トグルの目視確認は Google OAuth ログインが必要なため、本番 `https://fitcad.app` での確認対象。
+
+### 変更ファイル一覧
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/components/PreModelLayoutCanvas.tsx`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
