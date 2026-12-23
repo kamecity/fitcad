@@ -2408,3 +2408,65 @@
 - `src/app/settings/SettingsClient.tsx`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+---
+
+## 46. 公開ページ・FAQ・アプリ内説明文のクリーンアップ（不要FAQ削除、表現マイルド化、内部パス削除、`2.5D`表記統一）（2026-12-23）
+
+### 実施概要
+1. **不要FAQ削除・表現マイルド化・内部パス削除（公開ページ群・メタ情報・特商法規定値）**
+   - `src/app/(public)/faq/page.tsx`：
+     - 技術FAQ「重い図面で2.5D干渉チェックを実行してもサーバーに図面処理が滞留しませんか？」（`Web Worker` 説明含む）を削除。
+     - `/admin`、`遮断`、`REVOKED`、`2.5D` を除去し、`管理画面`、`利用停止`、`干渉チェック` / `立体プレビュー`、`無料プラン` へ統一。
+   - `src/app/(public)/page.tsx`・`src/components/PublicSiteShell.tsx`・`src/app/layout.tsx`：
+     - `2D / 2.5D CAD` → `2D CAD`、`2.5D干渉チェック` → `干渉チェック` / `干渉チェック機能`、`2.5Dモデル` → `立体モデル` / `立体プレビュー`、`Web Worker` → 削除/言い換え、`即時遮断` / `遮断（REVOKED）` → `アクセス停止` / `無効化`、`無料トライアル` → `Trial（トライアル）` へ統一。
+   - `src/app/(public)/terms/page.tsx`・`src/app/(public)/privacy/page.tsx`：
+     - `2.5D`、`遮断（REVOKED）`、`PAST_DUE 等`、`JSON`、`/v/ 等`、`HTTPOnly`、`TLS`、`SHA-256`、`Web Worker` を一般ユーザー向けの平易な業務表現へ言い換え。
+   - `src/lib/legal.ts`：
+     - `DEFAULT_LEGAL_NOTICE.operatingEnvironment` を `最新の標準Web機能が有効なブラウザ環境` へ変更。
+     - 本番 DB `SystemConfig.legalNoticeJson` に保存済みの旧文字列（`Canvas 2D および Web Worker が有効なブラウザ環境`）も `normalizeLegalNoticeConfig` で自動正規化するよう対応。
+2. **アプリ内 UI・辞書・マニュアル自動生成の表記統一（DB Enum・API契約・内部識別子は非破壊維持）**
+   - `src/i18n/dictionaries.ts`（`app.subtitle`, `lp.heroBadge`）および `src/components/MemberHeader.tsx`（`title="干渉チェック"`）：`2.5D` 除去。
+   - `src/app/settings/SettingsClient.tsx`：`2.5D` → `干渉チェック` / `干渉チェックモデル`。
+   - `src/app/admin/AdminClient.tsx`・`src/app/api/billing/seats/route.ts`：`遮断（REVOKED）` → `アクセス停止` / `利用停止`、`失効` / `失効済` → `無効化` / `無効済`、ステータスバッジ日本語化（`有効` / `招待中` / `利用停止`）。
+   - `src/app/clash-check/ClashCheckClient.tsx`・`src/app/v/model/[token]/PublicModelViewerClient.tsx`：`2.5D` / `Web Worker` 表現を `干渉チェック` / `立体モデル` / `干渉チェック共有モデル` 等へ統一。
+   - `src/app/sysadmin/SysadminClient.tsx`：`0バイト404遮断` / `HTTP 404` / `/api/external/v1/*` / `OFF（遮断中）` / `失効` / `2.5D` を業務表現へ統一（`apiKeyAction: "revoke"` 等の内部契約は維持）。
+   - `scripts/generate-manual.ts`・`src/app/manual/ManualClient.tsx`：`2.5D`、`遮断`、`REVOKED`、`HTTPOnly Cookie`、内部URLパス文字列（`/settings`, `/admin`, `/device-settings`, `/login?tenant=[6桁番号]`, `/projects`, `/clash-check`, `/v/model/[token]`, `/tasks`, `/v/[token]`, `/guest`）を除去し、`src/generated/manual-data.json` を再生成（`sig=07f8bb2dff30`）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い新規起動なし。
+- 全体検索確認：公開対象ファイルおよび `src/generated/manual-data.json` で `2.5D`・`遮断`・`失効`・`REVOKED`・`Web Worker`・`HTTPOnly`・`SHA-256`・`/admin`・`/sysadmin`・`/settings`・`/v/` **0件**（リポジトリ全体の残りはコード内コメントのみ）。
+- 静的検証：`npx next typegen` / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（エラー0・警告0） / `npm run verify:jww`（公式サンプル15件含む全通過） / `npm run build`（全67ルート）すべて PASS。
+- GitHub `origin/main` プッシュ：
+  - コミット `a23b216`（公開ページ・FAQ・アプリ内文言・マニュアル一括整理）→ Cloud Build `a953bde2-5fd8-446c-a9c2-fc4f9f8afa8d` `SUCCESS`（`fitcad-00016-wst`）
+  - コミット `51811d9`（`normalizeLegalNoticeConfig` で旧DB文字列 `Canvas 2D および Web Worker が有効なブラウザ環境` を正規化）→ Cloud Build `3d13bada-9573-43d9-b046-b59a9d62fbfd` `SUCCESS`
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00017-4n4`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/`・`/pricing`・`/faq`・`/terms`・`/privacy`・`/legal` すべて **`HTTP 200`**
+  - 全6ページで `重い図面で`・`Web Worker`・`2.5D`・`遮断`・`REVOKED`・`HTTPOnly`・`SHA-256`・`/admin`・`/sysadmin`・`/settings`・`/v/` **`0件`**
+  - 全6ページで `干渉チェック`・`建築現場での実務特化 2D CAD` 確認、`/legal` で `最新の標準Web機能が有効なブラウザ環境` 確認
+  - `/nonexistent-check-404`：`404`（`0 bytes`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`）
+- ※認証後画面（`/settings`・`/admin`・`/clash-check`・`/sysadmin`・`/manual`）の目視確認は Google OAuth 認証が必要なため、本番 `https://fitcad.app` での手動確認対象。
+
+### 変更ファイル一覧
+- `src/app/(public)/faq/page.tsx`
+- `src/app/(public)/page.tsx`
+- `src/app/(public)/privacy/page.tsx`
+- `src/app/(public)/terms/page.tsx`
+- `src/components/PublicSiteShell.tsx`
+- `src/app/layout.tsx`
+- `src/lib/legal.ts`
+- `src/i18n/dictionaries.ts`
+- `src/components/MemberHeader.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/admin/AdminClient.tsx`
+- `src/app/api/billing/seats/route.ts`
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `src/app/v/model/[token]/PublicModelViewerClient.tsx`
+- `src/app/sysadmin/SysadminClient.tsx`
+- `src/app/manual/ManualClient.tsx`
+- `scripts/generate-manual.ts`
+- `src/generated/manual-data.json`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
