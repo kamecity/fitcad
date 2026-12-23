@@ -2611,3 +2611,48 @@
 - `src/app/clash-check/ClashCheckClient.tsx`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+## 50. 3D化時の非構造記号の自動除外と1クリック同属性切替（半自動フィルタ）の実装（2026-12-23）
+
+### 実施概要
+1. **色やハッチングに依存しない非構造要素の自動除外5ルール（`src/lib/cad/drawing-views.ts`・DBマイグレーション不要）**
+   - `ExtractedEntityCategory` に `"sheetFrame"` / `"symbolBox"` / `"crossDiag"` を追加し、`DrawingViewEntityFilter` に `includeSheetFrame` / `includeSymbolBoxes` / `includeCrossDiags`（いずれも既定 `false`）および `excludedColors` / `excludedLineStyles` を追加（`normalizeEntityFilter` / `normalizeDrawingViews` で安全に検証・往復保持）。
+   - `analyzeNonStructuralEntities`（`CadDocument` 単位で `WeakMap` キャッシュ）に以下の5ルールを実装：
+     1. **図面枠（外周フレーム）** (`sheetFrame`)：図面外接矩形に近く用紙サイズ比率（`1.18〜1.68`）の外周矩形枠および外周長辺線分。
+     2. **表題欄・凡例（欄外ブロック）** (`sheetFrame`)：縦横2本以上の通り芯交差範囲＋余白の外側にある図形群。
+     3. **記号枠と内部仕切り線** (`symbolBox`)：テキストを含む小円・小矩形（`rect` / 4点閉 `polyline` / 直交4 `line` 再構成）・長丸カプセル（半円弧2＋平行線2）およびその内部仕切り線。
+     4. **四角内の対角線（×印）** (`crossDiag`)：閉じた直交四角形の対角線と一致する斜め線ペア（外枠自体は構造要素として保持）。
+     5. **断面指示記号** (`symbolBox`)：短い英字ラベル（`/^[A-Z](')?$/`）近傍の短い L字線／矢印線ペア。
+   - `getEntityEffectiveAttributes`・`LINE_STYLE_LABELS`・`classifyEntityWithContext`・`findNearestEntityAtPoint` をエクスポート。
+   - `extractCroppedSegmentsAndCircles` で新3カテゴリおよび属性除外（色・線種・レイヤー）を適用し、`excludedEntityIds: Set<string>` と `counts.sheetFrame` / `symbolBox` / `crossDiag` / `excludedByAttribute` を返却。
+2. **フォールバック3D経路とモデル前配置への連携（`src/lib/cad/model-25d.ts`・`src/lib/cad/premodel-layout.ts`）**
+   - `model-25d.ts` の非ビュー経路（`build25DScene`）でも主要設計図形が存在する場合は `sheetFrame` / `symbolBox` / `crossDiag` を自動除外。
+   - `premodel-layout.ts` の `PreModelSegment` / `PreModelCircle` に `entityId` / `color` / `lineStyle` / `layerId` / `layerName` / `category` / `excluded` を追加し、非構造要素・属性除外要素を `excluded: true` として保持（通り芯フォールバック候補からは除外）。
+3. **1クリック同属性切替（半自動フィルタ UI）（`src/components/DrawingViewExtractorModal.tsx`・`src/components/PreModelLayoutCanvas.tsx`）**
+   - **`DrawingViewExtractorModal.tsx`**：
+     - 除外対象を `displayCadData` で薄グレー（`#334155`）に減光表示し、選択中線分をマゼンタ（`#f472b6`）でハイライト。
+     - `移動` モードでの短クリックで `findNearestEntityAtPoint` を呼び出し、**`extractor-attr-popover`** を表示（色スウォッチ/Hex・レイヤー名・線種・カテゴリ＋ **`同じ色を一括除外 / 採用`** (`attr-toggle-color`)・**`同じレイヤーを一括除外 / 採用`** (`attr-toggle-layer`)・**`同じ線種を一括除外 / 採用`** (`attr-toggle-style`)）。
+     - `抽出要素フィルタ` に **`図面枠 / 欄外`** (`filter-toggle-sheetFrame`)・**`符号枠 / 記号`** (`filter-toggle-symbolBox`)・**`対角線（×）`** (`filter-toggle-crossDiag`) の既定 OFF チェックボックス（`既定除外` バッジ＋件数）および除外中属性チップ＋ `属性除外をクリア` を追加。
+   - **`PreModelLayoutCanvas.tsx`**：
+     - `excluded: true` の設計線分を薄グレー破線（`#475569`, opacity `0.22`, `2 3`）で表示し、設計線分／円のクリックで上部にコンパクトな **`premodel-attr-bar`** を開いて同色・同レイヤー・同線種の一括除外／採用を即時切替可能化。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`verify-nonstructural-filter.ts`）：`ALL_NONSTRUCTURAL_FILTER_TESTS_PASSED`（`sheetFrame: 3`, `symbolBox: 11`, `crossDiag: 2`, `design: 5`, `gridAxis: 4`, `dashed: 1`、個別 ON 復元・色/線種/レイヤー属性除外・`findNearestEntityAtPoint`・`extractPreModelViewGeometry` `excluded` 付与・`normalizeDrawingViews` 往復保持すべて PASS）。
+- 静的検証・ビルド：`npx next typegen` / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（エラー0・警告0） / `npm run verify:jww`（公式サンプル15件 22,564図形含む全通過） / `npm run build`（全67ルート）すべて PASS。
+- ビルド成果物 JS チャンク確認（`2wj_t0u4tek5w.js`）：`extractor-attr-popover` / `attr-toggle-color` / `attr-toggle-layer` / `attr-toggle-style` / `filter-toggle-sheetFrame` / `filter-toggle-symbolBox` / `filter-toggle-crossDiag` / `premodel-attr-bar` / `同じ色を一括除外` の全9トークン含有を確認。
+- GitHub `origin/main` プッシュ（コミット `d334998`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `f686f8e2-aceb-499b-a999-a020600873dd`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00021-npl`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`, `55432 bytes`)・`/pricing` (`200`, `57416 bytes`)・`/faq` (`200`, `30639 bytes`)・`/login` (`200`, `9140 bytes`)
+  - 未認証 0バイト HTTP 404：`/clash-check`・`/projects`・`/nonexistent-check-t50` すべて `status=404`, `bytes=0`, `Content-Length: 0`, `cache-control: no-store`, `x-robots-tag: noindex, nofollow, noarchive`（`set-cookie` / `x-powered-by` 非付与、Google Frontend 付与の `content-type: text/html` は既存リビジョンと同様）
+- ※認証後画面での自動除外プレビューおよび1クリック同属性切替ポップオーバーの目視確認は Google OAuth が必要なため、本番 `https://fitcad.app` での確認対象。
+
+### 変更ファイル一覧
+- `src/lib/cad/drawing-views.ts`
+- `src/lib/cad/model-25d.ts`
+- `src/lib/cad/premodel-layout.ts`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/components/PreModelLayoutCanvas.tsx`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
