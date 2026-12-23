@@ -2470,3 +2470,50 @@
 - `src/generated/manual-data.json`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+---
+
+## 47. 図面取込ダイアログ遅延・初期値残りの解消、`/sysadmin` 3フォームのモーダル統一、`/settings` ユーザー管理 UI 仕上げ（2026-12-23）
+
+### 1. `git diff` で特定した「図面取込」ダイアログ遅延・初期値残りの原因
+- `777b5e7..a431c0f`（`fitcad-00013-qpm`）で `<input type="file">` が単一 `accept=".dxf,.jww"` から `accept=".zip,.dxf,.jww" multiple` へ変更され、`a0522b6`（`fitcad-00015-jw8`）で `.zip` を外したあとも **`accept=".dxf,.jww"` が残存**していた。
+- これにより Windows エクスプローラー側でカスタムフィルタ（`*.dxf;*.jww`）のディレクトリ走査遅延と直前フィルタ/選択値のキャッシュ挙動が発生し得た。
+- 加えて `e.target.value = ""` が `handleImportFile` 冒頭のみ（`finally` 未保証）であり、クライアント側 JS での拡張子検証も未実装だった。
+- なお、`図面取込` ボタンの `onClick` は `() => fileInputRef.current?.click()` のみで、余計な状態更新・非同期処理・要素生成はなかった。
+
+### 2. 実施内容
+1. **図面取込の `accept` 属性廃止と JS 拡張子検証化（`src/app/projects/ProjectsClient.tsx`）**
+   - `<input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleImportFile} />` とし、`accept` 属性を完全削除。
+   - `onChange` 冒頭で `/\.(dxf|jww)$/i` による拡張子判定を実施。対象外ファイルのみの場合は API 送信せず `対象外のファイル形式のためスキップしました（N件: DXF形式またはJWW形式のみ対応）` を通知し、混在時は有効ファイルのみ送信してスキップ件数と理由をまとめて通知。
+   - `finally` で **`inputEl.value = ""`**・`setImportingFiles(false)`・`setImportingFileCount(0)` を必ず実行し、再選択・キャンセル後の前回値残りを防止。
+   - API 側 `src/app/api/drawings/import/route.ts` の `isSupportedCadFileName` 検証は多層防御として維持。
+2. **`/sysadmin` 3フォームのモーダルウィンドウ統一と中黒掃除（`src/app/sysadmin/SysadminClient.tsx`）**
+   - 共通仕様：背景 `bg-black/60` 暗転・画面中央表示、`×` ボタン（`X` アイコン）・背景クリック・`Esc` キーで閉じる（送信中は誤操作防止で抑止）。
+   - **上限変更モーダル（`sysadmin-quota-modal`）**：テーブル上部のインライン紫枠パネルを撤去。各行の `上限変更` ボタンから開き、タイトル **`上限設定：{テナント名}（#{6桁番号}）`** を表示。重複していた契約変更ボタンを撤去し、入力値を制御 state 化して保存成功時に自動クローズ。
+   - **新規テナント作成モーダル（`sysadmin-create-tenant-modal`）**：テーブル下の常設作成フォームを撤去し、フィルタバー右側に **`新規テナント作成`** ボタンを配置。全5入力項目とエラー表示・作成中 disabled を実装。
+   - **ユーザー追加モーダル（`sysadmin-add-user-modal`）**：共通モーダルシェルへ統一（`×` ボタン・`bg-black/60`・`Esc` キー対応）、上限超過時の警告・確認チェック・追加後自動展開＆再取得を維持。
+   - **中黒（`・`）および生ステータス掃除**：`契約・料金変更` → **`契約変更`**（一覧ボタン・モーダルタイトル）、`案件・フォルダ・図面・モデルセット一覧取得` → `案件、フォルダ、図面、モデルセット一覧取得`、メンバー状態バッジを `有効` / `招待中` / `利用停止` へ日本語化。
+3. **`/settings` ユーザー管理 UI 仕上げ（`src/app/settings/SettingsClient.tsx`）**
+   - 既存の `OWNER` / `ADMIN` 限定 **`ユーザー管理`** セクションおよび `/api/settings/members`・`/api/settings/members/[membershipId]`（`MEMBER` 非表示・API 側 `membershipRole` 検証で 0バイト HTTP 404・重複メール防止・上限到達ブロック・`OWNER` 自身削除／最後の `OWNER` 降格・削除防止）を維持。
+   - `memberSeatLimit` 初期値を `null` に変更し、初回取得前に上限到達バナーや追加ボタン無効化が一瞬表示されるちらつきを防止。
+   - 同ファイル内の中黒（`・`）6箇所もすべて整理し、`・` を **0件** に統一。
+
+### 3. 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 静的チェック：`ProjectsClient.tsx` の `accept=` **0件**、`SysadminClient.tsx` / `SettingsClient.tsx` の `・`・`契約・料金変更` **0件**、知財クリーンルーム（他社登録商標）**0件**。
+- 静的検証・ビルド：`npx next typegen` / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（エラー0・警告0） / `npm run verify:jww`（公式サンプル15件含む全通過） / `npm run build`（全67ルート）すべて PASS。
+- ビルド成果物 JS チャンク確認：`sysadmin-quota-modal` / `sysadmin-create-tenant-modal` / `sysadmin-add-user-modal` / `settings-user-management-section` / `対象外形式 ` あり、`契約・料金変更` / `accept:".dxf,.jww"` **0件**。
+- GitHub `origin/main` プッシュ（コミット `6fdc2c1`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `033d1997-854e-4660-ac94-bf5070926d68`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00018-j2r`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/`・`/pricing`・`/faq`・`/login`：`200`
+  - 未認証 0バイト HTTP 404：`/projects`・`/settings`・`/api/settings/members`・`/api/settings/members/dummy123`・`/api/sysadmin/tenants/dummy123/users`・`/api/drawings/import`・`/nonexistent-check-t47` すべて `404`（`0 bytes`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`）
+- ※認証後画面でのファイル選択ダイアログ体感速度・`/sysadmin` 3モーダルの開閉操作・`/settings` ユーザー管理の `OWNER`/`ADMIN`/`MEMBER` 出し分け操作は Google OAuth が必要かつ Chrome リモートデバッグ未有効のため、本番 `https://fitcad.app` での手動確認対象。
+
+### 変更ファイル一覧
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/sysadmin/SysadminClient.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
