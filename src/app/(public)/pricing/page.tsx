@@ -22,12 +22,12 @@ const PERSONAL_PLANS: PlanDefinition[] = [
   PLAN_DEFINITIONS.PERSONAL_ADFREE,
   PLAN_DEFINITIONS.PERSONAL_PRO,
   PLAN_DEFINITIONS.PERSONAL_MAX,
-];
+].filter((p) => p.isPublic && !p.hiddenFromTenantAdmin);
 
 const CORP_PLANS: PlanDefinition[] = [
   PLAN_DEFINITIONS.CORP_FREE,
   PLAN_DEFINITIONS.CORP_STANDARD,
-];
+].filter((p) => p.isPublic && !p.hiddenFromTenantAdmin);
 
 const ALL_PLANS: PlanDefinition[] = [...PERSONAL_PLANS, ...CORP_PLANS];
 

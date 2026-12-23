@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { prisma } from "@/lib/prisma";
+import { planShowsAds } from "@/lib/quota";
 import { ProjectsClient } from "./ProjectsClient";
 
 export default async function ProjectsPage() {
@@ -17,10 +18,16 @@ export default async function ProjectsPage() {
     },
   });
 
+  const showsAds = planShowsAds(ctx.tenant.planType, {
+    isAdHidden: ctx.tenant.isAdHidden,
+    planCode: ctx.tenant.planCode,
+  });
+
   return (
     <ProjectsClient
       hasCorporateWorkspace={corpCount > 0}
       isPersonalWorkspace={ctx.tenant.tenantType === "PERSONAL"}
+      showsAds={showsAds}
       navUser={{
         displayName: ctx.user.displayName,
         email: ctx.user.email,

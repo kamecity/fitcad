@@ -18,8 +18,8 @@ import {
 } from "@/i18n/dictionaries";
 import type { EffectiveQuotaSummary } from "@/lib/quota";
 import {
-  getPlanDefinition,
   getPublicPlanPriceDisplay,
+  getTenantFacingPlanDisplay,
   PAID_PLANS_COMING_SOON,
   PLAN_DEFINITIONS,
   SELF_SERVICE_SUPPORT_POLICY_TEXT,
@@ -42,12 +42,18 @@ const OUTPUT_SCALE_OPTIONS = [
   "1:500",
 ] as const;
 
-const PERSONAL_PLAN_CODES = [
-  "PERSONAL_FREE",
-  "PERSONAL_ADFREE",
-  "PERSONAL_PRO",
-  "PERSONAL_MAX",
-] as const;
+const PERSONAL_PLAN_CODES = (
+  [
+    "PERSONAL_FREE",
+    "PERSONAL_ADFREE",
+    "PERSONAL_PRO",
+    "PERSONAL_MAX",
+  ] as const
+).filter(
+  (code) =>
+    PLAN_DEFINITIONS[code].isPublic &&
+    !PLAN_DEFINITIONS[code].hiddenFromTenantAdmin
+);
 
 export function SettingsClient({
   navUser,
@@ -135,7 +141,7 @@ export function SettingsClient({
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  const currentPlanDef = getPlanDefinition(tenant.planCode);
+  const tenantPlanView = getTenantFacingPlanDisplay(tenant.planCode);
   const isPersonal = tenant.tenantType === "PERSONAL";
   const isCorpAdmin =
     tenant.tenantType === "CORPORATE" &&
@@ -326,7 +332,7 @@ export function SettingsClient({
               <div className="text-slate-500">ワークスペース / プラン</div>
               <div className="font-bold text-sm mt-1">{tenant.name}</div>
               <div className="mt-1 text-slate-500">
-                {currentPlanDef.name} ({membershipRole})
+                {tenantPlanView.displayName} ({membershipRole})
               </div>
             </div>
             <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
@@ -368,6 +374,21 @@ export function SettingsClient({
         {/* Personal Plan Only: 4-Plan Selector, Stripe Checkout / Portal / Cancel */}
         {isPersonal && (
           <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+            {tenantPlanView.isHiddenPlan ? (
+              <div
+                data-testid="settings-hidden-plan-notice"
+                className="space-y-2 text-xs"
+              >
+                <h2 className="font-bold text-base flex items-center gap-2">
+                  <CreditCard className="h-4 w-4 text-blue-600" />
+                  <span>契約中プラン（広告非表示）</span>
+                </h2>
+                <p className="text-slate-600 dark:text-slate-300">
+                  {tenantPlanView.summary}
+                </p>
+              </div>
+            ) : (
+              <>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-bold text-base flex items-center gap-2">
@@ -494,6 +515,8 @@ export function SettingsClient({
             <div className="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 p-3 text-xs text-amber-800 dark:text-amber-200">
               {SELF_SERVICE_SUPPORT_POLICY_TEXT}
             </div>
+              </>
+            )}
           </section>
         )}
 

@@ -15,7 +15,7 @@ import {
 import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
 import type { EffectiveQuotaSummary } from "@/lib/quota";
 import {
-  getPlanDefinition,
+  getTenantFacingPlanDisplay,
   PAID_PLANS_COMING_SOON,
   SELF_SERVICE_SUPPORT_POLICY_TEXT,
 } from "@/lib/plans";
@@ -87,7 +87,7 @@ export function AdminClient({
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const planDef = getPlanDefinition(tenant.planCode);
+  const tenantPlanView = getTenantFacingPlanDisplay(tenant.planCode);
 
   const loadData = useCallback(async () => {
     const [mRes, iRes] = await Promise.all([
@@ -321,11 +321,11 @@ export function AdminClient({
                 <CreditCard className="h-4 w-4 text-blue-600" />
                 <span>契約プランとシート数および請求管理</span>
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">{planDef.summary}</p>
+              <p className="text-xs text-slate-500 mt-0.5">{tenantPlanView.summary}</p>
             </div>
             <div className="flex items-center gap-2 text-xs">
               <span className="rounded-full bg-blue-100 dark:bg-blue-950 px-3 py-1 font-bold text-blue-800 dark:text-blue-300">
-                {planDef.name}
+                {tenantPlanView.displayName}
               </span>
               <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-3 py-1 font-mono font-semibold">
                 Stripe: {tenant.stripeStatus}
@@ -412,7 +412,14 @@ export function AdminClient({
 
             <div className="space-y-2.5 text-xs">
               <div className="font-semibold">プラン契約とお支払い管理</div>
-              {PAID_PLANS_COMING_SOON ? (
+              {tenantPlanView.isHiddenPlan ? (
+                <div
+                  data-testid="admin-hidden-plan-notice"
+                  className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3 font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  契約中プランでご利用中です。プラン変更やユーザー数調整が必要な場合はシステム管理者へお問い合わせください。
+                </div>
+              ) : PAID_PLANS_COMING_SOON ? (
                 <div
                   data-testid="admin-paid-coming-soon-banner"
                   className="rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/40 p-3 font-semibold text-blue-900 dark:text-blue-200"

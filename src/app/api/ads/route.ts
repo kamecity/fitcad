@@ -10,7 +10,13 @@ export async function GET(request: NextRequest) {
   if (!ctx) return createStealth404Response();
 
   const adsEnabled = process.env.NEXT_PUBLIC_ENABLE_ADS === "true";
-  if (!adsEnabled || !planShowsAds(ctx.tenant.planType)) {
+  if (
+    !adsEnabled ||
+    !planShowsAds(ctx.tenant.planType, {
+      isAdHidden: ctx.tenant.isAdHidden,
+      planCode: ctx.tenant.planCode,
+    })
+  ) {
     return NextResponse.json({ showAds: false, ads: [] });
   }
 

@@ -51,6 +51,12 @@ export async function POST(request: NextRequest) {
   }
 
   const planDef = getPlanDefinition(body.planCode);
+  if (!planDef.isPublic || planDef.hiddenFromTenantAdmin) {
+    return NextResponse.json(
+      { error: "このプランはセルフサービス画面からは選択できません。" },
+      { status: 403 }
+    );
+  }
   if (planDef.tenantType !== ctx.tenant.tenantType) {
     return NextResponse.json(
       {

@@ -87,7 +87,9 @@ export async function POST(request: NextRequest) {
           ? Math.floor(body.maxBillableSeats)
           : resolvedPlanDef.defaultSeatLimit;
     const seats =
-      tenantType === "PERSONAL" ? 1 : Math.max(1, requestedMaxUsers);
+      tenantType === "PERSONAL" && resolvedPlanDef.defaultSeatLimit <= 1
+        ? 1
+        : Math.max(1, requestedMaxUsers);
     const isPaid = resolvedPlanDef.isPaid;
 
     const tenant = await tx.tenant.create({

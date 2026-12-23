@@ -155,10 +155,12 @@ export function ProjectsClient({
   navUser,
   hasCorporateWorkspace = false,
   isPersonalWorkspace = true,
+  showsAds,
 }: {
   navUser: NavUserSummary;
   hasCorporateWorkspace?: boolean;
   isPersonalWorkspace?: boolean;
+  showsAds?: boolean;
 }) {
   const { t } = useAppPreferences();
   const router = useRouter();
@@ -2405,7 +2407,11 @@ export function ProjectsClient({
           </section>
         </div>
 
-        <AdSlot placement="projects-bottom" planType={navUser.planType} />
+        <AdSlot
+          placement="projects-bottom"
+          planType={navUser.planType}
+          showsAds={showsAds}
+        />
       </main>
 
       {/* Modal: Create / Edit Project (Project Name + External Code + Member Sharing) */}

@@ -346,7 +346,10 @@ export function SysadminClient({
   const handleIssueTenant = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg(null);
-    const isPersonal = newPlanCode.startsWith("PERSONAL_");
+    const planDef =
+      PLAN_DEFINITIONS[newPlanCode as keyof typeof PLAN_DEFINITIONS];
+    const isFixedSingleUser =
+      planDef?.tenantType === "PERSONAL" && planDef.defaultSeatLimit <= 1;
     const res = await fetch("/api/sysadmin/tenants", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -355,7 +358,7 @@ export function SysadminClient({
         planCode: newPlanCode,
         adminEmail: newAdminEmail,
         adminName: newAdminName,
-        maxUsers: isPersonal ? 1 : Math.max(1, newMaxUsers),
+        maxUsers: isFixedSingleUser ? 1 : Math.max(1, newMaxUsers),
       }),
     });
     const out = (await res.json()) as {
@@ -1138,10 +1141,10 @@ export function SysadminClient({
                       onChange={(e) => {
                         const next = e.target.value;
                         setNewPlanCode(next);
-                        if (next.startsWith("PERSONAL_")) {
-                          setNewMaxUsers(1);
-                        } else if (newMaxUsers <= 1) {
-                          setNewMaxUsers(5);
+                        const nextDef =
+                          PLAN_DEFINITIONS[next as keyof typeof PLAN_DEFINITIONS];
+                        if (nextDef) {
+                          setNewMaxUsers(nextDef.defaultSeatLimit);
                         }
                       }}
                       className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
@@ -1164,14 +1167,29 @@ export function SysadminClient({
                   </div>
                   <div>
                     <label className="block text-xs mb-1">最大ユーザー数</label>
-                    <input
-                      type="number"
-                      min={1}
-                      disabled={newPlanCode.startsWith("PERSONAL_")}
-                      value={newPlanCode.startsWith("PERSONAL_") ? 1 : newMaxUsers}
-                      onChange={(e) => setNewMaxUsers(Math.max(1, Number(e.target.value) || 1))}
-                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60 px-2.5 py-1.5 text-xs"
-                    />
+                    {(() => {
+                      const selDef =
+                        PLAN_DEFINITIONS[
+                          newPlanCode as keyof typeof PLAN_DEFINITIONS
+                        ];
+                      const isFixedSingle =
+                        selDef?.tenantType === "PERSONAL" &&
+                        selDef.defaultSeatLimit <= 1;
+                      return (
+                        <input
+                          type="number"
+                          min={1}
+                          disabled={isFixedSingle}
+                          value={isFixedSingle ? 1 : newMaxUsers}
+                          onChange={(e) =>
+                            setNewMaxUsers(
+                              Math.max(1, Number(e.target.value) || 1)
+                            )
+                          }
+                          className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60 px-2.5 py-1.5 text-xs"
+                        />
+                      );
+                    })()}
                   </div>
                   <button
                     type="submit"

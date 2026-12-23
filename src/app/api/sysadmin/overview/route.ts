@@ -146,7 +146,7 @@ export async function GET() {
         tenantType: t.tenantType,
         planType: t.planType,
         planCode: t.planCode,
-        planName: planDef.name,
+        planName: planDef.sysadminLabel || planDef.name,
         fourCategory: category,
         fourCategoryLabel: FOUR_CATEGORY_LABELS[category],
         isAdHidden: t.isAdHidden,

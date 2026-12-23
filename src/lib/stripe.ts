@@ -187,7 +187,7 @@ export function buildTenantUpdateForPlan(
 ): Prisma.TenantUpdateInput {
   const def = getPlanDefinition(planCode);
   const nextSeats =
-    def.tenantType === "PERSONAL"
+    def.tenantType === "PERSONAL" && def.defaultSeatLimit <= 1
       ? 1
       : Math.max(1, opts?.seatLimit ?? def.defaultSeatLimit);
 
