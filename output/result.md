@@ -2788,3 +2788,60 @@
 - `src/components/PreModelLayoutCanvas.tsx`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 54. 3階層ナビゲーション化（干渉チェック＝モデル一覧 → モデル作成 → モデルパーツ作成）・3D視覚ルール（赤・青・非直交注記）・ESLint警告解消（2026-12-24）
+
+### 実施概要
+1. **ESLint 警告解消（`src/components/DrawingViewExtractorModal.tsx`）**
+   - `displayCadData` の `useMemo` 直前に `const sourceCadData = drawing.cadData;` を抽出し、メモ内部・依存配列ともに `sourceCadData` へ統一して `react-hooks/exhaustive-deps` 警告を解消（`npm run lint` **0エラー・0警告** 達成）。
+2. **モデル紐づけ図面・集計ヘルパーおよび API 拡張（DB マイグレーション不要）**
+   - **`src/lib/model-set-helper.ts`**：`resolveLinkedDrawingIds`（重複除去・有効ID検証・順序保持）、`reconcileExcludedDrawingIds`（解除済み図面の除外リスト自動整理）、`computeModelSetMetrics`（明示ID／フォルダ／プロジェクト連動での図面数・パーツ数・保存済み干渉件数の集計）を追加。
+   - **`src/app/api/models/route.ts`**：`GET` で `drawingCount` / `partCount` / `clashCount` / `lastClashCheckedAt` を返却（`drawingViewsJson` 生データはカタログに非露出）。`POST` でも `resolveLinkedDrawingIds` 検証と初期件数返却に対応。
+   - **`src/app/api/models/[modelId]/route.ts`**：`PATCH` で `drawingIds` 更新時に `excludedDrawingIdsJson` を自動整合し、`GET` / `PATCH` 双方で `clashCount` / `lastClashCheckedAt` を返却。
+3. **3Dモデルの視覚ルール（赤：干渉箇所 / 青：図面補完線 / 黄：非直交注記）**
+   - **`src/lib/cad/model-25d.ts`**：
+     - 途切れ・欠落線分を自動補完する `generateInterpolatedSegments2D`（同一直線ギャップ `collinear_gap`・コーナー延長 `corner_gap`）を実装し、`isInterpolated: true` / `source: "inferred"` / `INTERPOLATED_LINE_COLOR (#2563eb)` を付与。閉じた直交矩形では誤補完 0 件。
+     - 90° / 180°（許容誤差 `±0.75°`）から外れる隣接線分・T字接合角度を検出する `detectNonOrthogonalJunctions2D`（ラベル `角度確認 XX.X°`）を実装。回転した直交構造（例：30°と120°）では誤検出 0 件。
+     - `build25DScene` に `nonOrthoAnnotations` および `stats.interpolatedCount` / `stats.nonOrthoCount` を統合。`detectModelClashes`（および `src/lib/cad/clash-worker-client.ts`）では `isInterpolated` 要素を干渉判定対象から除外し、青色補完線による誤干渉を防止。
+   - **`src/lib/cad/model-viewer-3d.ts`・`src/components/ModelViewer3DCanvas.tsx`**：
+     - 青色補完線を半透明ブルー（`rgba(37, 99, 235, 0.36)`）＋破線ブルーワイヤーフレーム（`#3b82f6`、垂直参照板の補完線も同様）で強調描画。
+     - 非直交注記バッジ（`角度確認 89.2°` 等、アンバー色の衝突回避ピル＋引き出し線）と `hitTestNonOrtho3D` クリックフォーカスを追加。`showNonOrthoAnnotations` トグル・`data-interpolated-count` / `data-non-ortho-count` 属性・HUD 件数表示を実装。
+4. **3階層ナビゲーション UI（`src/app/clash-check/ClashCheckClient.tsx`）**
+   - **階層1（干渉チェック＝モデル一覧トップ）**：ドロップダウン選択を廃止し、左ペイン（`model-list-pane`）にモデル一覧を常設（`カード表示` / `一覧表示` 切替・`+ 新規モデル作成`・図面数 / パーツ数 / 干渉件数表示）。中央は区分 ON/OFF＋凡例（`赤: 干渉箇所` / `青: 図面補完線` / `黄: 非直交注記`）＋3Dビュー、右は `干渉候補`（下部に `角度確認（非直交 N件）` リスト付き）と `空間コメント`。上部に `モデル編集（配置と組立）`・`紐づけ図面を編集`・`非直交注記 (N)` トグルを配置。
+   - **階層2（モデル作成・配置と組立）**：専用ヘッダー（`← モデル一覧へ戻る`・`紐づけ図面を編集`・`パーツを作成 / 編集`）と全幅の `PreModelLayoutCanvas`（左に `モデルパーツ` 一覧）。
+   - **階層3（モデルパーツ作成）**：`DrawingViewExtractorModal` を開き、保存・終了すると階層2の `モデルパーツ` 一覧およびモデルカード件数へ即時反映。
+   - **`新規モデル作成` / `紐づけ図面を編集` モーダル**：モデル名編集・プロジェクト／フォルダ絞込・検索・複数図面チェック選択・（編集時は `3D表示中/非表示中` および `高さと基準点` 調整維持）に対応。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`scripts/verify-model-hierarchy-3d.ts`）：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（紐づけ図面検証・除外リスト整合・集計メトリクス、同一直線ギャップ／コーナー補完、閉矩形誤補完0件、回転直交誤検出0件、`88.5°`/`135.0°`/`176.5°` 非直交検出、青色補完線が誤干渉を起こさず実干渉のみ検出されることをすべて PASS）。
+- 中黒・クリーンルーム商標チェック（変更・新規10ファイル）：UI ラベル・見出し・ボタンでの不要な `・` および他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win`）**0件**（コード内コメントのみ5件）。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（公式サンプル15件 22,564図形同期 OK、拒否0件、巨大円0件）
+  - `npm run build`：PASS（全67ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- ビルド成果物 JS チャンク確認（`.next/static/chunks/*.js`）：`model-list-pane` / `カード表示` / `一覧表示` / `新規モデル作成` / `モデル編集（配置と組立）` / `紐づけ図面を編集` / `モデル一覧へ戻る` / `パーツを作成 / 編集` / `toggle-non-ortho-annotations` / `図面補完線` / `角度確認` 全11トークン含有確認（`True`）。
+- GitHub `origin/main` プッシュ（コミット `26bba48`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `a128495c-50fd-45b4-b9a2-3ec5bc277bea`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00025-bkb`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`, `55432 bytes`)・`/pricing` (`200`, `57416 bytes`)・`/faq` (`200`, `30639 bytes`)・`/login` (`200`, `9140 bytes`)
+  - 未認証 0バイト HTTP 404：`/clash-check`・`/projects`・`/nonexistent-check-t54` すべて `status=404`, `bytes=0`, `Content-Length: 0`, `cache-control: no-store`, `x-robots-tag: noindex, nofollow, noarchive`（`set-cookie` / `x-powered-by` 非付与）
+- ※認証後画面での3階層遷移・モデルカード/一覧切替・紐づけ図面編集・3D赤/青/非直交注記の目視確認は Google OAuth ログインが必要なため、本番 `https://fitcad.app` での確認対象。
+
+### 変更・新規作成ファイル一覧
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/lib/model-set-helper.ts`
+- `src/app/api/models/route.ts`
+- `src/app/api/models/[modelId]/route.ts`
+- `src/lib/cad/model-25d.ts`
+- `src/lib/cad/clash-worker-client.ts`
+- `src/lib/cad/model-viewer-3d.ts`
+- `src/components/ModelViewer3DCanvas.tsx`
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`（新規）
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
