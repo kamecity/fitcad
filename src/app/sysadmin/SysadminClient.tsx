@@ -16,10 +16,12 @@ import {
 } from "lucide-react";
 import {
   FOUR_CATEGORY_LABELS,
-  PLAN_DEFINITIONS,
   type FourPlanCategory,
 } from "@/lib/plans";
-import { SYSADMIN_PLAN_OPTIONS } from "@/lib/sysadmin-plans";
+import {
+  normalizeSysadminPlanCode,
+  SYSADMIN_PLAN_OPTIONS,
+} from "@/lib/sysadmin-plans";
 import { DEFAULT_LEGAL_NOTICE, type LegalNoticeConfig } from "@/lib/legal";
 
 interface SysTenantMember {
@@ -207,7 +209,7 @@ export function SysadminClient({
   const [newAdminEmail, setNewAdminEmail] = useState("");
   const [newAdminName, setNewAdminName] = useState("契約管理者");
   const [newPlanCode, setNewPlanCode] = useState("CORP_FREE");
-  const [newMaxUsers, setNewMaxUsers] = useState(5);
+  const [newMaxUsers, setNewMaxUsers] = useState(2);
 
   // Legal notice editor state
   const [legalForm, setLegalForm] = useState<LegalNoticeConfig>(DEFAULT_LEGAL_NOTICE);
@@ -346,10 +348,6 @@ export function SysadminClient({
   const handleIssueTenant = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg(null);
-    const planDef =
-      PLAN_DEFINITIONS[newPlanCode as keyof typeof PLAN_DEFINITIONS];
-    const isFixedSingleUser =
-      planDef?.tenantType === "PERSONAL" && planDef.defaultSeatLimit <= 1;
     const res = await fetch("/api/sysadmin/tenants", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -358,7 +356,7 @@ export function SysadminClient({
         planCode: newPlanCode,
         adminEmail: newAdminEmail,
         adminName: newAdminName,
-        maxUsers: isFixedSingleUser ? 1 : Math.max(1, newMaxUsers),
+        maxUsers: Math.max(1, newMaxUsers),
       }),
     });
     const out = (await res.json()) as {
@@ -372,6 +370,8 @@ export function SysadminClient({
     }
     setNewName("");
     setNewAdminEmail("");
+    setNewPlanCode("CORP_FREE");
+    setNewMaxUsers(2);
     setMsg(`8桁テナントコード ${out.tenant?.tenantCode} を新規発行しました。`);
     await loadOverview();
   };
@@ -719,36 +719,18 @@ export function SysadminClient({
                       <div>
                         <label className="block mb-1 font-medium">プラン</label>
                         <select
-                          defaultValue={editingTenant.planCode}
+                          key={editingTenant.id}
+                          defaultValue={normalizeSysadminPlanCode(
+                            editingTenant.planCode
+                          )}
                           id={`plan-select-${editingTenant.id}`}
                           className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
                         >
-                          {(() => {
-                            const tType =
-                              editingTenant.tenantType === "CORPORATE"
-                                ? "CORPORATE"
-                                : "PERSONAL";
-                            const opts = SYSADMIN_PLAN_OPTIONS[tType];
-                            const hasCurrent = opts.some(
-                              (o) => o.code === editingTenant.planCode
-                            );
-                            return (
-                              <>
-                                {opts.map((opt) => (
-                                  <option key={opt.code} value={opt.code}>
-                                    {opt.label}
-                                  </option>
-                                ))}
-                                {!hasCurrent && (
-                                  <option value={editingTenant.planCode}>
-                                    {PLAN_DEFINITIONS[
-                                      editingTenant.planCode as keyof typeof PLAN_DEFINITIONS
-                                    ]?.name || editingTenant.planCode}
-                                  </option>
-                                )}
-                              </>
-                            );
-                          })()}
+                          {SYSADMIN_PLAN_OPTIONS.map((opt) => (
+                            <option key={opt.code} value={opt.code}>
+                              {opt.label}
+                            </option>
+                          ))}
                         </select>
                       </div>
                       <div>
@@ -1138,58 +1120,30 @@ export function SysadminClient({
                     <select
                       data-testid="sysadmin-new-plan-select"
                       value={newPlanCode}
-                      onChange={(e) => {
-                        const next = e.target.value;
-                        setNewPlanCode(next);
-                        const nextDef =
-                          PLAN_DEFINITIONS[next as keyof typeof PLAN_DEFINITIONS];
-                        if (nextDef) {
-                          setNewMaxUsers(nextDef.defaultSeatLimit);
-                        }
-                      }}
+                      onChange={(e) => setNewPlanCode(e.target.value)}
                       className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
                     >
-                      <optgroup label="法人">
-                        {SYSADMIN_PLAN_OPTIONS.CORPORATE.map((opt) => (
-                          <option key={opt.code} value={opt.code}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                      <optgroup label="個人">
-                        {SYSADMIN_PLAN_OPTIONS.PERSONAL.map((opt) => (
-                          <option key={opt.code} value={opt.code}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </optgroup>
+                      {SYSADMIN_PLAN_OPTIONS.map((opt) => (
+                        <option key={opt.code} value={opt.code}>
+                          {opt.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
                   <div>
                     <label className="block text-xs mb-1">最大ユーザー数</label>
-                    {(() => {
-                      const selDef =
-                        PLAN_DEFINITIONS[
-                          newPlanCode as keyof typeof PLAN_DEFINITIONS
-                        ];
-                      const isFixedSingle =
-                        selDef?.tenantType === "PERSONAL" &&
-                        selDef.defaultSeatLimit <= 1;
-                      return (
-                        <input
-                          type="number"
-                          min={1}
-                          disabled={isFixedSingle}
-                          value={isFixedSingle ? 1 : newMaxUsers}
-                          onChange={(e) =>
-                            setNewMaxUsers(
-                              Math.max(1, Number(e.target.value) || 1)
-                            )
-                          }
-                          className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-60 px-2.5 py-1.5 text-xs"
-                        />
-                      );
-                    })()}
+                    <input
+                      type="number"
+                      min={1}
+                      data-testid="sysadmin-new-max-users-input"
+                      value={newMaxUsers}
+                      onChange={(e) =>
+                        setNewMaxUsers(
+                          Math.max(1, Number(e.target.value) || 1)
+                        )
+                      }
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
+                    />
                   </div>
                   <button
                     type="submit"

@@ -4,11 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 import {
-  PAID_PLANS_COMING_SOON,
-  PAID_PLANS_COMING_SOON_MESSAGE,
-} from "@/lib/plans";
-import {
   generateUniqueTenantCode,
+  MB_BYTES,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
 import { SESSION_COOKIE_NAME, signSessionToken } from "@/lib/session";
@@ -59,30 +56,29 @@ export async function GET() {
 }
 
 /**
- * 新規法人テナント開設（個人会員 → 法人OWNER昇格）
- * migratePersonalData: "migrate" = 個人ワークスペースの図面・モデルを新法人へ移行 / "keep" = 個人に残す
+ * 新規ワークスペース開設（1ワークスペース＝1テナント / 初期プラン: 無料トライアル / 最大ユーザー数: 2）
+ * migratePersonalData: "migrate" = 個人ワークスペースの図面とモデルを新ワークスペースへ移行 / "keep" = 既存に残す（既定）
  */
 export async function POST(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
   if (!ctx) return createStealth404Response();
 
-  if (PAID_PLANS_COMING_SOON) {
-    return NextResponse.json(
-      { error: PAID_PLANS_COMING_SOON_MESSAGE },
-      { status: 403 }
-    );
-  }
-
   const body = (await request.json().catch(() => ({}))) as {
+    name?: string;
     companyName?: string;
     migratePersonalData?: "migrate" | "keep";
   };
 
-  const companyName =
-    typeof body.companyName === "string" ? body.companyName.trim() : "";
-  if (!companyName || companyName.length < 2) {
+  const workspaceName = (
+    typeof body.name === "string"
+      ? body.name
+      : typeof body.companyName === "string"
+        ? body.companyName
+        : ""
+  ).trim();
+  if (!workspaceName || workspaceName.length < 1) {
     return NextResponse.json(
-      { error: "法人名（会社名・屋号）を2文字以上で入力してください。" },
+      { error: "ワークスペース名を入力してください。" },
       { status: 400 }
     );
   }
@@ -92,32 +88,37 @@ export async function POST(request: NextRequest) {
   const { appCode, tenantNumber, tenantCode } =
     await generateUniqueTenantCode();
 
-  // Locate user's personal workspace (if migrating personal drawings/models)
-  const personalMbr = await prisma.membership.findFirst({
-    where: {
-      userId: ctx.user.id,
-      role: "OWNER",
-      status: "ACTIVE",
-      tenant: { tenantType: "PERSONAL", isActive: true },
-    },
-    select: { tenantId: true },
-  });
+  // Locate user's personal workspace (only used when migratePersonalData === "migrate")
+  const personalMbr =
+    migrateMode === "migrate"
+      ? await prisma.membership.findFirst({
+          where: {
+            userId: ctx.user.id,
+            role: "OWNER",
+            status: "ACTIVE",
+            tenant: { tenantType: "PERSONAL", isActive: true },
+          },
+          select: { tenantId: true },
+        })
+      : null;
 
-  const createdCorp = await prisma.$transaction(async (tx) => {
-    const corpTenant = await tx.tenant.create({
+  const createdWs = await prisma.$transaction(async (tx) => {
+    const wsTenant = await tx.tenant.create({
       data: {
         appCode,
         tenantNumber,
         tenantCode,
-        name: companyName.slice(0, 120),
+        name: workspaceName.slice(0, 120),
         tenantType: "CORPORATE",
         planType: "CORPORATE_FREE",
         planCode: "CORP_FREE",
         isAdHidden: false,
-        seatLimit: 3,
-        maxBillableSeats: 3,
-        storageLimitMb: 500,
-        modelLimit: 5,
+        seatLimit: 2,
+        maxBillableSeats: 2,
+        storageLimitMb: 10,
+        quotaMaxDrawings: 10,
+        quotaMaxDbBytes: BigInt(10 * MB_BYTES),
+        modelLimit: 3,
         clashCheckMonthlyLimit: 5,
         defaultLanguage: ctx.user.preferredLanguage || "ja",
       },
@@ -126,15 +127,15 @@ export async function POST(request: NextRequest) {
     await tx.membership.create({
       data: {
         userId: ctx.user.id,
-        tenantId: corpTenant.id,
+        tenantId: wsTenant.id,
         role: "OWNER",
         status: "ACTIVE",
       },
     });
 
-    const corpWorkProj = await tx.project.create({
+    const workProj = await tx.project.create({
       data: {
-        tenantId: corpTenant.id,
+        tenantId: wsTenant.id,
         name: "作業用",
         isDefaultWork: true,
         sortOrder: -100,
@@ -148,17 +149,17 @@ export async function POST(request: NextRequest) {
         select: { id: true },
       });
 
-      // Move non-default projects directly to corporate tenant
+      // Move non-default projects directly to the new workspace
       await tx.project.updateMany({
         where: {
           tenantId: srcTenantId,
           isDefaultWork: false,
           deletedAt: null,
         },
-        data: { tenantId: corpTenant.id },
+        data: { tenantId: wsTenant.id },
       });
 
-      // Move folders/drawings/models under personal default work project to corporate work project
+      // Move folders/drawings/models under personal default work project to new work project
       if (personalWorkProj) {
         await tx.folder.updateMany({
           where: {
@@ -166,7 +167,7 @@ export async function POST(request: NextRequest) {
             projectId: personalWorkProj.id,
             deletedAt: null,
           },
-          data: { tenantId: corpTenant.id, projectId: corpWorkProj.id },
+          data: { tenantId: wsTenant.id, projectId: workProj.id },
         });
         await tx.drawing.updateMany({
           where: {
@@ -174,47 +175,46 @@ export async function POST(request: NextRequest) {
             projectId: personalWorkProj.id,
             deletedAt: null,
           },
-          data: { tenantId: corpTenant.id, projectId: corpWorkProj.id },
+          data: { tenantId: wsTenant.id, projectId: workProj.id },
         });
       }
-      // Catch any remaining folders/drawings/comments/models in personal tenant
       await tx.folder.updateMany({
         where: { tenantId: srcTenantId, deletedAt: null },
-        data: { tenantId: corpTenant.id },
+        data: { tenantId: wsTenant.id },
       });
       await tx.drawing.updateMany({
         where: { tenantId: srcTenantId, deletedAt: null },
-        data: { tenantId: corpTenant.id },
+        data: { tenantId: wsTenant.id },
       });
       await tx.drawingComment.updateMany({
         where: { tenantId: srcTenantId },
-        data: { tenantId: corpTenant.id },
+        data: { tenantId: wsTenant.id },
       });
       await tx.modelSet.updateMany({
         where: { tenantId: srcTenantId, deletedAt: null },
         data: {
-          tenantId: corpTenant.id,
-          ...(personalWorkProj ? { projectId: corpWorkProj.id } : {}),
+          tenantId: wsTenant.id,
+          ...(personalWorkProj ? { projectId: workProj.id } : {}),
         },
       });
       await tx.modelComment.updateMany({
         where: { tenantId: srcTenantId },
-        data: { tenantId: corpTenant.id },
+        data: { tenantId: wsTenant.id },
       });
     }
 
-    return corpTenant;
+    return wsTenant;
   });
 
   if (migrateMode === "migrate" && personalMbr) {
     await recalculateTenantAndUserUsage(personalMbr.tenantId, ctx.user.id);
-    await recalculateTenantAndUserUsage(createdCorp.id, ctx.user.id);
+    await recalculateTenantAndUserUsage(createdWs.id, ctx.user.id);
   }
 
   const nextToken = signSessionToken({
     userId: ctx.user.id,
-    tenantId: createdCorp.id,
-    tenantCode: createdCorp.tenantCode,
+    tenantId: createdWs.id,
+    tenantCode: createdWs.tenantCode,
     email: ctx.user.email,
     tenantRole: "ADMIN_AND_USER",
     systemRole: ctx.user.systemRole,
@@ -226,11 +226,12 @@ export async function POST(request: NextRequest) {
   const res = NextResponse.json({
     ok: true,
     tenant: {
-      id: createdCorp.id,
-      name: createdCorp.name,
-      tenantCode: createdCorp.tenantCode,
-      tenantNumber: createdCorp.tenantNumber,
-      planCode: createdCorp.planCode,
+      id: createdWs.id,
+      name: createdWs.name,
+      tenantCode: createdWs.tenantCode,
+      tenantNumber: createdWs.tenantNumber,
+      planCode: createdWs.planCode,
+      seatLimit: createdWs.seatLimit,
     },
     migrated: migrateMode === "migrate",
   });

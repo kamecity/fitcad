@@ -208,17 +208,14 @@ export async function resolvePostLoginWorkspaceRouting(params: {
   }
 
   // 3. Normal `/login`
-  const personalChoice = sorted.find((m) => m.tenant.tenantType === "PERSONAL") || sorted[0];
-  const corporateCount = sorted.filter(
-    (m) => m.tenant.tenantType === "CORPORATE"
-  ).length;
+  const firstChoice = sorted[0];
 
   return {
     ok: true,
-    targetTenantId: personalChoice.tenant.id,
-    targetTenantCode: personalChoice.tenant.tenantCode,
-    targetTenantRole: mapMembershipRoleToTenantRole(personalChoice.role),
-    requiresWorkspaceSelection: corporateCount >= 1,
+    targetTenantId: firstChoice.tenant.id,
+    targetTenantCode: firstChoice.tenant.tenantCode,
+    targetTenantRole: mapMembershipRoleToTenantRole(firstChoice.role),
+    requiresWorkspaceSelection: choices.length > 1,
     workspaces: choices,
   };
 }

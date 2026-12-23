@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Building2, User } from "lucide-react";
+import { ArrowRight, Building2, Plus, User } from "lucide-react";
 import {
   LanguageThemeControls,
   useAppPreferences,
@@ -70,6 +70,8 @@ export function LoginClient({
   const [workspaceChoices, setWorkspaceChoices] = useState<
     WorkspaceSelectionItem[] | null
   >(null);
+  const [showCreateWsForm, setShowCreateWsForm] = useState(false);
+  const [newWsName, setNewWsName] = useState("");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -110,6 +112,38 @@ export function LoginClient({
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "ワークスペース選択エラー"
+      );
+      setLoading(false);
+    }
+  };
+
+  const handleCreateWorkspaceAfterLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newWsName.trim();
+    if (!trimmed) {
+      setErrorMsg("ワークスペース名を入力してください。");
+      return;
+    }
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/workspaces", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmed }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || "ワークスペースの作成に失敗しました。");
+      }
+      router.push("/projects");
+      router.refresh();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "ワークスペース作成エラー"
       );
       setLoading(false);
     }
@@ -234,7 +268,7 @@ export function LoginClient({
                 作業するワークスペースを選択
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                個人ワークスペースと所属法人ワークスペースのどちらで作業を開始するか選択してください。開始後も画面上部ヘッダーからいつでも切り替えられます。
+                作業を開始するワークスペースを選択してください。新しいワークスペースの作成や切替は、ログイン後のヘッダーからもいつでも行えます。
               </p>
             </div>
 
@@ -299,6 +333,62 @@ export function LoginClient({
                 );
               })}
             </div>
+
+            <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-2.5">
+              {!showCreateWsForm ? (
+                <button
+                  type="button"
+                  disabled={loading}
+                  data-testid="login-open-create-workspace-btn"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setShowCreateWsForm(true);
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-500 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 transition disabled:opacity-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>新しいワークスペースを作成</span>
+                </button>
+              ) : (
+                <form
+                  onSubmit={(e) => void handleCreateWorkspaceAfterLogin(e)}
+                  className="space-y-2.5"
+                >
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
+                    新しいワークスペース名（初期プラン: 無料トライアル / 最大ユーザー数: 2）
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={120}
+                    value={newWsName}
+                    onChange={(e) => setNewWsName(e.target.value)}
+                    placeholder="例: 個人検証用 / ○○現場チーム"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        setShowCreateWsForm(false);
+                        setNewWsName("");
+                      }}
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      キャンセル
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-3.5 py-1.5 text-xs font-bold text-white"
+                    >
+                      作成して入室
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
           </div>
         ) : (
           <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 shadow-lg space-y-6">
@@ -311,20 +401,20 @@ export function LoginClient({
 
             {hasTenantUrlParam && tenantCodeInput && (
               <div className="rounded-lg border border-blue-300 bg-blue-50 dark:bg-blue-950/60 dark:border-blue-800 px-3.5 py-2.5 text-xs text-blue-800 dark:text-blue-200">
-                法人テナント番号 <b className="font-mono">{tenantCodeInput}</b>{" "}
+                テナント番号 <b className="font-mono">{tenantCodeInput}</b>{" "}
                 が指定されています。ログインすると該当ワークスペースを直接開きます。
               </div>
             )}
 
             {inviteToken && (
               <div className="rounded-lg border border-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 dark:border-indigo-800 px-3.5 py-2.5 text-xs text-indigo-800 dark:text-indigo-200">
-                法人招待リンクが選択されています。個人の Google アカウント（@gmail.com 等）でログインすると自動的に法人ワークスペースへ参加します。
+                招待リンクが選択されています。Google アカウントでログインすると該当のワークスペースへ参加します。
               </div>
             )}
 
             {isPromoteFlow && (
               <div className="rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 dark:border-emerald-800 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-200">
-                ログインすると、これまで閲覧・返信していた共有図面とモデルおよびコメント履歴が「他者から共有」へ自動で紐付けられます。
+                ログインすると、これまで閲覧や返信していた共有図面とモデルおよびコメント履歴が「他者から共有」へ自動で紐付けられます。
               </div>
             )}
 
@@ -337,14 +427,14 @@ export function LoginClient({
             <div className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-                  6桁テナント番号（法人を直接指定して開く場合のみ任意入力）
+                  6桁テナント番号（ワークスペースを指定して開く場合のみ任意入力）
                 </label>
                 <input
                   type="text"
                   inputMode="numeric"
                   maxLength={8}
                   data-testid="login-tenant-code-input"
-                  placeholder="例: 482915（空欄で自動判定 / 複数所属時はログイン後に選択）"
+                  placeholder="例: 482915（空欄で自動判定）"
                   value={tenantCodeInput}
                   onChange={(e) => setTenantCodeInput(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"

@@ -9,7 +9,9 @@ import {
   Building2,
   CheckSquare,
   MonitorSmartphone,
+  Plus,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
 
@@ -55,6 +57,10 @@ export function MemberHeader({
     "OWNER"
   );
   const [switching, setSwitching] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newWsName, setNewWsName] = useState("");
+  const [creatingWs, setCreatingWs] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -80,6 +86,12 @@ export function MemberHeader({
     (currentRole === "OWNER" || currentRole === "ADMIN");
 
   const handleSwitchWorkspace = async (nextTenantId: string) => {
+    if (nextTenantId === "__CREATE_NEW__") {
+      setCreateError(null);
+      setNewWsName("");
+      setCreateOpen(true);
+      return;
+    }
     if (!nextTenantId || switching) return;
     setSwitching(true);
     try {
@@ -94,6 +106,40 @@ export function MemberHeader({
       }
     } finally {
       setSwitching(false);
+    }
+  };
+
+  const handleCreateWorkspace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newWsName.trim();
+    if (!trimmed) {
+      setCreateError("ワークスペース名を入力してください。");
+      return;
+    }
+    setCreatingWs(true);
+    setCreateError(null);
+    try {
+      const res = await fetch("/api/workspaces", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmed }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setCreateError(data.error || "ワークスペースの作成に失敗しました。");
+        return;
+      }
+      setCreateOpen(false);
+      setNewWsName("");
+      router.push("/projects");
+      router.refresh();
+    } catch {
+      setCreateError("ワークスペースの作成に失敗しました。");
+    } finally {
+      setCreatingWs(false);
     }
   };
 
@@ -234,26 +280,44 @@ export function MemberHeader({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {workspaces.length > 0 && (
-            <div className="flex items-center gap-1">
-              <Building2 className="h-3.5 w-3.5 text-slate-400 hidden xl:block shrink-0" />
-              <select
-                aria-label="ワークスペース切替"
-                data-testid="workspace-switcher-select"
-                disabled={switching}
-                value={currentWs?.tenantId || ""}
-                onChange={(e) => void handleSwitchWorkspace(e.target.value)}
-                className="max-w-[155px] xl:max-w-[195px] truncate rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-xs font-semibold text-slate-800 dark:text-slate-100"
-              >
-                {workspaces.map((ws) => (
-                  <option key={ws.tenantId} value={ws.tenantId}>
-                    [{ws.tenantType === "CORPORATE" ? "法人" : "個人"}]{" "}
-                    {ws.tenantName} ({ws.tenantNumber})
+          <div className="flex items-center gap-1">
+            {workspaces.length > 0 && (
+              <>
+                <Building2 className="h-3.5 w-3.5 text-slate-400 hidden xl:block shrink-0" />
+                <select
+                  aria-label="ワークスペース切替"
+                  data-testid="workspace-switcher-select"
+                  disabled={switching}
+                  value={currentWs?.tenantId || ""}
+                  onChange={(e) => void handleSwitchWorkspace(e.target.value)}
+                  className="max-w-[150px] xl:max-w-[190px] truncate rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                >
+                  {workspaces.map((ws) => (
+                    <option key={ws.tenantId} value={ws.tenantId}>
+                      {ws.tenantName} ({ws.tenantNumber})
+                    </option>
+                  ))}
+                  <option value="__CREATE_NEW__">
+                    + 新しいワークスペースを作成
                   </option>
-                ))}
-              </select>
-            </div>
-          )}
+                </select>
+              </>
+            )}
+            <button
+              type="button"
+              data-testid="open-create-workspace-btn"
+              title="新しいワークスペースを作成"
+              aria-label="新しいワークスペースを作成"
+              onClick={() => {
+                setCreateError(null);
+                setNewWsName("");
+                setCreateOpen(true);
+              }}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-blue-50 hover:border-blue-400 hover:text-blue-700 dark:hover:bg-slate-700 transition"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
 
           <div className="hidden sm:block text-right text-xs max-w-[110px] truncate font-semibold text-slate-800 dark:text-slate-100">
             {user.displayName}
@@ -267,6 +331,97 @@ export function MemberHeader({
           </button>
         </div>
       </div>
+
+      {createOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="create-workspace-modal-title"
+          onClick={() => {
+            if (!creatingWs) setCreateOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="create-workspace-modal-title"
+                  className="text-base font-bold text-slate-900 dark:text-slate-100"
+                >
+                  新しいワークスペースを作成
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                  同じ Google アカウントに自分用の新しいワークスペースを追加して切り替えます（初期プラン: 無料トライアル / 最大ユーザー数: 2）。
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="閉じる"
+                disabled={creatingWs}
+                onClick={() => setCreateOpen(false)}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {createError && (
+              <div className="rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/60 dark:border-red-800 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+                {createError}
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => void handleCreateWorkspace(e)}
+              className="space-y-4"
+            >
+              <div>
+                <label
+                  htmlFor="create-workspace-name-input"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1"
+                >
+                  ワークスペース名
+                </label>
+                <input
+                  id="create-workspace-name-input"
+                  data-testid="create-workspace-name-input"
+                  type="text"
+                  required
+                  maxLength={120}
+                  autoFocus
+                  value={newWsName}
+                  onChange={(e) => setNewWsName(e.target.value)}
+                  placeholder="例: 個人検証用 / ○○現場チーム"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={creatingWs}
+                  onClick={() => setCreateOpen(false)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingWs}
+                  data-testid="submit-create-workspace-btn"
+                  className="rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-4 py-2 text-xs font-bold text-white"
+                >
+                  {creatingWs ? "作成中..." : "作成して切り替える"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </header>
   );
 }

@@ -3,18 +3,18 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { isAllowedSysadminEmail } from "@/lib/auth-guard";
-import { generateUniqueTenantCode } from "@/lib/quota";
+import { generateUniqueTenantCode, MB_BYTES } from "@/lib/quota";
 import {
   claimLocalShareTokensForUser,
   GUEST_COOKIE_NAME,
   mergeGuestDeviceIntoUser,
 } from "@/lib/guest-device";
-import { acceptInvitationForUser } from "@/lib/invitations";
-import { createDefaultCadDocument } from "@/lib/cad/types";
 import {
-  ensurePersonalWorkspaceForUser,
-  resolvePostLoginWorkspaceRouting,
-} from "@/lib/workspace-login";
+  acceptInvitationForUser,
+  validateActiveInvitation,
+} from "@/lib/invitations";
+import { createDefaultCadDocument } from "@/lib/cad/types";
+import { resolvePostLoginWorkspaceRouting } from "@/lib/workspace-login";
 import {
   SESSION_COOKIE_NAME,
   signSessionToken,
@@ -53,115 +53,161 @@ export async function POST(request: NextRequest) {
       orderBy: { createdAt: "asc" },
     });
 
-    // First-time Google Sign-In: automatically provision a 1-person PERSONAL_FREE (10 drawings / 10MB) tenant + OWNER Membership
+    // First-time Google Sign-In:
+    // - 有効な招待リンクがある場合は別ワークスペースを自動発行せず、招待先ワークスペースへ参加する
+    // - 未所属の新規ユーザーは「1ワークスペース＝1テナント（無料トライアル / 最大ユーザー数: 2）」を1件発行する
+    let createdUserForInviteOnly = false;
     if (!user) {
-      const { appCode, tenantNumber, tenantCode } =
-        await generateUniqueTenantCode();
       const displayName = verified.name || email.split("@")[0] || "ユーザー";
-      const sampleCad = createDefaultCadDocument("新規施工図サンプル", "A-01");
-      const sampleBytes = Buffer.byteLength(JSON.stringify(sampleCad), "utf8");
-      const hash = crypto
-        .createHash("sha256")
-        .update(JSON.stringify(sampleCad))
-        .digest("hex");
+      const validInvite = body.inviteToken
+        ? await validateActiveInvitation(body.inviteToken)
+        : null;
+      const inviteEmailAllowed =
+        !validInvite?.email ||
+        validInvite.email.toLowerCase() === email;
+      const inviteSeatAvailable = validInvite
+        ? (await prisma.membership.count({
+            where: {
+              tenantId: validInvite.tenantId,
+              status: "ACTIVE",
+              user: { isActive: true, isSuspended: false },
+            },
+          })) <
+          Math.max(
+            1,
+            validInvite.tenant.seatLimit ||
+              validInvite.tenant.maxBillableSeats ||
+              1
+          )
+        : false;
 
-      user = await prisma.$transaction(async (tx) => {
-        const createdTenant = await tx.tenant.create({
+      if (validInvite && inviteEmailAllowed && inviteSeatAvailable) {
+        user = await prisma.user.create({
           data: {
-            appCode,
-            tenantNumber,
-            tenantCode,
-            name: `${displayName} ワークスペース`,
-            tenantType: "PERSONAL",
-            planType: "PERSONAL_FREE",
-            planCode: "PERSONAL_FREE",
-            isAdHidden: false,
-            seatLimit: 1,
-            storageLimitMb: 10,
-            modelLimit: 3,
-            clashCheckMonthlyLimit: 5,
-            defaultLanguage: "ja",
-            maxBillableSeats: 1,
-            usedDrawingCount: 1,
-            usedDbBytes: BigInt(sampleBytes * 2),
-          },
-        });
-
-        const createdUser = await tx.user.create({
-          data: {
-            tenantId: createdTenant.id,
+            tenantId: validInvite.tenantId,
             email,
             googleSub: verified.uid,
             firebaseUid: verified.uid,
             displayName,
-            tenantRole: "ADMIN_AND_USER",
+            tenantRole: "CAD_USER",
             systemRole: isSysadminAccount ? "SYSADMIN" : "NONE",
             preferredLanguage: "ja",
             preferredTheme: "system",
-            usedDrawingCount: 1,
-            usedDbBytes: BigInt(sampleBytes * 2),
             lastLoginAt: new Date(),
           },
           include: { tenant: true },
         });
+        createdUserForInviteOnly = true;
+      } else {
+        const { appCode, tenantNumber, tenantCode } =
+          await generateUniqueTenantCode();
+        const sampleCad = createDefaultCadDocument("新規施工図サンプル", "A-01");
+        const sampleBytes = Buffer.byteLength(JSON.stringify(sampleCad), "utf8");
+        const hash = crypto
+          .createHash("sha256")
+          .update(JSON.stringify(sampleCad))
+          .digest("hex");
 
-        await tx.membership.create({
-          data: {
-            userId: createdUser.id,
-            tenantId: createdTenant.id,
-            role: "OWNER",
-            status: "ACTIVE",
-          },
+        user = await prisma.$transaction(async (tx) => {
+          const createdTenant = await tx.tenant.create({
+            data: {
+              appCode,
+              tenantNumber,
+              tenantCode,
+              name: `${displayName} ワークスペース`,
+              tenantType: "CORPORATE",
+              planType: "CORPORATE_FREE",
+              planCode: "CORP_FREE",
+              isAdHidden: false,
+              seatLimit: 2,
+              maxBillableSeats: 2,
+              storageLimitMb: 10,
+              quotaMaxDrawings: 10,
+              quotaMaxDbBytes: BigInt(10 * MB_BYTES),
+              modelLimit: 3,
+              clashCheckMonthlyLimit: 5,
+              defaultLanguage: "ja",
+              usedDrawingCount: 1,
+              usedDbBytes: BigInt(sampleBytes * 2),
+            },
+          });
+
+          const createdUser = await tx.user.create({
+            data: {
+              tenantId: createdTenant.id,
+              email,
+              googleSub: verified.uid,
+              firebaseUid: verified.uid,
+              displayName,
+              tenantRole: "ADMIN_AND_USER",
+              systemRole: isSysadminAccount ? "SYSADMIN" : "NONE",
+              preferredLanguage: "ja",
+              preferredTheme: "system",
+              usedDrawingCount: 1,
+              usedDbBytes: BigInt(sampleBytes * 2),
+              lastLoginAt: new Date(),
+            },
+            include: { tenant: true },
+          });
+
+          await tx.membership.create({
+            data: {
+              userId: createdUser.id,
+              tenantId: createdTenant.id,
+              role: "OWNER",
+              status: "ACTIVE",
+            },
+          });
+
+          const workProject = await tx.project.create({
+            data: {
+              tenantId: createdTenant.id,
+              name: "作業用",
+              isDefaultWork: true,
+              sortOrder: -100,
+            },
+          });
+
+          const rootFolder = await tx.folder.create({
+            data: {
+              tenantId: createdTenant.id,
+              projectId: workProject.id,
+              name: "初期プロジェクト",
+              sortOrder: 1,
+            },
+          });
+
+          const drawing = await tx.drawing.create({
+            data: {
+              tenantId: createdTenant.id,
+              projectId: workProject.id,
+              folderId: rootFolder.id,
+              createdByUserId: createdUser.id,
+              title: "新規施工図サンプル",
+              drawingNumber: "A-01",
+              scale: "1:50",
+              paperSize: "A3",
+              currentRevisionNo: 1,
+              cadData: sampleCad as unknown as object,
+              dataSizeBytes: sampleBytes,
+              contentHash: hash,
+            },
+          });
+
+          await tx.drawingRevision.create({
+            data: {
+              drawingId: drawing.id,
+              revisionNo: 1,
+              comment: "初回自動作成",
+              cadData: sampleCad as unknown as object,
+              dataSizeBytes: sampleBytes,
+              createdById: createdUser.id,
+            },
+          });
+
+          return createdUser;
         });
-
-        const workProject = await tx.project.create({
-          data: {
-            tenantId: createdTenant.id,
-            name: "作業用",
-            isDefaultWork: true,
-            sortOrder: -100,
-          },
-        });
-
-        const rootFolder = await tx.folder.create({
-          data: {
-            tenantId: createdTenant.id,
-            projectId: workProject.id,
-            name: "初期プロジェクト",
-            sortOrder: 1,
-          },
-        });
-
-        const drawing = await tx.drawing.create({
-          data: {
-            tenantId: createdTenant.id,
-            projectId: workProject.id,
-            folderId: rootFolder.id,
-            createdByUserId: createdUser.id,
-            title: "新規施工図サンプル",
-            drawingNumber: "A-01",
-            scale: "1:50",
-            paperSize: "A3",
-            currentRevisionNo: 1,
-            cadData: sampleCad as unknown as object,
-            dataSizeBytes: sampleBytes,
-            contentHash: hash,
-          },
-        });
-
-        await tx.drawingRevision.create({
-          data: {
-            drawingId: drawing.id,
-            revisionNo: 1,
-            comment: "初回自動作成",
-            cadData: sampleCad as unknown as object,
-            dataSizeBytes: sampleBytes,
-            createdById: createdUser.id,
-          },
-        });
-
-        return createdUser;
-      });
+      }
     } else {
       await prisma.user.update({
         where: { id: user.id },
@@ -186,14 +232,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // 法人所属ユーザーでも個人ワークスペースを常に有効保持する
-    await ensurePersonalWorkspaceForUser({
-      id: user.id,
-      displayName: user.displayName,
-      preferredLanguage: user.preferredLanguage,
-    });
-
-    // Optional corporate invitation link acceptance on login
+    // Optional invitation link acceptance on login
     let acceptedInviteTenantId: string | null = null;
     if (body.inviteToken) {
       const accepted = await acceptInvitationForUser(body.inviteToken, {
@@ -202,7 +241,100 @@ export async function POST(request: NextRequest) {
       });
       if (accepted.ok) {
         acceptedInviteTenantId = accepted.tenantId;
+      } else if (createdUserForInviteOnly) {
+        // 招待参加に失敗した直後に有効所属が0件にならないよう、無料トライアルワークスペースを発行する
+        const { appCode, tenantNumber, tenantCode } =
+          await generateUniqueTenantCode();
+        await prisma.$transaction(async (tx) => {
+          const fallbackTenant = await tx.tenant.create({
+            data: {
+              appCode,
+              tenantNumber,
+              tenantCode,
+              name: `${user!.displayName || "ユーザー"} ワークスペース`,
+              tenantType: "CORPORATE",
+              planType: "CORPORATE_FREE",
+              planCode: "CORP_FREE",
+              isAdHidden: false,
+              seatLimit: 2,
+              maxBillableSeats: 2,
+              storageLimitMb: 10,
+              quotaMaxDrawings: 10,
+              quotaMaxDbBytes: BigInt(10 * MB_BYTES),
+              modelLimit: 3,
+              clashCheckMonthlyLimit: 5,
+              defaultLanguage: user!.preferredLanguage || "ja",
+            },
+          });
+          await tx.membership.create({
+            data: {
+              userId: user!.id,
+              tenantId: fallbackTenant.id,
+              role: "OWNER",
+              status: "ACTIVE",
+            },
+          });
+          await tx.project.create({
+            data: {
+              tenantId: fallbackTenant.id,
+              name: "作業用",
+              isDefaultWork: true,
+              sortOrder: -100,
+            },
+          });
+        });
       }
+    }
+
+    // 既存所属メンバーへは自動で別ワークスペースを追加せず、有効所属が0件の場合のみ1件発行する
+    const activeMembershipCount = await prisma.membership.count({
+      where: {
+        userId: user.id,
+        status: "ACTIVE",
+        tenant: { isActive: true },
+      },
+    });
+    if (activeMembershipCount === 0) {
+      const { appCode, tenantNumber, tenantCode } =
+        await generateUniqueTenantCode();
+      await prisma.$transaction(async (tx) => {
+        const wsTenant = await tx.tenant.create({
+          data: {
+            appCode,
+            tenantNumber,
+            tenantCode,
+            name: `${user!.displayName || "ユーザー"} ワークスペース`,
+            tenantType: "CORPORATE",
+            planType: "CORPORATE_FREE",
+            planCode: "CORP_FREE",
+            isAdHidden: false,
+            seatLimit: 2,
+            maxBillableSeats: 2,
+            storageLimitMb: 10,
+            quotaMaxDrawings: 10,
+            quotaMaxDbBytes: BigInt(10 * MB_BYTES),
+            modelLimit: 3,
+            clashCheckMonthlyLimit: 5,
+            defaultLanguage: user!.preferredLanguage || "ja",
+          },
+        });
+        await tx.membership.create({
+          data: {
+            userId: user!.id,
+            tenantId: wsTenant.id,
+            role: "OWNER",
+            status: "ACTIVE",
+          },
+        });
+        await tx.project.create({
+          data: {
+            tenantId: wsTenant.id,
+            name: "作業用",
+            isDefaultWork: true,
+            sortOrder: -100,
+          },
+        });
+      });
     }
 
     const routing = await resolvePostLoginWorkspaceRouting({
