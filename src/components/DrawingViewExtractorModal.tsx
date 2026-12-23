@@ -5,14 +5,17 @@ import {
   Box,
   Crosshair,
   Crop,
+  Eraser,
   Hand,
   LayoutGrid,
+  MousePointer2,
   Plus,
   RotateCcw,
   Ruler,
   Save,
   Tag,
   Trash2,
+  Undo2,
   X,
   ZoomIn,
   ZoomOut,
@@ -30,6 +33,7 @@ import {
   DEFAULT_VIEW_ENTITY_FILTER,
   DRAWING_VIEW_KIND_OPTIONS,
   extractCroppedSegmentsAndCircles,
+  findEntitiesInWorldRect,
   findNearestEntityAtPoint,
   getDrawingViewKindMeta,
   LINE_STYLE_LABELS,
@@ -37,15 +41,15 @@ import {
   normalizeEntityFilter,
   parseScaleDenominator,
   VIEW_SCALE_PRESETS,
+  type DrawingViewCropBounds,
   type DrawingViewDefinition,
   type DrawingViewEntityFilter,
   type DrawingViewKind,
   type ExtractedEntityCategory,
   type PickedEntityInfo,
-  type PreModelSlotId,
   type SectionOrientationAxis,
 } from "@/lib/cad/drawing-views";
-import { PREMODEL_SLOTS } from "@/lib/cad/premodel-layout";
+import { resolvePartCanvasPosition } from "@/lib/cad/premodel-layout";
 import { PreModelLayoutCanvas } from "@/components/PreModelLayoutCanvas";
 import {
   renderCadBaseScene,
@@ -61,6 +65,7 @@ type CanvasToolMode =
   | "pan"
   | "crop_new"
   | "crop_edit"
+  | "cleanup_select"
   | "calibrate_2pt"
   | "pick_anchor";
 
@@ -119,6 +124,8 @@ export function DrawingViewExtractorModal({
   drawing,
   allDrawings,
   onSelectDrawing,
+  initialSelectedViewId = null,
+  initialCleanupMode = false,
   readOnly = false,
   onSaved,
   onClose,
@@ -126,6 +133,8 @@ export function DrawingViewExtractorModal({
   drawing: ModelDrawingInput;
   allDrawings?: ModelDrawingInput[];
   onSelectDrawing?: (drawingId: string) => void;
+  initialSelectedViewId?: string | null;
+  initialCleanupMode?: boolean;
   readOnly?: boolean;
   onSaved: (drawingId: string, views: DrawingViewDefinition[]) => void;
   onClose: () => void;
@@ -140,12 +149,40 @@ export function DrawingViewExtractorModal({
   const [views, setViews] = useState<DrawingViewDefinition[]>(
     () => drawing.drawingViews || []
   );
-  const [selectedViewId, setSelectedViewId] = useState<string | null>(
-    () => (drawing.drawingViews && drawing.drawingViews[0]?.id) || null
+  const [selectedViewId, setSelectedViewId] = useState<string | null>(() => {
+    if (
+      initialSelectedViewId &&
+      (drawing.drawingViews || []).some((v) => v.id === initialSelectedViewId)
+    ) {
+      return initialSelectedViewId;
+    }
+    return (drawing.drawingViews && drawing.drawingViews[0]?.id) || null;
+  });
+  const [cleanupMode, setCleanupMode] = useState<boolean>(() =>
+    Boolean(
+      initialCleanupMode &&
+        initialSelectedViewId &&
+        (drawing.drawingViews || []).some((v) => v.id === initialSelectedViewId)
+    )
   );
-  const [toolMode, setToolMode] = useState<CanvasToolMode>(() =>
-    drawing.drawingViews && drawing.drawingViews.length > 0 ? "pan" : "crop_new"
-  );
+  const [cleanupSelectedIds, setCleanupSelectedIds] = useState<Set<string>>(new Set());
+  const [showRestorePanel, setShowRestorePanel] = useState(false);
+  const [undoStack, setUndoStack] = useState<
+    Record<
+      string,
+      { excludedEntityIds: string[]; entityFilter: DrawingViewEntityFilter }[]
+    >
+  >({});
+  const [toolMode, setToolMode] = useState<CanvasToolMode>(() => {
+    if (
+      initialCleanupMode &&
+      initialSelectedViewId &&
+      (drawing.drawingViews || []).some((v) => v.id === initialSelectedViewId)
+    ) {
+      return "cleanup_select";
+    }
+    return drawing.drawingViews && drawing.drawingViews.length > 0 ? "pan" : "crop_new";
+  });
   const [isPanning, setIsPanning] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
   const spacePanRef = useRef(false);
@@ -208,9 +245,17 @@ export function DrawingViewExtractorModal({
     return extractCroppedSegmentsAndCircles(
       drawing.cadData,
       selectedView.cropBounds,
-      { filter: selectedView.entityFilter }
+      {
+        filter: selectedView.entityFilter,
+        excludedEntityIds: selectedView.excludedEntityIds,
+      }
     );
   }, [drawing.cadData, selectedView]);
+
+  const manualExcludedSet = useMemo(
+    () => new Set(selectedView?.excludedEntityIds || []),
+    [selectedView]
+  );
 
   const dimEntityIds = useMemo(() => {
     if (selectedViewStats) return selectedViewStats.excludedEntityIds;
@@ -223,14 +268,82 @@ export function DrawingViewExtractorModal({
   }, [drawing.cadData, selectedViewStats]);
 
   const displayCadData = useMemo(() => {
-    if (!drawing.cadData || dimEntityIds.size === 0) return drawing.cadData;
+    if (!drawing.cadData) return drawing.cadData;
+    const cropIds =
+      cleanupMode && selectedView
+        ? new Set(findEntitiesInWorldRect(drawing.cadData, selectedView.cropBounds))
+        : null;
+
+    if (!cropIds && manualExcludedSet.size === 0 && dimEntityIds.size === 0) {
+      return drawing.cadData;
+    }
     return {
       ...drawing.cadData,
-      entities: drawing.cadData.entities.map((ent) =>
-        dimEntityIds.has(ent.id) ? { ...ent, color: "#334155" } : ent
-      ),
+      entities: drawing.cadData.entities
+        .filter((ent) => {
+          if (cleanupMode && selectedView) {
+            if (manualExcludedSet.has(ent.id)) return false;
+            if (cropIds && ent.type !== "text" && !cropIds.has(ent.id)) return false;
+            if (ent.type === "text") {
+              const b = selectedView.cropBounds;
+              const minX = Math.min(b.x, b.x + b.width);
+              const maxX = Math.max(b.x, b.x + b.width);
+              const minY = Math.min(b.y, b.y + b.height);
+              const maxY = Math.max(b.y, b.y + b.height);
+              if (
+                ent.position.x < minX ||
+                ent.position.x > maxX ||
+                ent.position.y < minY ||
+                ent.position.y > maxY
+              ) {
+                return false;
+              }
+            }
+          }
+          return true;
+        })
+        .map((ent) =>
+          dimEntityIds.has(ent.id) ? { ...ent, color: "#334155" } : ent
+        ),
     };
-  }, [drawing.cadData, dimEntityIds]);
+  }, [drawing.cadData, cleanupMode, selectedView, manualExcludedSet, dimEntityIds]);
+
+  const computeFitBoundsVp = useCallback(
+    (w: number, h: number, b: { minX: number; maxX: number; minY: number; maxY: number }): ViewportTransform => {
+      const spanX = Math.max(100, b.maxX - b.minX);
+      const spanY = Math.max(100, b.maxY - b.minY);
+      const pad = 34;
+      const availW = Math.max(120, w - pad * 2);
+      const availH = Math.max(120, h - pad * 2);
+      const zoom = Math.max(0.0005, Math.min(availW / spanX, availH / spanY));
+      const cx = (b.minX + b.maxX) / 2;
+      const cy = (b.minY + b.maxY) / 2;
+      return {
+        zoom,
+        panX: w / 2 - cx * zoom,
+        panY: h / 2 + cy * zoom,
+      };
+    },
+    []
+  );
+
+  const computeFitCropVp = useCallback(
+    (w: number, h: number, bounds: DrawingViewCropBounds): ViewportTransform => {
+      const x0 = Math.min(bounds.x, bounds.x + bounds.width);
+      const x1 = Math.max(bounds.x, bounds.x + bounds.width);
+      const y0 = Math.min(bounds.y, bounds.y + bounds.height);
+      const y1 = Math.max(bounds.y, bounds.y + bounds.height);
+      const mx = Math.max(10, (x1 - x0) * 0.08);
+      const my = Math.max(10, (y1 - y0) * 0.08);
+      return computeFitBoundsVp(w, h, {
+        minX: x0 - mx,
+        maxX: x1 + mx,
+        minY: y0 - my,
+        maxY: y1 + my,
+      });
+    },
+    [computeFitBoundsVp]
+  );
 
   useEffect(() => {
     const isEditable = (el: Element | null) => {
@@ -270,22 +383,12 @@ export function DrawingViewExtractorModal({
 
   const computeFitVp = useCallback(
     (w: number, h: number): ViewportTransform => {
-      const b = computeDocBounds(drawing);
-      const spanX = Math.max(100, b.maxX - b.minX);
-      const spanY = Math.max(100, b.maxY - b.minY);
-      const pad = 42;
-      const availW = Math.max(120, w - pad * 2);
-      const availH = Math.max(120, h - pad * 2);
-      const zoom = Math.max(0.0005, Math.min(availW / spanX, availH / spanY));
-      const cx = (b.minX + b.maxX) / 2;
-      const cy = (b.minY + b.maxY) / 2;
-      return {
-        zoom,
-        panX: w / 2 - cx * zoom,
-        panY: h / 2 + cy * zoom,
-      };
+      if (cleanupMode && selectedView) {
+        return computeFitCropVp(w, h, selectedView.cropBounds);
+      }
+      return computeFitBoundsVp(w, h, computeDocBounds(drawing));
     },
-    [drawing]
+    [cleanupMode, selectedView, computeFitCropVp, computeFitBoundsVp, drawing]
   );
 
   const fit2D = useCallback(() => {
@@ -345,64 +448,74 @@ export function DrawingViewExtractorModal({
       hideClashMarkers: true,
     });
 
-    // Highlight clicked entity for 1-click same-attribute toggle
-    if (pickedEntity) {
-      const target = drawing.cadData?.entities.find(
-        (ent) => ent.id === pickedEntity.info.entityId
-      );
-      if (target) {
-        ctx.save();
-        ctx.strokeStyle = "#f472b6";
-        ctx.lineWidth = 3;
-        if (
-          target.type === "line" ||
-          target.type === "gridAxis" ||
-          target.type === "dimension"
-        ) {
-          const p1 = worldToScreen(target.p1, vp);
-          const p2 = worldToScreen(target.p2, vp);
-          ctx.beginPath();
-          ctx.moveTo(p1.x, p1.y);
-          ctx.lineTo(p2.x, p2.y);
-          ctx.stroke();
-        } else if (target.type === "rect") {
-          const p1 = worldToScreen({ x: target.x, y: target.y + target.height }, vp);
-          const p2 = worldToScreen({ x: target.x + target.width, y: target.y }, vp);
-          ctx.strokeRect(
-            Math.min(p1.x, p2.x),
-            Math.min(p1.y, p2.y),
-            Math.abs(p2.x - p1.x),
-            Math.abs(p2.y - p1.y)
-          );
-        } else if (target.type === "polyline" && target.points.length >= 2) {
-          ctx.beginPath();
-          const f = worldToScreen(target.points[0], vp);
-          ctx.moveTo(f.x, f.y);
-          for (let i = 1; i < target.points.length; i++) {
-            const p = worldToScreen(target.points[i], vp);
-            ctx.lineTo(p.x, p.y);
-          }
-          if (target.closed) ctx.closePath();
-          ctx.stroke();
-        } else if (target.type === "circle") {
-          const c = worldToScreen(target.center, vp);
-          ctx.beginPath();
-          ctx.arc(c.x, c.y, Math.max(2, target.radius * vp.zoom), 0, Math.PI * 2);
-          ctx.stroke();
-        } else if (target.type === "arc") {
-          const c = worldToScreen(target.center, vp);
-          ctx.beginPath();
-          ctx.arc(
-            c.x,
-            c.y,
-            Math.max(2, target.radius * vp.zoom),
-            -target.endAngle,
-            -target.startAngle
-          );
-          ctx.stroke();
+    // Highlight selected entities (picked or box-selected for cleanup)
+    const drawHighlightEntity = (
+      targetId: string,
+      strokeCol: string,
+      lw: number
+    ) => {
+      const target = drawing.cadData?.entities.find((ent) => ent.id === targetId);
+      if (!target) return;
+      ctx.save();
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = lw;
+      if (
+        target.type === "line" ||
+        target.type === "gridAxis" ||
+        target.type === "dimension"
+      ) {
+        const p1 = worldToScreen(target.p1, vp);
+        const p2 = worldToScreen(target.p2, vp);
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+      } else if (target.type === "rect") {
+        const p1 = worldToScreen({ x: target.x, y: target.y + target.height }, vp);
+        const p2 = worldToScreen({ x: target.x + target.width, y: target.y }, vp);
+        ctx.strokeRect(
+          Math.min(p1.x, p2.x),
+          Math.min(p1.y, p2.y),
+          Math.abs(p2.x - p1.x),
+          Math.abs(p2.y - p1.y)
+        );
+      } else if (target.type === "polyline" && target.points.length >= 2) {
+        ctx.beginPath();
+        const f = worldToScreen(target.points[0], vp);
+        ctx.moveTo(f.x, f.y);
+        for (let i = 1; i < target.points.length; i++) {
+          const p = worldToScreen(target.points[i], vp);
+          ctx.lineTo(p.x, p.y);
         }
-        ctx.restore();
+        if (target.closed) ctx.closePath();
+        ctx.stroke();
+      } else if (target.type === "circle") {
+        const c = worldToScreen(target.center, vp);
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, Math.max(2, target.radius * vp.zoom), 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (target.type === "arc") {
+        const c = worldToScreen(target.center, vp);
+        ctx.beginPath();
+        ctx.arc(
+          c.x,
+          c.y,
+          Math.max(2, target.radius * vp.zoom),
+          -target.endAngle,
+          -target.startAngle
+        );
+        ctx.stroke();
       }
+      ctx.restore();
+    };
+
+    if (cleanupSelectedIds.size > 0) {
+      cleanupSelectedIds.forEach((id) => {
+        drawHighlightEntity(id, "#fb7185", 3.2);
+      });
+    }
+    if (pickedEntity) {
+      drawHighlightEntity(pickedEntity.info.entityId, "#f472b6", 3);
     }
 
     // Draw saved/draft view crop rectangles
@@ -477,8 +590,13 @@ export function DrawingViewExtractorModal({
       const rw = Math.abs(p2.x - p1.x);
       const rh = Math.abs(p2.y - p1.y);
       ctx.save();
-      ctx.fillStyle = "rgba(56, 189, 248, 0.18)";
-      ctx.strokeStyle = "#38bdf8";
+      if (toolMode === "cleanup_select") {
+        ctx.fillStyle = "rgba(251, 113, 133, 0.16)";
+        ctx.strokeStyle = "#fb7185";
+      } else {
+        ctx.fillStyle = "rgba(56, 189, 248, 0.18)";
+        ctx.strokeStyle = "#38bdf8";
+      }
       ctx.lineWidth = 2;
       ctx.setLineDash([5, 3]);
       ctx.fillRect(rx, ry, rw, rh);
@@ -512,7 +630,7 @@ export function DrawingViewExtractorModal({
       });
       ctx.restore();
     }
-  }, [displayCadData, drawing.cadData, pickedEntity, vp, canvasSize, views, selectedViewId, dragRectWorld, calPt1, calPt2]);
+  }, [displayCadData, drawing.cadData, pickedEntity, cleanupSelectedIds, toolMode, vp, canvasSize, views, selectedViewId, dragRectWorld, calPt1, calPt2]);
 
   const updateSelectedView = useCallback(
     (updater: (v: DrawingViewDefinition) => DrawingViewDefinition) => {
@@ -523,6 +641,128 @@ export function DrawingViewExtractorModal({
     },
     [selectedViewId]
   );
+
+  const pushUndoSnapshot = useCallback((view: DrawingViewDefinition) => {
+    const snap = {
+      excludedEntityIds: [...(view.excludedEntityIds || [])],
+      entityFilter: normalizeEntityFilter(view.entityFilter),
+    };
+    setUndoStack((prev) => {
+      const list = prev[view.id] || [];
+      return {
+        ...prev,
+        [view.id]: [...list.slice(-24), snap],
+      };
+    });
+  }, []);
+
+  const excludeIdsFromSelected = useCallback(
+    (ids: Iterable<string>) => {
+      if (!selectedView || readOnly) return;
+      const toAdd = Array.from(ids).filter(Boolean);
+      if (toAdd.length === 0) return;
+      pushUndoSnapshot(selectedView);
+      const nextSet = new Set(selectedView.excludedEntityIds || []);
+      let added = 0;
+      for (const id of toAdd) {
+        if (!nextSet.has(id)) {
+          nextSet.add(id);
+          added += 1;
+        }
+      }
+      if (added === 0) return;
+      updateSelectedView((v) => ({
+        ...v,
+        excludedEntityIds: Array.from(nextSet),
+      }));
+      setCleanupSelectedIds(new Set());
+      setPickedEntity(null);
+      setNotice(`${added}件の要素をパーツから除外しました（元に戻すで復元できます）。`);
+    },
+    [selectedView, readOnly, pushUndoSnapshot, updateSelectedView]
+  );
+
+  const handleUndoCleanup = useCallback(() => {
+    if (!selectedView || readOnly) return;
+    const list = undoStack[selectedView.id] || [];
+    if (list.length === 0) return;
+    const last = list[list.length - 1];
+    setUndoStack((prev) => ({
+      ...prev,
+      [selectedView.id]: list.slice(0, -1),
+    }));
+    updateSelectedView((v) => ({
+      ...v,
+      entityFilter: last.entityFilter,
+      ...(last.excludedEntityIds.length > 0
+        ? { excludedEntityIds: last.excludedEntityIds }
+        : { excludedEntityIds: undefined }),
+    }));
+    setCleanupSelectedIds(new Set());
+    setPickedEntity(null);
+    setNotice("直前の除外操作を元に戻しました。");
+  }, [selectedView, readOnly, undoStack, updateSelectedView]);
+
+  const restoreManualEntity = useCallback(
+    (entityId: string) => {
+      if (!selectedView || readOnly) return;
+      pushUndoSnapshot(selectedView);
+      const nextList = (selectedView.excludedEntityIds || []).filter(
+        (id) => id !== entityId
+      );
+      updateSelectedView((v) => {
+        const rest = { ...v };
+        if (nextList.length > 0) rest.excludedEntityIds = nextList;
+        else delete rest.excludedEntityIds;
+        return rest;
+      });
+      setNotice("1件の要素をパーツへ復元しました。");
+    },
+    [selectedView, readOnly, pushUndoSnapshot, updateSelectedView]
+  );
+
+  const restoreAllManualEntities = useCallback(() => {
+    if (!selectedView || readOnly) return;
+    if ((selectedView.excludedEntityIds || []).length === 0) return;
+    pushUndoSnapshot(selectedView);
+    updateSelectedView((v) => {
+      const rest = { ...v };
+      delete rest.excludedEntityIds;
+      return rest;
+    });
+    setShowRestorePanel(false);
+    setNotice("個別除外した要素をすべて復元しました。");
+  }, [selectedView, readOnly, pushUndoSnapshot, updateSelectedView]);
+
+  const currentUndoCount = selectedView ? (undoStack[selectedView.id]?.length || 0) : 0;
+
+  // Cleanup keyboard shortcuts: Delete/Backspace to exclude, Ctrl+Z to undo, Escape to clear selection
+  useEffect(() => {
+    const isEditable = (el: Element | null) => {
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (workspaceMode !== "crop" || isEditable(document.activeElement)) return;
+      if (e.key === "Escape") {
+        setCleanupSelectedIds(new Set());
+        setPickedEntity(null);
+        return;
+      }
+      if ((e.key === "Delete" || e.key === "Backspace") && cleanupSelectedIds.size > 0 && !readOnly) {
+        e.preventDefault();
+        excludeIdsFromSelected(cleanupSelectedIds);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey && currentUndoCount > 0 && !readOnly) {
+        e.preventDefault();
+        handleUndoCleanup();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [workspaceMode, cleanupSelectedIds, currentUndoCount, readOnly, excludeIdsFromSelected, handleUndoCleanup]);
 
   const toggleSelectedAttrFilter = useCallback(
     (
@@ -538,6 +778,7 @@ export function DrawingViewExtractorModal({
             ? rawValue.trim().toLowerCase()
             : rawValue.trim();
       if (!value) return;
+      pushUndoSnapshot(selectedView);
       let restored = false;
       updateSelectedView((v) => {
         const cur = normalizeEntityFilter(v.entityFilter);
@@ -562,7 +803,7 @@ export function DrawingViewExtractorModal({
           : `${label} を一括除外しました。`
       );
     },
-    [selectedView, readOnly, updateSelectedView]
+    [selectedView, readOnly, pushUndoSnapshot, updateSelectedView]
   );
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -590,7 +831,11 @@ export function DrawingViewExtractorModal({
 
     if (readOnly) return;
 
-    if (toolMode === "crop_new" || (toolMode === "crop_edit" && selectedView)) {
+    if (
+      toolMode === "crop_new" ||
+      (toolMode === "crop_edit" && selectedView) ||
+      (toolMode === "cleanup_select" && selectedView)
+    ) {
       e.currentTarget.setPointerCapture(e.pointerId);
       dragStateRef.current = {
         kind: "rect",
@@ -698,13 +943,13 @@ export function DrawingViewExtractorModal({
         const sy = e.clientY - rect.top;
         const worldPt = screenToWorld({ x: sx, y: sy }, vp);
         const hit = findNearestEntityAtPoint(
-          drawing.cadData,
+          displayCadData,
           worldPt,
           Math.max(4, 10 / Math.max(0.0005, vp.zoom))
         );
         if (hit) {
           if (!selectedView) {
-            setNotice("線分を選択しました。先に切り出しビューを選択すると同属性の一括除外が使えます。");
+            setNotice("線分を選択しました。先にモデルパーツを選択すると同属性の一括除外が使えます。");
           }
           setPickedEntity({ info: hit, sx, sy });
         } else {
@@ -714,6 +959,13 @@ export function DrawingViewExtractorModal({
       return;
     }
 
+    const rectStartScreen = worldToScreen(ds.startWorld, vp);
+    const rectEndScreen = worldToScreen(ds.currWorld, vp);
+    const screenDragDist = Math.hypot(
+      rectEndScreen.x - rectStartScreen.x,
+      rectEndScreen.y - rectStartScreen.y
+    );
+
     const bounds = {
       x: Math.round(Math.min(ds.startWorld.x, ds.currWorld.x)),
       y: Math.round(Math.min(ds.startWorld.y, ds.currWorld.y)),
@@ -721,6 +973,56 @@ export function DrawingViewExtractorModal({
       height: Math.round(Math.abs(ds.currWorld.y - ds.startWorld.y)),
     };
     setDragRectWorld(null);
+
+    if (toolMode === "cleanup_select" && selectedView) {
+      if (screenDragDist < 6) {
+        // Short left-click: pick single nearest entity + open attribute popover
+        const rect = e.currentTarget.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        const worldPt = screenToWorld({ x: sx, y: sy }, vp);
+        const hit = findNearestEntityAtPoint(
+          displayCadData,
+          worldPt,
+          Math.max(4, 12 / Math.max(0.0005, vp.zoom))
+        );
+        if (hit && !manualExcludedSet.has(hit.entityId)) {
+          setCleanupSelectedIds((prev) => {
+            const next = e.shiftKey ? new Set(prev) : new Set<string>();
+            if (e.shiftKey && next.has(hit.entityId)) next.delete(hit.entityId);
+            else next.add(hit.entityId);
+            return next;
+          });
+          setPickedEntity({ info: hit, sx, sy });
+        } else {
+          if (!e.shiftKey) setCleanupSelectedIds(new Set());
+          setPickedEntity(null);
+        }
+      } else {
+        // Drag box selection inside crop bounds
+        const rawHits = findEntitiesInWorldRect(
+          drawing.cadData,
+          bounds,
+          selectedView.cropBounds
+        ).filter((id) => !manualExcludedSet.has(id));
+        if (rawHits.length === 0) {
+          if (!e.shiftKey) setCleanupSelectedIds(new Set());
+          setNotice("指定範囲内に選択可能な要素はありませんでした。");
+        } else {
+          setCleanupSelectedIds((prev) => {
+            const next = e.shiftKey ? new Set(prev) : new Set<string>();
+            for (const id of rawHits) next.add(id);
+            return next;
+          });
+          setPickedEntity(null);
+          setNotice(
+            `${rawHits.length}件を選択中。「除外」ボタンまたは Delete キーで消去できます。`
+          );
+        }
+      }
+      return;
+    }
+
     if (bounds.width < 10 || bounds.height < 10) return;
 
     if (toolMode === "crop_edit" && selectedView) {
@@ -782,11 +1084,17 @@ export function DrawingViewExtractorModal({
     };
     setViews((prev) => [...prev, created]);
     setSelectedViewId(created.id);
-    setToolMode("pan");
+    setCleanupSelectedIds(new Set());
+    setPickedEntity(null);
+    setCleanupMode(true);
+    setToolMode("cleanup_select");
+    setVp(computeFitCropVp(canvasSize.w, canvasSize.h, bounds));
     setNewViewLabel(
       newViewKind === "plan" ? `A-A断面` : `基礎伏図 ${nextIdx + 1}`
     );
-    setNotice(`ビュー「${created.label}」を切り出しました。右パネルで要素フィルタや設定を調整できます。`);
+    setNotice(
+      `モデルパーツ「${created.label}」を切り出しました。拡大画面で不要な線分をクリックまたはドラッグ囲みで選択し、除外してください。`
+    );
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -877,15 +1185,17 @@ export function DrawingViewExtractorModal({
         : "cursor-cell";
 
   const guideText =
-    toolMode === "pan"
-      ? `移動モード: 左ドラッグで図面移動 | 線分1クリックで同属性を一括切替 | ホイール拡大縮小 | 切り出し済み ${views.length}件`
-      : toolMode === "crop_new"
-        ? `新規切り出し: 左ドラッグで範囲指定 | 移動ボタン / Space+ドラッグ / 右ドラッグで移動 | 切り出し済み ${views.length}件`
-        : toolMode === "crop_edit"
-          ? "範囲再指定: 左ドラッグで選択中ビューの範囲を更新 | 移動ボタン / Space+ドラッグ / 右ドラッグで移動"
-          : toolMode === "calibrate_2pt"
-            ? "2点計測: 2点をクリックして距離を計測 | 移動ボタン / Space+ドラッグ / 右ドラッグで移動"
-            : "基準点指定: 通り芯交点または基準レベル位置をクリック | 移動ボタン / Space+ドラッグ / 右ドラッグで移動";
+    toolMode === "cleanup_select"
+      ? `拡大クリーンアップ: 1クリック選択またはドラッグ囲みで不要要素を選択 | 「除外」/ Deleteキーで消去 | Ctrl+Zで戻す | 選択中 ${cleanupSelectedIds.size}件`
+      : toolMode === "pan"
+        ? `移動モード: 左ドラッグで図面移動 | 線分1クリックで同属性を一括切替 | ホイール拡大縮小 | パーツ ${views.length}件`
+        : toolMode === "crop_new"
+          ? `パーツ切り出し: 左ドラッグで範囲指定すると拡大クリーンアップへ移行します | 移動ボタン / Space+ドラッグ / 右ドラッグで移動`
+          : toolMode === "crop_edit"
+            ? "範囲再指定: 左ドラッグで選択中パーツの範囲を更新 | 移動ボタン / Space+ドラッグ / 右ドラッグで移動"
+            : toolMode === "calibrate_2pt"
+              ? "2点計測: 2点をクリックして距離を計測 | 移動ボタン / Space+ドラッグ / 右ドラッグで移動"
+              : "基準点指定: 通り芯交点または基準レベル位置をクリック | 移動ボタン / Space+ドラッグ / 右ドラッグで移動";
 
   return (
     <div
@@ -898,7 +1208,7 @@ export function DrawingViewExtractorModal({
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 font-bold text-sm text-white">
               <Crop className="h-4 w-4 text-sky-400" />
-              <span>領域切り出し3D合成</span>
+              <span>モデルパーツ作成</span>
             </span>
             {allDrawings && allDrawings.length > 1 && onSelectDrawing ? (
               <select
@@ -908,7 +1218,7 @@ export function DrawingViewExtractorModal({
               >
                 {allDrawings.map((d) => (
                   <option key={d.id} value={d.id}>
-                    {d.title} ({d.drawingViews?.length || 0}ビュー)
+                    {d.title} ({d.drawingViews?.length || 0}パーツ)
                   </option>
                 ))}
               </select>
@@ -918,7 +1228,7 @@ export function DrawingViewExtractorModal({
               </span>
             )}
             <span className="text-[11px] text-slate-400 hidden xl:inline">
-              元図面データを変更せず、寸法線や通り芯を分離して複数ビューを抽出します
+              元図面を変更せず、切り出しと不要データ除外でモデルパーツを作成します
             </span>
           </div>
 
@@ -1004,7 +1314,7 @@ export function DrawingViewExtractorModal({
                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3 py-1 font-bold text-white"
               >
                 <Save className="h-3.5 w-3.5" />
-                <span>{saving ? "保存中..." : "保存して3Dモデルへ反映"}</span>
+                <span>{saving ? "保存中..." : "パーツを保存"}</span>
               </button>
             )}
             <button
@@ -1030,9 +1340,34 @@ export function DrawingViewExtractorModal({
         {/* Body */}
         {workspaceMode === "premodel" ? (
           <PreModelLayoutCanvas
-            cadData={drawing.cadData}
-            views={views}
-            onChangeViews={setViews}
+            sources={[
+              {
+                drawingId: drawing.id,
+                drawingTitle: drawing.title,
+                cadData: drawing.cadData,
+                views,
+              },
+            ]}
+            onChangeSources={(updates) => {
+              const mine = updates.find((u) => u.drawingId === drawing.id);
+              if (mine) setViews(mine.views);
+            }}
+            onEditPart={(_dId, vId) => {
+              const target = views.find((item) => item.id === vId);
+              setSelectedViewId(vId);
+              setWorkspaceMode("crop");
+              setCleanupMode(true);
+              setToolMode("cleanup_select");
+              if (target) {
+                setVp(computeFitCropVp(canvasSize.w, canvasSize.h, target.cropBounds));
+              }
+            }}
+            onCreatePart={() => {
+              setWorkspaceMode("crop");
+              setCleanupMode(false);
+              setToolMode("crop_new");
+              setVp(computeFitBoundsVp(canvasSize.w, canvasSize.h, computeDocBounds(drawing)));
+            }}
             readOnly={readOnly}
             onSwitchTo3D={() => setWorkspaceMode("3d")}
           />
@@ -1121,7 +1456,34 @@ export function DrawingViewExtractorModal({
                   }`}
                 >
                   <Plus className="h-3 w-3" />
-                  <span>新規切り出し</span>
+                  <span>パーツを切り出す</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="extractor-toggle-cleanup"
+                  disabled={!selectedView}
+                  onClick={() => {
+                    if (!selectedView) return;
+                    if (cleanupMode) {
+                      setCleanupMode(false);
+                      setCleanupSelectedIds(new Set());
+                      setToolMode("pan");
+                      setVp(computeFitBoundsVp(canvasSize.w, canvasSize.h, computeDocBounds(drawing)));
+                    } else {
+                      setCleanupMode(true);
+                      setCleanupSelectedIds(new Set());
+                      setToolMode("cleanup_select");
+                      setVp(computeFitCropVp(canvasSize.w, canvasSize.h, selectedView.cropBounds));
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold disabled:opacity-40 transition ${
+                    cleanupMode
+                      ? "bg-rose-600 text-white ring-1 ring-white/80 shadow-sm"
+                      : "bg-slate-800 text-rose-300 hover:bg-slate-700"
+                  }`}
+                >
+                  <Eraser className="h-3 w-3" />
+                  <span>{cleanupMode ? "全体図面へ戻る" : "拡大クリーンアップ"}</span>
                 </button>
                 <button
                   type="button"
@@ -1211,7 +1573,147 @@ export function DrawingViewExtractorModal({
               </div>
             </div>
 
+            {/* Dedicated Zoomed-In Cleanup Toolbar */}
+            {cleanupMode && selectedView && (
+              <div
+                data-testid="cleanup-toolbar"
+                className="shrink-0 flex flex-wrap items-center justify-between gap-1.5 border-b border-rose-900/70 bg-rose-950/25 px-3 py-1.5 text-[11px]"
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-bold text-rose-300 text-[10px]">
+                    クリーンアップ [{selectedView.label}]
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="cleanup-tool-select"
+                    aria-pressed={toolMode === "cleanup_select"}
+                    onClick={() => setToolMode("cleanup_select")}
+                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-bold transition ${
+                      toolMode === "cleanup_select"
+                        ? "bg-rose-600 text-white ring-1 ring-white/70"
+                        : "bg-slate-800 text-slate-200 hover:bg-slate-700"
+                    }`}
+                  >
+                    <MousePointer2 className="h-3 w-3" />
+                    <span>選択 / 範囲除外</span>
+                  </button>
+                  {!readOnly && (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="cleanup-exclude-selected-btn"
+                        disabled={cleanupSelectedIds.size === 0}
+                        onClick={() => excludeIdsFromSelected(cleanupSelectedIds)}
+                        className="inline-flex items-center gap-1 rounded bg-rose-600 hover:bg-rose-500 disabled:opacity-40 px-2 py-0.5 font-bold text-white"
+                      >
+                        <Eraser className="h-3 w-3" />
+                        <span>除外 ({cleanupSelectedIds.size})</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="cleanup-undo-btn"
+                        disabled={currentUndoCount === 0}
+                        onClick={handleUndoCleanup}
+                        className="inline-flex items-center gap-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 px-2 py-0.5 font-semibold text-slate-200"
+                        title="直前の除外操作を元に戻す (Ctrl+Z)"
+                      >
+                        <Undo2 className="h-3 w-3" />
+                        <span>元に戻す</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  data-testid="cleanup-restore-panel-btn"
+                  onClick={() => setShowRestorePanel((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold transition ${
+                    showRestorePanel
+                      ? "bg-amber-600 text-white"
+                      : "bg-slate-800 text-amber-300 hover:bg-slate-700"
+                  }`}
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>除外一覧から復元 ({selectedView.excludedEntityIds?.length || 0})</span>
+                </button>
+              </div>
+            )}
+
             <div ref={canvasWrapRef} className="flex-1 min-h-0 relative overflow-hidden">
+              {showRestorePanel && selectedView && (
+                <div
+                  data-testid="cleanup-restore-panel"
+                  className="absolute right-2 top-2 z-30 w-[264px] max-h-[65%] flex flex-col rounded-xl border border-amber-600/70 bg-slate-900/95 shadow-2xl text-[11px] backdrop-blur-sm overflow-hidden"
+                >
+                  <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 px-2.5 py-1.5">
+                    <span className="font-bold text-amber-300">
+                      個別除外リスト ({selectedView.excludedEntityIds?.length || 0}件)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {!readOnly && (selectedView.excludedEntityIds?.length || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={restoreAllManualEntities}
+                          className="rounded bg-amber-700 hover:bg-amber-600 px-1.5 py-0.5 text-[9px] font-bold text-white"
+                        >
+                          すべて復元
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowRestorePanel(false)}
+                        className="text-slate-400 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1">
+                    {(selectedView.excludedEntityIds || []).length === 0 ? (
+                      <div className="text-[10px] text-slate-400 py-2 text-center">
+                        個別除外された要素はありません。
+                      </div>
+                    ) : (
+                      (selectedView.excludedEntityIds || []).map((eid) => {
+                        const ent = drawing.cadData?.entities.find((item) => item.id === eid);
+                        const layerName = ent
+                          ? drawing.cadData?.layers.find((l) => l.id === ent.layerId)?.name || ent.layerId
+                          : "-";
+                        const color = ent
+                          ? ent.color === "BYLAYER"
+                            ? drawing.cadData?.layers.find((l) => l.id === ent.layerId)?.color || "#94a3b8"
+                            : ent.color
+                          : "#94a3b8";
+                        return (
+                          <div
+                            key={eid}
+                            className="flex items-center justify-between gap-1.5 rounded border border-slate-800 bg-slate-950/70 px-2 py-1 text-[10px]"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="inline-block h-2.5 w-2.5 rounded-sm border border-slate-500 shrink-0"
+                                style={{ backgroundColor: color }}
+                              />
+                              <span className="truncate text-slate-200">
+                                {ent ? ent.type : "要素"} ({layerName})
+                              </span>
+                            </div>
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                onClick={() => restoreManualEntity(eid)}
+                                className="shrink-0 rounded bg-emerald-800 hover:bg-emerald-700 px-1.5 py-0.5 text-[9px] font-bold text-white"
+                              >
+                                復元
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
               <canvas
                 ref={canvasRef}
                 data-testid="extractor-2d-canvas"
@@ -1280,6 +1782,16 @@ export function DrawingViewExtractorModal({
                     );
                     return (
                       <div className="flex flex-col gap-1">
+                        {cleanupMode && !manualExcludedSet.has(pickedEntity.info.entityId) && (
+                          <button
+                            type="button"
+                            data-testid="cleanup-popover-exclude-one"
+                            onClick={() => excludeIdsFromSelected([pickedEntity.info.entityId])}
+                            className="w-full rounded-md bg-rose-600 hover:bg-rose-500 px-2 py-1 text-left font-bold text-white transition"
+                          >
+                            この要素を個別除外 (Delete)
+                          </button>
+                        )}
                         <button
                           type="button"
                           data-testid="attr-toggle-color"
@@ -1355,7 +1867,7 @@ export function DrawingViewExtractorModal({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="font-bold text-[11px] text-slate-400">
-                  切り出しビュー一覧 ({views.length}件)
+                  モデルパーツ一覧 ({views.length}件)
                 </div>
                 {!readOnly && (
                   <button
@@ -1363,7 +1875,10 @@ export function DrawingViewExtractorModal({
                     data-testid="extractor-list-new-btn"
                     onClick={() => {
                       setStep(1);
+                      setCleanupMode(false);
+                      setCleanupSelectedIds(new Set());
                       setToolMode("crop_new");
+                      setVp(computeFitBoundsVp(canvasSize.w, canvasSize.h, computeDocBounds(drawing)));
                     }}
                     className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-bold transition ${
                       step === 1 && toolMode === "crop_new"
@@ -1372,27 +1887,33 @@ export function DrawingViewExtractorModal({
                     }`}
                   >
                     <Plus className="h-3 w-3" />
-                    <span>新規切り出し</span>
+                    <span>パーツを切り出す</span>
                   </button>
                 )}
               </div>
               {views.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-slate-700 p-3 text-[11px] text-slate-400">
-                  左の2D図面上でドラッグして「基礎伏図」や「断面図」を矩形切り出ししてください。
+                  左の2D図面上でドラッグして「基礎伏図」や「断面図」を矩形切り出しし、モデルパーツを作成してください。
                 </div>
               ) : (
                 <div className="space-y-1 max-h-36 overflow-y-auto pr-1">
                   {views.map((v) => {
                     const meta = getDrawingViewKindMeta(v.kind);
                     const isSel = v.id === selectedViewId;
+                    const isPlaced = resolvePartCanvasPosition(v) !== null;
                     return (
                       <div
                         key={v.id}
                         data-testid={`extractor-view-item-${v.label}`}
                         onClick={() => {
                           setSelectedViewId(v.id);
+                          setCleanupSelectedIds(new Set());
+                          setPickedEntity(null);
                           if (toolMode === "crop_new") {
-                            setToolMode("pan");
+                            setToolMode(cleanupMode ? "cleanup_select" : "pan");
+                          }
+                          if (cleanupMode) {
+                            setVp(computeFitCropVp(canvasSize.w, canvasSize.h, v.cropBounds));
                           }
                         }}
                         className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 cursor-pointer transition ${
@@ -1410,6 +1931,15 @@ export function DrawingViewExtractorModal({
                               {meta.label}
                             </span>
                             <span className="font-bold truncate">{v.label}</span>
+                            <span
+                              className={`rounded px-1 py-0.2 text-[9px] font-bold shrink-0 ${
+                                isPlaced
+                                  ? "bg-emerald-950 text-emerald-300 border border-emerald-700/70"
+                                  : "bg-slate-800 text-slate-400"
+                              }`}
+                            >
+                              {isPlaced ? "配置済み" : "未配置"}
+                            </span>
                           </div>
                           <div className="text-[10px] text-slate-400 mt-0.5">
                             縮尺 1/{v.scale.scaleDenominator} (係数 {v.scale.calibrationFactor.toFixed(3)}) |{" "}
@@ -1450,7 +1980,7 @@ export function DrawingViewExtractorModal({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="font-bold text-sky-300">
-                      ステップ1 新規切り出しの作成設定
+                      ステップ1 パーツ切り出しの作成設定
                     </div>
                     {selectedView && (
                       <button
@@ -1488,7 +2018,7 @@ export function DrawingViewExtractorModal({
                       </select>
                     </label>
                     <label className="space-y-0.5 col-span-1">
-                      <span className="text-[10px] text-slate-400">ビュー名</span>
+                      <span className="text-[10px] text-slate-400">パーツ名</span>
                       <input
                         value={newViewLabel}
                         onChange={(e) => setNewViewLabel(e.target.value)}
@@ -1519,7 +2049,7 @@ export function DrawingViewExtractorModal({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="font-bold text-slate-100 flex items-center gap-1.5">
-                      <span>選択中ビューの編集</span>
+                      <span>選択中パーツの編集</span>
                       <span
                         className="rounded px-1.5 py-0.5 text-[10px] font-bold text-slate-950"
                         style={{ backgroundColor: getDrawingViewKindMeta(selectedView.kind).color }}
@@ -1544,7 +2074,7 @@ export function DrawingViewExtractorModal({
 
                   <div className="grid grid-cols-3 gap-2">
                     <label className="space-y-0.5">
-                      <span className="text-[10px] text-slate-400">ビュー名</span>
+                      <span className="text-[10px] text-slate-400">パーツ名</span>
                       <input
                         value={selectedView.label}
                         onChange={(e) =>
@@ -1616,39 +2146,37 @@ export function DrawingViewExtractorModal({
                     </label>
                   </div>
 
-                  <label className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="text-[10px] text-slate-400 shrink-0">モデル前配置スロット</span>
-                    <select
-                      value={selectedView.layoutSlot || ""}
-                      onChange={(e) => {
-                        const nextSlot = (e.target.value || undefined) as PreModelSlotId | undefined;
-                        setViews((prev) =>
-                          prev.map((item) => {
-                            if (item.id === selectedView.id) {
-                              if (nextSlot) return { ...item, layoutSlot: nextSlot };
-                              const rest = { ...item };
-                              delete rest.layoutSlot;
-                              return rest;
-                            }
-                            if (nextSlot && item.layoutSlot === nextSlot) {
-                              const rest = { ...item };
-                              delete rest.layoutSlot;
-                              return rest;
-                            }
-                            return item;
-                          })
-                        );
-                      }}
-                      className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px]"
-                    >
-                      <option value="">未割り当て</option>
-                      {PREMODEL_SLOTS.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-[10px] text-slate-400 shrink-0">自由配置キャンバス状態</span>
+                    <div className="flex items-center gap-1.5">
+                      {resolvePartCanvasPosition(selectedView) ? (
+                        <>
+                          <span className="rounded bg-emerald-950 border border-emerald-700/70 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                            配置済み
+                          </span>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateSelectedView((v) => {
+                                  const rest = { ...v, canvasPosition: null };
+                                  delete rest.layoutSlot;
+                                  return rest;
+                                })
+                              }
+                              className="rounded bg-slate-800 hover:bg-rose-950 px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:text-rose-300"
+                            >
+                              配置解除
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-400">
+                          未配置
+                        </span>
+                      )}
+                    </div>
+                  </div>
 
                   {/* Entity Category & Layer Filter */}
                   <div

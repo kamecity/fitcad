@@ -368,6 +368,7 @@ export function build25DScene(
             maxSegments: MAX_PRIMITIVES_PER_DRAWING,
             maxCircles: 80,
             filter: view.entityFilter,
+            excludedEntityIds: view.excludedEntityIds,
           }
         );
         if (cropped.segments.length === 0 && cropped.circles.length === 0) {

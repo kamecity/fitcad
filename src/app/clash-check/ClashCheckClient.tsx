@@ -17,7 +17,6 @@ import {
   MessageSquare,
   Plus,
   QrCode,
-  Save,
   Send,
   Trash2,
   Unlock,
@@ -157,7 +156,6 @@ export function ClashCheckClient({
   );
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
   const [viewportMode, setViewportMode] = useState<"3d" | "premodel">("3d");
-  const [preModelDrawingId, setPreModelDrawingId] = useState<string | null>(null);
   const [savingPreModel, setSavingPreModel] = useState(false);
   const [expandedDrawingId, setExpandedDrawingId] = useState<string | null>(null);
   const [metaDrafts, setMetaDrafts] = useState<
@@ -218,6 +216,8 @@ export function ClashCheckClient({
   // Share QR Modal
   const [showShareModal, setShowShareModal] = useState(false);
   const [extractorDrawingId, setExtractorDrawingId] = useState<string | null>(null);
+  const [extractorInitViewId, setExtractorInitViewId] = useState<string | null>(null);
+  const [extractorInitCleanup, setExtractorInitCleanup] = useState(false);
   const [shareState, setShareState] = useState<{
     shareActive: boolean;
     allowComments: boolean;
@@ -774,12 +774,7 @@ export function ClashCheckClient({
                 type="button"
                 data-testid="clash-mode-premodel"
                 aria-pressed={viewportMode === "premodel"}
-                onClick={() => {
-                  setViewportMode("premodel");
-                  if (!preModelDrawingId && loadedDrawings[0]) {
-                    setPreModelDrawingId(loadedDrawings[0].id);
-                  }
-                }}
+                onClick={() => setViewportMode("premodel")}
                 className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-bold transition ${
                   viewportMode === "premodel"
                     ? "bg-cyan-600 text-white"
@@ -857,12 +852,16 @@ export function ClashCheckClient({
               type="button"
               data-testid="btn-open-view-extractor"
               disabled={loadedDrawings.length === 0}
-              onClick={() => setExtractorDrawingId(loadedDrawings[0]?.id || null)}
+              onClick={() => {
+                setExtractorDrawingId(loadedDrawings[0]?.id || null);
+                setExtractorInitViewId(null);
+                setExtractorInitCleanup(false);
+              }}
               className="inline-flex items-center gap-1 rounded-md border border-sky-400 bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 px-2.5 py-1 font-bold hover:bg-sky-100 disabled:opacity-40"
-              title="レイヤー非依存の領域切り出しと縮尺校正で混在図面を3D合成"
+              title="図面から範囲を切り出して拡大クリーンアップし、モデルパーツを作成"
             >
               <Crop className="h-3.5 w-3.5" />
-              <span>領域切り出し3D合成</span>
+              <span>パーツを切り出す</span>
             </button>
             <button
               type="button"
@@ -896,7 +895,69 @@ export function ClashCheckClient({
         </div>
       )}
 
-      {/* Main 3-Column Layout */}
+      {/* Main Layout: Full-Width Free-Placement Canvas (premodel) OR 3-Column 3D Clash Check */}
+      {viewportMode === "premodel" && activeModel && !loading ? (
+        <div className="flex-1 flex flex-col h-[calc(100vh-116px)] min-h-[540px]">
+          <PreModelLayoutCanvas
+            sources={loadedDrawings.map((d) => ({
+              drawingId: d.id,
+              drawingTitle: d.title,
+              cadData: d.cadData,
+              views: d.drawingViews || [],
+            }))}
+            onChangeSources={(updates) => {
+              const map = new Map(updates.map((u) => [u.drawingId, u.views]));
+              setLoadedDrawings((prev) =>
+                prev.map((item) =>
+                  map.has(item.id)
+                    ? { ...item, drawingViews: map.get(item.id)! }
+                    : item
+                )
+              );
+            }}
+            onEditPart={(drawingId, viewId) => {
+              setExtractorDrawingId(drawingId);
+              setExtractorInitViewId(viewId);
+              setExtractorInitCleanup(true);
+            }}
+            onCreatePart={(drawingId) => {
+              setExtractorDrawingId(drawingId || loadedDrawings[0]?.id || null);
+              setExtractorInitViewId(null);
+              setExtractorInitCleanup(false);
+            }}
+            onSaveAll={() => {
+              void (async () => {
+                setSavingPreModel(true);
+                try {
+                  const results = await Promise.all(
+                    loadedDrawings.map((d) =>
+                      fetch(`/api/drawings/${d.id}`, {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          drawingViews: d.drawingViews || [],
+                        }),
+                      })
+                    )
+                  );
+                  if (results.some((r) => !r.ok)) {
+                    setStatusNotice("一部のモデルパーツ保存に失敗しました。");
+                    return;
+                  }
+                  setStatusNotice(
+                    "モデルパーツの配置と通り芯接続を保存し、3Dモデルへ反映しました。"
+                  );
+                } finally {
+                  setSavingPreModel(false);
+                }
+              })();
+            }}
+            saving={savingPreModel}
+            readOnly={Boolean(activeModel.isProtected)}
+            onSwitchTo3D={() => setViewportMode("3d")}
+          />
+        </div>
+      ) : (
       <div className="flex-1 grid lg:grid-cols-12 min-h-[calc(100vh-116px)]">
         {/* Left: Discipline Toggles & Drawing Metadata Editor */}
         <aside className="lg:col-span-3 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col max-h-[calc(100vh-116px)] overflow-y-auto p-3 space-y-3 text-xs">
@@ -1115,11 +1176,15 @@ export function ClashCheckClient({
                               <button
                                 type="button"
                                 data-testid={`drawing-open-extractor-${d.id}`}
-                                onClick={() => setExtractorDrawingId(d.id)}
+                                onClick={() => {
+                                  setExtractorDrawingId(d.id);
+                                  setExtractorInitViewId(null);
+                                  setExtractorInitCleanup(false);
+                                }}
                                 className="inline-flex items-center gap-1 rounded bg-sky-100 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 px-1.5 py-0.5 text-[10px] font-bold hover:bg-sky-200"
                               >
                                 <Crop className="h-3 w-3" />
-                                <span>切り出し設定 ({d.drawingViews?.length || 0})</span>
+                                <span>モデルパーツ ({d.drawingViews?.length || 0})</span>
                               </button>
                               <Link
                                 href={`/editor/${d.id}`}
@@ -1170,97 +1235,7 @@ export function ClashCheckClient({
                 + 新規モデルセット作成
               </button>
             </div>
-          ) : viewportMode === "premodel" ? (() => {
-            const targetDrawing =
-              loadedDrawings.find((d) => d.id === preModelDrawingId) ||
-              loadedDrawings[0];
-            if (!targetDrawing) {
-              return (
-                <div className="flex h-full items-center justify-center text-xs text-slate-400">
-                  図面が登録されていません。
-                </div>
-              );
-            }
-            const handleSavePreModelViews = async () => {
-              setSavingPreModel(true);
-              try {
-                const res = await fetch(`/api/drawings/${targetDrawing.id}`, {
-                  method: "PATCH",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    drawingViews: targetDrawing.drawingViews || [],
-                  }),
-                });
-                if (!res.ok) {
-                  setStatusNotice("モデル前配置の保存に失敗しました。");
-                  return;
-                }
-                setStatusNotice("モデル前配置（スロットと通り芯接続）を保存し、3Dモデルへ反映しました。");
-              } finally {
-                setSavingPreModel(false);
-              }
-            };
-            return (
-              <div className="flex h-full flex-col">
-                <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-1.5 text-[11px] text-slate-200">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-slate-300">対象図面:</span>
-                    {loadedDrawings.length > 1 ? (
-                      <select
-                        value={targetDrawing.id}
-                        onChange={(e) => setPreModelDrawingId(e.target.value)}
-                        className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-semibold"
-                      >
-                        {loadedDrawings.map((d) => (
-                          <option key={d.id} value={d.id}>
-                            {d.title} ({d.drawingViews?.length || 0}ビュー)
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="font-mono text-[11px]">{targetDrawing.title}</span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setExtractorDrawingId(targetDrawing.id)}
-                      className="inline-flex items-center gap-1 rounded bg-sky-700 hover:bg-sky-600 px-2 py-0.5 text-[10px] font-bold text-white"
-                    >
-                      <Crop className="h-3 w-3" />
-                      <span>領域切り出しを開く</span>
-                    </button>
-                  </div>
-                  {!activeModel.isProtected && (
-                    <button
-                      type="button"
-                      disabled={savingPreModel}
-                      onClick={() => void handleSavePreModelViews()}
-                      className="inline-flex items-center gap-1 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-2.5 py-1 text-[10px] font-bold text-white"
-                    >
-                      <Save className="h-3 w-3" />
-                      <span>{savingPreModel ? "保存中..." : "保存"}</span>
-                    </button>
-                  )}
-                </div>
-                <div className="flex-1 min-h-0 flex flex-col">
-                  <PreModelLayoutCanvas
-                    cadData={targetDrawing.cadData}
-                    views={targetDrawing.drawingViews || []}
-                    onChangeViews={(nextViews) => {
-                      setLoadedDrawings((prev) =>
-                        prev.map((item) =>
-                          item.id === targetDrawing.id
-                            ? { ...item, drawingViews: nextViews }
-                            : item
-                        )
-                      );
-                    }}
-                    readOnly={Boolean(activeModel.isProtected)}
-                    onSwitchTo3D={() => setViewportMode("3d")}
-                  />
-                </div>
-              </div>
-            );
-          })() : (
+          ) : (
             <ModelViewer3DCanvas
               scene={scene}
               clashes={clashes}
@@ -1587,6 +1562,7 @@ export function ClashCheckClient({
           )}
         </aside>
       </div>
+      )}
 
       {/* Create Model Set Modal */}
       {showCreateModal && (
@@ -1825,10 +1801,16 @@ export function ClashCheckClient({
         if (!target) return null;
         return (
           <DrawingViewExtractorModal
-            key={target.id}
+            key={`${target.id}-${extractorInitViewId || "new"}-${extractorInitCleanup ? "c" : "s"}`}
             drawing={target}
             allDrawings={loadedDrawings}
-            onSelectDrawing={(id) => setExtractorDrawingId(id)}
+            initialSelectedViewId={extractorInitViewId}
+            initialCleanupMode={extractorInitCleanup}
+            onSelectDrawing={(id) => {
+              setExtractorDrawingId(id);
+              setExtractorInitViewId(null);
+              setExtractorInitCleanup(false);
+            }}
             readOnly={Boolean(activeModel?.isProtected)}
             onSaved={(drawingId, savedViews: DrawingViewDefinition[]) => {
               setLoadedDrawings((prev) =>
@@ -1837,10 +1819,14 @@ export function ClashCheckClient({
                 )
               );
               setStatusNotice(
-                `切り出しビュー定義（${savedViews.length}件）を保存し、3Dモデルを再合成しました。`
+                `モデルパーツ（${savedViews.length}件）を保存し、3Dモデルを再合成しました。`
               );
             }}
-            onClose={() => setExtractorDrawingId(null)}
+            onClose={() => {
+              setExtractorDrawingId(null);
+              setExtractorInitViewId(null);
+              setExtractorInitCleanup(false);
+            }}
           />
         );
       })()}

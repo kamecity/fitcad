@@ -146,6 +146,12 @@ export function getEntityEffectiveAttributes(
   };
 }
 
+export interface CanvasPosition {
+  x: number;
+  y: number;
+  order?: number;
+}
+
 export interface DrawingViewDefinition {
   id: string;
   label: string;
@@ -155,6 +161,8 @@ export interface DrawingViewDefinition {
   cropBounds: DrawingViewCropBounds;
   scale: DrawingViewScaleCalibration;
   entityFilter?: DrawingViewEntityFilter;
+  excludedEntityIds?: string[];
+  canvasPosition?: CanvasPosition | null;
   layoutSlot?: PreModelSlotId | null;
   gridConnections?: PreModelGridConnection[];
   planAnchor?: PlanViewAnchor;
@@ -519,6 +527,40 @@ export function normalizeDrawingViews(
       }
     }
 
+    const excludedEntityIds = Array.isArray(obj.excludedEntityIds)
+      ? Array.from(
+          new Set(
+            obj.excludedEntityIds
+              .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+              .map((id) => id.trim())
+              .slice(0, 4096)
+          )
+        )
+      : [];
+
+    let canvasPosition: CanvasPosition | null | undefined;
+    if (obj.canvasPosition === null) {
+      canvasPosition = null;
+    } else if (obj.canvasPosition && typeof obj.canvasPosition === "object") {
+      const cp = obj.canvasPosition as Record<string, unknown>;
+      if (
+        typeof cp.x === "number" &&
+        Number.isFinite(cp.x) &&
+        typeof cp.y === "number" &&
+        Number.isFinite(cp.y)
+      ) {
+        const orderVal =
+          typeof cp.order === "number" && Number.isFinite(cp.order)
+            ? Math.round(cp.order)
+            : undefined;
+        canvasPosition = {
+          x: Math.round(cp.x * 10) / 10,
+          y: Math.round(cp.y * 10) / 10,
+          ...(orderVal !== undefined ? { order: orderVal } : {}),
+        };
+      }
+    }
+
     out.push({
       id: viewId,
       label,
@@ -537,6 +579,8 @@ export function normalizeDrawingViews(
         ...(twoPoint ? { twoPoint } : {}),
       },
       entityFilter: normalizeEntityFilter(obj.entityFilter),
+      ...(excludedEntityIds.length > 0 ? { excludedEntityIds } : {}),
+      ...(canvasPosition !== undefined ? { canvasPosition } : {}),
       ...(layoutSlot ? { layoutSlot } : {}),
       ...(gridConnections.length > 0 ? { gridConnections } : {}),
       ...(planAnchor ? { planAnchor } : {}),
@@ -1481,6 +1525,61 @@ export interface ExtractionCategoryCounts {
   crossDiag: number;
   excludedByLayer: number;
   excludedByAttribute: number;
+  excludedManually: number;
+}
+
+export function findEntitiesInWorldRect(
+  cadData: CadDocument,
+  rect: DrawingViewCropBounds,
+  cropBounds?: DrawingViewCropBounds
+): string[] {
+  const rMinX = Math.min(rect.x, rect.x + rect.width);
+  const rMaxX = Math.max(rect.x, rect.x + rect.width);
+  const rMinY = Math.min(rect.y, rect.y + rect.height);
+  const rMaxY = Math.max(rect.y, rect.y + rect.height);
+  const normRect: DrawingViewCropBounds = {
+    x: rMinX,
+    y: rMinY,
+    width: Math.max(1, rMaxX - rMinX),
+    height: Math.max(1, rMaxY - rMinY),
+  };
+
+  let cMinX = -Infinity;
+  let cMaxX = Infinity;
+  let cMinY = -Infinity;
+  let cMaxY = Infinity;
+  let normCrop: DrawingViewCropBounds | null = null;
+  if (cropBounds) {
+    cMinX = Math.min(cropBounds.x, cropBounds.x + cropBounds.width);
+    cMaxX = Math.max(cropBounds.x, cropBounds.x + cropBounds.width);
+    cMinY = Math.min(cropBounds.y, cropBounds.y + cropBounds.height);
+    cMaxY = Math.max(cropBounds.y, cropBounds.y + cropBounds.height);
+    normCrop = {
+      x: cMinX,
+      y: cMinY,
+      width: Math.max(1, cMaxX - cMinX),
+      height: Math.max(1, cMaxY - cMinY),
+    };
+  }
+
+  const hits: string[] = [];
+  for (const ent of cadData?.entities || []) {
+    if (
+      ent.type === "text" ||
+      ent.type === "leader" ||
+      ent.type === "cloud" ||
+      ent.type === "hatch"
+    ) {
+      continue;
+    }
+    if (normCrop && !entityIntersectsBounds(ent, cMinX, cMaxX, cMinY, cMaxY, normCrop)) {
+      continue;
+    }
+    if (entityIntersectsBounds(ent, rMinX, rMaxX, rMinY, rMaxY, normRect)) {
+      hits.push(ent.id);
+    }
+  }
+  return hits;
 }
 
 function entityIntersectsBounds(
@@ -1546,6 +1645,7 @@ export function extractCroppedSegmentsAndCircles(
     maxSegments?: number;
     maxCircles?: number;
     filter?: Partial<DrawingViewEntityFilter>;
+    excludedEntityIds?: string[];
   }
 ): {
   segments: CroppedSegment2D[];
@@ -1557,6 +1657,7 @@ export function extractCroppedSegmentsAndCircles(
   const maxSegments = opts?.maxSegments ?? 360;
   const maxCircles = opts?.maxCircles ?? 80;
   const f = normalizeEntityFilter(opts?.filter);
+  const manualExcludedSet = new Set(opts?.excludedEntityIds || []);
   const excludedLayerSet = new Set(f.excludedLayerIds);
   const excludedColorSet = new Set(f.excludedColors.map((c) => normalizeColorKey(c)));
   const excludedStyleSet = new Set(f.excludedLineStyles.map((s) => s.toLowerCase()));
@@ -1585,6 +1686,7 @@ export function extractCroppedSegmentsAndCircles(
     crossDiag: 0,
     excludedByLayer: 0,
     excludedByAttribute: 0,
+    excludedManually: 0,
   };
   const layerCounts: Record<string, number> = {};
 
@@ -1599,6 +1701,12 @@ export function extractCroppedSegmentsAndCircles(
     const category = classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
     if (category === "annotation") continue;
     if (!entityIntersectsBounds(ent, minX, maxX, minY, maxY, bounds)) continue;
+
+    if (manualExcludedSet.has(ent.id)) {
+      counts.excludedManually += 1;
+      excludedEntityIds.add(ent.id);
+      continue;
+    }
 
     counts[category] += 1;
     layerCounts[ent.layerId] = (layerCounts[ent.layerId] || 0) + 1;

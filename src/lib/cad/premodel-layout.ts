@@ -6,11 +6,30 @@ import {
   getEntityEffectiveAttributes,
   normalizeColorKey,
   normalizeEntityFilter,
+  type CanvasPosition,
   type DrawingViewDefinition,
   type ExtractedEntityCategory,
   type PreModelGridConnection,
   type PreModelSlotId,
 } from "./drawing-views";
+
+export const PREMODEL_VB_W = 1200;
+export const PREMODEL_VB_H = 760;
+export const PART_PLAN_W = 360;
+export const PART_PLAN_H = 240;
+export const PART_OTHER_W = 280;
+export const PART_OTHER_H = 185;
+export const PART_HEADER_H = 24;
+
+export function getPartCardDimensions(view: DrawingViewDefinition): {
+  w: number;
+  h: number;
+} {
+  if (view.kind === "plan") {
+    return { w: PART_PLAN_W, h: PART_PLAN_H };
+  }
+  return { w: PART_OTHER_W, h: PART_OTHER_H };
+}
 
 export interface PreModelSlotMeta {
   id: PreModelSlotId;
@@ -295,6 +314,7 @@ export function extractPreModelViewGeometry(
   }
 
   const f = normalizeEntityFilter(view.entityFilter);
+  const manualExcludedSet = new Set(view.excludedEntityIds || []);
   const excludedLayerSet = new Set(f.excludedLayerIds);
   const excludedColorSet = new Set(f.excludedColors.map((c) => normalizeColorKey(c)));
   const excludedStyleSet = new Set(f.excludedLineStyles.map((s) => s.toLowerCase()));
@@ -360,6 +380,7 @@ export function extractPreModelViewGeometry(
   };
 
   for (const ent of cadData?.entities || []) {
+    if (manualExcludedSet.has(ent.id)) continue;
     const cat = classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
     // モデル前配置では寸法線・テキスト・注記を常に除外する
     if (cat === "dimension" || cat === "annotation") continue;
@@ -599,7 +620,32 @@ export function evaluatePreModelAlignment(
   viewAlignments: Map<string, ViewPairAlignment>;
 } {
   const viewMap = new Map(views.map((v) => [v.id, v] as const));
-  const centerView = views.find((v) => v.layoutSlot === "center") || null;
+  // Pick primary base view: explicit legacy center slot -> placed plan closest to canvas center -> any plan
+  const pickBaseView = (): DrawingViewDefinition | null => {
+    const legacyCenter = views.find((v) => v.layoutSlot === "center");
+    if (legacyCenter) return legacyCenter;
+    const placedPlans = views
+      .map((v) => ({ v, pos: resolvePartCanvasPosition(v) }))
+      .filter((x): x is { v: DrawingViewDefinition; pos: CanvasPosition } =>
+        Boolean(x.pos) && x.v.kind === "plan"
+      );
+    if (placedPlans.length > 0) {
+      placedPlans.sort((a, b) => {
+        const da = Math.hypot(
+          a.pos.x + PART_PLAN_W / 2 - PREMODEL_VB_W / 2,
+          a.pos.y + PART_PLAN_H / 2 - PREMODEL_VB_H / 2
+        );
+        const db = Math.hypot(
+          b.pos.x + PART_PLAN_W / 2 - PREMODEL_VB_W / 2,
+          b.pos.y + PART_PLAN_H / 2 - PREMODEL_VB_H / 2
+        );
+        return da - db;
+      });
+      return placedPlans[0].v;
+    }
+    return views.find((v) => v.kind === "plan") || null;
+  };
+  const centerView = pickBaseView();
 
   const connectionResults = new Map<string, ConnectionCheckResult>();
   const viewAlignments = new Map<string, ViewPairAlignment>();
@@ -913,4 +959,200 @@ export function applyRecommendedAlignmentToViews(
         : {}),
     };
   });
+}
+
+export function getLegacySlotCanvasPosition(slot: PreModelSlotId): CanvasPosition {
+  switch (slot) {
+    case "center":
+      return { x: 420, y: 260, order: 0 };
+    case "top":
+      return { x: 460, y: 46, order: 1 };
+    case "bottom":
+      return { x: 460, y: 528, order: 2 };
+    case "left":
+      return { x: 96, y: 288, order: 3 };
+    case "right":
+      return { x: 824, y: 288, order: 4 };
+    case "top_right":
+      return { x: 860, y: 46, order: 5 };
+  }
+}
+
+export function resolvePartCanvasPosition(
+  view: DrawingViewDefinition
+): CanvasPosition | null {
+  if (view.canvasPosition === null) return null;
+  if (view.canvasPosition && Number.isFinite(view.canvasPosition.x) && Number.isFinite(view.canvasPosition.y)) {
+    return view.canvasPosition;
+  }
+  if (view.layoutSlot) {
+    return getLegacySlotCanvasPosition(view.layoutSlot);
+  }
+  return null;
+}
+
+export function autoArrangePartsOnCanvas(
+  views: DrawingViewDefinition[]
+): DrawingViewDefinition[] {
+  const placed = new Set<string>();
+  let nextOrder = 0;
+  for (const v of views) {
+    const pos = resolvePartCanvasPosition(v);
+    if (pos) {
+      placed.add(v.id);
+      nextOrder = Math.max(nextOrder, (pos.order ?? 0) + 1);
+    }
+  }
+
+  const gap = 24;
+  const centerX = Math.round((PREMODEL_VB_W - PART_PLAN_W) / 2);
+  const centerY = Math.round((PREMODEL_VB_H - PART_PLAN_H) / 2);
+
+  // Preset non-overlapping anchor slots around center, expandable below/sides
+  const extraSlots: { x: number; y: number }[] = [
+    { x: centerX + (PART_PLAN_W - PART_OTHER_W) / 2, y: centerY + PART_PLAN_H + gap }, // below center
+    { x: centerX + PART_PLAN_W + gap, y: centerY + (PART_PLAN_H - PART_OTHER_H) / 2 }, // right
+    { x: centerX - PART_OTHER_W - gap, y: centerY + (PART_PLAN_H - PART_OTHER_H) / 2 }, // left
+    { x: centerX + (PART_PLAN_W - PART_OTHER_W) / 2, y: Math.max(36, centerY - PART_OTHER_H - gap) }, // top
+    { x: centerX + PART_PLAN_W + gap, y: Math.max(36, centerY - PART_OTHER_H - gap) }, // top right
+    { x: Math.max(24, centerX - PART_OTHER_W - gap), y: centerY + PART_PLAN_H + gap }, // bottom left
+    { x: centerX + PART_PLAN_W + gap, y: centerY + PART_PLAN_H + gap }, // bottom right
+    { x: Math.max(24, centerX - PART_OTHER_W - gap), y: Math.max(36, centerY - PART_OTHER_H - gap) }, // top left
+  ];
+
+  const occupied: { x: number; y: number; w: number; h: number }[] = [];
+  for (const v of views) {
+    const pos = resolvePartCanvasPosition(v);
+    if (pos) {
+      const dim = getPartCardDimensions(v);
+      occupied.push({ x: pos.x, y: pos.y, w: dim.w, h: dim.h });
+    }
+  }
+
+  const overlapsAny = (x: number, y: number, w: number, h: number) =>
+    occupied.some(
+      (r) => x < r.x + r.w + 8 && x + w + 8 > r.x && y < r.y + r.h + 8 && y + h + 8 > r.y
+    );
+
+  const assignMap = new Map<string, CanvasPosition>();
+
+  // First ensure a plan view gets center if nothing occupies center
+  const unplacedPlans = views.filter((v) => !placed.has(v.id) && v.kind === "plan");
+  if (unplacedPlans.length > 0 && !overlapsAny(centerX, centerY, PART_PLAN_W, PART_PLAN_H)) {
+    const first = unplacedPlans[0];
+    assignMap.set(first.id, { x: centerX, y: centerY, order: nextOrder++ });
+    occupied.push({ x: centerX, y: centerY, w: PART_PLAN_W, h: PART_PLAN_H });
+    placed.add(first.id);
+  }
+
+  let fallbackIdx = 0;
+  for (const v of views) {
+    if (placed.has(v.id)) continue;
+    const dim = getPartCardDimensions(v);
+    let chosen: { x: number; y: number } | null = null;
+    for (const cand of extraSlots) {
+      const cx = Math.max(20, Math.min(PREMODEL_VB_W - dim.w - 20, Math.round(cand.x)));
+      const cy = Math.max(32, Math.min(PREMODEL_VB_H - dim.h - 20, Math.round(cand.y)));
+      if (!overlapsAny(cx, cy, dim.w, dim.h)) {
+        chosen = { x: cx, y: cy };
+        break;
+      }
+    }
+    if (!chosen) {
+      const col = fallbackIdx % 3;
+      const row = Math.floor(fallbackIdx / 3);
+      chosen = {
+        x: Math.max(24, Math.min(PREMODEL_VB_W - dim.w - 24, 48 + col * (PART_OTHER_W + 24))),
+        y: Math.max(40, Math.min(PREMODEL_VB_H - dim.h - 24, 56 + row * (PART_OTHER_H + 24))),
+      };
+      fallbackIdx += 1;
+    }
+    assignMap.set(v.id, { x: chosen.x, y: chosen.y, order: nextOrder++ });
+    occupied.push({ x: chosen.x, y: chosen.y, w: dim.w, h: dim.h });
+  }
+
+  return views.map((v) => {
+    const assigned = assignMap.get(v.id);
+    if (!assigned) return v;
+    return { ...v, canvasPosition: assigned };
+  });
+}
+
+export interface SnapGuide {
+  orientation: "vertical" | "horizontal";
+  pos: number;
+  kind: "center" | "edge" | "canvas";
+}
+
+export function computeSnapGuides(
+  rawX: number,
+  rawY: number,
+  w: number,
+  h: number,
+  others: { id: string; x: number; y: number; w: number; h: number }[],
+  threshold = 14
+): { x: number; y: number; guides: SnapGuide[] } {
+  const clampedX = Math.max(8, Math.min(PREMODEL_VB_W - w - 8, rawX));
+  const clampedY = Math.max(8, Math.min(PREMODEL_VB_H - h - 8, rawY));
+  const gap = 16;
+
+  const vTargets: { target: number; selfOff: number; guidePos: number; kind: SnapGuide["kind"] }[] = [
+    { target: PREMODEL_VB_W / 2, selfOff: w / 2, guidePos: PREMODEL_VB_W / 2, kind: "canvas" },
+  ];
+  const hTargets: { target: number; selfOff: number; guidePos: number; kind: SnapGuide["kind"] }[] = [
+    { target: PREMODEL_VB_H / 2, selfOff: h / 2, guidePos: PREMODEL_VB_H / 2, kind: "canvas" },
+  ];
+
+  for (const o of others) {
+    vTargets.push(
+      { target: o.x, selfOff: 0, guidePos: o.x, kind: "edge" },
+      { target: o.x + o.w, selfOff: w, guidePos: o.x + o.w, kind: "edge" },
+      { target: o.x + o.w / 2, selfOff: w / 2, guidePos: o.x + o.w / 2, kind: "center" },
+      { target: o.x + o.w + gap, selfOff: 0, guidePos: o.x + o.w + gap, kind: "edge" },
+      { target: o.x - gap, selfOff: w, guidePos: o.x - gap, kind: "edge" }
+    );
+    hTargets.push(
+      { target: o.y, selfOff: 0, guidePos: o.y, kind: "edge" },
+      { target: o.y + o.h, selfOff: h, guidePos: o.y + o.h, kind: "edge" },
+      { target: o.y + o.h / 2, selfOff: h / 2, guidePos: o.y + o.h / 2, kind: "center" },
+      { target: o.y + o.h + gap, selfOff: 0, guidePos: o.y + o.h + gap, kind: "edge" },
+      { target: o.y - gap, selfOff: h, guidePos: o.y - gap, kind: "edge" }
+    );
+  }
+
+  let bestX = clampedX;
+  let bestDx = threshold + 1;
+  let guideX: SnapGuide | null = null;
+  for (const t of vTargets) {
+    const snapX = t.target - t.selfOff;
+    const dx = Math.abs(snapX - clampedX);
+    if (dx <= threshold && dx < bestDx) {
+      bestDx = dx;
+      bestX = snapX;
+      guideX = { orientation: "vertical", pos: t.guidePos, kind: t.kind };
+    }
+  }
+
+  let bestY = clampedY;
+  let bestDy = threshold + 1;
+  let guideY: SnapGuide | null = null;
+  for (const t of hTargets) {
+    const snapY = t.target - t.selfOff;
+    const dy = Math.abs(snapY - clampedY);
+    if (dy <= threshold && dy < bestDy) {
+      bestDy = dy;
+      bestY = snapY;
+      guideY = { orientation: "horizontal", pos: t.guidePos, kind: t.kind };
+    }
+  }
+
+  const guides: SnapGuide[] = [];
+  if (guideX) guides.push(guideX);
+  if (guideY) guides.push(guideY);
+
+  return {
+    x: Math.round(Math.max(8, Math.min(PREMODEL_VB_W - w - 8, bestX)) * 10) / 10,
+    y: Math.round(Math.max(8, Math.min(PREMODEL_VB_H - h - 8, bestY)) * 10) / 10,
+    guides,
+  };
 }

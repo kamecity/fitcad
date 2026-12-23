@@ -1,53 +1,65 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Box, LayoutGrid, Link2, RotateCcw, Sparkles, Unlink, X } from "lucide-react";
+import {
+  Box,
+  Crop,
+  LayoutGrid,
+  Link2,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Save,
+  Sparkles,
+  Unlink,
+  X,
+} from "lucide-react";
 import type { CadDocument } from "@/lib/cad/types";
 import {
   getDrawingViewKindMeta,
   LINE_STYLE_LABELS,
   normalizeColorKey,
   normalizeEntityFilter,
+  type CanvasPosition,
   type DrawingViewDefinition,
   type PreModelGridConnection,
-  type PreModelSlotId,
 } from "@/lib/cad/drawing-views";
 import {
   applyRecommendedAlignmentToViews,
   attachGridConnectionsToViews,
-  autoAssignPreModelSlots,
+  autoArrangePartsOnCanvas,
   collectGridConnections,
+  computeSnapGuides,
   evaluatePreModelAlignment,
   extractPreModelViewGeometry,
-  PREMODEL_SLOTS,
+  getPartCardDimensions,
+  PART_HEADER_H,
+  PREMODEL_VB_H,
+  PREMODEL_VB_W,
+  resolvePartCanvasPosition,
   type PreModelViewGeometry,
+  type SnapGuide,
   type ViewGridLine,
 } from "@/lib/cad/premodel-layout";
 
-const VB_W = 1120;
-const VB_H = 720;
-
-interface SlotRect {
-  id: PreModelSlotId;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  headerH: number;
+export interface PreModelPartSource {
+  drawingId: string;
+  drawingTitle: string;
+  cadData: CadDocument;
+  views: DrawingViewDefinition[];
 }
 
-const SLOT_RECTS: Record<PreModelSlotId, SlotRect> = {
-  top: { id: "top", x: 340, y: 18, w: 440, h: 165, headerH: 26 },
-  top_right: { id: "top_right", x: 805, y: 18, w: 297, h: 165, headerH: 26 },
-  left: { id: "left", x: 18, y: 205, w: 297, h: 310, headerH: 26 },
-  center: { id: "center", x: 340, y: 205, w: 440, h: 310, headerH: 26 },
-  right: { id: "right", x: 805, y: 205, w: 297, h: 310, headerH: 26 },
-  bottom: { id: "bottom", x: 340, y: 537, w: 440, h: 165, headerH: 26 },
-};
+interface FlattenedPart {
+  drawingId: string;
+  drawingTitle: string;
+  cadData: CadDocument;
+  view: DrawingViewDefinition;
+  pos: CanvasPosition | null;
+  dim: { w: number; h: number };
+}
 
 interface ScreenGridEntry {
   viewId: string;
-  slotId: PreModelSlotId;
   grid: ViewGridLine;
   x1: number;
   y1: number;
@@ -57,11 +69,14 @@ interface ScreenGridEntry {
   midY: number;
 }
 
-interface SlotTransform {
+interface PartTransform {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
   scale: number;
   offsetX: number;
   offsetY: number;
-  innerH: number;
 }
 
 function pointToSegmentDist(
@@ -113,20 +128,102 @@ function buildConnectorPath(sx: number, sy: number, ex: number, ey: number): str
   return `M ${sx.toFixed(1)} ${sy.toFixed(1)} C ${cx.toFixed(1)} ${sy.toFixed(1)}, ${cx.toFixed(1)} ${ey.toFixed(1)}, ${ex.toFixed(1)} ${ey.toFixed(1)}`;
 }
 
+function PartThumbnailSvg({
+  geo,
+  isPlan,
+}: {
+  geo: PreModelViewGeometry | undefined;
+  isPlan: boolean;
+}) {
+  const tw = 64;
+  const th = 44;
+  if (!geo) {
+    return <div className="w-16 h-11 rounded bg-slate-950 border border-slate-800 shrink-0" />;
+  }
+  const pad = 4;
+  const scale = Math.max(
+    0.0005,
+    Math.min(
+      (tw - pad * 2) / Math.max(1, geo.width),
+      (th - pad * 2) / Math.max(1, geo.height)
+    )
+  );
+  const ox = (tw - geo.width * scale) / 2;
+  const oy = (th - geo.height * scale) / 2;
+  const activeSegs = geo.designSegments.filter((s) => !s.excluded).slice(0, 80);
+  const activeCircles = geo.designCircles.filter((c) => !c.excluded).slice(0, 20);
+
+  return (
+    <svg
+      width={tw}
+      height={th}
+      viewBox={`0 0 ${tw} ${th}`}
+      className="w-16 h-11 rounded bg-slate-950 border border-slate-800 shrink-0 block"
+    >
+      {activeSegs.map((s, idx) => (
+        <line
+          key={`ts-${idx}`}
+          x1={ox + s.x1 * scale}
+          y1={oy + (geo.height - s.y1) * scale}
+          x2={ox + s.x2 * scale}
+          y2={oy + (geo.height - s.y2) * scale}
+          stroke={isPlan ? "#e2e8f0" : "#fdba74"}
+          strokeWidth={0.8}
+          strokeOpacity={0.9}
+        />
+      ))}
+      {activeCircles.map((c, idx) => (
+        <circle
+          key={`tc-${idx}`}
+          cx={ox + c.cx * scale}
+          cy={oy + (geo.height - c.cy) * scale}
+          r={Math.max(0.8, c.radius * scale)}
+          fill="none"
+          stroke={isPlan ? "#e2e8f0" : "#fdba74"}
+          strokeWidth={0.8}
+        />
+      ))}
+      {geo.gridLines.slice(0, 12).map((g) => (
+        <line
+          key={`tg-${g.id}`}
+          x1={ox + g.x1 * scale}
+          y1={oy + (geo.height - g.y1) * scale}
+          x2={ox + g.x2 * scale}
+          y2={oy + (geo.height - g.y2) * scale}
+          stroke="#22d3ee"
+          strokeWidth={0.7}
+          strokeDasharray="2 1.5"
+          strokeOpacity={0.85}
+        />
+      ))}
+    </svg>
+  );
+}
+
 export function PreModelLayoutCanvas({
-  cadData,
-  views,
-  onChangeViews,
+  sources,
+  onChangeSources,
+  onEditPart,
+  onCreatePart,
+  onSaveAll,
+  saving = false,
   readOnly = false,
   onSwitchTo3D,
 }: {
-  cadData: CadDocument;
-  views: DrawingViewDefinition[];
-  onChangeViews: (nextViews: DrawingViewDefinition[]) => void;
+  sources: PreModelPartSource[];
+  onChangeSources: (
+    updates: { drawingId: string; views: DrawingViewDefinition[] }[]
+  ) => void;
+  onEditPart?: (drawingId: string, viewId: string) => void;
+  onCreatePart?: (drawingId?: string) => void;
+  onSaveAll?: () => void;
+  saving?: boolean;
   readOnly?: boolean;
   onSwitchTo3D?: () => void;
 }) {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const draggingSidebarViewIdRef = useRef<string | null>(null);
+
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingGrid, setPendingGrid] = useState<{
     viewId: string;
@@ -156,165 +253,219 @@ export function PreModelLayoutCanvas({
     layerName: string;
   } | null>(null);
 
-  const toggleViewAttrFilter = useCallback(
-    (
-      viewId: string,
-      field: "excludedColors" | "excludedLayerIds" | "excludedLineStyles",
-      rawValue: string,
-      label: string
-    ) => {
-      if (readOnly) return;
-      const value =
-        field === "excludedColors"
-          ? normalizeColorKey(rawValue)
-          : field === "excludedLineStyles"
-            ? rawValue.trim().toLowerCase()
-            : rawValue.trim();
-      if (!value) return;
-      let removed = false;
-      const nextViews = views.map((v) => {
-        if (v.id !== viewId) return v;
-        const cur = normalizeEntityFilter(v.entityFilter);
-        const nextSet = new Set(cur[field]);
-        if (nextSet.has(value)) {
-          nextSet.delete(value);
-          removed = true;
-        } else {
-          nextSet.add(value);
-        }
-        return {
-          ...v,
-          entityFilter: {
-            ...cur,
-            [field]: Array.from(nextSet),
-          },
-        };
-      });
-      onChangeViews(nextViews);
-      setNotice(
-        removed
-          ? `${label} を抽出対象に復元しました。`
-          : `${label} を一括除外しました。`
-      );
-    },
-    [readOnly, views, onChangeViews]
+  // Free-placement dragging state for already-placed parts
+  const [dragPart, setDragPart] = useState<{
+    viewId: string;
+    startSvgX: number;
+    startSvgY: number;
+    origX: number;
+    origY: number;
+    currX: number;
+    currY: number;
+    w: number;
+    h: number;
+    order: number;
+    moved: boolean;
+  } | null>(null);
+
+  // HTML5 sidebar drag-over preview ghost
+  const [dropGhost, setDropGhost] = useState<{
+    viewId: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+
+  const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
+
+  // Flatten all model parts across all drawings
+  const { allParts, allViews, viewOwnerMap } = useMemo(() => {
+    const parts: FlattenedPart[] = [];
+    const views: DrawingViewDefinition[] = [];
+    const owner = new Map<string, string>();
+    for (const src of sources) {
+      for (const v of src.views || []) {
+        if (owner.has(v.id)) continue;
+        owner.set(v.id, src.drawingId);
+        views.push(v);
+        parts.push({
+          drawingId: src.drawingId,
+          drawingTitle: src.drawingTitle,
+          cadData: src.cadData,
+          view: v,
+          pos: resolvePartCanvasPosition(v),
+          dim: getPartCardDimensions(v),
+        });
+      }
+    }
+    return { allParts: parts, allViews: views, viewOwnerMap: owner };
+  }, [sources]);
+
+  const placedParts = useMemo(
+    () =>
+      allParts
+        .filter((p): p is FlattenedPart & { pos: CanvasPosition } => p.pos !== null)
+        .sort((a, b) => (a.pos.order ?? 0) - (b.pos.order ?? 0)),
+    [allParts]
   );
 
-  const pickedViewFilter = useMemo(() => {
-    if (!pickedSeg) return null;
-    const v = views.find((item) => item.id === pickedSeg.viewId);
-    return v ? normalizeEntityFilter(v.entityFilter) : null;
-  }, [pickedSeg, views]);
+  const commitAllViews = useCallback(
+    (nextAllViews: DrawingViewDefinition[]) => {
+      const byDrawing = new Map<string, DrawingViewDefinition[]>();
+      for (const src of sources) {
+        byDrawing.set(src.drawingId, []);
+      }
+      for (const v of nextAllViews) {
+        const dId = viewOwnerMap.get(v.id) || v.sourceDrawingId;
+        const arr = byDrawing.get(dId);
+        if (arr) arr.push(v);
+      }
+      const updates: { drawingId: string; views: DrawingViewDefinition[] }[] = [];
+      for (const src of sources) {
+        const nextList = byDrawing.get(src.drawingId) || [];
+        updates.push({ drawingId: src.drawingId, views: nextList });
+      }
+      onChangeSources(updates);
+    },
+    [sources, viewOwnerMap, onChangeSources]
+  );
+
+  const updateSingleView = useCallback(
+    (viewId: string, updater: (v: DrawingViewDefinition) => DrawingViewDefinition) => {
+      commitAllViews(allViews.map((v) => (v.id === viewId ? updater(v) : v)));
+    },
+    [allViews, commitAllViews]
+  );
 
   const geometryByViewId = useMemo(() => {
     const map = new Map<string, PreModelViewGeometry>();
-    for (const v of views) {
-      map.set(v.id, extractPreModelViewGeometry(cadData, v));
+    for (const p of allParts) {
+      map.set(p.view.id, extractPreModelViewGeometry(p.cadData, p.view));
     }
     return map;
-  }, [cadData, views]);
+  }, [allParts]);
 
-  const connections = useMemo(() => collectGridConnections(views), [views]);
+  const connections = useMemo(() => collectGridConnections(allViews), [allViews]);
 
   const { connectionResults, viewAlignments } = useMemo(
-    () => evaluatePreModelAlignment(views, geometryByViewId, connections),
-    [views, geometryByViewId, connections]
+    () => evaluatePreModelAlignment(allViews, geometryByViewId, connections),
+    [allViews, geometryByViewId, connections]
   );
 
-  const slotToView = useMemo(() => {
-    const map = new Map<PreModelSlotId, DrawingViewDefinition>();
-    for (const v of views) {
-      if (v.layoutSlot && !map.has(v.layoutSlot)) {
-        map.set(v.layoutSlot, v);
-      }
+  // Determine base view ID for visual scaling alignment
+  const baseViewId = useMemo(() => {
+    const legacy = allViews.find((v) => v.layoutSlot === "center");
+    if (legacy) return legacy.id;
+    const plans = placedParts.filter((p) => p.view.kind === "plan");
+    if (plans.length > 0) {
+      const sorted = [...plans].sort((a, b) => {
+        const da = Math.hypot(
+          a.pos.x + a.dim.w / 2 - PREMODEL_VB_W / 2,
+          a.pos.y + a.dim.h / 2 - PREMODEL_VB_H / 2
+        );
+        const db = Math.hypot(
+          b.pos.x + b.dim.w / 2 - PREMODEL_VB_W / 2,
+          b.pos.y + b.dim.h / 2 - PREMODEL_VB_H / 2
+        );
+        return da - db;
+      });
+      return sorted[0].view.id;
     }
-    return map;
-  }, [views]);
+    return null;
+  }, [allViews, placedParts]);
 
-  // Compute screen transforms with auto-scaling when 2+ grid axes are connected
-  const { slotTransforms, screenGrids, screenGridByKey } = useMemo(() => {
-    const transforms = new Map<PreModelSlotId, SlotTransform>();
-    const pad = 16;
+  const getNextOrder = useCallback(() => {
+    let maxOrder = -1;
+    for (const p of placedParts) {
+      maxOrder = Math.max(maxOrder, p.pos.order ?? 0);
+    }
+    return maxOrder + 1;
+  }, [placedParts]);
 
-    const centerView = slotToView.get("center");
-    const centerGeo = centerView ? geometryByViewId.get(centerView.id) : null;
-    const centerRect = SLOT_RECTS.center;
-    const centerScale = centerGeo
-      ? Math.max(
-          0.0005,
-          Math.min(
-            (centerRect.w - pad * 2) / Math.max(1, centerGeo.width),
-            (centerRect.h - centerRect.headerH - pad * 2) /
-              Math.max(1, centerGeo.height)
+  // Compute screen transforms for each placed part (with auto-scale on 2+ grid connections)
+  const { partTransforms, screenGrids, screenGridByKey } = useMemo(() => {
+    const transforms = new Map<string, PartTransform>();
+    const pad = 14;
+
+    const basePart = baseViewId
+      ? placedParts.find((p) => p.view.id === baseViewId)
+      : undefined;
+    const baseGeo = basePart ? geometryByViewId.get(basePart.view.id) : undefined;
+    const baseScale =
+      basePart && baseGeo
+        ? Math.max(
+            0.0005,
+            Math.min(
+              (basePart.dim.w - pad * 2) / Math.max(1, baseGeo.width),
+              (basePart.dim.h - PART_HEADER_H - pad * 2) / Math.max(1, baseGeo.height)
+            )
           )
-        )
-      : 0;
+        : 0;
 
-    for (const meta of PREMODEL_SLOTS) {
-      const v = slotToView.get(meta.id);
-      if (!v) continue;
-      const geo = geometryByViewId.get(v.id);
+    for (const part of placedParts) {
+      const geo = geometryByViewId.get(part.view.id);
       if (!geo) continue;
-      const rect = SLOT_RECTS[meta.id];
-      const innerW = rect.w - pad * 2;
-      const innerH = rect.h - rect.headerH - pad * 2;
+      const isDraggingThis = dragPart?.viewId === part.view.id;
+      const x = isDraggingThis ? dragPart.currX : part.pos.x;
+      const y = isDraggingThis ? dragPart.currY : part.pos.y;
+      const w = part.dim.w;
+      const h = part.dim.h;
+      const innerW = w - pad * 2;
+      const innerH = h - PART_HEADER_H - pad * 2;
       const fitScale = Math.max(
         0.0005,
         Math.min(innerW / Math.max(1, geo.width), innerH / Math.max(1, geo.height))
       );
 
       let scale = fitScale;
-      const alignment = viewAlignments.get(v.id);
+      const alignment = viewAlignments.get(part.view.id);
       if (
-        meta.id !== "center" &&
-        centerView &&
+        part.view.id !== baseViewId &&
+        baseViewId &&
         alignment &&
-        alignment.baseViewId === centerView.id &&
+        alignment.baseViewId === baseViewId &&
         alignment.connectionCount >= 2 &&
-        centerScale > 0
+        baseScale > 0
       ) {
-        // Align visual scale to base center view's grid span ratio (clamped to keep visible)
-        const targetVisualScale = centerScale * alignment.autoDisplayScaleRatio;
+        const targetVisualScale = baseScale * alignment.autoDisplayScaleRatio;
         scale = Math.max(fitScale * 0.45, Math.min(fitScale * 1.35, targetVisualScale));
       }
 
       const drawW = geo.width * scale;
       const drawH = geo.height * scale;
-      transforms.set(meta.id, {
+      transforms.set(part.view.id, {
+        x,
+        y,
+        w,
+        h,
         scale,
-        offsetX: rect.x + (rect.w - drawW) / 2,
-        offsetY: rect.y + rect.headerH + (rect.h - rect.headerH - drawH) / 2,
-        innerH: rect.h - rect.headerH,
+        offsetX: x + (w - drawW) / 2,
+        offsetY: y + PART_HEADER_H + (h - PART_HEADER_H - drawH) / 2,
       });
     }
 
-    const toSvg = (
-      slotId: PreModelSlotId,
-      geo: PreModelViewGeometry,
-      lx: number,
-      ly: number
-    ) => {
-      const tf = transforms.get(slotId)!;
-      return {
-        x: tf.offsetX + lx * tf.scale,
-        y: tf.offsetY + (geo.height - ly) * tf.scale,
-      };
-    };
-
     const grids: ScreenGridEntry[] = [];
     const byKey = new Map<string, ScreenGridEntry>();
-    for (const meta of PREMODEL_SLOTS) {
-      const v = slotToView.get(meta.id);
-      if (!v) continue;
-      const geo = geometryByViewId.get(v.id);
-      if (!geo || !transforms.has(meta.id)) continue;
+    for (const part of placedParts) {
+      const geo = geometryByViewId.get(part.view.id);
+      const tf = transforms.get(part.view.id);
+      if (!geo || !tf) continue;
       for (const g of geo.gridLines) {
-        const p1 = toSvg(meta.id, geo, g.x1, g.y1);
-        const p2 = toSvg(meta.id, geo, g.x2, g.y2);
-        const mid = toSvg(meta.id, geo, g.midX, g.midY);
+        const p1 = {
+          x: tf.offsetX + g.x1 * tf.scale,
+          y: tf.offsetY + (geo.height - g.y1) * tf.scale,
+        };
+        const p2 = {
+          x: tf.offsetX + g.x2 * tf.scale,
+          y: tf.offsetY + (geo.height - g.y2) * tf.scale,
+        };
+        const mid = {
+          x: tf.offsetX + g.midX * tf.scale,
+          y: tf.offsetY + (geo.height - g.midY) * tf.scale,
+        };
         const entry: ScreenGridEntry = {
-          viewId: v.id,
-          slotId: meta.id,
+          viewId: part.view.id,
           grid: g,
           x1: p1.x,
           y1: p1.y,
@@ -324,12 +475,12 @@ export function PreModelLayoutCanvas({
           midY: mid.y,
         };
         grids.push(entry);
-        byKey.set(`${v.id}::${g.id}`, entry);
+        byKey.set(`${part.view.id}::${g.id}`, entry);
       }
     }
 
-    return { slotTransforms: transforms, screenGrids: grids, screenGridByKey: byKey };
-  }, [slotToView, geometryByViewId, viewAlignments]);
+    return { partTransforms: transforms, screenGrids: grids, screenGridByKey: byKey };
+  }, [placedParts, geometryByViewId, viewAlignments, baseViewId, dragPart]);
 
   const toSvgPoint = useCallback((clientX: number, clientY: number) => {
     const svg = svgRef.current;
@@ -337,8 +488,8 @@ export function PreModelLayoutCanvas({
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
     return {
-      x: ((clientX - rect.left) / rect.width) * VB_W,
-      y: ((clientY - rect.top) / rect.height) * VB_H,
+      x: ((clientX - rect.left) / rect.width) * PREMODEL_VB_W,
+      y: ((clientY - rect.top) / rect.height) * PREMODEL_VB_H,
     };
   }, []);
 
@@ -393,42 +544,116 @@ export function PreModelLayoutCanvas({
         toGridId,
         toLabel,
       };
-      const nextViews = attachGridConnectionsToViews(views, [...connections, newConn]);
-      onChangeViews(nextViews);
+      commitAllViews(attachGridConnectionsToViews(allViews, [...connections, newConn]));
       setNotice(`通り芯「${fromLabel}」と「${toLabel}」を接続しました。`);
     },
-    [readOnly, connections, views, onChangeViews]
+    [readOnly, connections, allViews, commitAllViews, setNotice]
   );
 
   const removeConnection = useCallback(
     (connId: string) => {
       if (readOnly) return;
-      const nextConns = connections.filter((c) => c.id !== connId);
-      onChangeViews(attachGridConnectionsToViews(views, nextConns));
+      commitAllViews(
+        attachGridConnectionsToViews(
+          allViews,
+          connections.filter((c) => c.id !== connId)
+        )
+      );
       setNotice("通り芯の接続を解除しました。");
     },
-    [readOnly, connections, views, onChangeViews]
+    [readOnly, connections, allViews, commitAllViews, setNotice]
   );
 
-  const handleAssignSlot = useCallback(
-    (slotId: PreModelSlotId, viewId: string) => {
+  const unplacePart = useCallback(
+    (viewId: string) => {
       if (readOnly) return;
-      const next = views.map((v) => {
-        if (viewId && v.id === viewId) {
-          return { ...v, layoutSlot: slotId };
-        }
-        if (v.layoutSlot === slotId) {
-          const rest = { ...v };
-          delete rest.layoutSlot;
-          return rest;
-        }
-        return v;
+      updateSingleView(viewId, (v) => {
+        const rest = { ...v, canvasPosition: null };
+        delete rest.layoutSlot;
+        return rest;
       });
-      onChangeViews(next);
-      setPendingGrid(null);
+      setPendingGrid((prev) => (prev?.viewId === viewId ? null : prev));
+      setNotice("パーツを未配置に戻しました。");
     },
-    [readOnly, views, onChangeViews]
+    [readOnly, updateSingleView, setPendingGrid, setNotice]
   );
+
+  const quickPlacePart = useCallback(
+    (part: FlattenedPart) => {
+      if (readOnly) return;
+      const others = placedParts.map((p) => ({
+        id: p.view.id,
+        x: p.pos.x,
+        y: p.pos.y,
+        w: p.dim.w,
+        h: p.dim.h,
+      }));
+      let rawX = Math.round((PREMODEL_VB_W - part.dim.w) / 2);
+      let rawY = Math.round((PREMODEL_VB_H - part.dim.h) / 2);
+      if (others.length > 0 && part.view.kind !== "plan") {
+        rawX = Math.min(PREMODEL_VB_W - part.dim.w - 24, 48 + (others.length % 3) * 304);
+        rawY = Math.min(PREMODEL_VB_H - part.dim.h - 24, 520);
+      }
+      const snapped = computeSnapGuides(rawX, rawY, part.dim.w, part.dim.h, others, 14);
+      const nextOrder = getNextOrder();
+      updateSingleView(part.view.id, (v) => {
+        const rest = {
+          ...v,
+          canvasPosition: { x: snapped.x, y: snapped.y, order: nextOrder },
+        };
+        delete rest.layoutSlot;
+        return rest;
+      });
+      setNotice(`「${part.view.label}」をキャンバスへ配置しました。`);
+    },
+    [readOnly, placedParts, getNextOrder, updateSingleView, setNotice]
+  );
+
+  const toggleViewAttrFilter = useCallback(
+    (
+      viewId: string,
+      field: "excludedColors" | "excludedLayerIds" | "excludedLineStyles",
+      rawValue: string,
+      label: string
+    ) => {
+      if (readOnly) return;
+      const value =
+        field === "excludedColors"
+          ? normalizeColorKey(rawValue)
+          : field === "excludedLineStyles"
+            ? rawValue.trim().toLowerCase()
+            : rawValue.trim();
+      if (!value) return;
+      let removed = false;
+      updateSingleView(viewId, (v) => {
+        const cur = normalizeEntityFilter(v.entityFilter);
+        const nextSet = new Set(cur[field]);
+        if (nextSet.has(value)) {
+          nextSet.delete(value);
+          removed = true;
+        } else {
+          nextSet.add(value);
+        }
+        return {
+          ...v,
+          entityFilter: {
+            ...cur,
+            [field]: Array.from(nextSet),
+          },
+        };
+      });
+      setNotice(
+        removed ? `${label} を抽出対象に復元しました。` : `${label} を一括除外しました。`
+      );
+    },
+    [readOnly, updateSingleView, setNotice]
+  );
+
+  const pickedViewFilter = useMemo(() => {
+    if (!pickedSeg) return null;
+    const v = allViews.find((item) => item.id === pickedSeg.viewId);
+    return v ? normalizeEntityFilter(v.entityFilter) : null;
+  }, [pickedSeg, allViews]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -437,12 +662,40 @@ export function PreModelLayoutCanvas({
         setDragConn(null);
         setHoverTargetKey(null);
         setPickedSeg(null);
+        setDragPart(null);
+        setDropGhost(null);
+        setSnapGuides([]);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  // Free-placement header drag
+  const handlePartHeaderPointerDown = (
+    e: React.PointerEvent<SVGElement>,
+    part: FlattenedPart & { pos: CanvasPosition }
+  ) => {
+    if (readOnly || e.button !== 0) return;
+    e.stopPropagation();
+    const pt = toSvgPoint(e.clientX, e.clientY);
+    svgRef.current?.setPointerCapture(e.pointerId);
+    setDragPart({
+      viewId: part.view.id,
+      startSvgX: pt.x,
+      startSvgY: pt.y,
+      origX: part.pos.x,
+      origY: part.pos.y,
+      currX: part.pos.x,
+      currY: part.pos.y,
+      w: part.dim.w,
+      h: part.dim.h,
+      order: getNextOrder(),
+      moved: false,
+    });
+  };
+
+  // Grid line D&D / 2-click
   const handleGridPointerDown = (
     e: React.PointerEvent<SVGElement>,
     entry: ScreenGridEntry
@@ -463,6 +716,35 @@ export function PreModelLayoutCanvas({
   };
 
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (dragPart) {
+      const pt = toSvgPoint(e.clientX, e.clientY);
+      const dx = pt.x - dragPart.startSvgX;
+      const dy = pt.y - dragPart.startSvgY;
+      const moved = dragPart.moved || Math.hypot(dx, dy) > 3;
+      if (moved) {
+        const others = placedParts
+          .filter((p) => p.view.id !== dragPart.viewId)
+          .map((p) => ({
+            id: p.view.id,
+            x: p.pos.x,
+            y: p.pos.y,
+            w: p.dim.w,
+            h: p.dim.h,
+          }));
+        const snap = computeSnapGuides(
+          dragPart.origX + dx,
+          dragPart.origY + dy,
+          dragPart.w,
+          dragPart.h,
+          others,
+          14
+        );
+        setSnapGuides(snap.guides);
+        setDragPart({ ...dragPart, currX: snap.x, currY: snap.y, moved: true });
+      }
+      return;
+    }
+
     if (!dragConn) return;
     const pt = toSvgPoint(e.clientX, e.clientY);
     const moved =
@@ -475,6 +757,23 @@ export function PreModelLayoutCanvas({
   };
 
   const handleSvgPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (dragPart) {
+      const dp = dragPart;
+      setDragPart(null);
+      setSnapGuides([]);
+      if (dp.moved) {
+        updateSingleView(dp.viewId, (v) => {
+          const rest = {
+            ...v,
+            canvasPosition: { x: dp.currX, y: dp.currY, order: dp.order },
+          };
+          delete rest.layoutSlot;
+          return rest;
+        });
+      }
+      return;
+    }
+
     if (!dragConn) return;
     const dc = dragConn;
     const pt = toSvgPoint(e.clientX, e.clientY);
@@ -497,7 +796,6 @@ export function PreModelLayoutCanvas({
       return;
     }
 
-    // 2-click fallback connection mode
     const clicked = screenGridByKey.get(`${dc.fromViewId}::${dc.fromGridId}`);
     if (!clicked) return;
 
@@ -509,7 +807,9 @@ export function PreModelLayoutCanvas({
         sx: clicked.midX,
         sy: clicked.midY,
       });
-      setNotice(`接続元の通り芯「${clicked.grid.label}」を選択しました。相手ビューの通り芯をクリックしてください。`);
+      setNotice(
+        `接続元の通り芯「${clicked.grid.label}」を選択しました。相手パーツの通り芯をクリックしてください。`
+      );
     } else if (
       pendingGrid.viewId === clicked.viewId &&
       pendingGrid.gridId === clicked.grid.id
@@ -537,6 +837,84 @@ export function PreModelLayoutCanvas({
     }
   };
 
+  // HTML5 Drag & Drop from Left Sidebar onto Free Canvas
+  const handleCanvasDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (readOnly) return;
+    const viewId = draggingSidebarViewIdRef.current;
+    if (!viewId) return;
+    const part = allParts.find((p) => p.view.id === viewId);
+    if (!part) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const pt = toSvgPoint(e.clientX, e.clientY);
+    const others = placedParts
+      .filter((p) => p.view.id !== viewId)
+      .map((p) => ({
+        id: p.view.id,
+        x: p.pos.x,
+        y: p.pos.y,
+        w: p.dim.w,
+        h: p.dim.h,
+      }));
+    const snap = computeSnapGuides(
+      pt.x - part.dim.w / 2,
+      pt.y - part.dim.h / 2,
+      part.dim.w,
+      part.dim.h,
+      others,
+      14
+    );
+    setSnapGuides(snap.guides);
+    setDropGhost({ viewId, x: snap.x, y: snap.y, w: part.dim.w, h: part.dim.h });
+  };
+
+  const handleCanvasDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    if (readOnly) return;
+    e.preventDefault();
+    const viewId =
+      e.dataTransfer.getData("text/plain") || draggingSidebarViewIdRef.current;
+    draggingSidebarViewIdRef.current = null;
+    const ghost = dropGhost;
+    setDropGhost(null);
+    setSnapGuides([]);
+    if (!viewId) return;
+    const part = allParts.find((p) => p.view.id === viewId);
+    if (!part) return;
+
+    const pt = toSvgPoint(e.clientX, e.clientY);
+    const others = placedParts
+      .filter((p) => p.view.id !== viewId)
+      .map((p) => ({
+        id: p.view.id,
+        x: p.pos.x,
+        y: p.pos.y,
+        w: p.dim.w,
+        h: p.dim.h,
+      }));
+    const finalPos =
+      ghost && ghost.viewId === viewId
+        ? { x: ghost.x, y: ghost.y }
+        : computeSnapGuides(
+            pt.x - part.dim.w / 2,
+            pt.y - part.dim.h / 2,
+            part.dim.w,
+            part.dim.h,
+            others,
+            14
+          );
+
+    const nextOrder = getNextOrder();
+    updateSingleView(viewId, (v) => {
+      const rest = {
+        ...v,
+        canvasPosition: { x: finalPos.x, y: finalPos.y, order: nextOrder },
+      };
+      delete rest.layoutSlot;
+      return rest;
+    });
+    setNotice(`「${part.view.label}」を自由配置キャンバスへ配置しました。`);
+  };
+
   const mismatchedAlignments = useMemo(
     () =>
       Array.from(viewAlignments.values()).filter((a) => a.status === "mismatch"),
@@ -559,7 +937,7 @@ export function PreModelLayoutCanvas({
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1 font-bold text-sky-300">
             <LayoutGrid className="h-3.5 w-3.5" />
-            <span>モデル前配置（展開図UI）</span>
+            <span>モデル前配置（自由配置キャンバス）</span>
           </span>
           <span className="inline-flex items-center gap-1 text-[10px] text-slate-300">
             <span className="inline-block h-0.5 w-4 bg-cyan-400" />
@@ -577,15 +955,12 @@ export function PreModelLayoutCanvas({
             <span className="inline-block h-0.5 w-4 bg-rose-500" />
             <span>ズレあり</span>
           </span>
-          <span className="hidden xl:inline text-[10px] text-slate-400">
-            （寸法線とテキストは自動非表示）
-          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           {pendingGrid && (
             <span className="inline-flex items-center gap-1.5 rounded bg-fuchsia-950/90 border border-fuchsia-500 px-2 py-0.5 text-[10px] text-fuchsia-200 font-bold">
-              <span>「{pendingGrid.label}」選択中：相手ビューの通り芯をクリック</span>
+              <span>「{pendingGrid.label}」選択中：相手パーツの通り芯をクリック</span>
               <button
                 type="button"
                 onClick={() => setPendingGrid(null)}
@@ -595,25 +970,25 @@ export function PreModelLayoutCanvas({
               </button>
             </span>
           )}
-          {!readOnly && views.length > 0 && (
+          {!readOnly && allParts.length > 0 && (
             <button
               type="button"
-              data-testid="premodel-auto-assign-btn"
+              data-testid="premodel-auto-arrange-btn"
               onClick={() => {
-                onChangeViews(autoAssignPreModelSlots(views));
-                setNotice("未割り当てビューを各スロットへ自動配置しました。");
+                commitAllViews(autoArrangePartsOnCanvas(allViews));
+                setNotice("未配置のモデルパーツを見やすく自動整列しました。");
               }}
               className="inline-flex items-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 text-[10px] font-bold text-sky-300"
             >
               <Sparkles className="h-3 w-3" />
-              <span>自動スロット配置</span>
+              <span>自動整列</span>
             </button>
           )}
           {!readOnly && connections.length > 0 && (
             <button
               type="button"
               onClick={() => {
-                onChangeViews(attachGridConnectionsToViews(views, []));
+                commitAllViews(attachGridConnectionsToViews(allViews, []));
                 setPendingGrid(null);
                 setNotice("すべての通り芯接続を解除しました。");
               }}
@@ -621,6 +996,18 @@ export function PreModelLayoutCanvas({
             >
               <Unlink className="h-3 w-3" />
               <span>接続全解除</span>
+            </button>
+          )}
+          {!readOnly && onSaveAll && (
+            <button
+              type="button"
+              data-testid="premodel-save-all-btn"
+              disabled={saving}
+              onClick={onSaveAll}
+              className="inline-flex items-center gap-1 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-2.5 py-1 text-[10px] font-bold text-white"
+            >
+              <Save className="h-3 w-3" />
+              <span>{saving ? "保存中..." : "保存"}</span>
             </button>
           )}
           {onSwitchTo3D && (
@@ -756,265 +1143,607 @@ export function PreModelLayoutCanvas({
         </div>
       )}
 
-      {/* Unfolded Blueprint Area */}
-      <div className="flex-1 min-h-0 flex items-center justify-center p-2 overflow-hidden">
+      {/* Main Split: Left Model Parts Sidebar + Center Free-Placement Canvas */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Left Sidebar: Cross-Drawing Model Parts List */}
+        <aside
+          data-testid="premodel-parts-sidebar"
+          className="w-[252px] shrink-0 border-r border-slate-800 bg-slate-900 flex flex-col min-h-0"
+        >
+          <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
+            <span className="font-bold text-xs text-slate-100">
+              モデルパーツ ({allParts.length})
+            </span>
+            {!readOnly && onCreatePart && (
+              <button
+                type="button"
+                data-testid="premodel-create-part-btn"
+                onClick={() => onCreatePart()}
+                className="inline-flex items-center gap-1 rounded bg-sky-600 hover:bg-sky-500 px-2 py-1 text-[10px] font-bold text-white"
+              >
+                <Plus className="h-3 w-3" />
+                <span>パーツを切り出す</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5">
+            {allParts.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-700 p-3 text-[11px] text-slate-400 space-y-2">
+                <p>まだモデルパーツがありません。</p>
+                {!readOnly && onCreatePart && (
+                  <button
+                    type="button"
+                    onClick={() => onCreatePart()}
+                    className="w-full inline-flex items-center justify-center gap-1 rounded bg-sky-600 hover:bg-sky-500 px-2 py-1.5 text-[11px] font-bold text-white"
+                  >
+                    <Crop className="h-3.5 w-3.5" />
+                    <span>パーツを切り出す</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              allParts.map((part) => {
+                const isPlaced = part.pos !== null;
+                const kindMeta = getDrawingViewKindMeta(part.view.kind);
+                const geo = geometryByViewId.get(part.view.id);
+                const manualCount = part.view.excludedEntityIds?.length || 0;
+
+                return (
+                  <div
+                    key={part.view.id}
+                    data-testid={`part-card-${part.view.id}`}
+                    draggable={!readOnly}
+                    onDragStart={(e) => {
+                      if (readOnly) return;
+                      draggingSidebarViewIdRef.current = part.view.id;
+                      e.dataTransfer.setData("text/plain", part.view.id);
+                      e.dataTransfer.effectAllowed = "move";
+                    }}
+                    onDragEnd={() => {
+                      draggingSidebarViewIdRef.current = null;
+                      setDropGhost(null);
+                      setSnapGuides([]);
+                    }}
+                    onClick={() => onEditPart?.(part.drawingId, part.view.id)}
+                    className={`group rounded-lg border p-2 cursor-grab active:cursor-grabbing transition ${
+                      isPlaced
+                        ? "border-emerald-800/70 bg-slate-950/70 hover:border-emerald-500"
+                        : "border-slate-700 bg-slate-950/40 hover:border-sky-500"
+                    }`}
+                    title="ドラッグしてキャンバスへ配置（クリックで拡大クリーンアップを編集）"
+                  >
+                    <div className="flex items-start gap-2">
+                      <PartThumbnailSvg geo={geo} isPlan={part.view.kind === "plan"} />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-bold text-[11px] text-slate-100 truncate">
+                            {part.view.label}
+                          </span>
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.2 text-[9px] font-bold ${
+                              isPlaced
+                                ? "bg-emerald-950 text-emerald-300 border border-emerald-700/70"
+                                : "bg-slate-800 text-slate-400"
+                            }`}
+                          >
+                            {isPlaced ? "配置済み" : "未配置"}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1 text-[9px] text-slate-400">
+                          <span
+                            className="rounded px-1 py-0.2 font-bold text-slate-950"
+                            style={{ backgroundColor: kindMeta.color }}
+                          >
+                            {kindMeta.label}
+                          </span>
+                          <span>1/{part.view.scale.scaleDenominator}</span>
+                          {manualCount > 0 && (
+                            <span className="text-rose-300">除外{manualCount}</span>
+                          )}
+                        </div>
+                        <div className="text-[9px] text-slate-500 truncate">
+                          {part.drawingTitle}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-1.5 flex items-center justify-end gap-1 pt-1 border-t border-slate-800/70">
+                      {onEditPart && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onEditPart(part.drawingId, part.view.id);
+                          }}
+                          className="inline-flex items-center gap-0.5 rounded bg-slate-800 hover:bg-slate-700 px-1.5 py-0.5 text-[9px] font-semibold text-slate-200"
+                        >
+                          <Pencil className="h-2.5 w-2.5" />
+                          <span>編集</span>
+                        </button>
+                      )}
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (isPlaced) unplacePart(part.view.id);
+                            else quickPlacePart(part);
+                          }}
+                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                            isPlaced
+                              ? "bg-slate-800 hover:bg-rose-950 text-slate-300 hover:text-rose-300"
+                              : "bg-sky-900/80 hover:bg-sky-700 text-sky-200"
+                          }`}
+                        >
+                          {isPlaced ? "配置解除" : "配置する"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+          <div className="shrink-0 border-t border-slate-800 px-3 py-1.5 text-[9px] text-slate-500">
+            左カードをキャンバスへドラッグ配置。クリックで拡大クリーンアップ編集。
+          </div>
+        </aside>
+
+        {/* Center Free-Placement Canvas */}
         <div
-          className="relative w-full h-full max-w-[1120px] max-h-[720px]"
-          style={{ aspectRatio: `${VB_W} / ${VB_H}` }}
+          data-testid="premodel-free-canvas"
+          onDragOver={handleCanvasDragOver}
+          onDragLeave={() => {
+            setDropGhost(null);
+            setSnapGuides([]);
+          }}
+          onDrop={handleCanvasDrop}
+          className="flex-1 min-w-0 min-h-0 relative overflow-hidden bg-slate-950"
         >
           <svg
             ref={svgRef}
-            viewBox={`0 0 ${VB_W} ${VB_H}`}
-            className="w-full h-full block select-none rounded-xl border border-slate-800 bg-slate-950"
+            viewBox={`0 0 ${PREMODEL_VB_W} ${PREMODEL_VB_H}`}
+            preserveAspectRatio="xMidYMid meet"
+            className="w-full h-full block select-none"
             onPointerMove={handleSvgPointerMove}
             onPointerUp={handleSvgPointerUp}
             onPointerCancel={() => {
               setDragConn(null);
+              setDragPart(null);
+              setSnapGuides([]);
               setHoverTargetKey(null);
             }}
           >
             <defs>
               <pattern
-                id="premodel-bg-grid"
-                width="28"
-                height="28"
+                id="premodel-free-grid"
+                width="30"
+                height="30"
                 patternUnits="userSpaceOnUse"
               >
                 <path
-                  d="M 28 0 L 0 0 0 28"
+                  d="M 30 0 L 0 0 0 30"
                   fill="none"
-                  stroke="rgba(148,163,184,0.08)"
+                  stroke="rgba(148,163,184,0.07)"
                   strokeWidth="1"
                 />
               </pattern>
             </defs>
-            <rect x="0" y="0" width={VB_W} height={VB_H} fill="url(#premodel-bg-grid)" />
+            <rect x="0" y="0" width={PREMODEL_VB_W} height={PREMODEL_VB_H} fill="url(#premodel-free-grid)" />
 
-            {/* Slot frames & drawn geometry */}
-            {PREMODEL_SLOTS.map((meta) => {
-              const rect = SLOT_RECTS[meta.id];
-              const view = slotToView.get(meta.id);
-              const geo = view ? geometryByViewId.get(view.id) : null;
-              const tf = slotTransforms.get(meta.id);
-              const alignment = view ? viewAlignments.get(view.id) : undefined;
+            {/* Subtle center crosshair guide */}
+            <g pointerEvents="none" opacity={placedParts.length === 0 ? 0.75 : 0.35}>
+              <line
+                x1={PREMODEL_VB_W / 2}
+                y1={24}
+                x2={PREMODEL_VB_W / 2}
+                y2={PREMODEL_VB_H - 24}
+                stroke="#38bdf8"
+                strokeWidth="1"
+                strokeDasharray="6 6"
+                strokeOpacity="0.45"
+              />
+              <line
+                x1={24}
+                y1={PREMODEL_VB_H / 2}
+                x2={PREMODEL_VB_W - 24}
+                y2={PREMODEL_VB_H / 2}
+                stroke="#38bdf8"
+                strokeWidth="1"
+                strokeDasharray="6 6"
+                strokeOpacity="0.45"
+              />
+              <circle
+                cx={PREMODEL_VB_W / 2}
+                cy={PREMODEL_VB_H / 2}
+                r={5}
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth="1"
+                strokeOpacity="0.55"
+              />
+            </g>
+
+            {placedParts.length === 0 && (
+              <g pointerEvents="none">
+                <text
+                  x={PREMODEL_VB_W / 2}
+                  y={PREMODEL_VB_H / 2 - 16}
+                  textAnchor="middle"
+                  fill="#94a3b8"
+                  fontSize="16"
+                  fontWeight="700"
+                >
+                  中央に平面図を置くと分かりやすいです
+                </text>
+                <text
+                  x={PREMODEL_VB_W / 2}
+                  y={PREMODEL_VB_H / 2 + 12}
+                  textAnchor="middle"
+                  fill="#64748b"
+                  fontSize="12"
+                >
+                  左ペインのモデルパーツを好きな位置へドラッグして配置できます
+                </text>
+              </g>
+            )}
+
+            {/* Placed Parts */}
+            {placedParts.map((part) => {
+              const tf = partTransforms.get(part.view.id);
+              const geo = geometryByViewId.get(part.view.id);
+              if (!tf || !geo) return null;
+              const isBase = part.view.id === baseViewId;
+              const alignment = viewAlignments.get(part.view.id);
               const strokeCol =
                 alignment?.status === "mismatch"
                   ? "#ef4444"
                   : alignment?.status === "ok"
                     ? "#22c55e"
-                    : meta.id === "center"
+                    : isBase
                       ? "#38bdf8"
-                      : view
-                        ? "#64748b"
-                        : "#334155";
-              const clipId = `slot-clip-${meta.id}`;
-              const viewKindColor = view ? getDrawingViewKindMeta(view.kind).color : "#64748b";
+                      : "#64748b";
+              const kindMeta = getDrawingViewKindMeta(part.view.kind);
+              const clipId = `part-clip-${part.view.id}`;
+              const isDraggingThis = dragPart?.viewId === part.view.id;
 
               return (
-                <g key={meta.id}>
+                <g
+                  key={part.view.id}
+                  data-testid={`placed-part-${part.view.id}`}
+                  opacity={isDraggingThis ? 0.92 : 1}
+                >
                   <defs>
                     <clipPath id={clipId}>
                       <rect
-                        x={rect.x + 2}
-                        y={rect.y + rect.headerH + 2}
-                        width={rect.w - 4}
-                        height={rect.h - rect.headerH - 4}
-                        rx="6"
+                        x={tf.x + 2}
+                        y={tf.y + PART_HEADER_H + 2}
+                        width={tf.w - 4}
+                        height={tf.h - PART_HEADER_H - 4}
+                        rx="5"
                       />
                     </clipPath>
                   </defs>
-                  <rect
-                    x={rect.x}
-                    y={rect.y}
-                    width={rect.w}
-                    height={rect.h}
-                    rx="10"
-                    fill={view ? "rgba(15, 23, 42, 0.85)" : "rgba(15, 23, 42, 0.42)"}
-                    stroke={strokeCol}
-                    strokeWidth={meta.id === "center" || alignment?.status === "mismatch" ? 2 : 1.2}
-                    strokeDasharray={view ? undefined : "6 4"}
-                  />
-                  {/* Header bar background */}
-                  <rect
-                    x={rect.x + 1}
-                    y={rect.y + 1}
-                    width={rect.w - 2}
-                    height={rect.headerH - 1}
-                    rx="9"
-                    fill="rgba(30, 41, 59, 0.9)"
-                  />
-                  {!view && (
-                    <text
-                      x={rect.x + rect.w / 2}
-                      y={rect.y + rect.headerH + (rect.h - rect.headerH) / 2}
-                      textAnchor="middle"
-                      dominantBaseline="middle"
-                      fill="#64748b"
-                      fontSize="12"
-                      fontWeight="600"
-                    >
-                      {meta.placeholder}
-                    </text>
-                  )}
 
-                  {view && geo && tf && (
-                    <g clipPath={`url(#${clipId})`}>
-                      {/* Design lines (white / amber tint, excluded shown faint gray, clickable for attribute toggle) */}
-                      {geo.designSegments.map((seg, i) => {
-                        const sx1 = tf.offsetX + seg.x1 * tf.scale;
-                        const sy1 = tf.offsetY + (geo.height - seg.y1) * tf.scale;
-                        const sx2 = tf.offsetX + seg.x2 * tf.scale;
-                        const sy2 = tf.offsetY + (geo.height - seg.y2) * tf.scale;
-                        const isPicked =
-                          pickedSeg?.viewId === view.id &&
-                          Boolean(seg.entityId) &&
-                          pickedSeg.entityId === seg.entityId;
-                        const stroke = isPicked
-                          ? "#f472b6"
-                          : seg.excluded
-                            ? "#475569"
-                            : meta.id === "center"
-                              ? "#f8fafc"
-                              : "#fed7aa";
-                        const canPick = !readOnly && Boolean(seg.entityId && seg.color && seg.layerId);
-                        const handlePick = (e: React.MouseEvent<SVGLineElement>) => {
-                          if (!canPick) return;
+                  {/* Card body */}
+                  <rect
+                    x={tf.x}
+                    y={tf.y}
+                    width={tf.w}
+                    height={tf.h}
+                    rx="8"
+                    fill="rgba(15, 23, 42, 0.9)"
+                    stroke={strokeCol}
+                    strokeWidth={isBase || alignment?.status === "mismatch" || isDraggingThis ? 2 : 1.25}
+                  />
+
+                  {/* Draggable Header Bar */}
+                  <g
+                    className={readOnly ? "" : "cursor-move"}
+                    onPointerDown={(e) => handlePartHeaderPointerDown(e, part)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      if (!readOnly) unplacePart(part.view.id);
+                    }}
+                  >
+                    <rect
+                      x={tf.x + 1}
+                      y={tf.y + 1}
+                      width={tf.w - 2}
+                      height={PART_HEADER_H - 1}
+                      rx="7"
+                      fill="rgba(30, 41, 59, 0.95)"
+                    />
+                    <circle
+                      cx={tf.x + 11}
+                      cy={tf.y + PART_HEADER_H / 2}
+                      r={4}
+                      fill={kindMeta.color}
+                    />
+                    <text
+                      x={tf.x + 20}
+                      y={tf.y + PART_HEADER_H / 2 + 0.5}
+                      dominantBaseline="middle"
+                      fill="#f8fafc"
+                      fontSize="10.5"
+                      fontWeight="700"
+                    >
+                      {part.view.label} (1/{part.view.scale.scaleDenominator})
+                      {isBase ? " ★基準" : ""}
+                    </text>
+
+                    {/* Edit cleanup icon button */}
+                    {onEditPart && (
+                      <g
+                        className="cursor-pointer"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
                           e.stopPropagation();
-                          setPickedSeg({
-                            viewId: view.id,
-                            viewLabel: view.label,
-                            entityId: seg.entityId!,
-                            color: seg.color!,
-                            lineStyle: seg.lineStyle || "solid",
-                            layerId: seg.layerId!,
-                            layerName: seg.layerName || seg.layerId!,
-                          });
-                        };
-                        return (
-                          <g key={`ds-${i}`}>
+                          onEditPart(part.drawingId, part.view.id);
+                        }}
+                      >
+                        <rect
+                          x={tf.x + tf.w - 42}
+                          y={tf.y + 4}
+                          width="17"
+                          height="16"
+                          rx="3"
+                          fill="rgba(51, 65, 85, 0.8)"
+                        />
+                        <text
+                          x={tf.x + tf.w - 33.5}
+                          y={tf.y + 12.5}
+                          textAnchor="middle"
+                          dominantBaseline="middle"
+                          fill="#bae6fd"
+                          fontSize="9"
+                          fontWeight="700"
+                        >
+                          ✎
+                        </text>
+                      </g>
+                    )}
+
+                    {/* Unplace × button */}
+                    {!readOnly && (
+                      <g
+                        data-testid={`unplace-part-${part.view.id}`}
+                        className="cursor-pointer"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          unplacePart(part.view.id);
+                        }}
+                      >
+                        <rect
+                          x={tf.x + tf.w - 22}
+                          y={tf.y + 4}
+                          width="17"
+                          height="16"
+                          rx="3"
+                          fill="rgba(51, 65, 85, 0.8)"
+                        />
+                        <text
+                          x={tf.x + tf.w - 13.5}
+                          y={tf.y + 12.5}
+                          textAnchor="middle"
+                          dominantBaseline="middle"
+                          fill="#cbd5e1"
+                          fontSize="11"
+                          fontWeight="700"
+                        >
+                          ×
+                        </text>
+                      </g>
+                    )}
+                  </g>
+
+                  {/* Clipped Part Geometry */}
+                  <g clipPath={`url(#${clipId})`}>
+                    {geo.designSegments.map((seg, i) => {
+                      const sx1 = tf.offsetX + seg.x1 * tf.scale;
+                      const sy1 = tf.offsetY + (geo.height - seg.y1) * tf.scale;
+                      const sx2 = tf.offsetX + seg.x2 * tf.scale;
+                      const sy2 = tf.offsetY + (geo.height - seg.y2) * tf.scale;
+                      const isPicked =
+                        pickedSeg?.viewId === part.view.id &&
+                        Boolean(seg.entityId) &&
+                        pickedSeg.entityId === seg.entityId;
+                      const stroke = isPicked
+                        ? "#f472b6"
+                        : seg.excluded
+                          ? "#475569"
+                          : isBase
+                            ? "#f8fafc"
+                            : "#fed7aa";
+                      const canPick =
+                        !readOnly && Boolean(seg.entityId && seg.color && seg.layerId);
+                      const handlePick = (e: React.MouseEvent<SVGLineElement>) => {
+                        if (!canPick) return;
+                        e.stopPropagation();
+                        setPickedSeg({
+                          viewId: part.view.id,
+                          viewLabel: part.view.label,
+                          entityId: seg.entityId!,
+                          color: seg.color!,
+                          lineStyle: seg.lineStyle || "solid",
+                          layerId: seg.layerId!,
+                          layerName: seg.layerName || seg.layerId!,
+                        });
+                      };
+                      return (
+                        <g key={`ds-${i}`}>
+                          <line
+                            x1={sx1}
+                            y1={sy1}
+                            x2={sx2}
+                            y2={sy2}
+                            stroke={stroke}
+                            strokeWidth={
+                              isPicked ? 2.4 : seg.excluded ? 0.75 : seg.dashed ? 0.85 : 1.15
+                            }
+                            strokeOpacity={
+                              isPicked ? 1 : seg.excluded ? 0.22 : seg.dashed ? 0.65 : 0.9
+                            }
+                            strokeDasharray={
+                              seg.excluded ? "2 3" : seg.dashed ? "4 3" : undefined
+                            }
+                          />
+                          {canPick && (
                             <line
                               x1={sx1}
                               y1={sy1}
                               x2={sx2}
                               y2={sy2}
-                              stroke={stroke}
-                              strokeWidth={isPicked ? 2.4 : seg.excluded ? 0.75 : seg.dashed ? 0.85 : 1.15}
-                              strokeOpacity={isPicked ? 1 : seg.excluded ? 0.22 : seg.dashed ? 0.65 : 0.9}
-                              strokeDasharray={seg.excluded ? "2 3" : seg.dashed ? "4 3" : undefined}
+                              stroke="transparent"
+                              strokeWidth={7}
+                              className="cursor-pointer"
+                              onClick={handlePick}
                             />
-                            {canPick && (
-                              <line
-                                x1={sx1}
-                                y1={sy1}
-                                x2={sx2}
-                                y2={sy2}
-                                stroke="transparent"
-                                strokeWidth={7}
-                                className="cursor-pointer"
-                                onClick={handlePick}
-                              />
-                            )}
-                          </g>
-                        );
-                      })}
-                      {geo.designCircles.map((c, i) => {
-                        const isPicked =
-                          pickedSeg?.viewId === view.id &&
-                          Boolean(c.entityId) &&
-                          pickedSeg.entityId === c.entityId;
-                        const canPick = !readOnly && Boolean(c.entityId && c.color && c.layerId);
-                        return (
-                          <circle
-                            key={`dc-${i}`}
-                            cx={tf.offsetX + c.cx * tf.scale}
-                            cy={tf.offsetY + (geo.height - c.cy) * tf.scale}
-                            r={Math.max(1.5, c.radius * tf.scale)}
-                            fill="none"
-                            stroke={
-                              isPicked
-                                ? "#f472b6"
-                                : c.excluded
-                                  ? "#475569"
-                                  : meta.id === "center"
-                                    ? "#f8fafc"
-                                    : "#fed7aa"
-                            }
-                            strokeWidth={isPicked ? 2.2 : c.excluded ? 0.75 : 1.1}
-                            strokeOpacity={isPicked ? 1 : c.excluded ? 0.22 : 0.9}
-                            strokeDasharray={c.excluded ? "2 3" : undefined}
-                            className={canPick ? "cursor-pointer" : undefined}
-                            onClick={(e) => {
-                              if (!canPick) return;
-                              e.stopPropagation();
-                              setPickedSeg({
-                                viewId: view.id,
-                                viewLabel: view.label,
-                                entityId: c.entityId!,
-                                color: c.color!,
-                                lineStyle: c.lineStyle || "solid",
-                                layerId: c.layerId!,
-                                layerName: c.layerName || c.layerId!,
-                              });
-                            }}
-                          />
-                        );
-                      })}
-                      {/* Subtle alignment scale indicator badge inside bottom-right */}
-                      {alignment && alignment.connectionCount >= 2 && (
-                        <g>
-                          <rect
-                            x={rect.x + rect.w - 118}
-                            y={rect.y + rect.h - 20}
-                            width="112"
-                            height="15"
-                            rx="4"
-                            fill={
-                              alignment.status === "mismatch"
-                                ? "rgba(153, 27, 27, 0.9)"
-                                : "rgba(20, 83, 45, 0.9)"
-                            }
-                          />
-                          <text
-                            x={rect.x + rect.w - 62}
-                            y={rect.y + rect.h - 12}
-                            textAnchor="middle"
-                            dominantBaseline="middle"
-                            fill="#ffffff"
-                            fontSize="9"
-                            fontWeight="700"
-                          >
-                            {alignment.status === "ok"
-                              ? `整合OK / 縮尺補正済`
-                              : `ズレあり (${alignment.maxDiffMm > 0 ? "+" : ""}${alignment.maxDiffMm}mm)`}
-                          </text>
+                          )}
                         </g>
-                      )}
-                      {view && geo.gridLines.length === 0 && (
-                        <text
-                          x={rect.x + rect.w / 2}
-                          y={rect.y + rect.h - 12}
-                          textAnchor="middle"
-                          fill="#fbbf24"
-                          fontSize="10"
-                        >
-                          通り芯が見つかりません（フィルタ確認）
-                        </text>
-                      )}
-                    </g>
-                  )}
+                      );
+                    })}
+                    {geo.designCircles.map((c, i) => {
+                      const isPicked =
+                        pickedSeg?.viewId === part.view.id &&
+                        Boolean(c.entityId) &&
+                        pickedSeg.entityId === c.entityId;
+                      const canPick =
+                        !readOnly && Boolean(c.entityId && c.color && c.layerId);
+                      return (
+                        <circle
+                          key={`dc-${i}`}
+                          cx={tf.offsetX + c.cx * tf.scale}
+                          cy={tf.offsetY + (geo.height - c.cy) * tf.scale}
+                          r={Math.max(1.5, c.radius * tf.scale)}
+                          fill="none"
+                          stroke={
+                            isPicked
+                              ? "#f472b6"
+                              : c.excluded
+                                ? "#475569"
+                                : isBase
+                                  ? "#f8fafc"
+                                  : "#fed7aa"
+                          }
+                          strokeWidth={isPicked ? 2.2 : c.excluded ? 0.75 : 1.1}
+                          strokeOpacity={isPicked ? 1 : c.excluded ? 0.22 : 0.9}
+                          strokeDasharray={c.excluded ? "2 3" : undefined}
+                          className={canPick ? "cursor-pointer" : undefined}
+                          onClick={(e) => {
+                            if (!canPick) return;
+                            e.stopPropagation();
+                            setPickedSeg({
+                              viewId: part.view.id,
+                              viewLabel: part.view.label,
+                              entityId: c.entityId!,
+                              color: c.color!,
+                              lineStyle: c.lineStyle || "solid",
+                              layerId: c.layerId!,
+                              layerName: c.layerName || c.layerId!,
+                            });
+                          }}
+                        />
+                      );
+                    })}
 
-                  {/* Slot accent dot */}
-                  <circle
-                    cx={rect.x + 12}
-                    cy={rect.y + 13}
-                    r={4}
-                    fill={view ? viewKindColor : "#475569"}
-                  />
+                    {/* Alignment badge */}
+                    {alignment && alignment.connectionCount >= 2 && (
+                      <g>
+                        <rect
+                          x={tf.x + tf.w - 114}
+                          y={tf.y + tf.h - 20}
+                          width="108"
+                          height="15"
+                          rx="4"
+                          fill={
+                            alignment.status === "mismatch"
+                              ? "rgba(153, 27, 27, 0.92)"
+                              : "rgba(20, 83, 45, 0.92)"
+                          }
+                        />
+                        <text
+                          x={tf.x + tf.w - 60}
+                          y={tf.y + tf.h - 12}
+                          textAnchor="middle"
+                          dominantBaseline="middle"
+                          fill="#ffffff"
+                          fontSize="8.8"
+                          fontWeight="700"
+                        >
+                          {alignment.status === "ok"
+                            ? "整合OK / 縮尺補正済"
+                            : `ズレ (${alignment.maxDiffMm > 0 ? "+" : ""}${alignment.maxDiffMm}mm)`}
+                        </text>
+                      </g>
+                    )}
+
+                    {geo.gridLines.length === 0 && (
+                      <text
+                        x={tf.x + tf.w / 2}
+                        y={tf.y + tf.h - 12}
+                        textAnchor="middle"
+                        fill="#fbbf24"
+                        fontSize="9.5"
+                      >
+                        通り芯が見つかりません
+                      </text>
+                    )}
+                  </g>
                 </g>
               );
             })}
 
-            {/* Selectable Grid Axis Lines (rendered above design geometry for crisp grabbing) */}
+            {/* Snap guide lines during drag or sidebar drop */}
+            {snapGuides.map((g, idx) =>
+              g.orientation === "vertical" ? (
+                <line
+                  key={`sg-v-${idx}`}
+                  data-testid="premodel-snap-guide"
+                  x1={g.pos}
+                  y1={0}
+                  x2={g.pos}
+                  y2={PREMODEL_VB_H}
+                  stroke={g.kind === "canvas" ? "#38bdf8" : "#22d3ee"}
+                  strokeWidth="1.2"
+                  strokeDasharray="5 4"
+                  pointerEvents="none"
+                />
+              ) : (
+                <line
+                  key={`sg-h-${idx}`}
+                  data-testid="premodel-snap-guide"
+                  x1={0}
+                  y1={g.pos}
+                  x2={PREMODEL_VB_W}
+                  y2={g.pos}
+                  stroke={g.kind === "canvas" ? "#38bdf8" : "#22d3ee"}
+                  strokeWidth="1.2"
+                  strokeDasharray="5 4"
+                  pointerEvents="none"
+                />
+              )
+            )}
+
+            {/* Sidebar D&D drop ghost box */}
+            {dropGhost && (
+              <rect
+                x={dropGhost.x}
+                y={dropGhost.y}
+                width={dropGhost.w}
+                height={dropGhost.h}
+                rx="8"
+                fill="rgba(56, 189, 248, 0.14)"
+                stroke="#38bdf8"
+                strokeWidth="2"
+                strokeDasharray="6 4"
+                pointerEvents="none"
+              />
+            )}
+
+            {/* Selectable Grid Axis Lines */}
             {screenGrids.map((entry) => {
               const key = `${entry.viewId}::${entry.grid.id}`;
               const isPending =
@@ -1028,13 +1757,14 @@ export function PreModelLayoutCanvas({
                 (pendingGrid && pendingGrid.viewId !== entry.viewId);
               const isHoveredTarget = hoverTargetKey === key;
 
-              const color = isPending || isDragOrigin || isHoveredTarget
-                ? "#f472b6"
-                : isOtherCandidate
-                  ? "#38bdf8"
-                  : entry.grid.isFallback
-                    ? "#f59e0b"
-                    : "#22d3ee";
+              const color =
+                isPending || isDragOrigin || isHoveredTarget
+                  ? "#f472b6"
+                  : isOtherCandidate
+                    ? "#38bdf8"
+                    : entry.grid.isFallback
+                      ? "#f59e0b"
+                      : "#22d3ee";
 
               return (
                 <g
@@ -1042,18 +1772,18 @@ export function PreModelLayoutCanvas({
                   className={readOnly ? "" : "cursor-pointer"}
                   onPointerDown={(e) => handleGridPointerDown(e, entry)}
                 >
-                  {/* Visible dash-dot grid line */}
                   <line
                     x1={entry.x1}
                     y1={entry.y1}
                     x2={entry.x2}
                     y2={entry.y2}
                     stroke={color}
-                    strokeWidth={isPending || isHoveredTarget ? 3.2 : isOtherCandidate ? 2.4 : 1.8}
+                    strokeWidth={
+                      isPending || isHoveredTarget ? 3.2 : isOtherCandidate ? 2.4 : 1.8
+                    }
                     strokeDasharray="8 3 2 3"
                     strokeOpacity={isPending || isHoveredTarget ? 1 : 0.92}
                   />
-                  {/* Label pill at line start */}
                   <rect
                     x={entry.x1 - 12}
                     y={entry.y1 - 8}
@@ -1075,7 +1805,6 @@ export function PreModelLayoutCanvas({
                   >
                     {entry.grid.label}
                   </text>
-                  {/* Wide transparent hit target for easy D&D / click */}
                   <line
                     x1={entry.x1}
                     y1={entry.y1}
@@ -1096,7 +1825,11 @@ export function PreModelLayoutCanvas({
               const check = connectionResults.get(conn.id);
               const status = check?.status ?? "single";
               const strokeCol =
-                status === "ok" ? "#22c55e" : status === "mismatch" ? "#ef4444" : "#38bdf8";
+                status === "ok"
+                  ? "#22c55e"
+                  : status === "mismatch"
+                    ? "#ef4444"
+                    : "#38bdf8";
               const { sx, sy, ex, ey } = chooseFacingEndpoints(a, b);
               const d = buildConnectorPath(sx, sy, ex, ey);
               const mx = (sx + ex) / 2;
@@ -1146,7 +1879,13 @@ export function PreModelLayoutCanvas({
                     y={my + 0.5}
                     textAnchor="middle"
                     dominantBaseline="middle"
-                    fill={status === "mismatch" ? "#fca5a5" : status === "ok" ? "#86efac" : "#bae6fd"}
+                    fill={
+                      status === "mismatch"
+                        ? "#fca5a5"
+                        : status === "ok"
+                          ? "#86efac"
+                          : "#bae6fd"
+                    }
                     fontSize="9"
                     fontWeight="700"
                   >
@@ -1169,7 +1908,7 @@ export function PreModelLayoutCanvas({
               );
             })}
 
-            {/* Live D&D preview line */}
+            {/* Live grid D&D preview line */}
             {dragConn?.moved && (
               <line
                 x1={dragConn.startX}
@@ -1184,113 +1923,67 @@ export function PreModelLayoutCanvas({
             )}
           </svg>
 
-          {/* HTML Overlay: Slot assignment dropdowns */}
-          {PREMODEL_SLOTS.map((meta) => {
-            const rect = SLOT_RECTS[meta.id];
-            const view = slotToView.get(meta.id);
-            return (
-              <div
-                key={`sel-${meta.id}`}
-                style={{
-                  position: "absolute",
-                  left: `${((rect.x + 22) / VB_W) * 100}%`,
-                  top: `${((rect.y + 3) / VB_H) * 100}%`,
-                  width: `${((rect.w - 30) / VB_W) * 100}%`,
-                  height: `${((rect.headerH - 6) / VB_H) * 100}%`,
-                }}
-                className="flex items-center justify-between gap-1 pointer-events-auto"
-              >
-                <select
-                  aria-label={`${meta.label} の割り当てビュー`}
-                  data-testid={`premodel-slot-select-${meta.id}`}
-                  disabled={readOnly}
-                  value={view?.id || ""}
-                  onChange={(e) => handleAssignSlot(meta.id, e.target.value)}
-                  className="w-full h-full rounded bg-slate-900/90 border border-slate-700/80 px-1.5 text-[10px] font-bold text-slate-100 truncate focus:outline-none focus:border-sky-500"
-                >
-                  <option value="">{meta.label}：未割り当て</option>
-                  {views.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {meta.label}：{v.label} (1/{v.scale.scaleDenominator})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            );
-          })}
-
-          {/* HTML Overlay: Top-Left Summary & Auto-Correction Panel */}
-          <div
-            style={{
-              position: "absolute",
-              left: `${(18 / VB_W) * 100}%`,
-              top: `${(18 / VB_H) * 100}%`,
-              width: `${(297 / VB_W) * 100}%`,
-              height: `${(165 / VB_H) * 100}%`,
-            }}
-            className="rounded-xl border border-slate-800 bg-slate-900/90 p-2.5 flex flex-col justify-between text-[10px] overflow-hidden"
-          >
-            <div className="space-y-1">
-              <div className="flex items-center gap-1 font-bold text-slate-200 text-[11px]">
+          {/* Compact floating alignment summary card (top-left) */}
+          <div className="absolute left-3 top-3 w-[268px] max-w-[calc(100%-24px)] rounded-xl border border-slate-800 bg-slate-900/90 backdrop-blur-sm p-2.5 text-[10px] space-y-1.5 shadow-xl pointer-events-auto">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 font-bold text-slate-200 text-[11px]">
                 <Link2 className="h-3.5 w-3.5 text-cyan-400" />
                 <span>通り芯接続と整合性</span>
+              </span>
+              <span className="text-slate-400">
+                配置 {placedParts.length}/{allParts.length} | 接続 {connections.length} (OK {okCount})
+              </span>
+            </div>
+
+            {mismatchedAlignments.length > 0 ? (
+              <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+                {mismatchedAlignments.map((al) => {
+                  const tv = allViews.find((v) => v.id === al.targetViewId);
+                  return (
+                    <div
+                      key={al.targetViewId}
+                      className="flex items-center justify-between gap-1 rounded border border-rose-800 bg-rose-950/60 px-1.5 py-1 text-rose-200"
+                    >
+                      <span className="truncate font-semibold">
+                        {tv?.label || "パーツ"}: {al.summary}
+                      </span>
+                      {!readOnly && al.recommendedScaleDenominator && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = applyRecommendedAlignmentToViews(
+                              allViews,
+                              al.targetViewId,
+                              al,
+                              geometryByViewId,
+                              connections
+                            );
+                            commitAllViews(updated);
+                            setNotice(
+                              `「${tv?.label || ""}」の縮尺を 1/${al.recommendedScaleDenominator} へ自動補正しました。`
+                            );
+                          }}
+                          className="shrink-0 inline-flex items-center gap-0.5 rounded bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 text-[9px] font-bold text-white"
+                        >
+                          <RotateCcw className="h-2.5 w-2.5" />
+                          <span>縮尺を自動補正</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
+            ) : connections.length === 0 ? (
               <div className="text-slate-400 leading-snug">
-                配置済み {slotToView.size}/{views.length}ビュー / 接続 {connections.length}本（整合OK {okCount}）
+                シアン色の通り芯同士をドラッグ（または2クリック）で接続。2本以上接続すると縮尺を自動調整しズレを赤表示します。
               </div>
-              {mismatchedAlignments.length > 0 ? (
-                <div className="space-y-1 max-h-[68px] overflow-y-auto pr-0.5">
-                  {mismatchedAlignments.map((al) => {
-                    const tv = views.find((v) => v.id === al.targetViewId);
-                    return (
-                      <div
-                        key={al.targetViewId}
-                        className="flex items-center justify-between gap-1 rounded border border-rose-800 bg-rose-950/60 px-1.5 py-1 text-rose-200"
-                      >
-                        <span className="truncate font-semibold">
-                          {tv?.label || "ビュー"}: {al.summary}
-                        </span>
-                        {!readOnly && al.recommendedScaleDenominator && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const updated = applyRecommendedAlignmentToViews(
-                                views,
-                                al.targetViewId,
-                                al,
-                                geometryByViewId,
-                                connections
-                              );
-                              onChangeViews(updated);
-                              setNotice(
-                                `「${tv?.label || ""}」の縮尺を 1/${al.recommendedScaleDenominator} へ自動補正しました。`
-                              );
-                            }}
-                            className="shrink-0 inline-flex items-center gap-0.5 rounded bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 text-[9px] font-bold text-white"
-                          >
-                            <RotateCcw className="h-2.5 w-2.5" />
-                            <span>縮尺を自動補正</span>
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : connections.length === 0 ? (
-                <div className="text-slate-400 leading-relaxed pt-1">
-                  シアン色の通り芯を別ビューの通り芯へドラッグ（または2クリック）して接続してください。2本以上接続すると縮尺を自動調整しズレを赤表示します。
-                </div>
-              ) : (
-                <div className="rounded border border-emerald-800 bg-emerald-950/50 px-2 py-1 text-emerald-300 font-semibold">
-                  {Array.from(viewAlignments.values()).some((a) => a.status === "ok")
-                    ? "全接続ペアのスパン整合OK。3Dモデルで確認できます。"
-                    : "同じビュー間でもう1本接続すると自動縮尺チェックを実行します。"}
-                </div>
-              )}
-            </div>
-            <div className="text-[9px] text-slate-500">
-              接続線クリックまたは右クリックで個別解除
-            </div>
+            ) : (
+              <div className="rounded border border-emerald-800 bg-emerald-950/50 px-2 py-1 text-emerald-300 font-semibold">
+                {Array.from(viewAlignments.values()).some((a) => a.status === "ok")
+                  ? "全接続ペアのスパン整合OK。3Dモデルで確認できます。"
+                  : "同じパーツ間でもう1本接続すると自動縮尺チェックを実行します。"}
+              </div>
+            )}
           </div>
         </div>
       </div>
