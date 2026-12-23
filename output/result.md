@@ -2517,3 +2517,54 @@
 - `src/app/settings/SettingsClient.tsx`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+---
+
+## 48. 外部コード表示制御、および干渉チェック画面（領域切り出し）の操作性・要素分離改善（2026-12-23）
+
+### 実施概要
+1. **外部コード入力欄の表示制御（外部API連携 ON 時のみ表示・API整合）**
+   - `src/lib/external-api-guard.ts`：`isExternalApiEnabledForTenant(tenant)` を追加（全体スイッチ `SystemConfig.externalApiEnabled === true` かつ `tenant.apiEnabled === true` のときのみ `true`）。
+   - `src/app/projects/page.tsx`・`src/app/api/projects/route.ts`：サーバー側および `GET /api/projects` で `externalApiEnabled` を返却し、`POST /api/projects` では OFF 時の非空 `externalCode` を HTTP 400 で拒否。
+   - `src/app/api/projects/[projectId]/route.ts`：`PATCH` でも OFF 時の非空 `externalCode` を HTTP 400 で拒否し、未指定・空は変更しないよう保護。
+   - `src/app/projects/ProjectsClient.tsx`：`effectiveExternalApiEnabled === true` 時のみ `外部コード（任意）` 入力欄・注記（`data-testid="project-external-code-field"`）を表示し、POST/PATCH ボディでも ON 時のみ送信。注記内 `名称・メンバー変更` → `名称やメンバーの変更`、およびロック案内文・同期バナーの `プロジェクト名・参加メンバー・権限` → `プロジェクト名、参加メンバー、権限` へ修正して中黒（`・`）を排除。
+2. **干渉チェック画面（ステップ1 領域切り出し）の `移動` モード追加**
+   - `src/components/DrawingViewExtractorModal.tsx`：ツールバー先頭に **`移動`** ボタン（`extractor-tool-pan`、`Hand` アイコン）を追加。既存ビューあり時は `pan` を初期モードとし、左ドラッグで図面パン・`grab` / `grabbing` カーソル切替・選択モードの明瞭ハイライト（`ring-1 ring-white/80`）・`Space`＋ドラッグ／右ドラッグ／中ボタンドラッグ併用に対応。左下ガイド文言をモード別に動的切替。
+3. **「新規作成」と「選択中ビューの編集」の導線分離**
+   - `切り出しビュー一覧` ヘッダーに **`+ 新規切り出し`** ボタン（`extractor-list-new-btn`）を配置。
+   - ステップ1 右パネルは `toolMode === "crop_new"`（または未選択時）のみ **新規切り出しの作成設定**（`extractor-new-view-panel`）を表示し、それ以外は **`選択中ビューの編集`**（`extractor-edit-view-panel`）のみに集中する構成へ分離。既存ビュー選択時・新規矩形切り出し完了時は自動で `pan` モードへ戻り編集パネルを開く。
+4. **寸法線・通り芯と設計実線の分離＆3Dプレビューラベル重なり対策**
+   - `src/lib/cad/jww-dxf.ts`：`CDataSunpou` 由来の寸法線・補助線 ID を `jww-dim-` プレフィックスで識別可能化（既存取込済みデータは水色系RGB＋レイヤー名ヒューリスティックで判定）。
+   - `src/lib/cad/drawing-views.ts`：`DrawingViewEntityFilter`（既定：`設計実線 ON` / `破線・点線 ON` / `寸法線 OFF` / `通り芯 OFF` / `excludedLayerIds: []`）、`classifyEntityForExtraction`、`normalizeEntityFilter` を実装。`extractCroppedSegmentsAndCircles` がカテゴリ別件数（`counts`）とレイヤー別件数（`layerCounts`）を返し、フィルタ適用後の要素のみ抽出。
+   - `src/lib/cad/model-25d.ts`：`drawingViews` 合成時に `view.entityFilter` を適用し、通常パスでも主設計図形がある場合は寸法線・通り芯を自動除外。
+   - `src/components/DrawingViewExtractorModal.tsx`：`選択中ビューの編集` 内に **`抽出要素フィルタ`**（`extractor-entity-filter`：4チェックボックス＋件数＋`既定除外`バッジ＋2レイヤー以上時のレイヤー別切替チップ）を追加し、3Dプレビューヘッダーに **`ラベル: ON / OFF`** 切替（`extractor-toggle-3d-labels`）を追加。
+   - `src/lib/cad/model-viewer-3d.ts`・`src/components/ModelViewer3DCanvas.tsx`：垂直面ヘッダー／基準点ラベルをピル背景付き・重複アンカー統合・2D衝突回避オフセット（引き出し線付き）へ刷新し、`showViewLabels` で ON/OFF 切替可能化。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`verify-entity-filter.ts`）：`[unit-check] OK {"design":1,"dimension":4,"gridAxis":3,"dashed":1,"excludedByLayer":0}`（既定除外・個別ON・レイヤー除外すべて PASS）。
+- 静的検証・ビルド：`npx next typegen` / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（エラー0・警告0） / `npm run verify:jww`（公式サンプル15件含む全通過） / `npm run build`（全67ルート）すべて PASS。
+- クリーンルーム・中黒チェック：`DrawingViewExtractorModal.tsx` の `・` **0件**、`ProjectsClient.tsx` の `名称・メンバー変更`・`プロジェクト名・参加メンバー` **0件**、他社登録商標 **0件**。
+- ビルド成果物 JS チャンク確認：`extractor-tool-pan` / `extractor-list-new-btn` / `extractor-entity-filter` / `extractor-toggle-3d-labels` / `project-external-code-field` あり、`名称・メンバー変更` / `プロジェクト名・参加メンバー` **0件**。
+- GitHub `origin/main` プッシュ（コミット `7e144c7`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `844221a3-39e4-412d-9d7f-497c752eb9a7`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00019-b6n`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/`・`/pricing`・`/faq`・`/login`：`200`
+  - 未認証 0バイト HTTP 404：`/projects`・`/clash-check`・`/api/projects`・`/nonexistent-check-t48` すべて `404`（`0 bytes`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`）
+- ※認証後画面での外部コード非表示・移動モード左ドラッグ・新規／編集パネル切替・要素フィルタON/OFF・3Dラベル回避の目視操作は Google OAuth が必要かつ Chrome リモートデバッグ未有効のため、本番 `https://fitcad.app` での手動確認対象。
+
+### 変更ファイル一覧
+- `src/lib/external-api-guard.ts`
+- `src/app/projects/page.tsx`
+- `src/app/api/projects/route.ts`
+- `src/app/api/projects/[projectId]/route.ts`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/lib/cad/jww-dxf.ts`
+- `src/lib/cad/drawing-views.ts`
+- `src/lib/cad/model-25d.ts`
+- `src/lib/cad/model-viewer-3d.ts`
+- `src/components/ModelViewer3DCanvas.tsx`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
