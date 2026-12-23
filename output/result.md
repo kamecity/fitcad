@@ -2656,3 +2656,50 @@
 - `src/components/PreModelLayoutCanvas.tsx`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+## 51. 「モデルパーツ」切り出し（拡大クリーンアップ・個別除外）と自由配置キャンバスの実装（2026-12-23）
+
+### 実施概要
+1. **データモデル拡張とレイアウトエンジン更新（DBマイグレーション不要）**
+   - **`src/lib/cad/drawing-views.ts`**：
+     - `CanvasPosition`（`{ x: number; y: number; order?: number }`）を追加し、`DrawingViewDefinition` に `excludedEntityIds?: string[]` および `canvasPosition?: CanvasPosition | null` を追加（`normalizeDrawingViews` で検証・重複排除・往復保持、既存 `layoutSlot` / `gridConnections` / `entityFilter` は後方互換維持）。
+     - `ExtractionCategoryCounts` に `excludedManually` を追加、`extractCroppedSegmentsAndCircles` に `excludedEntityIds` オプションを追加して手動除外要素を出力から完全除去。
+     - 範囲囲み選択用の `findEntitiesInWorldRect(cadData, rect, cropBounds?)` を追加。
+   - **`src/lib/cad/model-25d.ts`**：`build25DScene` 内の `extractCroppedSegmentsAndCircles` 呼び出しに `excludedEntityIds: view.excludedEntityIds` を渡し、手動除外要素を3Dモデルからも除外。
+   - **`src/lib/cad/premodel-layout.ts`**：
+     - 自由配置キャンバス定数（`PREMODEL_VB_W=1200`, `PREMODEL_VB_H=760`, `PART_PLAN_W/H`, `PART_OTHER_W/H`, `PART_HEADER_H`）とヘルパー（`getPartCardDimensions`, `getLegacySlotCanvasPosition`, `resolvePartCanvasPosition`, `autoArrangePartsOnCanvas`, `computeSnapGuides`）を追加。
+     - `extractPreModelViewGeometry` で `excludedEntityIds` に含まれる要素を完全に非表示化。
+     - `evaluatePreModelAlignment` の基準ビュー選定を `layoutSlot === "center"` → 中央付近の配置済み `plan` パーツ → 任意の `plan` パーツ の順に更新し、固定スロットなしでも通り芯整合判定・自動縮尺調整が機能するよう対応。
+2. **パーツ切り出し：拡大クリーンアップと個別／範囲除外（`src/components/DrawingViewExtractorModal.tsx`）**
+   - 用語を **`モデルパーツ`**（`モデルパーツ作成` / `モデルパーツ一覧` / `パーツを切り出す` / `パーツを保存` / `パーツ名`）に統一し、`モデル前配置スロット` プルダウンを廃止して `配置済み` / `未配置` バッジ＋ `配置解除` ボタンに変更。
+   - 矩形切り出し完了後に自動で **`拡大クリーンアップ`** モードへ移行し、切り出し領域だけを画面いっぱいにフィット表示。手動除外済み要素は完全非表示、他要素は自動減光表示。
+   - `cleanup-toolbar`（`選択 / 範囲除外` / `除外 (N)` / `元に戻す` / `除外一覧から復元 (N)`）を追加し、1クリック選択（`Shift` 追加選択）＋ドラッグ囲み範囲選択、`Delete` / `Backspace` 除外、`Ctrl+Z` Undo、`Esc` 解除、ポップオーバー内の `この要素を個別除外 (Delete)`、および個別／全件の `除外一覧から復元` ドロワーを実装。
+3. **モデル前配置：全図面横断の左ペイン「モデルパーツ」一覧と自由配置キャンバス（`src/components/PreModelLayoutCanvas.tsx`・`src/app/clash-check/ClashCheckClient.tsx`）**
+   - 従来の固定6スロットを廃止し、**`モデルパーツ` 左ペイン（`premodel-parts-sidebar`）** にモデルセット内の全図面から作成したパーツをミニ SVG サムネイル・`配置済み` / `未配置` バッジ付きカードで横断表示（`パーツを切り出す`・クリックで拡大クリーンアップ編集・クイック配置／解除・HTML5 D&D 対応）。
+   - 中央の **`自由配置キャンバス`（`premodel-free-canvas`）** 上へ D&D で任意の位置にドロップ可能、配置後もヘッダードラッグで自由移動（下に2個・横に3個並べる等に対応）。他パーツのエッジ／中心およびキャンバス中央十字ガイドに近づけたときだけ補助スナップガイド線（`premodel-snap-guide`）を表示（強制配置なし）。
+   - 背景に薄い十字ガイドと「中央に平面図を置くと分かりやすいです」を表示。`自動整列`（`premodel-auto-arrange-btn`）、`×` / 右クリックによる `未配置` 戻し、`保存`（全図面並列保存）、通り芯の D&D / 2クリック接続・赤色ズレ表示・`縮尺を自動補正`・`premodel-attr-bar` 1クリック同属性切替を維持。
+   - `ClashCheckClient.tsx` の `モデル前配置` モードを全幅表示（`対象図面` 絞り込みバー廃止）に変更し、ボタン表記を `パーツを切り出す` / `モデルパーツ (N)` に統一。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`verify-model-parts-canvas.ts`）：`ALL_MODEL_PARTS_CANVAS_TESTS_PASSED`（`findEntitiesInWorldRect` 範囲選択、`excludedEntityIds` 除外と復元、`extractPreModelViewGeometry` 完全除外、`normalizeDrawingViews` 往復保持、旧 `layoutSlot` フォールバック、`autoArrangePartsOnCanvas`、`computeSnapGuides`、`layoutSlot` なし自由配置パーツ間の通り芯ズレ検出・`縮尺を自動補正` すべて PASS）。
+- 静的検証・ビルド：`npx next typegen` / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（エラー0・警告0） / `npm run verify:jww`（公式サンプル15件 22,564図形含む全通過） / `npm run build`（全67ルート）すべて PASS。
+  - ※React Compiler ESLint（`react-hooks/preserve-manual-memoization`）による `PreModelLayoutCanvas.tsx` の `useCallback` 依存配列5箇所の指摘を修正後に全通過。
+- ビルド成果物 JS チャンク確認（`27_xn0ktve2pi.js`）：`モデルパーツ` / `パーツを切り出す` / `cleanup-toolbar` / `cleanup-tool-select` / `cleanup-exclude-selected-btn` / `cleanup-undo-btn` / `cleanup-restore-panel-btn` / `premodel-parts-sidebar` / `premodel-free-canvas` / `premodel-auto-arrange-btn` / `中央に平面図を置くと分かりやすいです` の全11トークン含有確認。
+- 中黒・クリーンルームチェック：UI ラベル・見出し・ボタンで不要な `・` および他社登録商標 **0件**。
+- GitHub `origin/main` プッシュ（コミット `25c336d`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `a6a059a4-ea6d-4538-be45-bf9f0ef9b3b9`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00022-j46`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`, `55432 bytes`)・`/pricing` (`200`, `57416 bytes`)・`/faq` (`200`, `30639 bytes`)・`/login` (`200`, `9140 bytes`)
+  - 未認証 0バイト HTTP 404：`/clash-check`・`/projects`・`/nonexistent-check-t51` すべて `status=404`, `bytes=0`, `Content-Length: 0`, `cache-control: no-store`, `x-robots-tag: noindex, nofollow, noarchive`（`set-cookie` / `x-powered-by` 非付与）
+- ※認証後画面での拡大クリーンアップ（個別／範囲除外・Undo・復元）および自由配置キャンバス D&D / スナップガイドの操作確認は Google OAuth ログインが必要なため、本番 `https://fitcad.app` での確認対象。
+
+### 変更ファイル一覧
+- `src/lib/cad/drawing-views.ts`
+- `src/lib/cad/model-25d.ts`
+- `src/lib/cad/premodel-layout.ts`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/components/PreModelLayoutCanvas.tsx`
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
