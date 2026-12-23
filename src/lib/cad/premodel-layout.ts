@@ -1,8 +1,13 @@
 import type { CadDocument, CadLayer } from "./types";
 import {
-  classifyEntityForExtraction,
+  analyzeNonStructuralEntities,
+  classifyEntityWithContext,
   clipSegmentToRect,
+  getEntityEffectiveAttributes,
+  normalizeColorKey,
+  normalizeEntityFilter,
   type DrawingViewDefinition,
+  type ExtractedEntityCategory,
   type PreModelGridConnection,
   type PreModelSlotId,
 } from "./drawing-views";
@@ -52,12 +57,26 @@ export interface PreModelSegment {
   x2: number;
   y2: number;
   dashed?: boolean;
+  entityId?: string;
+  color?: string;
+  lineStyle?: string;
+  layerId?: string;
+  layerName?: string;
+  category?: ExtractedEntityCategory;
+  excluded?: boolean;
 }
 
 export interface PreModelCircle {
   cx: number;
   cy: number;
   radius: number;
+  entityId?: string;
+  color?: string;
+  lineStyle?: string;
+  layerId?: string;
+  layerName?: string;
+  category?: ExtractedEntityCategory;
+  excluded?: boolean;
 }
 
 export interface ViewGridLine {
@@ -275,7 +294,12 @@ export function extractPreModelViewGeometry(
     layerMap.set(l.id, l);
   }
 
-  const excludedLayerSet = new Set(view.entityFilter?.excludedLayerIds || []);
+  const f = normalizeEntityFilter(view.entityFilter);
+  const excludedLayerSet = new Set(f.excludedLayerIds);
+  const excludedColorSet = new Set(f.excludedColors.map((c) => normalizeColorKey(c)));
+  const excludedStyleSet = new Set(f.excludedLineStyles.map((s) => s.toLowerCase()));
+  const nonStructAnalysis = analyzeNonStructuralEntities(cadData);
+
   const designSegments: PreModelSegment[] = [];
   const designCircles: PreModelCircle[] = [];
   const gridFrags: RawGridFrag[] = [];
@@ -286,7 +310,16 @@ export function extractPreModelViewGeometry(
     ay: number,
     bx: number,
     by: number,
-    dashed: boolean
+    dashed: boolean,
+    meta: {
+      entityId: string;
+      color: string;
+      lineStyle: string;
+      layerId: string;
+      layerName: string;
+      category: ExtractedEntityCategory;
+      excluded: boolean;
+    }
   ) => {
     const clipped = clipSegmentToRect(ax, ay, bx, by, bounds);
     if (!clipped) return;
@@ -295,35 +328,44 @@ export function extractPreModelViewGeometry(
     const ly1 = clipped.y1 - minY;
     const lx2 = clipped.x2 - minX;
     const ly2 = clipped.y2 - minY;
-    if (designSegments.length < 480) {
+    if (designSegments.length < 560) {
       designSegments.push({
         x1: lx1,
         y1: ly1,
         x2: lx2,
         y2: ly2,
         ...(dashed ? { dashed: true } : {}),
+        entityId: meta.entityId,
+        color: meta.color,
+        lineStyle: meta.lineStyle,
+        layerId: meta.layerId,
+        layerName: meta.layerName,
+        category: meta.category,
+        ...(meta.excluded ? { excluded: true } : {}),
       });
     }
-    const segLen = Math.hypot(lx2 - lx1, ly2 - ly1);
-    const dx = Math.abs(lx2 - lx1);
-    const dy = Math.abs(ly2 - ly1);
-    if (
-      (dy >= height * 0.6 && dx <= Math.max(4, dy * 0.04)) ||
-      (dx >= width * 0.6 && dy <= Math.max(4, dx * 0.04))
-    ) {
-      if (segLen >= Math.min(width, height) * 0.55) {
-        fallbackRefFrags.push({ x1: lx1, y1: ly1, x2: lx2, y2: ly2 });
+    if (!meta.excluded) {
+      const segLen = Math.hypot(lx2 - lx1, ly2 - ly1);
+      const dx = Math.abs(lx2 - lx1);
+      const dy = Math.abs(ly2 - ly1);
+      if (
+        (dy >= height * 0.6 && dx <= Math.max(4, dy * 0.04)) ||
+        (dx >= width * 0.6 && dy <= Math.max(4, dx * 0.04))
+      ) {
+        if (segLen >= Math.min(width, height) * 0.55) {
+          fallbackRefFrags.push({ x1: lx1, y1: ly1, x2: lx2, y2: ly2 });
+        }
       }
     }
   };
 
   for (const ent of cadData?.entities || []) {
-    if (excludedLayerSet.has(ent.layerId)) continue;
-    const cat = classifyEntityForExtraction(ent, layerMap);
+    const cat = classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
     // モデル前配置では寸法線・テキスト・注記を常に除外する
     if (cat === "dimension" || cat === "annotation") continue;
 
     if (cat === "gridAxis") {
+      if (excludedLayerSet.has(ent.layerId)) continue;
       if (ent.type === "line" || ent.type === "gridAxis") {
         const clipped = clipSegmentToRect(ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, bounds);
         if (!clipped) continue;
@@ -357,18 +399,39 @@ export function extractPreModelViewGeometry(
       continue;
     }
 
+    const attrs = getEntityEffectiveAttributes(ent, layerMap);
+    const isExcluded =
+      excludedLayerSet.has(ent.layerId) ||
+      excludedColorSet.has(attrs.color) ||
+      excludedStyleSet.has(attrs.lineStyle) ||
+      (cat === "design" && !f.includeDesignLines) ||
+      (cat === "dashed" && !f.includeDashedLines) ||
+      (cat === "sheetFrame" && !f.includeSheetFrame) ||
+      (cat === "symbolBox" && !f.includeSymbolBoxes) ||
+      (cat === "crossDiag" && !f.includeCrossDiags);
+
+    const meta = {
+      entityId: ent.id,
+      color: attrs.color,
+      lineStyle: attrs.lineStyle,
+      layerId: attrs.layerId,
+      layerName: attrs.layerName,
+      category: cat,
+      excluded: isExcluded,
+    };
+
     const isDashed = cat === "dashed";
     if (ent.type === "line") {
-      pushDesign(ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, isDashed);
+      pushDesign(ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, isDashed, meta);
     } else if (ent.type === "rect") {
       const x0 = ent.x;
       const y0 = ent.y;
       const x1 = x0 + ent.width;
       const y1 = y0 + ent.height;
-      pushDesign(x0, y0, x1, y0, isDashed);
-      pushDesign(x1, y0, x1, y1, isDashed);
-      pushDesign(x1, y1, x0, y1, isDashed);
-      pushDesign(x0, y1, x0, y0, isDashed);
+      pushDesign(x0, y0, x1, y0, isDashed, meta);
+      pushDesign(x1, y0, x1, y1, isDashed, meta);
+      pushDesign(x1, y1, x0, y1, isDashed, meta);
+      pushDesign(x0, y1, x0, y0, isDashed, meta);
     } else if (ent.type === "polyline" && ent.points.length >= 2) {
       for (let i = 1; i < ent.points.length; i++) {
         pushDesign(
@@ -376,17 +439,18 @@ export function extractPreModelViewGeometry(
           ent.points[i - 1].y,
           ent.points[i].x,
           ent.points[i].y,
-          isDashed
+          isDashed,
+          meta
         );
       }
       if (ent.closed) {
         const first = ent.points[0];
         const last = ent.points[ent.points.length - 1];
-        pushDesign(last.x, last.y, first.x, first.y, isDashed);
+        pushDesign(last.x, last.y, first.x, first.y, isDashed, meta);
       }
     } else if (ent.type === "circle") {
       if (
-        designCircles.length < 80 &&
+        designCircles.length < 100 &&
         ent.center.x >= minX - ent.radius &&
         ent.center.x <= maxX + ent.radius &&
         ent.center.y >= minY - ent.radius &&
@@ -396,6 +460,13 @@ export function extractPreModelViewGeometry(
           cx: ent.center.x - minX,
           cy: ent.center.y - minY,
           radius: ent.radius,
+          entityId: ent.id,
+          color: attrs.color,
+          lineStyle: attrs.lineStyle,
+          layerId: attrs.layerId,
+          layerName: attrs.layerName,
+          category: cat,
+          ...(isExcluded ? { excluded: true } : {}),
         });
       }
     } else if (ent.type === "arc") {
@@ -412,7 +483,8 @@ export function extractPreModelViewGeometry(
           ent.center.y + Math.sin(a0) * ent.radius,
           ent.center.x + Math.cos(a1) * ent.radius,
           ent.center.y + Math.sin(a1) * ent.radius,
-          isDashed
+          isDashed,
+          meta
         );
       }
     }

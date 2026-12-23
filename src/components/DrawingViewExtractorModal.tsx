@@ -24,18 +24,24 @@ import {
   type ModelDrawingInput,
 } from "@/lib/cad/model-25d";
 import {
+  analyzeNonStructuralEntities,
   computeScaleCalibrationFactor,
   computeTwoPointCalibration,
   DEFAULT_VIEW_ENTITY_FILTER,
   DRAWING_VIEW_KIND_OPTIONS,
   extractCroppedSegmentsAndCircles,
+  findNearestEntityAtPoint,
   getDrawingViewKindMeta,
+  LINE_STYLE_LABELS,
+  normalizeColorKey,
   normalizeEntityFilter,
   parseScaleDenominator,
   VIEW_SCALE_PRESETS,
   type DrawingViewDefinition,
   type DrawingViewEntityFilter,
   type DrawingViewKind,
+  type ExtractedEntityCategory,
+  type PickedEntityInfo,
   type PreModelSlotId,
   type SectionOrientationAxis,
 } from "@/lib/cad/drawing-views";
@@ -57,6 +63,17 @@ type CanvasToolMode =
   | "crop_edit"
   | "calibrate_2pt"
   | "pick_anchor";
+
+const CATEGORY_LABELS: Record<ExtractedEntityCategory, string> = {
+  design: "設計実線",
+  dashed: "破線 / 点線",
+  dimension: "寸法線",
+  gridAxis: "通り芯",
+  sheetFrame: "図面枠 / 欄外",
+  symbolBox: "符号枠 / 記号",
+  crossDiag: "対角線（×）",
+  annotation: "注記",
+};
 
 const ALL_DISCIPLINES = new Set<DrawingDiscipline>(
   DISCIPLINE_OPTIONS.map((d) => d.value)
@@ -149,7 +166,14 @@ export function DrawingViewExtractorModal({
   const [vp, setVp] = useState<ViewportTransform>({ panX: 40, panY: 420, zoom: 0.05 });
   const [canvasSize, setCanvasSize] = useState({ w: 720, h: 520 });
   const dragStateRef = useRef<
-    | { kind: "pan"; startX: number; startY: number; origPanX: number; origPanY: number }
+    | {
+        kind: "pan";
+        startX: number;
+        startY: number;
+        origPanX: number;
+        origPanY: number;
+        moved: boolean;
+      }
     | { kind: "rect"; startWorld: { x: number; y: number }; currWorld: { x: number; y: number } }
     | null
   >(null);
@@ -158,6 +182,11 @@ export function DrawingViewExtractorModal({
     y: number;
     width: number;
     height: number;
+  } | null>(null);
+  const [pickedEntity, setPickedEntity] = useState<{
+    info: PickedEntityInfo;
+    sx: number;
+    sy: number;
   } | null>(null);
 
   const [saving, setSaving] = useState(false);
@@ -182,6 +211,26 @@ export function DrawingViewExtractorModal({
       { filter: selectedView.entityFilter }
     );
   }, [drawing.cadData, selectedView]);
+
+  const dimEntityIds = useMemo(() => {
+    if (selectedViewStats) return selectedViewStats.excludedEntityIds;
+    const ns = analyzeNonStructuralEntities(drawing.cadData);
+    const out = new Set<string>();
+    ns.sheetFrameIds.forEach((id) => out.add(id));
+    ns.symbolBoxIds.forEach((id) => out.add(id));
+    ns.crossDiagIds.forEach((id) => out.add(id));
+    return out;
+  }, [drawing.cadData, selectedViewStats]);
+
+  const displayCadData = useMemo(() => {
+    if (!drawing.cadData || dimEntityIds.size === 0) return drawing.cadData;
+    return {
+      ...drawing.cadData,
+      entities: drawing.cadData.entities.map((ent) =>
+        dimEntityIds.has(ent.id) ? { ...ent, color: "#334155" } : ent
+      ),
+    };
+  }, [drawing.cadData, dimEntityIds]);
 
   useEffect(() => {
     const isEditable = (el: Element | null) => {
@@ -289,12 +338,72 @@ export function DrawingViewExtractorModal({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    renderCadBaseScene(ctx, canvasSize.w, canvasSize.h, drawing.cadData, vp, {
+    renderCadBaseScene(ctx, canvasSize.w, canvasSize.h, displayCadData, vp, {
       darkCanvas: true,
       selectedIds: new Set(),
       hideBackgroundGrid: false,
       hideClashMarkers: true,
     });
+
+    // Highlight clicked entity for 1-click same-attribute toggle
+    if (pickedEntity) {
+      const target = drawing.cadData?.entities.find(
+        (ent) => ent.id === pickedEntity.info.entityId
+      );
+      if (target) {
+        ctx.save();
+        ctx.strokeStyle = "#f472b6";
+        ctx.lineWidth = 3;
+        if (
+          target.type === "line" ||
+          target.type === "gridAxis" ||
+          target.type === "dimension"
+        ) {
+          const p1 = worldToScreen(target.p1, vp);
+          const p2 = worldToScreen(target.p2, vp);
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+        } else if (target.type === "rect") {
+          const p1 = worldToScreen({ x: target.x, y: target.y + target.height }, vp);
+          const p2 = worldToScreen({ x: target.x + target.width, y: target.y }, vp);
+          ctx.strokeRect(
+            Math.min(p1.x, p2.x),
+            Math.min(p1.y, p2.y),
+            Math.abs(p2.x - p1.x),
+            Math.abs(p2.y - p1.y)
+          );
+        } else if (target.type === "polyline" && target.points.length >= 2) {
+          ctx.beginPath();
+          const f = worldToScreen(target.points[0], vp);
+          ctx.moveTo(f.x, f.y);
+          for (let i = 1; i < target.points.length; i++) {
+            const p = worldToScreen(target.points[i], vp);
+            ctx.lineTo(p.x, p.y);
+          }
+          if (target.closed) ctx.closePath();
+          ctx.stroke();
+        } else if (target.type === "circle") {
+          const c = worldToScreen(target.center, vp);
+          ctx.beginPath();
+          ctx.arc(c.x, c.y, Math.max(2, target.radius * vp.zoom), 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (target.type === "arc") {
+          const c = worldToScreen(target.center, vp);
+          ctx.beginPath();
+          ctx.arc(
+            c.x,
+            c.y,
+            Math.max(2, target.radius * vp.zoom),
+            -target.endAngle,
+            -target.startAngle
+          );
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
 
     // Draw saved/draft view crop rectangles
     for (const v of views) {
@@ -403,7 +512,7 @@ export function DrawingViewExtractorModal({
       });
       ctx.restore();
     }
-  }, [drawing.cadData, vp, canvasSize, views, selectedViewId, dragRectWorld, calPt1, calPt2]);
+  }, [displayCadData, drawing.cadData, pickedEntity, vp, canvasSize, views, selectedViewId, dragRectWorld, calPt1, calPt2]);
 
   const updateSelectedView = useCallback(
     (updater: (v: DrawingViewDefinition) => DrawingViewDefinition) => {
@@ -413,6 +522,47 @@ export function DrawingViewExtractorModal({
       );
     },
     [selectedViewId]
+  );
+
+  const toggleSelectedAttrFilter = useCallback(
+    (
+      field: "excludedColors" | "excludedLayerIds" | "excludedLineStyles",
+      rawValue: string,
+      label: string
+    ) => {
+      if (!selectedView || readOnly) return;
+      const value =
+        field === "excludedColors"
+          ? normalizeColorKey(rawValue)
+          : field === "excludedLineStyles"
+            ? rawValue.trim().toLowerCase()
+            : rawValue.trim();
+      if (!value) return;
+      let restored = false;
+      updateSelectedView((v) => {
+        const cur = normalizeEntityFilter(v.entityFilter);
+        const nextSet = new Set(cur[field]);
+        if (nextSet.has(value)) {
+          nextSet.delete(value);
+          restored = true;
+        } else {
+          nextSet.add(value);
+        }
+        return {
+          ...v,
+          entityFilter: {
+            ...cur,
+            [field]: Array.from(nextSet),
+          },
+        };
+      });
+      setNotice(
+        restored
+          ? `${label} を抽出対象に復元しました。`
+          : `${label} を一括除外しました。`
+      );
+    },
+    [selectedView, readOnly, updateSelectedView]
   );
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -431,9 +581,12 @@ export function DrawingViewExtractorModal({
         startY: e.clientY,
         origPanX: vp.panX,
         origPanY: vp.panY,
+        moved: false,
       };
       return;
     }
+
+    setPickedEntity(null);
 
     if (readOnly) return;
 
@@ -504,11 +657,18 @@ export function DrawingViewExtractorModal({
     const ds = dragStateRef.current;
     if (!ds) return;
     if (ds.kind === "pan") {
-      setVp((prev) => ({
-        ...prev,
-        panX: ds.origPanX + (e.clientX - ds.startX),
-        panY: ds.origPanY + (e.clientY - ds.startY),
-      }));
+      const dx = e.clientX - ds.startX;
+      const dy = e.clientY - ds.startY;
+      if (!ds.moved && Math.hypot(dx, dy) > 4) {
+        ds.moved = true;
+      }
+      if (ds.moved) {
+        setVp((prev) => ({
+          ...prev,
+          panX: ds.origPanX + dx,
+          panY: ds.origPanY + dy,
+        }));
+      }
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
@@ -525,11 +685,34 @@ export function DrawingViewExtractorModal({
     });
   };
 
-  const handleCanvasPointerUp = () => {
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const ds = dragStateRef.current;
     dragStateRef.current = null;
     setIsPanning(false);
-    if (!ds || ds.kind !== "rect") return;
+    if (!ds) return;
+
+    if (ds.kind === "pan") {
+      if (!ds.moved && e.button === 0 && toolMode === "pan") {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        const worldPt = screenToWorld({ x: sx, y: sy }, vp);
+        const hit = findNearestEntityAtPoint(
+          drawing.cadData,
+          worldPt,
+          Math.max(4, 10 / Math.max(0.0005, vp.zoom))
+        );
+        if (hit) {
+          if (!selectedView) {
+            setNotice("線分を選択しました。先に切り出しビューを選択すると同属性の一括除外が使えます。");
+          }
+          setPickedEntity({ info: hit, sx, sy });
+        } else {
+          setPickedEntity(null);
+        }
+      }
+      return;
+    }
 
     const bounds = {
       x: Math.round(Math.min(ds.startWorld.x, ds.currWorld.x)),
@@ -571,6 +754,8 @@ export function DrawingViewExtractorModal({
       entityFilter: {
         ...DEFAULT_VIEW_ENTITY_FILTER,
         excludedLayerIds: [],
+        excludedColors: [],
+        excludedLineStyles: [],
       },
       ...(newViewKind === "plan"
         ? {
@@ -693,7 +878,7 @@ export function DrawingViewExtractorModal({
 
   const guideText =
     toolMode === "pan"
-      ? `移動モード: 左ドラッグで図面移動 | ホイール拡大縮小 | 切り出し済み ${views.length}件`
+      ? `移動モード: 左ドラッグで図面移動 | 線分1クリックで同属性を一括切替 | ホイール拡大縮小 | 切り出し済み ${views.length}件`
       : toolMode === "crop_new"
         ? `新規切り出し: 左ドラッグで範囲指定 | 移動ボタン / Space+ドラッグ / 右ドラッグで移動 | 切り出し済み ${views.length}件`
         : toolMode === "crop_edit"
@@ -1034,10 +1219,130 @@ export function DrawingViewExtractorModal({
                 onPointerDown={handleCanvasPointerDown}
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}
-                onPointerCancel={handleCanvasPointerUp}
+                onPointerCancel={() => {
+                  dragStateRef.current = null;
+                  setIsPanning(false);
+                }}
                 onWheel={handleWheel}
                 className={`block w-full h-full touch-none ${cursorClass}`}
               />
+              {pickedEntity && (
+                <div
+                  data-testid="extractor-attr-popover"
+                  style={{
+                    left: `${Math.max(8, Math.min(canvasSize.w - 252, pickedEntity.sx + 12))}px`,
+                    top: `${Math.max(8, Math.min(canvasSize.h - 196, pickedEntity.sy + 12))}px`,
+                  }}
+                  className="absolute z-20 w-[240px] rounded-xl border border-fuchsia-500/80 bg-slate-900/95 p-2.5 shadow-2xl text-[11px] space-y-2 backdrop-blur-sm"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="font-bold text-fuchsia-300">
+                        {CATEGORY_LABELS[pickedEntity.info.category]}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
+                        <span className="inline-flex items-center gap-1 font-mono">
+                          <span
+                            className="inline-block h-2.5 w-2.5 rounded-sm border border-slate-500"
+                            style={{ backgroundColor: pickedEntity.info.color }}
+                          />
+                          {pickedEntity.info.color}
+                        </span>
+                        <span className="text-slate-500">|</span>
+                        <span className="truncate max-w-[110px]">
+                          {pickedEntity.info.layerName}
+                        </span>
+                        <span className="text-slate-500">|</span>
+                        <span>
+                          {LINE_STYLE_LABELS[pickedEntity.info.lineStyle] || pickedEntity.info.lineStyle}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPickedEntity(null)}
+                      className="rounded p-0.5 text-slate-400 hover:text-white shrink-0"
+                      title="閉じる"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {selectedView && !readOnly ? (() => {
+                    const colorExcluded = selectedViewFilter.excludedColors.includes(
+                      normalizeColorKey(pickedEntity.info.color)
+                    );
+                    const layerExcluded = selectedViewFilter.excludedLayerIds.includes(
+                      pickedEntity.info.layerId
+                    );
+                    const styleExcluded = selectedViewFilter.excludedLineStyles.includes(
+                      pickedEntity.info.lineStyle.toLowerCase()
+                    );
+                    return (
+                      <div className="flex flex-col gap-1">
+                        <button
+                          type="button"
+                          data-testid="attr-toggle-color"
+                          onClick={() =>
+                            toggleSelectedAttrFilter(
+                              "excludedColors",
+                              pickedEntity.info.color,
+                              `色 ${pickedEntity.info.color}`
+                            )
+                          }
+                          className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
+                            colorExcluded
+                              ? "bg-emerald-700 hover:bg-emerald-600 text-white"
+                              : "bg-slate-800 hover:bg-rose-900 border border-slate-700 text-slate-100"
+                          }`}
+                        >
+                          {colorExcluded ? "同じ色を採用" : "同じ色を一括除外"}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="attr-toggle-layer"
+                          onClick={() =>
+                            toggleSelectedAttrFilter(
+                              "excludedLayerIds",
+                              pickedEntity.info.layerId,
+                              `レイヤー「${pickedEntity.info.layerName}」`
+                            )
+                          }
+                          className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
+                            layerExcluded
+                              ? "bg-emerald-700 hover:bg-emerald-600 text-white"
+                              : "bg-slate-800 hover:bg-rose-900 border border-slate-700 text-slate-100"
+                          }`}
+                        >
+                          {layerExcluded ? "同じレイヤーを採用" : "同じレイヤーを一括除外"}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="attr-toggle-style"
+                          onClick={() =>
+                            toggleSelectedAttrFilter(
+                              "excludedLineStyles",
+                              pickedEntity.info.lineStyle,
+                              `線種「${LINE_STYLE_LABELS[pickedEntity.info.lineStyle] || pickedEntity.info.lineStyle}」`
+                            )
+                          }
+                          className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
+                            styleExcluded
+                              ? "bg-emerald-700 hover:bg-emerald-600 text-white"
+                              : "bg-slate-800 hover:bg-rose-900 border border-slate-700 text-slate-100"
+                          }`}
+                        >
+                          {styleExcluded ? "同じ線種を採用" : "同じ線種を一括除外"}
+                        </button>
+                      </div>
+                    );
+                  })() : (
+                    <div className="text-[10px] text-amber-300">
+                      切り出しビューを選択すると一括除外を適用できます。
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-slate-900/80 border border-slate-700 px-2 py-1 text-[10px] text-slate-300">
                 {guideText}
               </div>
@@ -1364,26 +1669,51 @@ export function DrawingViewExtractorModal({
                       {([
                         {
                           key: "includeDesignLines",
+                          testId: "filter-toggle-design",
                           label: "設計実線",
                           count: selectedViewStats?.counts.design ?? 0,
                           badge: null,
                         },
                         {
                           key: "includeDashedLines",
+                          testId: "filter-toggle-dashed",
                           label: "破線 / 点線",
                           count: selectedViewStats?.counts.dashed ?? 0,
                           badge: null,
                         },
                         {
                           key: "includeDimensions",
+                          testId: "filter-toggle-dimension",
                           label: "寸法線",
                           count: selectedViewStats?.counts.dimension ?? 0,
                           badge: "既定除外",
                         },
                         {
                           key: "includeGridAxes",
+                          testId: "filter-toggle-gridAxis",
                           label: "通り芯",
                           count: selectedViewStats?.counts.gridAxis ?? 0,
+                          badge: "既定除外",
+                        },
+                        {
+                          key: "includeSheetFrame",
+                          testId: "filter-toggle-sheetFrame",
+                          label: "図面枠 / 欄外",
+                          count: selectedViewStats?.counts.sheetFrame ?? 0,
+                          badge: "既定除外",
+                        },
+                        {
+                          key: "includeSymbolBoxes",
+                          testId: "filter-toggle-symbolBox",
+                          label: "符号枠 / 記号",
+                          count: selectedViewStats?.counts.symbolBox ?? 0,
+                          badge: "既定除外",
+                        },
+                        {
+                          key: "includeCrossDiags",
+                          testId: "filter-toggle-crossDiag",
+                          label: "対角線（×）",
+                          count: selectedViewStats?.counts.crossDiag ?? 0,
                           badge: "既定除外",
                         },
                       ] as const).map((item) => {
@@ -1400,6 +1730,7 @@ export function DrawingViewExtractorModal({
                             <span className="inline-flex items-center gap-1.5 min-w-0">
                               <input
                                 type="checkbox"
+                                data-testid={item.testId}
                                 checked={checked}
                                 onChange={(e) =>
                                   updateSelectedView((v) => ({
@@ -1425,6 +1756,92 @@ export function DrawingViewExtractorModal({
                         );
                       })}
                     </div>
+
+                    {(selectedViewFilter.excludedColors.length > 0 ||
+                      selectedViewFilter.excludedLineStyles.length > 0 ||
+                      selectedViewFilter.excludedLayerIds.length > 0) && (
+                      <div className="space-y-1 pt-1 border-t border-slate-800/70">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] text-rose-300 font-semibold">
+                            除外中の属性（クリックで復元）
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSelectedView((v) => ({
+                                ...v,
+                                entityFilter: {
+                                  ...normalizeEntityFilter(v.entityFilter),
+                                  excludedColors: [],
+                                  excludedLineStyles: [],
+                                  excludedLayerIds: [],
+                                },
+                              }))
+                            }
+                            className="text-[10px] text-slate-400 hover:text-sky-300 underline"
+                          >
+                            属性除外をクリア
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {selectedViewFilter.excludedColors.map((col) => (
+                            <button
+                              key={`exc-c-${col}`}
+                              type="button"
+                              onClick={() =>
+                                toggleSelectedAttrFilter("excludedColors", col, `色 ${col}`)
+                              }
+                              className="inline-flex items-center gap-1 rounded-full border border-rose-800/70 bg-rose-950/40 px-2 py-0.5 text-[10px] text-rose-200 hover:bg-rose-900/50"
+                            >
+                              <span
+                                className="inline-block h-2 w-2 rounded-full border border-slate-400"
+                                style={{ backgroundColor: col }}
+                              />
+                              <span className="font-mono">{col}</span>
+                              <span>×</span>
+                            </button>
+                          ))}
+                          {selectedViewFilter.excludedLineStyles.map((st) => (
+                            <button
+                              key={`exc-s-${st}`}
+                              type="button"
+                              onClick={() =>
+                                toggleSelectedAttrFilter(
+                                  "excludedLineStyles",
+                                  st,
+                                  `線種「${LINE_STYLE_LABELS[st] || st}」`
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-full border border-rose-800/70 bg-rose-950/40 px-2 py-0.5 text-[10px] text-rose-200 hover:bg-rose-900/50"
+                            >
+                              <span>線種:{LINE_STYLE_LABELS[st] || st}</span>
+                              <span>×</span>
+                            </button>
+                          ))}
+                          {selectedViewFilter.excludedLayerIds.map((lid) => {
+                            const lName =
+                              drawing.cadData?.layers.find((l) => l.id === lid)?.name || lid;
+                            return (
+                              <button
+                                key={`exc-l-${lid}`}
+                                type="button"
+                                onClick={() =>
+                                  toggleSelectedAttrFilter(
+                                    "excludedLayerIds",
+                                    lid,
+                                    `レイヤー「${lName}」`
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-full border border-rose-800/70 bg-rose-950/40 px-2 py-0.5 text-[10px] text-rose-200 hover:bg-rose-900/50"
+                              >
+                                <span className="max-w-[100px] truncate">{lName}</span>
+                                <span>×</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
                     {selectedViewStats && (() => {
                       const activeLayers = (drawing.cadData?.layers || []).filter(

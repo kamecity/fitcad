@@ -5,6 +5,9 @@ import { Box, LayoutGrid, Link2, RotateCcw, Sparkles, Unlink, X } from "lucide-r
 import type { CadDocument } from "@/lib/cad/types";
 import {
   getDrawingViewKindMeta,
+  LINE_STYLE_LABELS,
+  normalizeColorKey,
+  normalizeEntityFilter,
   type DrawingViewDefinition,
   type PreModelGridConnection,
   type PreModelSlotId,
@@ -143,6 +146,65 @@ export function PreModelLayoutCanvas({
     moved: boolean;
   } | null>(null);
   const [hoverTargetKey, setHoverTargetKey] = useState<string | null>(null);
+  const [pickedSeg, setPickedSeg] = useState<{
+    viewId: string;
+    viewLabel: string;
+    entityId: string;
+    color: string;
+    lineStyle: string;
+    layerId: string;
+    layerName: string;
+  } | null>(null);
+
+  const toggleViewAttrFilter = useCallback(
+    (
+      viewId: string,
+      field: "excludedColors" | "excludedLayerIds" | "excludedLineStyles",
+      rawValue: string,
+      label: string
+    ) => {
+      if (readOnly) return;
+      const value =
+        field === "excludedColors"
+          ? normalizeColorKey(rawValue)
+          : field === "excludedLineStyles"
+            ? rawValue.trim().toLowerCase()
+            : rawValue.trim();
+      if (!value) return;
+      let removed = false;
+      const nextViews = views.map((v) => {
+        if (v.id !== viewId) return v;
+        const cur = normalizeEntityFilter(v.entityFilter);
+        const nextSet = new Set(cur[field]);
+        if (nextSet.has(value)) {
+          nextSet.delete(value);
+          removed = true;
+        } else {
+          nextSet.add(value);
+        }
+        return {
+          ...v,
+          entityFilter: {
+            ...cur,
+            [field]: Array.from(nextSet),
+          },
+        };
+      });
+      onChangeViews(nextViews);
+      setNotice(
+        removed
+          ? `${label} を抽出対象に復元しました。`
+          : `${label} を一括除外しました。`
+      );
+    },
+    [readOnly, views, onChangeViews]
+  );
+
+  const pickedViewFilter = useMemo(() => {
+    if (!pickedSeg) return null;
+    const v = views.find((item) => item.id === pickedSeg.viewId);
+    return v ? normalizeEntityFilter(v.entityFilter) : null;
+  }, [pickedSeg, views]);
 
   const geometryByViewId = useMemo(() => {
     const map = new Map<string, PreModelViewGeometry>();
@@ -374,6 +436,7 @@ export function PreModelLayoutCanvas({
         setPendingGrid(null);
         setDragConn(null);
         setHoverTargetKey(null);
+        setPickedSeg(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -582,6 +645,117 @@ export function PreModelLayoutCanvas({
         </div>
       )}
 
+      {pickedSeg && pickedViewFilter && (
+        <div
+          data-testid="premodel-attr-bar"
+          className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-fuchsia-700/70 bg-slate-900 px-3 py-1.5 text-[11px]"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold text-fuchsia-300">
+              [{pickedSeg.viewLabel}] 選択属性:
+            </span>
+            <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px]">
+              <span
+                className="inline-block h-2.5 w-2.5 rounded-sm border border-slate-500"
+                style={{ backgroundColor: pickedSeg.color }}
+              />
+              {pickedSeg.color}
+            </span>
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-200">
+              レイヤー: {pickedSeg.layerName}
+            </span>
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-200">
+              線種: {LINE_STYLE_LABELS[pickedSeg.lineStyle] || pickedSeg.lineStyle}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(() => {
+              const colorExcluded = pickedViewFilter.excludedColors.includes(
+                normalizeColorKey(pickedSeg.color)
+              );
+              const layerExcluded = pickedViewFilter.excludedLayerIds.includes(
+                pickedSeg.layerId
+              );
+              const styleExcluded = pickedViewFilter.excludedLineStyles.includes(
+                pickedSeg.lineStyle.toLowerCase()
+              );
+              return (
+                <>
+                  <button
+                    type="button"
+                    data-testid="premodel-attr-toggle-color"
+                    disabled={readOnly}
+                    onClick={() =>
+                      toggleViewAttrFilter(
+                        pickedSeg.viewId,
+                        "excludedColors",
+                        pickedSeg.color,
+                        `色 ${pickedSeg.color}`
+                      )
+                    }
+                    className={`rounded px-2 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${
+                      colorExcluded
+                        ? "bg-emerald-700 hover:bg-emerald-600 text-white"
+                        : "bg-slate-800 hover:bg-rose-900 border border-slate-600 text-slate-100"
+                    }`}
+                  >
+                    {colorExcluded ? "同じ色を採用" : "同じ色を一括除外"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="premodel-attr-toggle-layer"
+                    disabled={readOnly}
+                    onClick={() =>
+                      toggleViewAttrFilter(
+                        pickedSeg.viewId,
+                        "excludedLayerIds",
+                        pickedSeg.layerId,
+                        `レイヤー「${pickedSeg.layerName}」`
+                      )
+                    }
+                    className={`rounded px-2 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${
+                      layerExcluded
+                        ? "bg-emerald-700 hover:bg-emerald-600 text-white"
+                        : "bg-slate-800 hover:bg-rose-900 border border-slate-600 text-slate-100"
+                    }`}
+                  >
+                    {layerExcluded ? "同じレイヤーを採用" : "同じレイヤーを一括除外"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="premodel-attr-toggle-style"
+                    disabled={readOnly}
+                    onClick={() =>
+                      toggleViewAttrFilter(
+                        pickedSeg.viewId,
+                        "excludedLineStyles",
+                        pickedSeg.lineStyle,
+                        `線種「${LINE_STYLE_LABELS[pickedSeg.lineStyle] || pickedSeg.lineStyle}」`
+                      )
+                    }
+                    className={`rounded px-2 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${
+                      styleExcluded
+                        ? "bg-emerald-700 hover:bg-emerald-600 text-white"
+                        : "bg-slate-800 hover:bg-rose-900 border border-slate-600 text-slate-100"
+                    }`}
+                  >
+                    {styleExcluded ? "同じ線種を採用" : "同じ線種を一括除外"}
+                  </button>
+                </>
+              );
+            })()}
+            <button
+              type="button"
+              onClick={() => setPickedSeg(null)}
+              className="rounded p-0.5 text-slate-400 hover:text-white"
+              title="閉じる"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Unfolded Blueprint Area */}
       <div className="flex-1 min-h-0 flex items-center justify-center p-2 overflow-hidden">
         <div
@@ -685,31 +859,106 @@ export function PreModelLayoutCanvas({
 
                   {view && geo && tf && (
                     <g clipPath={`url(#${clipId})`}>
-                      {/* Design lines (white / amber tint, dimensions & text excluded) */}
-                      {geo.designSegments.map((seg, i) => (
-                        <line
-                          key={`ds-${i}`}
-                          x1={tf.offsetX + seg.x1 * tf.scale}
-                          y1={tf.offsetY + (geo.height - seg.y1) * tf.scale}
-                          x2={tf.offsetX + seg.x2 * tf.scale}
-                          y2={tf.offsetY + (geo.height - seg.y2) * tf.scale}
-                          stroke={meta.id === "center" ? "#f8fafc" : "#fed7aa"}
-                          strokeWidth={seg.dashed ? 0.85 : 1.15}
-                          strokeOpacity={seg.dashed ? 0.65 : 0.9}
-                          strokeDasharray={seg.dashed ? "4 3" : undefined}
-                        />
-                      ))}
-                      {geo.designCircles.map((c, i) => (
-                        <circle
-                          key={`dc-${i}`}
-                          cx={tf.offsetX + c.cx * tf.scale}
-                          cy={tf.offsetY + (geo.height - c.cy) * tf.scale}
-                          r={Math.max(1.5, c.radius * tf.scale)}
-                          fill="none"
-                          stroke={meta.id === "center" ? "#f8fafc" : "#fed7aa"}
-                          strokeWidth={1.1}
-                        />
-                      ))}
+                      {/* Design lines (white / amber tint, excluded shown faint gray, clickable for attribute toggle) */}
+                      {geo.designSegments.map((seg, i) => {
+                        const sx1 = tf.offsetX + seg.x1 * tf.scale;
+                        const sy1 = tf.offsetY + (geo.height - seg.y1) * tf.scale;
+                        const sx2 = tf.offsetX + seg.x2 * tf.scale;
+                        const sy2 = tf.offsetY + (geo.height - seg.y2) * tf.scale;
+                        const isPicked =
+                          pickedSeg?.viewId === view.id &&
+                          Boolean(seg.entityId) &&
+                          pickedSeg.entityId === seg.entityId;
+                        const stroke = isPicked
+                          ? "#f472b6"
+                          : seg.excluded
+                            ? "#475569"
+                            : meta.id === "center"
+                              ? "#f8fafc"
+                              : "#fed7aa";
+                        const canPick = !readOnly && Boolean(seg.entityId && seg.color && seg.layerId);
+                        const handlePick = (e: React.MouseEvent<SVGLineElement>) => {
+                          if (!canPick) return;
+                          e.stopPropagation();
+                          setPickedSeg({
+                            viewId: view.id,
+                            viewLabel: view.label,
+                            entityId: seg.entityId!,
+                            color: seg.color!,
+                            lineStyle: seg.lineStyle || "solid",
+                            layerId: seg.layerId!,
+                            layerName: seg.layerName || seg.layerId!,
+                          });
+                        };
+                        return (
+                          <g key={`ds-${i}`}>
+                            <line
+                              x1={sx1}
+                              y1={sy1}
+                              x2={sx2}
+                              y2={sy2}
+                              stroke={stroke}
+                              strokeWidth={isPicked ? 2.4 : seg.excluded ? 0.75 : seg.dashed ? 0.85 : 1.15}
+                              strokeOpacity={isPicked ? 1 : seg.excluded ? 0.22 : seg.dashed ? 0.65 : 0.9}
+                              strokeDasharray={seg.excluded ? "2 3" : seg.dashed ? "4 3" : undefined}
+                            />
+                            {canPick && (
+                              <line
+                                x1={sx1}
+                                y1={sy1}
+                                x2={sx2}
+                                y2={sy2}
+                                stroke="transparent"
+                                strokeWidth={7}
+                                className="cursor-pointer"
+                                onClick={handlePick}
+                              />
+                            )}
+                          </g>
+                        );
+                      })}
+                      {geo.designCircles.map((c, i) => {
+                        const isPicked =
+                          pickedSeg?.viewId === view.id &&
+                          Boolean(c.entityId) &&
+                          pickedSeg.entityId === c.entityId;
+                        const canPick = !readOnly && Boolean(c.entityId && c.color && c.layerId);
+                        return (
+                          <circle
+                            key={`dc-${i}`}
+                            cx={tf.offsetX + c.cx * tf.scale}
+                            cy={tf.offsetY + (geo.height - c.cy) * tf.scale}
+                            r={Math.max(1.5, c.radius * tf.scale)}
+                            fill="none"
+                            stroke={
+                              isPicked
+                                ? "#f472b6"
+                                : c.excluded
+                                  ? "#475569"
+                                  : meta.id === "center"
+                                    ? "#f8fafc"
+                                    : "#fed7aa"
+                            }
+                            strokeWidth={isPicked ? 2.2 : c.excluded ? 0.75 : 1.1}
+                            strokeOpacity={isPicked ? 1 : c.excluded ? 0.22 : 0.9}
+                            strokeDasharray={c.excluded ? "2 3" : undefined}
+                            className={canPick ? "cursor-pointer" : undefined}
+                            onClick={(e) => {
+                              if (!canPick) return;
+                              e.stopPropagation();
+                              setPickedSeg({
+                                viewId: view.id,
+                                viewLabel: view.label,
+                                entityId: c.entityId!,
+                                color: c.color!,
+                                lineStyle: c.lineStyle || "solid",
+                                layerId: c.layerId!,
+                                layerName: c.layerName || c.layerId!,
+                              });
+                            }}
+                          />
+                        );
+                      })}
                       {/* Subtle alignment scale indicator badge inside bottom-right */}
                       {alignment && alignment.connectionCount >= 2 && (
                         <g>

@@ -78,14 +78,22 @@ export type ExtractedEntityCategory =
   | "dimension"
   | "gridAxis"
   | "dashed"
-  | "annotation";
+  | "annotation"
+  | "sheetFrame"
+  | "symbolBox"
+  | "crossDiag";
 
 export interface DrawingViewEntityFilter {
   includeDesignLines: boolean;
   includeDimensions: boolean;
   includeGridAxes: boolean;
   includeDashedLines: boolean;
+  includeSheetFrame: boolean;
+  includeSymbolBoxes: boolean;
+  includeCrossDiags: boolean;
   excludedLayerIds: string[];
+  excludedColors: string[];
+  excludedLineStyles: string[];
 }
 
 export const DEFAULT_VIEW_ENTITY_FILTER: DrawingViewEntityFilter = {
@@ -93,8 +101,50 @@ export const DEFAULT_VIEW_ENTITY_FILTER: DrawingViewEntityFilter = {
   includeDimensions: false,
   includeGridAxes: false,
   includeDashedLines: true,
+  includeSheetFrame: false,
+  includeSymbolBoxes: false,
+  includeCrossDiags: false,
   excludedLayerIds: [],
+  excludedColors: [],
+  excludedLineStyles: [],
 };
+
+export const LINE_STYLE_LABELS: Record<string, string> = {
+  solid: "実線",
+  dashed: "破線",
+  dotted: "点線",
+  center: "一点鎖線",
+};
+
+export function normalizeColorKey(raw?: string | null): string {
+  const s = (raw || "").trim().toLowerCase();
+  if (!s) return "#cbd5e1";
+  const clean = s.startsWith("#") ? s.slice(1) : s;
+  if (/^[0-9a-f]{3}$/.test(clean)) {
+    return `#${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}`;
+  }
+  if (/^[0-9a-f]{6}$/.test(clean)) {
+    return `#${clean}`;
+  }
+  return s;
+}
+
+export function getEntityEffectiveAttributes(
+  ent: CadEntity,
+  layerMap: Map<string, CadLayer>
+): { color: string; lineStyle: string; layerId: string; layerName: string } {
+  const layer = layerMap.get(ent.layerId);
+  const rawStyle =
+    ent.lineStyle === "BYLAYER" ? layer?.lineStyle || "solid" : ent.lineStyle || "solid";
+  const rawColor =
+    ent.color === "BYLAYER" ? layer?.color || "#cbd5e1" : ent.color || "#cbd5e1";
+  return {
+    color: normalizeColorKey(rawColor),
+    lineStyle: rawStyle.toLowerCase(),
+    layerId: ent.layerId,
+    layerName: layer?.name || ent.layerId || "既定レイヤー",
+  };
+}
 
 export interface DrawingViewDefinition {
   id: string;
@@ -220,6 +270,8 @@ export function normalizeEntityFilter(raw?: unknown): DrawingViewEntityFilter {
     return {
       ...DEFAULT_VIEW_ENTITY_FILTER,
       excludedLayerIds: [],
+      excludedColors: [],
+      excludedLineStyles: [],
     };
   }
   const obj = raw as Record<string, unknown>;
@@ -230,6 +282,26 @@ export function normalizeEntityFilter(raw?: unknown): DrawingViewEntityFilter {
             .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
             .map((id) => id.trim())
             .slice(0, 256)
+        )
+      )
+    : [];
+  const excludedColors = Array.isArray(obj.excludedColors)
+    ? Array.from(
+        new Set(
+          obj.excludedColors
+            .filter((c): c is string => typeof c === "string" && c.trim().length > 0)
+            .map((c) => normalizeColorKey(c))
+            .slice(0, 128)
+        )
+      )
+    : [];
+  const excludedLineStyles = Array.isArray(obj.excludedLineStyles)
+    ? Array.from(
+        new Set(
+          obj.excludedLineStyles
+            .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+            .map((s) => s.trim().toLowerCase())
+            .slice(0, 32)
         )
       )
     : [];
@@ -250,7 +322,21 @@ export function normalizeEntityFilter(raw?: unknown): DrawingViewEntityFilter {
       typeof obj.includeDashedLines === "boolean"
         ? obj.includeDashedLines
         : DEFAULT_VIEW_ENTITY_FILTER.includeDashedLines,
+    includeSheetFrame:
+      typeof obj.includeSheetFrame === "boolean"
+        ? obj.includeSheetFrame
+        : DEFAULT_VIEW_ENTITY_FILTER.includeSheetFrame,
+    includeSymbolBoxes:
+      typeof obj.includeSymbolBoxes === "boolean"
+        ? obj.includeSymbolBoxes
+        : DEFAULT_VIEW_ENTITY_FILTER.includeSymbolBoxes,
+    includeCrossDiags:
+      typeof obj.includeCrossDiags === "boolean"
+        ? obj.includeCrossDiags
+        : DEFAULT_VIEW_ENTITY_FILTER.includeCrossDiags,
     excludedLayerIds,
+    excludedColors,
+    excludedLineStyles,
   };
 }
 
@@ -575,12 +661,826 @@ export function classifyEntityForExtraction(
   return "design";
 }
 
+export interface NonStructuralAnalysis {
+  sheetFrameIds: Set<string>;
+  symbolBoxIds: Set<string>;
+  crossDiagIds: Set<string>;
+}
+
+interface RawSegRec {
+  entId: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  len: number;
+  isH: boolean;
+  isV: boolean;
+}
+
+interface RectBoxRec {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  w: number;
+  h: number;
+  entIds: string[];
+}
+
+const nonStructuralCache = new WeakMap<CadDocument, NonStructuralAnalysis>();
+
+function pointToSegDist2D(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-8) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function getEntityBBox(
+  ent: CadEntity
+): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  if (ent.type === "line" || ent.type === "gridAxis" || ent.type === "dimension") {
+    return {
+      minX: Math.min(ent.p1.x, ent.p2.x),
+      maxX: Math.max(ent.p1.x, ent.p2.x),
+      minY: Math.min(ent.p1.y, ent.p2.y),
+      maxY: Math.max(ent.p1.y, ent.p2.y),
+    };
+  }
+  if (ent.type === "rect") {
+    return {
+      minX: Math.min(ent.x, ent.x + ent.width),
+      maxX: Math.max(ent.x, ent.x + ent.width),
+      minY: Math.min(ent.y, ent.y + ent.height),
+      maxY: Math.max(ent.y, ent.y + ent.height),
+    };
+  }
+  if (ent.type === "polyline" && ent.points.length >= 2) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of ent.points) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return { minX, maxX, minY, maxY };
+  }
+  if (ent.type === "circle" || ent.type === "arc") {
+    return {
+      minX: ent.center.x - ent.radius,
+      maxX: ent.center.x + ent.radius,
+      minY: ent.center.y - ent.radius,
+      maxY: ent.center.y + ent.radius,
+    };
+  }
+  if (ent.type === "polygon") {
+    return {
+      minX: ent.center.x - ent.radius,
+      maxX: ent.center.x + ent.radius,
+      minY: ent.center.y - ent.radius,
+      maxY: ent.center.y + ent.radius,
+    };
+  }
+  return null;
+}
+
+function getArcEndpoints(arc: {
+  center: { x: number; y: number };
+  radius: number;
+  startAngle: number;
+  endAngle: number;
+}): { x1: number; y1: number; x2: number; y2: number; sweep: number } {
+  const sweep =
+    arc.endAngle >= arc.startAngle
+      ? arc.endAngle - arc.startAngle
+      : Math.PI * 2 - (arc.startAngle - arc.endAngle);
+  return {
+    x1: arc.center.x + Math.cos(arc.startAngle) * arc.radius,
+    y1: arc.center.y + Math.sin(arc.startAngle) * arc.radius,
+    x2: arc.center.x + Math.cos(arc.endAngle) * arc.radius,
+    y2: arc.center.y + Math.sin(arc.endAngle) * arc.radius,
+    sweep,
+  };
+}
+
+function clusterCoords(coords: number[], tol: number): number[] {
+  if (coords.length === 0) return [];
+  const sorted = [...coords].sort((a, b) => a - b);
+  const clusters: number[] = [];
+  let sum = sorted[0];
+  let count = 1;
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] - sum / count <= tol) {
+      sum += sorted[i];
+      count += 1;
+    } else {
+      clusters.push(sum / count);
+      sum = sorted[i];
+      count = 1;
+    }
+  }
+  clusters.push(sum / count);
+  return clusters;
+}
+
+function reconstructAxisAlignedRects(
+  lineSegs: RawSegRec[],
+  docMaxDim: number
+): RectBoxRec[] {
+  const tol = Math.max(2, docMaxDim * 0.0025);
+  const hSegs: { x0: number; x1: number; y: number; entId: string }[] = [];
+  const vSegs: { x: number; y0: number; y1: number; entId: string }[] = [];
+
+  for (const s of lineSegs) {
+    if (s.len < 4) continue;
+    if (s.isH) {
+      hSegs.push({
+        x0: Math.min(s.x1, s.x2),
+        x1: Math.max(s.x1, s.x2),
+        y: (s.y1 + s.y2) / 2,
+        entId: s.entId,
+      });
+    } else if (s.isV) {
+      vSegs.push({
+        x: (s.x1 + s.x2) / 2,
+        y0: Math.min(s.y1, s.y2),
+        y1: Math.max(s.y1, s.y2),
+        entId: s.entId,
+      });
+    }
+  }
+  if (hSegs.length < 2 || vSegs.length < 2 || hSegs.length > 3500 || vSegs.length > 3500) {
+    return [];
+  }
+
+  hSegs.sort((a, b) => a.y - b.y);
+  vSegs.sort((a, b) => a.x - b.x);
+
+  const out: RectBoxRec[] = [];
+  const seen = new Set<string>();
+  const q = (v: number) => Math.round(v / Math.max(1, tol));
+
+  // Pre-filter lookup helper for vertical segments near x
+  const findVAt = (targetX: number) => {
+    const res: typeof vSegs = [];
+    let lo = 0;
+    let hi = vSegs.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (vSegs[mid].x < targetX - tol) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo; i < vSegs.length && vSegs[i].x <= targetX + tol; i++) {
+      res.push(vSegs[i]);
+    }
+    return res;
+  };
+
+  for (let i = 0; i < hSegs.length && out.length < 400; i++) {
+    const h1 = hSegs[i];
+    const w = h1.x1 - h1.x0;
+    if (w < 4) continue;
+    const leftVs = findVAt(h1.x0);
+    if (leftVs.length === 0) continue;
+    const rightVs = findVAt(h1.x1);
+    if (rightVs.length === 0) continue;
+
+    for (const vL of leftVs) {
+      // Check if vL touches h1.y at either bottom or top
+      const startAtBottom = Math.abs(vL.y0 - h1.y) <= tol;
+      const startAtTop = Math.abs(vL.y1 - h1.y) <= tol;
+      if (!startAtBottom && !startAtTop) continue;
+      const y0 = startAtBottom ? h1.y : vL.y0;
+      const y1 = startAtBottom ? vL.y1 : h1.y;
+      const h = y1 - y0;
+      if (h < 4) continue;
+
+      const vR = rightVs.find(
+        (vr) => Math.abs(vr.y0 - y0) <= tol && Math.abs(vr.y1 - y1) <= tol
+      );
+      if (!vR) continue;
+
+      const otherY = startAtBottom ? y1 : y0;
+      // Find matching horizontal segment at otherY
+      let lo = 0;
+      let hi = hSegs.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (hSegs[mid].y < otherY - tol) lo = mid + 1;
+        else hi = mid;
+      }
+      for (let j = lo; j < hSegs.length && hSegs[j].y <= otherY + tol; j++) {
+        const h2 = hSegs[j];
+        if (h2.entId === h1.entId) continue;
+        if (Math.abs(h2.x0 - h1.x0) <= tol && Math.abs(h2.x1 - h1.x1) <= tol) {
+          const key = `${q(h1.x0)}:${q(y0)}:${q(h1.x1)}:${q(y1)}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            out.push({
+              x0: h1.x0,
+              y0,
+              x1: h1.x1,
+              y1,
+              w,
+              h,
+              entIds: [h1.entId, h2.entId, vL.entId, vR.entId],
+            });
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * 色・ハッチングに依存しない幾何ルールで非構造要素（図面枠/欄外・記号枠/断面記号・対角線×）を判定する。
+ * CadDocument オブジェクト単位で WeakMap キャッシュされる。
+ */
+export function analyzeNonStructuralEntities(
+  cadData: CadDocument
+): NonStructuralAnalysis {
+  const cached = nonStructuralCache.get(cadData);
+  if (cached) return cached;
+
+  const sheetFrameIds = new Set<string>();
+  const symbolBoxIds = new Set<string>();
+  const crossDiagIds = new Set<string>();
+
+  const entities = cadData?.entities || [];
+  const layerMap = new Map<string, CadLayer>();
+  for (const l of cadData?.layers || []) {
+    layerMap.set(l.id, l);
+  }
+
+  let docMinX = Infinity;
+  let docMaxX = -Infinity;
+  let docMinY = Infinity;
+  let docMaxY = -Infinity;
+
+  const lineSegs: RawSegRec[] = [];
+  const diagSegs: RawSegRec[] = [];
+  const rectBoxes: RectBoxRec[] = [];
+  const circles: { entId: string; cx: number; cy: number; r: number }[] = [];
+  const semiArcs: {
+    entId: string;
+    cx: number;
+    cy: number;
+    r: number;
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  }[] = [];
+  const texts: { x: number; y: number; text: string; fontSize: number }[] = [];
+  const gridXCoords: number[] = [];
+  const gridYCoords: number[] = [];
+
+  for (const ent of entities) {
+    if (ent.type === "text") {
+      texts.push({
+        x: ent.position.x,
+        y: ent.position.y,
+        text: (ent.text || "").trim(),
+        fontSize: Number.isFinite(ent.fontSize) && ent.fontSize > 0 ? ent.fontSize : 12,
+      });
+      continue;
+    }
+    if (ent.type === "leader" || ent.type === "cloud" || ent.type === "hatch") {
+      continue;
+    }
+
+    const bb = getEntityBBox(ent);
+    if (bb) {
+      if (bb.minX < docMinX) docMinX = bb.minX;
+      if (bb.maxX > docMaxX) docMaxX = bb.maxX;
+      if (bb.minY < docMinY) docMinY = bb.minY;
+      if (bb.maxY > docMaxY) docMaxY = bb.maxY;
+    }
+
+    const baseCat = classifyEntityForExtraction(ent, layerMap);
+    if (baseCat === "gridAxis") {
+      if (ent.type === "line" || ent.type === "gridAxis") {
+        const dx = Math.abs(ent.p2.x - ent.p1.x);
+        const dy = Math.abs(ent.p2.y - ent.p1.y);
+        const len = Math.hypot(dx, dy);
+        if (len >= 20) {
+          if (dx <= Math.max(2, len * 0.03)) gridXCoords.push((ent.p1.x + ent.p2.x) / 2);
+          else if (dy <= Math.max(2, len * 0.03)) gridYCoords.push((ent.p1.y + ent.p2.y) / 2);
+        }
+      }
+      continue;
+    }
+    if (baseCat === "dimension") continue;
+
+    if (ent.type === "line") {
+      const dx = ent.p2.x - ent.p1.x;
+      const dy = ent.p2.y - ent.p1.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.5) continue;
+      const absDx = Math.abs(dx);
+      const absDy = Math.abs(dy);
+      const orthoTol = Math.max(0.8, len * 0.025);
+      const isH = absDy <= orthoTol && absDx > orthoTol;
+      const isV = absDx <= orthoTol && absDy > orthoTol;
+      const rec: RawSegRec = {
+        entId: ent.id,
+        x1: ent.p1.x,
+        y1: ent.p1.y,
+        x2: ent.p2.x,
+        y2: ent.p2.y,
+        len,
+        isH,
+        isV,
+      };
+      lineSegs.push(rec);
+      if (!isH && !isV && len >= 4) {
+        diagSegs.push(rec);
+      }
+    } else if (ent.type === "rect") {
+      const x0 = Math.min(ent.x, ent.x + ent.width);
+      const y0 = Math.min(ent.y, ent.y + ent.height);
+      const x1 = Math.max(ent.x, ent.x + ent.width);
+      const y1 = Math.max(ent.y, ent.y + ent.height);
+      const w = x1 - x0;
+      const h = y1 - y0;
+      if (w >= 2 && h >= 2) {
+        rectBoxes.push({ x0, y0, x1, y1, w, h, entIds: [ent.id] });
+      }
+    } else if (ent.type === "polyline" && ent.closed && ent.points.length === 4) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const p of ent.points) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      const w = maxX - minX;
+      const h = maxY - minY;
+      const tol = Math.max(2, Math.max(w, h) * 0.03);
+      const allOnBorder = ent.points.every(
+        (p) =>
+          (Math.abs(p.x - minX) <= tol || Math.abs(p.x - maxX) <= tol) &&
+          (Math.abs(p.y - minY) <= tol || Math.abs(p.y - maxY) <= tol)
+      );
+      if (allOnBorder && w >= 2 && h >= 2) {
+        rectBoxes.push({ x0: minX, y0: minY, x1: maxX, y1: maxY, w, h, entIds: [ent.id] });
+      }
+    } else if (ent.type === "circle") {
+      if (ent.radius >= 1) {
+        circles.push({ entId: ent.id, cx: ent.center.x, cy: ent.center.y, r: ent.radius });
+      }
+    } else if (ent.type === "arc") {
+      const ep = getArcEndpoints(ent);
+      if (ent.radius >= 1 && Math.abs(ep.sweep - Math.PI) <= 0.38) {
+        semiArcs.push({
+          entId: ent.id,
+          cx: ent.center.x,
+          cy: ent.center.y,
+          r: ent.radius,
+          x1: ep.x1,
+          y1: ep.y1,
+          x2: ep.x2,
+          y2: ep.y2,
+        });
+      }
+    }
+  }
+
+  const docW = Number.isFinite(docMinX) ? Math.max(1, docMaxX - docMinX) : 0;
+  const docH = Number.isFinite(docMinY) ? Math.max(1, docMaxY - docMinY) : 0;
+  const docMaxDim = Math.max(docW, docH);
+
+  if (docMaxDim > 20) {
+    // Reconstruct rectangles formed by 4 individual orthogonal line entities
+    const lineRects = reconstructAxisAlignedRects(lineSegs, docMaxDim);
+    for (const lr of lineRects) {
+      rectBoxes.push(lr);
+    }
+
+    // Rule 1: Outer Sheet Frame (paper ratio ~1:1.414, A4/A3/A2/A1)
+    const docRatio = Math.max(docW, docH) / Math.max(1, Math.min(docW, docH));
+    const isPaperRatioDoc = docRatio >= 1.18 && docRatio <= 1.68;
+
+    for (const rb of rectBoxes) {
+      const rRatio = Math.max(rb.w, rb.h) / Math.max(1, Math.min(rb.w, rb.h));
+      const nearOuter =
+        rb.w >= docW * 0.82 &&
+        rb.h >= docH * 0.82 &&
+        rb.x0 - docMinX <= docW * 0.08 &&
+        docMaxX - rb.x1 <= docW * 0.08 &&
+        rb.y0 - docMinY <= docH * 0.08 &&
+        docMaxY - rb.y1 <= docH * 0.08;
+      if (nearOuter && rRatio >= 1.18 && rRatio <= 1.68) {
+        for (const id of rb.entIds) sheetFrameIds.add(id);
+      }
+    }
+
+    if (isPaperRatioDoc) {
+      for (const s of lineSegs) {
+        if (s.isH && s.len >= docW * 0.72) {
+          const yMid = (s.y1 + s.y2) / 2;
+          if (yMid - docMinY <= docH * 0.06 || docMaxY - yMid <= docH * 0.06) {
+            sheetFrameIds.add(s.entId);
+          }
+        } else if (s.isV && s.len >= docH * 0.72) {
+          const xMid = (s.x1 + s.x2) / 2;
+          if (xMid - docMinX <= docW * 0.06 || docMaxX - xMid <= docW * 0.06) {
+            sheetFrameIds.add(s.entId);
+          }
+        }
+      }
+    }
+
+    // Rule 2: Title block / legend outside building grid intersection bbox + margin
+    const clusterTol = Math.max(20, docMaxDim * 0.006);
+    const ux = clusterCoords(gridXCoords, clusterTol);
+    const uy = clusterCoords(gridYCoords, clusterTol);
+    if (ux.length >= 2 && uy.length >= 2) {
+      const gMinX = ux[0];
+      const gMaxX = ux[ux.length - 1];
+      const gMinY = uy[0];
+      const gMaxY = uy[uy.length - 1];
+      const gW = gMaxX - gMinX;
+      const gH = gMaxY - gMinY;
+      if (gW >= docW * 0.15 || gH >= docH * 0.15) {
+        const padX = Math.max(gW * 0.25, docW * 0.04);
+        const padY = Math.max(gH * 0.25, docH * 0.04);
+        const bMinX = gMinX - padX;
+        const bMaxX = gMaxX + padX;
+        const bMinY = gMinY - padY;
+        const bMaxY = gMaxY + padY;
+
+        for (const ent of entities) {
+          if (sheetFrameIds.has(ent.id)) continue;
+          const baseCat = classifyEntityForExtraction(ent, layerMap);
+          if (baseCat === "annotation" || baseCat === "gridAxis") continue;
+          const bb = getEntityBBox(ent);
+          if (!bb) continue;
+          const strictlyOutside =
+            bb.maxX < bMinX ||
+            bb.minX > bMaxX ||
+            bb.maxY < bMinY ||
+            bb.minY > bMaxY;
+          if (strictlyOutside) {
+            sheetFrameIds.add(ent.id);
+          }
+        }
+      }
+    }
+
+    // Rule 3: Small symbol boxes (circle, small rect, capsule/pill oval) containing text + internal dividers
+    const smallMax = Math.max(docMaxDim * 0.09, 25);
+
+    // 3a: Small circles containing text
+    for (const c of circles) {
+      if (c.r > smallMax * 0.5) continue;
+      const hasText = texts.some(
+        (t) => Math.hypot(t.x - c.cx, t.y - c.cy) <= c.r * 1.25
+      );
+      if (!hasText) continue;
+      symbolBoxIds.add(c.entId);
+      for (const s of lineSegs) {
+        if (s.len > c.r * 2.2) continue;
+        if (
+          Math.hypot(s.x1 - c.cx, s.y1 - c.cy) <= c.r * 1.08 &&
+          Math.hypot(s.x2 - c.cx, s.y2 - c.cy) <= c.r * 1.08
+        ) {
+          symbolBoxIds.add(s.entId);
+        }
+      }
+    }
+
+    // 3b: Small rectangles containing text + internal divider lines
+    for (const rb of rectBoxes) {
+      if (rb.w > smallMax || rb.h > smallMax) continue;
+      const ratio = Math.max(rb.w, rb.h) / Math.max(1, Math.min(rb.w, rb.h));
+      if (ratio > 6) continue;
+      const pad = Math.max(rb.w, rb.h) * 0.18;
+      const hasText = texts.some(
+        (t) =>
+          t.x >= rb.x0 - pad &&
+          t.x <= rb.x1 + pad &&
+          t.y >= rb.y0 - pad &&
+          t.y <= rb.y1 + pad
+      );
+      if (!hasText) continue;
+      for (const id of rb.entIds) symbolBoxIds.add(id);
+
+      const inTol = Math.max(1.5, Math.min(rb.w, rb.h) * 0.08);
+      for (const s of lineSegs) {
+        if (s.len > Math.max(rb.w, rb.h) * 1.08) continue;
+        const inside =
+          Math.min(s.x1, s.x2) >= rb.x0 - inTol &&
+          Math.max(s.x1, s.x2) <= rb.x1 + inTol &&
+          Math.min(s.y1, s.y2) >= rb.y0 - inTol &&
+          Math.max(s.y1, s.y2) <= rb.y1 + inTol;
+        if (!inside) continue;
+        if ((s.isH && s.len >= rb.w * 0.72) || (s.isV && s.len >= rb.h * 0.72)) {
+          symbolBoxIds.add(s.entId);
+        }
+      }
+    }
+
+    // 3c: Capsule / pill ovals (2 semicircles + 2 parallel connecting lines) containing text
+    const smallSemiArcs = semiArcs.filter((a) => a.r <= smallMax * 0.5);
+    for (let i = 0; i < smallSemiArcs.length; i++) {
+      const a1 = smallSemiArcs[i];
+      for (let j = i + 1; j < smallSemiArcs.length; j++) {
+        const a2 = smallSemiArcs[j];
+        if (Math.abs(a1.r - a2.r) > Math.max(1, a1.r * 0.18)) continue;
+        const dist = Math.hypot(a2.cx - a1.cx, a2.cy - a1.cy);
+        const avgR = (a1.r + a2.r) / 2;
+        if (dist < avgR * 0.3 || dist > avgR * 9) continue;
+
+        const hasText = texts.some(
+          (t) => pointToSegDist2D(t.x, t.y, a1.cx, a1.cy, a2.cx, a2.cy) <= avgR * 1.25
+        );
+        if (!hasText) continue;
+
+        const uxAxis = (a2.cx - a1.cx) / dist;
+        const uyAxis = (a2.cy - a1.cy) / dist;
+        const nxAxis = -uyAxis;
+        const nyAxis = uxAxis;
+
+        // Look for 2 parallel lines at offset +avgR and -avgR
+        let posLine: RawSegRec | null = null;
+        let negLine: RawSegRec | null = null;
+        const offTol = Math.max(1.5, avgR * 0.25);
+
+        for (const s of lineSegs) {
+          if (Math.abs(s.len - dist) > Math.max(2, dist * 0.28 + avgR * 0.4)) continue;
+          const sx = (s.x2 - s.x1) / s.len;
+          const sy = (s.y2 - s.y1) / s.len;
+          const parallel = Math.abs(sx * uxAxis + sy * uyAxis) >= 0.96;
+          if (!parallel) continue;
+          const mx = (s.x1 + s.x2) / 2 - a1.cx;
+          const my = (s.y1 + s.y2) / 2 - a1.cy;
+          const normalOff = mx * nxAxis + my * nyAxis;
+          const alongProj = mx * uxAxis + my * uyAxis;
+          if (alongProj < -avgR * 0.4 || alongProj > dist + avgR * 0.4) continue;
+          if (Math.abs(normalOff - avgR) <= offTol) posLine = s;
+          else if (Math.abs(normalOff + avgR) <= offTol) negLine = s;
+        }
+
+        if (posLine && negLine) {
+          symbolBoxIds.add(a1.entId);
+          symbolBoxIds.add(a2.entId);
+          symbolBoxIds.add(posLine.entId);
+          symbolBoxIds.add(negLine.entId);
+          // Internal divider lines inside capsule
+          for (const s of lineSegs) {
+            if (s.len > dist + avgR * 2.2) continue;
+            if (
+              pointToSegDist2D(s.x1, s.y1, a1.cx, a1.cy, a2.cx, a2.cy) <= avgR * 1.05 &&
+              pointToSegDist2D(s.x2, s.y2, a1.cx, a1.cy, a2.cx, a2.cy) <= avgR * 1.05
+            ) {
+              symbolBoxIds.add(s.entId);
+            }
+          }
+        }
+      }
+    }
+
+    // Rule 4: X diagonal pairs matching closed rectangle corners
+    for (const rb of rectBoxes) {
+      if (rb.w < 5 || rb.h < 5) continue;
+      // Skip outer sheet frame rects
+      if (rb.entIds.some((id) => sheetFrameIds.has(id))) continue;
+      const tol = Math.max(2, Math.min(rb.w, rb.h) * 0.07);
+      let d1: RawSegRec | null = null;
+      let d2: RawSegRec | null = null;
+
+      for (const s of diagSegs) {
+        const hitBLTR =
+          (Math.hypot(s.x1 - rb.x0, s.y1 - rb.y0) <= tol &&
+            Math.hypot(s.x2 - rb.x1, s.y2 - rb.y1) <= tol) ||
+          (Math.hypot(s.x2 - rb.x0, s.y2 - rb.y0) <= tol &&
+            Math.hypot(s.x1 - rb.x1, s.y1 - rb.y1) <= tol);
+        if (hitBLTR) {
+          d1 = s;
+          continue;
+        }
+        const hitTLBR =
+          (Math.hypot(s.x1 - rb.x0, s.y1 - rb.y1) <= tol &&
+            Math.hypot(s.x2 - rb.x1, s.y2 - rb.y0) <= tol) ||
+          (Math.hypot(s.x2 - rb.x0, s.y2 - rb.y1) <= tol &&
+            Math.hypot(s.x1 - rb.x1, s.y1 - rb.y0) <= tol);
+        if (hitTLBR) {
+          d2 = s;
+        }
+      }
+
+      if (d1 && d2) {
+        crossDiagIds.add(d1.entId);
+        crossDiagIds.add(d2.entId);
+      }
+    }
+
+    // Rule 5: Section cut marks near short uppercase labels (/^[A-Z](')?$/)
+    const sectionLabelRe = /^[A-Z](')?$/;
+    for (const t of texts) {
+      if (!sectionLabelRe.test(t.text)) continue;
+      const radius = Math.max(t.fontSize * 3.8, docMaxDim * 0.025, 22);
+      const maxSegLen = radius * 1.75;
+      const nearSegs = lineSegs.filter(
+        (s) =>
+          s.len >= 1 &&
+          s.len <= maxSegLen &&
+          (Math.hypot(s.x1 - t.x, s.y1 - t.y) <= radius ||
+            Math.hypot(s.x2 - t.x, s.y2 - t.y) <= radius)
+      );
+      if (nearSegs.length < 2) continue;
+
+      const joinTol = Math.max(2, radius * 0.16);
+      for (let i = 0; i < nearSegs.length; i++) {
+        const a = nearSegs[i];
+        const aEnds = [
+          { x: a.x1, y: a.y1, ox: a.x2, oy: a.y2 },
+          { x: a.x2, y: a.y2, ox: a.x1, oy: a.y1 },
+        ];
+        for (let j = i + 1; j < nearSegs.length; j++) {
+          const b = nearSegs[j];
+          const bEnds = [
+            { x: b.x1, y: b.y1, ox: b.x2, oy: b.y2 },
+            { x: b.x2, y: b.y2, ox: b.x1, oy: b.y1 },
+          ];
+          let matched = false;
+          for (const ae of aEnds) {
+            for (const be of bEnds) {
+              if (Math.hypot(ae.x - be.x, ae.y - be.y) > joinTol) continue;
+              const vaX = (ae.ox - ae.x) / a.len;
+              const vaY = (ae.oy - ae.y) / a.len;
+              const vbX = (be.ox - be.x) / b.len;
+              const vbY = (be.oy - be.y) / b.len;
+              const dot = vaX * vbX + vaY * vbY;
+              const isLShape = Math.abs(dot) <= 0.25;
+              const lenRatio = Math.min(a.len, b.len) / Math.max(a.len, b.len);
+              const isArrowHead = dot >= 0.4 && dot <= 0.97 && lenRatio >= 0.6;
+              if (isLShape || isArrowHead) {
+                symbolBoxIds.add(a.entId);
+                symbolBoxIds.add(b.entId);
+                matched = true;
+                break;
+              }
+            }
+            if (matched) break;
+          }
+        }
+      }
+    }
+  }
+
+  const result: NonStructuralAnalysis = {
+    sheetFrameIds,
+    symbolBoxIds,
+    crossDiagIds,
+  };
+  nonStructuralCache.set(cadData, result);
+  return result;
+}
+
+export function classifyEntityWithContext(
+  ent: CadEntity,
+  layerMap: Map<string, CadLayer>,
+  analysis?: NonStructuralAnalysis
+): ExtractedEntityCategory {
+  const base = classifyEntityForExtraction(ent, layerMap);
+  if (base === "annotation" || base === "gridAxis" || base === "dimension") {
+    return base;
+  }
+  if (analysis) {
+    if (analysis.sheetFrameIds.has(ent.id)) return "sheetFrame";
+    if (analysis.crossDiagIds.has(ent.id)) return "crossDiag";
+    if (analysis.symbolBoxIds.has(ent.id)) return "symbolBox";
+  }
+  return base;
+}
+
+export interface PickedEntityInfo {
+  entityId: string;
+  entityType: CadEntity["type"];
+  category: ExtractedEntityCategory;
+  color: string;
+  lineStyle: string;
+  layerId: string;
+  layerName: string;
+}
+
+export function findNearestEntityAtPoint(
+  cadData: CadDocument,
+  worldPt: { x: number; y: number },
+  toleranceWorld: number
+): PickedEntityInfo | null {
+  const layerMap = new Map<string, CadLayer>();
+  for (const l of cadData?.layers || []) layerMap.set(l.id, l);
+  const analysis = analyzeNonStructuralEntities(cadData);
+
+  let bestDist = Math.max(0.5, toleranceWorld);
+  let bestEnt: CadEntity | null = null;
+
+  for (const ent of cadData?.entities || []) {
+    if (
+      ent.type === "text" ||
+      ent.type === "leader" ||
+      ent.type === "cloud" ||
+      ent.type === "hatch"
+    ) {
+      continue;
+    }
+    let d = Infinity;
+    if (ent.type === "line" || ent.type === "gridAxis" || ent.type === "dimension") {
+      d = pointToSegDist2D(worldPt.x, worldPt.y, ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y);
+    } else if (ent.type === "rect") {
+      const x0 = ent.x;
+      const y0 = ent.y;
+      const x1 = x0 + ent.width;
+      const y1 = y0 + ent.height;
+      d = Math.min(
+        pointToSegDist2D(worldPt.x, worldPt.y, x0, y0, x1, y0),
+        pointToSegDist2D(worldPt.x, worldPt.y, x1, y0, x1, y1),
+        pointToSegDist2D(worldPt.x, worldPt.y, x1, y1, x0, y1),
+        pointToSegDist2D(worldPt.x, worldPt.y, x0, y1, x0, y0)
+      );
+    } else if (ent.type === "polyline" && ent.points.length >= 2) {
+      for (let i = 1; i < ent.points.length; i++) {
+        const segD = pointToSegDist2D(
+          worldPt.x,
+          worldPt.y,
+          ent.points[i - 1].x,
+          ent.points[i - 1].y,
+          ent.points[i].x,
+          ent.points[i].y
+        );
+        if (segD < d) d = segD;
+      }
+      if (ent.closed) {
+        const first = ent.points[0];
+        const last = ent.points[ent.points.length - 1];
+        const closeD = pointToSegDist2D(worldPt.x, worldPt.y, last.x, last.y, first.x, first.y);
+        if (closeD < d) d = closeD;
+      }
+    } else if (ent.type === "circle") {
+      d = Math.abs(Math.hypot(worldPt.x - ent.center.x, worldPt.y - ent.center.y) - ent.radius);
+    } else if (ent.type === "arc") {
+      const radialD = Math.abs(
+        Math.hypot(worldPt.x - ent.center.x, worldPt.y - ent.center.y) - ent.radius
+      );
+      if (radialD < bestDist) {
+        const ang = Math.atan2(worldPt.y - ent.center.y, worldPt.x - ent.center.x);
+        const norm = (a: number) => ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        const s = norm(ent.startAngle);
+        const e = norm(ent.endAngle);
+        const p = norm(ang);
+        const inSweep = s <= e ? p >= s && p <= e : p >= s || p <= e;
+        if (inSweep) d = radialD;
+      }
+    }
+
+    if (d < bestDist) {
+      bestDist = d;
+      bestEnt = ent;
+    }
+  }
+
+  if (!bestEnt) return null;
+  const attrs = getEntityEffectiveAttributes(bestEnt, layerMap);
+  return {
+    entityId: bestEnt.id,
+    entityType: bestEnt.type,
+    category: classifyEntityWithContext(bestEnt, layerMap, analysis),
+    ...attrs,
+  };
+}
+
 export interface ExtractionCategoryCounts {
   design: number;
   dimension: number;
   gridAxis: number;
   dashed: number;
+  sheetFrame: number;
+  symbolBox: number;
+  crossDiag: number;
   excludedByLayer: number;
+  excludedByAttribute: number;
 }
 
 function entityIntersectsBounds(
@@ -652,15 +1552,19 @@ export function extractCroppedSegmentsAndCircles(
   circles: CroppedCircle2D[];
   counts: ExtractionCategoryCounts;
   layerCounts: Record<string, number>;
+  excludedEntityIds: Set<string>;
 } {
   const maxSegments = opts?.maxSegments ?? 360;
   const maxCircles = opts?.maxCircles ?? 80;
   const f = normalizeEntityFilter(opts?.filter);
   const excludedLayerSet = new Set(f.excludedLayerIds);
+  const excludedColorSet = new Set(f.excludedColors.map((c) => normalizeColorKey(c)));
+  const excludedStyleSet = new Set(f.excludedLineStyles.map((s) => s.toLowerCase()));
   const layerMap = new Map<string, CadLayer>();
   for (const l of cadData?.layers || []) {
     layerMap.set(l.id, l);
   }
+  const nonStructAnalysis = analyzeNonStructuralEntities(cadData);
 
   const minX = Math.min(bounds.x, bounds.x + bounds.width);
   const maxX = Math.max(bounds.x, bounds.x + bounds.width);
@@ -670,12 +1574,17 @@ export function extractCroppedSegmentsAndCircles(
   const entities = cadData?.entities || [];
   const rawSegments: CroppedSegment2D[] = [];
   const circles: CroppedCircle2D[] = [];
+  const excludedEntityIds = new Set<string>();
   const counts: ExtractionCategoryCounts = {
     design: 0,
     dimension: 0,
     gridAxis: 0,
     dashed: 0,
+    sheetFrame: 0,
+    symbolBox: 0,
+    crossDiag: 0,
     excludedByLayer: 0,
+    excludedByAttribute: 0,
   };
   const layerCounts: Record<string, number> = {};
 
@@ -687,7 +1596,7 @@ export function extractCroppedSegmentsAndCircles(
   };
 
   for (const ent of entities) {
-    const category = classifyEntityForExtraction(ent, layerMap);
+    const category = classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
     if (category === "annotation") continue;
     if (!entityIntersectsBounds(ent, minX, maxX, minY, maxY, bounds)) continue;
 
@@ -696,12 +1605,32 @@ export function extractCroppedSegmentsAndCircles(
 
     if (excludedLayerSet.has(ent.layerId)) {
       counts.excludedByLayer += 1;
+      excludedEntityIds.add(ent.id);
       continue;
     }
-    if (category === "dimension" && !f.includeDimensions) continue;
-    if (category === "gridAxis" && !f.includeGridAxes) continue;
-    if (category === "dashed" && !f.includeDashedLines) continue;
-    if (category === "design" && !f.includeDesignLines) continue;
+
+    const attrs = getEntityEffectiveAttributes(ent, layerMap);
+    if (
+      excludedColorSet.has(attrs.color) ||
+      excludedStyleSet.has(attrs.lineStyle)
+    ) {
+      counts.excludedByAttribute += 1;
+      excludedEntityIds.add(ent.id);
+      continue;
+    }
+
+    if (
+      (category === "dimension" && !f.includeDimensions) ||
+      (category === "gridAxis" && !f.includeGridAxes) ||
+      (category === "dashed" && !f.includeDashedLines) ||
+      (category === "design" && !f.includeDesignLines) ||
+      (category === "sheetFrame" && !f.includeSheetFrame) ||
+      (category === "symbolBox" && !f.includeSymbolBoxes) ||
+      (category === "crossDiag" && !f.includeCrossDiags)
+    ) {
+      excludedEntityIds.add(ent.id);
+      continue;
+    }
 
     if (ent.type === "line" || ent.type === "gridAxis" || ent.type === "dimension") {
       pushSeg(ent.id, ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y);
@@ -768,5 +1697,6 @@ export function extractCroppedSegmentsAndCircles(
     circles,
     counts,
     layerCounts,
+    excludedEntityIds,
   };
 }

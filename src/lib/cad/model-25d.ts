@@ -1,6 +1,7 @@
 import type { CadDocument, CadEntity } from "./types";
 import {
-  classifyEntityForExtraction,
+  analyzeNonStructuralEntities,
+  classifyEntityWithContext,
   extractCroppedSegmentsAndCircles,
   type DrawingViewDefinition,
   type SectionOrientationAxis,
@@ -541,22 +542,31 @@ export function build25DScene(
     const oy = Number.isFinite(d.originY) ? d.originY : 0;
     const baseZ = Number.isFinite(d.baseElevationMm) ? d.baseElevationMm : 0;
 
-    // Build layer map and prefer design/dashed geometry over dimension/gridAxis auxiliary lines
+    // Build layer map and prefer design/dashed geometry over auxiliary & non-structural elements
     const layerMap = new Map(
       (d.cadData?.layers || []).map((l) => [l.id, l] as const)
     );
+    const nonStructAnalysis = d.cadData
+      ? analyzeNonStructuralEntities(d.cadData)
+      : undefined;
     const nonAnnot = entities.filter(
       (e) => e.type !== "text" && e.type !== "leader"
     );
     const hasPrimaryGeometry = nonAnnot.some((e) => {
-      const cat = classifyEntityForExtraction(e, layerMap);
+      const cat = classifyEntityWithContext(e, layerMap, nonStructAnalysis);
       return cat === "design" || cat === "dashed";
     });
     const sorted = [...nonAnnot]
       .filter((e) => {
         if (!hasPrimaryGeometry) return true;
-        const cat = classifyEntityForExtraction(e, layerMap);
-        return cat !== "dimension" && cat !== "gridAxis";
+        const cat = classifyEntityWithContext(e, layerMap, nonStructAnalysis);
+        return (
+          cat !== "dimension" &&
+          cat !== "gridAxis" &&
+          cat !== "sheetFrame" &&
+          cat !== "symbolBox" &&
+          cat !== "crossDiag"
+        );
       })
       .sort((a, b) => entityWeight(b) - entityWeight(a));
 
