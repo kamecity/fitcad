@@ -148,6 +148,9 @@ export function normalizeLegalNoticeConfig(raw: unknown): LegalNoticeConfig {
     operatingEnvironment: pickNonEmptyString(
       src.operatingEnvironment,
       DEFAULT_LEGAL_NOTICE.operatingEnvironment
+    ).replace(
+      /Canvas 2D および Web Worker が有効なブラウザ環境/g,
+      "最新の標準Web機能が有効なブラウザ環境"
     ),
     effectiveDate: pickNonEmptyString(
       src.effectiveDate,
