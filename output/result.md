@@ -1887,3 +1887,56 @@
 - `src/lib/auth-guard.ts`
 - `src/proxy.ts`
 - `output/result.md`
+
+
+## 36. `/sysadmin` 認証の通常ユーザー分離・専用ログイン（`/sysadmin/login`）・IP/承認端末 OR ゲート統一
+
+### 実施内容
+1. **システム管理専用セッション Cookie の分離（`src/lib/session.ts`）**
+   - 通常ユーザー用 Cookie（`fitcad_session`）とは独立した専用 Cookie `fitcad_sysadmin_session`（`HttpOnly` / `SameSite=Lax` / 本番 `Secure` / `Path=/` / 有効期限 12 時間）を追加。
+   - HMAC 署名入力に `sysadmin:` プレフィックスを付与してドメイン分離し、通常ユーザー用トークンとの流用・干渉を完全防止。
+2. **固定 IP または承認済み端末の OR 条件ゲート（`src/lib/auth-guard.ts` / `src/proxy.ts`）**
+   - `evaluateSysadminGate()` を新設し、`ADMIN_ALLOWED_IPS`（`43.244.58.126`）または `ADMIN_ALLOWED_DEVICE_IDS` または DB `AdminApprovedDevice`（`isActive: true`）の OR 条件で `/sysadmin`・`/sysadmin/login`・`/api/sysadmin/*` の入口を判定。
+   - 両方不一致時は `Set-Cookie` 非付与の **0バイト HTTP 404**（`x-robots-tag: noindex, nofollow, noarchive`・`cache-control: no-store`）を返し、`[sysadmin-guard]` に非PII理由コード（`ip_or_device_mismatch`）を出力。
+   - ゲート通過時のみ、未ログインまたは無効セッションの `/sysadmin` ページアクセスを専用ログイン画面 `/sysadmin/login` へリダイレクトし、`/api/sysadmin/*`（認証API除く）は 0バイト HTTP 404（`no_session` / `invalid_session`）を返却。
+3. **システム管理専用ログイン画面・認証 API の新設と UI 分離**
+   - 専用ログイン画面：`src/app/sysadmin/login/page.tsx`・`SysadminLoginClient.tsx`（**本番専用ログイン URL：`https://fitcad.app/sysadmin/login`**、通常 `/login` への導線なし）。
+   - 専用認証 API：`POST /api/sysadmin/auth/google`（`SYSADMIN_EMAIL || INITIAL_SYSADMIN_EMAIL` 厳密一致のみ専用 Cookie 発行、不一致時は 0バイト HTTP 404＋`email_mismatch` ログ）、`POST /api/sysadmin/auth/logout`（`fitcad_sysadmin_session` のみ削除）、ローカル開発限定 `POST /api/sysadmin/auth/dev-login`（本番は 0バイト HTTP 404）。
+   - `src/app/sysadmin/page.tsx`・`SysadminClient.tsx`：通常会員ヘッダーから切り離したシステム管理専用ヘッダー（専用ログアウト付き）へ変更し、「承認済み端末管理」タブに現在ブラウザの `fitcad_device_id` 自動入力ボタンを追加。
+   - `src/components/MemberHeader.tsx`：通常ユーザー向けヘッダーから `/sysadmin` リンクを完全撤去。
+   - `src/app/api/sysadmin/impersonate/route.ts`・`stop-impersonate/route.ts`：代理ログイン時に `fitcad_sysadmin_session` を維持したまま `fitcad_session` のみ発行・削除する分離仕様へ更新。
+
+### 検証・本番デプロイ結果
+- ローカル検証：`npx next typegen` / `npm run generate:manual` / `npm run verify:i18n` / `npx tsc --noEmit` / `npm run lint` / `npm run verify:jww` / `npm run build` すべて PASS（全66ルート正常ビルド）
+- ローカル E2E（`verify-sysadmin-separated-auth.mjs`）：全7シナリオ PASS
+  1. 未承認 IP かつ未承認端末 → `/sysadmin`・`/sysadmin/login`・`/api/sysadmin/overview`・`POST /api/sysadmin/auth/google` すべて 0バイト HTTP 404（ステルスヘッダ・`set-cookie` なし・`content-type` なし）
+  2. 許可 IP（`43.244.58.126`）・未ログイン → `/sysadmin` が `/sysadmin/login`（HTTP 200）へリダイレクト
+  3. 通常 `/login` ログイン済み（`fitcad_session` 保有）のみ → `/sysadmin` は引き続き `/sysadmin/login` へリダイレクト、`/api/sysadmin/overview` は 0バイト HTTP 404、通常ヘッダーに `/sysadmin` リンクなし
+  4. 別アカウントでの専用ログイン試行 → 0バイト HTTP 404 拒否
+  5. `ryosuke.kamei@gmail.com` 専用ログイン → `/sysadmin`・`/api/sysadmin/overview` ともに HTTP 200
+  6. 承認済み端末登録 → 外部 IP（`203.0.113.99`）からのアクセス通過（OR 条件動作）を確認後、一時端末を削除
+  7. 専用ログアウト → `fitcad_sysadmin_session` のみ削除され `fitcad_session` は維持
+- GitHub `origin/main` プッシュ（コミット `4fdb73b`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `85ca9c80-d521-4fb5-b13a-d28fdc371b8a`）`SUCCESS`
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00006-k7z`**
+- **本番専用ログイン URL**：**`https://fitcad.app/sysadmin/login`**
+- **本番実測（`43.244.58.126`・未認証）**：
+  - `GET https://fitcad.app/sysadmin` → **`307 Location: /sysadmin/login`**
+  - `GET https://fitcad.app/sysadmin/login` → **`200`**（「FitCAD システム管理ログイン」表示確認）
+  - `GET https://fitcad.app/api/sysadmin/overview` → **`404`（0バイト）**
+
+### 変更・新規作成ファイル一覧
+- `..\common\ENVIRONMENT.md`
+- `src/lib/session.ts`
+- `src/lib/auth-guard.ts`
+- `src/proxy.ts`
+- `src/app/sysadmin/page.tsx`
+- `src/app/sysadmin/SysadminClient.tsx`
+- `src/app/sysadmin/login/page.tsx`（新規）
+- `src/app/sysadmin/login/SysadminLoginClient.tsx`（新規）
+- `src/app/api/sysadmin/auth/google/route.ts`（新規）
+- `src/app/api/sysadmin/auth/logout/route.ts`（新規）
+- `src/app/api/sysadmin/auth/dev-login/route.ts`（新規）
+- `src/app/api/sysadmin/impersonate/route.ts`
+- `src/app/api/sysadmin/stop-impersonate/route.ts`
+- `src/components/MemberHeader.tsx`
+- `output/result.md`
