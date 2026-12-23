@@ -2367,3 +2367,44 @@
 - `src/app/v/[token]/PublicQrViewerClient.tsx`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+---
+
+## 45. 図面取込のシンプル化（ZIP廃止・複数選択のみ）、`/sysadmin`・`/settings` のユーザー追加・管理画面実装（2026-12-23）
+
+### 実施概要
+1. **図面取込のシンプル化（ZIP廃止・`.dxf` / `.jww` 複数選択のみ）**
+   - `src/lib/cad/zip-import.ts` を削除。なお `jszip`（`/api/drawings/export-zip` で使用）および `iconv-lite`（`src/lib/cad/jww-dxf.ts` で使用）は既存機能で必須のため `package.json` で維持。
+   - `src/app/api/drawings/import/route.ts`：ZIP展開・フォルダ自動作成・UTF-8/CP932判別・ZIPボム対策の分岐をすべて撤去。`.dxf` / `.jww` の複数ファイル（`files` / 後方互換 `file`）を現在のプロジェクト（または選択中フォルダ）へそのまま格納し、`.zip` 等の対象外形式はスキップ計上。
+   - `src/app/projects/ProjectsClient.tsx`：`<input type="file" accept=".dxf,.jww" multiple />` へ変更。ファイル選択後〜API応答までは `disabled`＋スピナー（`Loader2 animate-spin`）＋`取込中 (N件)...` 表示を出し、完了後に取込成功件数・スキップ件数を通知。
+2. **`/sysadmin` 側の「ユーザー追加」機能（テナント単位モーダル＋API）**
+   - `src/app/api/sysadmin/tenants/[tenantId]/users/route.ts`（新規）＋ `src/proxy.ts` 登録：表示名・正規化済みGoogleメールアドレス（同一テナント重複チェック）・ロール（`OWNER` / `ADMIN` / `MEMBER`）で直接追加可能。プラン上限到達時は `allowOverLimit` 確認フラグ必須で安全制御。
+   - `src/app/sysadmin/SysadminClient.tsx`：テナント一覧の各行に **`ユーザー追加`** ボタンと専用モーダルを追加。上限到達時は警告と確認チェックボックス **`上限超過を確認の上で追加する`** を必須化。追加後は対象テナントを自動展開してユーザー数・メンバー一覧を即座に再取得。
+3. **利用ユーザー側の「ユーザー管理」画面（`/settings`・`OWNER` / `ADMIN` 限定）**
+   - `src/app/api/settings/members/route.ts`（新規：`GET` / `POST`）・`src/app/api/settings/members/[membershipId]/route.ts`（新規：`PATCH` / `DELETE`）＋ `src/proxy.ts` 登録：`membershipRole` が `OWNER` / `ADMIN` 以外（`MEMBER` 等）は 0バイト HTTP 404 で遮断。重複メール防止・プラン上限到達ブロック・`ADMIN` による `OWNER` 変更/付与禁止・`OWNER` 自身削除禁止・最後の `OWNER` 降格/削除禁止を実装。
+   - `src/app/settings/SettingsClient.tsx`：`OWNER` / `ADMIN` のみに **`ユーザー管理`** セクションを表示（`MEMBER` には完全非表示）。利用枠バッジ・上限到達バナー・メンバー追加フォーム・一覧テーブル（表示名・Googleメール・ロール切替・削除ボタン・各種ガード無効化）を実装。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い新規起動なし。
+- 静的検証：`npx next typegen` / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（エラー0・警告0） / `npm run verify:jww`（公式サンプル15件含む全通過） / `npm run generate:manual`（`sig=8a159998d12c`） / `npm run build`（全67ルート）すべて PASS。
+- クリーンルーム確認：`zip-import` / `accept=".zip` / 他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad`）**0件**。
+- GitHub `origin/main` プッシュ（コミット `a0522b6`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `cf2bf7c5-4275-44b3-a0f2-83a84402ab6b`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00015-jw8`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `GET /`・`/pricing`・`/login`：`200`
+  - 未認証 0バイト HTTP 404：`/api/settings/members`・`/api/settings/members/dummy123`・`/api/sysadmin/tenants/dummy123/users`・`/api/drawings/import`・`/projects`・`/settings`・`/no-such-path-check-t45` すべて `404`（`0 bytes`, `x-robots-tag: noindex, nofollow, noarchive`）
+- ※認証後画面（図面取込ダイアログ・`/sysadmin` ユーザー追加モーダル・`/settings` ユーザー管理の `OWNER`/`ADMIN`/`MEMBER` 出し分け）のブラウザ実操作は Google OAuth が必要かつ Chrome DevTools リモートデバッグ未有効のため、本番 `https://fitcad.app` での手動確認対象。
+
+### 変更・新規・削除ファイル一覧
+- `src/lib/cad/zip-import.ts`（削除）
+- `src/app/api/drawings/import/route.ts`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/proxy.ts`
+- `src/app/api/sysadmin/tenants/[tenantId]/users/route.ts`（新規）
+- `src/app/sysadmin/SysadminClient.tsx`
+- `src/app/api/settings/members/route.ts`（新規）
+- `src/app/api/settings/members/[membershipId]/route.ts`（新規）
+- `src/app/settings/SettingsClient.tsx`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
