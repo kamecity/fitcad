@@ -1940,3 +1940,54 @@
 - `src/app/api/sysadmin/stop-impersonate/route.ts`
 - `src/components/MemberHeader.tsx`
 - `output/result.md`
+
+---
+
+## 37. A3混在 `.jww` からのレイヤー非依存領域切り出し＋基準点合わせ3Dモデル生成（2026-12-23）
+
+### 実施概要
+1枚に複数図面・異縮尺（基礎伏図 1/100 と基礎断面図 1/50 など）がレイヤー分けなしで混在する `.jww` 図面に対し、元の `Drawing.cadData` を一切書き換えずに「矩形領域切り出し → 縮尺指定または2点実長キャリブレーション → 通り芯/GL基準点合わせ」の3ステップで 3D モデル合成できる機能を実装・本番反映しました。
+
+### データ構造（非破壊メタ情報）
+- `prisma/schema.prisma`：`model Drawing` に `drawingViewsJson Json @default("[]")` を追加（Migration 15: `20261223160000_add_drawing_views_json`、ローカル DB および本番 Cloud SQL ともに全15マイグレーション適用済み）。
+- `DrawingViewDefinition`（`src/lib/cad/drawing-views.ts`）：
+  - `id`, `label`, `sourceDrawingId`, `kind`（`plan` | `section` | `detail`）, `discipline`
+  - `cropBounds`：`{ x, y, width, height }`（元図面座標系上の切り出し矩形）
+  - `scale`：`{ scaleDenominator, sourceSheetScaleDenominator, calibrationFactor, calibrationMode, twoPoint? }`
+  - `planAnchor`：`{ x, y, gridLabelX, gridLabelY, elevationMm, extrusionHeightMm }`
+  - `sectionAnchor`：`{ x, y, gridLabel, levelLabel, elevationMm, orientationAxis, planeOffsetMm }`
+- `PATCH /api/drawings/[drawingId]`：`drawingViews` のみの更新時は `cadData`・`contentHash`・リビジョン履歴を変更せずに `drawingViewsJson` のみ保存します。
+
+### UI・エンジン変更
+- `src/lib/cad/drawing-views.ts`（新規）：縮尺係数計算、2点キャリブレーション、Liang-Barsky 矩形クリッピング、レイヤー非依存の図形抽出ヘルパーを実装。
+- `src/lib/cad/model-25d.ts`：`build25DScene` で `drawingViews` を持つ図面から切り出しビュー単位の実寸正規化・通り芯/GL基準点合わせ3D要素を生成（`drawingViews` が空の従来図面は既存挙動を維持）。
+- `src/lib/cad/model-viewer-3d.ts`：XZ/YZ 両軸の断面垂直プレーンおよびアンカー十字マーカー描画に対応。
+- `src/components/DrawingViewExtractorModal.tsx`（新規）：2Dキャンバス矩形クロップ・パン/ズーム/全体表示・2点キャリブレーション・基準点クリック・リアルタイム3D合成プレビュー（`ModelViewer3DCanvas`）を備えた3ステップモーダルを実装。React Hook ESLint（`react-hooks/set-state-in-effect`）エラーゼロを確認済み。
+- `src/app/clash-check/ClashCheckClient.tsx`：`領域切り出し3D合成` ボタンと図面別 `切り出し設定 (N)` ボタンを追加し、`key={target.id}` 指定で `DrawingViewExtractorModal` を統合。
+
+### 検証・本番デプロイ結果
+- 静的検証：`npx next typegen` / `npm run generate:manual`（`sig=3ad17a8058aa`） / `npm run verify:i18n`（9言語 54キー） / `npx tsc --noEmit` / `npm run lint`（エラー0・警告0） / `npm run verify:jww`（公式サンプル15件含む全通過） / `npm run build`（全66ルート正常ビルド）すべて PASS。
+- 混在 `.jww` E2E 検証（`verify-mixed-jww-3d-views.mjs`、`npx tsx` 実行）：全6ステップ PASS
+  1. 単一レイヤー（`0` のみ）・異縮尺（1/100 基礎伏図＋1/50 A-A断面）の A3 `.jww` 生成（14,998 bytes）
+  2. `/api/drawings/import` による取込（`entities=9`, `distinctLayers=1`, 元 `cadData` SHA-256 `ee240d91c4cc`）
+  3. 2点キャリブレーション検証（`measured=4000.0`, `actualMm=2000` → `factor=0.5000 (1/50)`）
+  4. 非破壊保存検証（保存後 `cadData` SHA-256 完全一致 `ee240d91c4cc`）
+  5. 3D合成検証（`boxes=5`, `verticalPlanes=1`, `Z=-1200..0mm`, `depth=1200mm`, `anchor=X1 / GL=0`）
+  6. `/clash-check` HTTP 200 確認および一時データ削除完了
+- ブラウザスモークテスト：Chrome リモートデバッグ（`DevToolsActivePort`）未有効のため `chrome_devtools` MCP 接続不可（手動ブラウザ確認待ち）。
+- GitHub `origin/main` プッシュ（コミット `271f5a1`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `19bf194f-a5c6-4c4b-b6e6-da03af4cd02f`）`SUCCESS`（`2026-12-23T07:15:15Z`）
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00007-qcg`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+
+### 変更・新規作成ファイル一覧
+- `prisma/schema.prisma`
+- `prisma/migrations/20261223160000_add_drawing_views_json/migration.sql`（新規）
+- `src/lib/cad/drawing-views.ts`（新規）
+- `src/lib/cad/model-25d.ts`
+- `src/lib/cad/model-viewer-3d.ts`
+- `src/lib/model-set-helper.ts`
+- `src/app/api/drawings/[drawingId]/route.ts`
+- `src/components/DrawingViewExtractorModal.tsx`（新規）
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `src/generated/manual-data.json`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
