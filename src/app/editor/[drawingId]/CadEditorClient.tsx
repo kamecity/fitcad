@@ -29,6 +29,7 @@ import {
   PanelRightOpen,
   Printer,
   QrCode,
+  Settings,
   Share2,
   Unlock,
   Users,
@@ -38,6 +39,7 @@ import {
   useAppPreferences,
   type UserDeviceSettingsMatrix,
 } from "@/components/AppPreferencesProvider";
+import { EditorWideSideAdColumn } from "@/components/AdSlot";
 import { CadToolIcon } from "@/components/CadToolIcon";
 import {
   CommentsListDrawer,
@@ -86,10 +88,12 @@ import {
   detectLayerInterferences,
   dist2D,
   findBestSnapPoint,
+  findEndpointOrIntersectionSnap,
   getEntityBoundingBox,
   pickEntityFromIndex,
   pointFromPolarDeg,
   rotateEntity,
+  scaleEntityAround,
   selectEntitiesByMarquee,
   translateEntity,
   type SnapCandidate,
@@ -107,6 +111,7 @@ import {
   computeDynamicZoomLimits,
   computeFitViewport,
   getTitleFrameWorldRect,
+  hitTestMeasurePinScreen,
   hitTestTeardropPinScreen,
   renderCadBaseScene,
   renderCadOverlayScene,
@@ -122,6 +127,8 @@ const EDITOR_CARRYOVER_STORAGE_KEY = "fitcad_editor_carryover_v1";
 
 export function CadEditorClient({
   drawingId,
+  tenantPlanType = "PERSONAL_FREE",
+  showsAds = true,
   currentProject = {
     id: "work",
     name: "作業用",
@@ -145,6 +152,8 @@ export function CadEditorClient({
   liveDynamicMeta,
 }: {
   drawingId: string;
+  tenantPlanType?: string;
+  showsAds?: boolean;
   currentProject?: {
     id: string;
     name: string;
@@ -186,8 +195,16 @@ export function CadEditorClient({
     shortcutsEnabled,
     showUndoRedoButtons,
     lineWidthMode,
+    editorLayout,
+    setEditorLayout,
+    operationMode,
+    setOperationMode,
     setDeviceSettings,
   } = useAppPreferences();
+  const isJwwStyle = operationMode === "jww_style";
+  const [showLayoutSettingsPopover, setShowLayoutSettingsPopover] = useState(false);
+  const [jwwScaleFactor, setJwwScaleFactor] = useState("1");
+  const [jwwAngleDeg, setJwwAngleDeg] = useState("0");
 
   useEffect(() => {
     if (initialDeviceSettings) {
@@ -356,6 +373,32 @@ export function CadEditorClient({
   );
   const [offsetSourceId, setOffsetSourceId] = useState<string | null>(null);
   const [measurePts, setMeasurePts] = useState<Point2D[]>([]);
+  const measurePtsRef = useRef<Point2D[]>([]);
+  const draggingMeasureIdxRef = useRef<0 | 1 | null>(null);
+  const bothBtnDragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    startZoom: number;
+    startWorldX: number;
+    startWorldY: number;
+    moved: boolean;
+  }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    startZoom: 1,
+    startWorldX: 0,
+    startWorldY: 0,
+    moved: false,
+  });
+  useEffect(() => {
+    measurePtsRef.current = measurePts;
+  }, [measurePts]);
 
   // Dynamic Input (Real-time Distance mm & Angle deg near rubber-band + Tab switching/locking)
   const [dynActiveField, setDynActiveField] = useState<"distance" | "angle">(
@@ -1370,12 +1413,24 @@ export function CadEditorClient({
         const basePt = draftPoints[0];
         const dx = Math.round((pt.x - basePt.x) * 10) / 10;
         const dy = Math.round((pt.y - basePt.y) * 10) / 10;
+        const scaleFactor = isJwwStyle ? Number(jwwScaleFactor) || 1 : 1;
+        const angleDeg = isJwwStyle ? Number(jwwAngleDeg) || 0 : 0;
+        const transformEnt = (ent: CadEntity): CadEntity => {
+          let next = ent;
+          if (Math.abs(scaleFactor - 1) > 1e-6 && scaleFactor > 0) {
+            next = scaleEntityAround(next, basePt, scaleFactor);
+          }
+          if (Math.abs(angleDeg) > 1e-6) {
+            next = rotateEntity(next, basePt, angleDeg);
+          }
+          return translateEntity(next, dx, dy);
+        };
         resetDynamicInput();
         if (tool === "move") {
           commitDocUpdate((prev) => ({
             ...prev,
             entities: prev.entities.map((ent) =>
-              selectedIds.has(ent.id) ? translateEntity(ent, dx, dy) : ent
+              selectedIds.has(ent.id) ? transformEnt(ent) : ent
             ),
           }));
           completeOperationAndReturnToSelect("move");
@@ -1384,7 +1439,7 @@ export function CadEditorClient({
           const copies = doc.entities
             .filter((ent) => selectedIds.has(ent.id))
             .map((ent, idx) => ({
-              ...translateEntity(ent, dx, dy),
+              ...transformEnt(ent),
               id: `cp-${Date.now()}-${idx}`,
             }));
           commitDocUpdate((prev) => ({
@@ -1810,6 +1865,9 @@ export function CadEditorClient({
       vp.zoom,
       offsetSourceId,
       offsetDistMm,
+      isJwwStyle,
+      jwwScaleFactor,
+      jwwAngleDeg,
       filletFirstLineId,
       filletRadiusMm,
       textContentInput,
@@ -2063,6 +2121,33 @@ export function CadEditorClient({
     if (isViewMode) {
       return "閲覧モード: ドラッグ・ホイール・2本指ピンチでパン/ズーム / [F]キー:全体表示 / コメント一覧の「コメント追加」でピンを配置";
     }
+    if (isJwwStyle) {
+      if (tool === "select") {
+        return "範囲選択: 左→右で包含 / 右→左で交差（右クリック: 端点と交点読取 / 両ボタンドラッグ: 拡大縮小とパン）";
+      }
+      if (tool === "move") {
+        if (selectedIds.size === 0) return "移動する図形を選択してください";
+        return draftPoints.length === 0 ? "基点を指示" : "移動先を指示";
+      }
+      if (tool === "copy") {
+        if (selectedIds.size === 0) return "複写する図形を選択してください";
+        return draftPoints.length === 0 ? "基点を指示" : "複写先を指示";
+      }
+      if (tool === "line") {
+        return draftPoints.length === 0
+          ? "始点を指示（右クリックで端点と交点読取）"
+          : "終点を指示（右クリックで端点と交点読取）";
+      }
+      if (tool === "measure") {
+        return measurePts.length === 0
+          ? "始点を指示"
+          : measurePts.length === 1
+            ? "終点を指示"
+            : "ピンをドラッグして距離を微調整できます";
+      }
+      if (draftPoints.length === 0) return "始点を指示";
+      return "次点を指示";
+    }
     return resolveToolStatusGuide(tool, {
       draftPointCount: draftPoints.length,
       hasOffsetSource: offsetSourceId !== null,
@@ -2075,6 +2160,7 @@ export function CadEditorClient({
     });
   }, [
     isViewMode,
+    isJwwStyle,
     pinAddMode,
     tool,
     draftPoints.length,
@@ -3453,6 +3539,61 @@ export function CadEditorClient({
     }));
   };
 
+  const subtoolPos = editorLayout.subtoolPosition;
+  const subtoolMode = editorLayout.subtoolDisplayMode;
+  const adSide: "left" | "right" = subtoolPos === "right" ? "left" : "right";
+  const mainToolbarPos = editorLayout.mainToolbarPosition;
+
+  const mainDraftingToolbar =
+    !isViewMode && mainToolbarPos !== "hidden" ? (
+      <nav
+        aria-label="作図ツールバー"
+        data-testid="editor-main-toolbar"
+        data-toolbar-position={mainToolbarPos}
+        className={`shrink-0 ${
+          mainToolbarPos === "bottom" ? "border-t" : "border-b"
+        } border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1 flex items-center gap-1 overflow-x-auto whitespace-nowrap`}
+      >
+        {CAD_TOOL_DEFINITIONS.map((item, idx) => {
+          const prevCategory =
+            idx > 0 ? CAD_TOOL_DEFINITIONS[idx - 1].category : item.category;
+          const showDivider = idx > 0 && prevCategory !== item.category;
+          const isActive = tool === item.id;
+
+          return (
+            <React.Fragment key={item.id}>
+              {showDivider && (
+                <span
+                  aria-hidden="true"
+                  className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700 shrink-0"
+                />
+              )}
+              <button
+                type="button"
+                data-tool-id={item.id}
+                aria-pressed={isActive}
+                aria-label={`${item.label} (${item.shortcut})`}
+                title={formatToolTooltip(item)}
+                onClick={() => activateToolOrCommand(item.id, false)}
+                className={`shrink-0 inline-flex items-center gap-1 rounded-md border ${
+                  effectiveMode === "tablet"
+                    ? "px-2.5 py-1.5 text-xs"
+                    : "px-2 py-1 text-[11px]"
+                } font-semibold transition ${
+                  isActive
+                    ? "border-blue-600 bg-blue-600 text-white shadow-sm"
+                    : "border-transparent text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                <CadToolIcon tool={item.id} className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden sm:inline">{item.shortLabel}</span>
+              </button>
+            </React.Fragment>
+          );
+        })}
+      </nav>
+    ) : null;
+
   return (
     <div
       ref={editorRootRef}
@@ -3695,59 +3836,279 @@ export function CadEditorClient({
             <BookOpen className="h-3.5 w-3.5" />
             <span>{t("nav.manual")}</span>
           </Link>
+
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="editor-settings-gear-btn"
+              onClick={() => setShowLayoutSettingsPopover((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 font-bold transition ${
+                showLayoutSettingsPopover
+                  ? "border-blue-600 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300"
+                  : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700"
+              }`}
+              title="配置と操作モードの設定"
+              aria-label="配置と操作モードの設定"
+            >
+              <Settings className="h-3.5 w-3.5" />
+            </button>
+            {showLayoutSettingsPopover && (
+              <div
+                data-testid="editor-layout-settings-panel"
+                className="absolute right-0 top-full mt-1.5 z-50 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 shadow-2xl space-y-3 text-xs select-auto"
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-1.5">
+                  <span className="font-bold">端末配置と操作設定</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowLayoutSettingsPopover(false)}
+                    className="rounded p-0.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="font-semibold text-[11px] text-slate-500">
+                    メインツールバー配置
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        ["top", "上"],
+                        ["bottom", "下"],
+                        ["hidden", "非表示"],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        data-testid={`layout-toolbar-${val}`}
+                        onClick={() =>
+                          setEditorLayout((p) => ({
+                            ...p,
+                            mainToolbarPosition: val,
+                          }))
+                        }
+                        className={`rounded-md border py-1 font-bold transition ${
+                          mainToolbarPos === val
+                            ? "border-blue-600 bg-blue-600 text-white"
+                            : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="font-semibold text-[11px] text-slate-500">
+                    サブツール配置
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        ["right", "右"],
+                        ["left", "左"],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        data-testid={`layout-subtool-pos-${val}`}
+                        onClick={() =>
+                          setEditorLayout((p) => ({
+                            ...p,
+                            subtoolPosition: val,
+                          }))
+                        }
+                        className={`rounded-md border py-1 font-bold transition ${
+                          subtoolPos === val
+                            ? "border-blue-600 bg-blue-600 text-white"
+                            : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="font-semibold text-[11px] text-slate-500">
+                    サブツール表示方式
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        ["docked", "常時並列"],
+                        ["overlay", "オーバーレイ"],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        data-testid={`layout-subtool-mode-${val}`}
+                        onClick={() =>
+                          setEditorLayout((p) => ({
+                            ...p,
+                            subtoolDisplayMode: val,
+                          }))
+                        }
+                        className={`rounded-md border py-1 font-bold transition ${
+                          subtoolMode === val
+                            ? "border-blue-600 bg-blue-600 text-white"
+                            : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="font-semibold text-[11px] text-slate-500">
+                    操作モード
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        ["standard", "標準"],
+                        ["jww_style", "JWWスタイル"],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        data-testid={`editor-op-mode-${val}`}
+                        onClick={() => setOperationMode(val)}
+                        className={`rounded-md border py-1 font-bold transition ${
+                          operationMode === val
+                            ? "border-indigo-600 bg-indigo-600 text-white"
+                            : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
-      {/* Top Horizontal 1-Row Drafting Tool Menu Bar (Shown ONLY in Edit Mode so View Mode maximizes canvas area) */}
-      {!isViewMode && (
-        <nav
-          aria-label="作図ツールバー"
-          className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1 flex items-center gap-1 overflow-x-auto whitespace-nowrap"
+      {/* Optional JWW-Style Slim 1-Row Control Bar (Shown only when operationMode === "jww_style" in Edit Mode) */}
+      {!isViewMode && isJwwStyle && (
+        <div
+          data-testid="jww-style-control-bar"
+          className="shrink-0 border-b border-indigo-200 dark:border-indigo-900 bg-indigo-50/90 dark:bg-indigo-950/60 px-3 py-1 flex items-center gap-3 overflow-x-auto whitespace-nowrap text-[11px]"
         >
-          {CAD_TOOL_DEFINITIONS.map((item, idx) => {
-            const prevCategory =
-              idx > 0 ? CAD_TOOL_DEFINITIONS[idx - 1].category : item.category;
-            const showDivider = idx > 0 && prevCategory !== item.category;
-            const isActive = tool === item.id;
-
-            return (
-              <React.Fragment key={item.id}>
-                {showDivider && (
-                  <span
-                    aria-hidden="true"
-                    className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700 shrink-0"
-                  />
-                )}
-                <button
-                  type="button"
-                  data-tool-id={item.id}
-                  aria-pressed={isActive}
-                  aria-label={`${item.label} (${item.shortcut})`}
-                  title={formatToolTooltip(item)}
-                  onClick={() => activateToolOrCommand(item.id, false)}
-                  className={`shrink-0 inline-flex items-center gap-1 rounded-md border ${
-                    effectiveMode === "tablet"
-                      ? "px-2.5 py-1.5 text-xs"
-                      : "px-2 py-1 text-[11px]"
-                  } font-semibold transition ${
-                    isActive
-                      ? "border-blue-600 bg-blue-600 text-white shadow-sm"
-                      : "border-transparent text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                  }`}
-                >
-                  <CadToolIcon tool={item.id} className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden sm:inline">{item.shortLabel}</span>
-                </button>
-              </React.Fragment>
-            );
-          })}
-        </nav>
+          <span className="rounded bg-indigo-600 text-white px-2 py-0.5 font-bold text-[10px]">
+            JWWスタイル
+          </span>
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => activateToolOrCommand("move", false)}
+              className={`rounded border px-2 py-0.5 font-bold ${
+                tool === "move"
+                  ? "border-indigo-600 bg-indigo-600 text-white"
+                  : "border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900"
+              }`}
+            >
+              移動
+            </button>
+            <button
+              type="button"
+              onClick={() => activateToolOrCommand("copy", false)}
+              className={`rounded border px-2 py-0.5 font-bold ${
+                tool === "copy"
+                  ? "border-indigo-600 bg-indigo-600 text-white"
+                  : "border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900"
+              }`}
+            >
+              複写
+            </button>
+          </div>
+          <label className="inline-flex items-center gap-1">
+            <span className="font-semibold text-slate-600 dark:text-slate-300">
+              倍率
+            </span>
+            <input
+              type="number"
+              step="0.1"
+              min="0.01"
+              data-cad-control-input="true"
+              value={jwwScaleFactor}
+              onChange={(e) => setJwwScaleFactor(e.target.value)}
+              className="w-16 rounded border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 font-mono"
+            />
+          </label>
+          <label className="inline-flex items-center gap-1">
+            <span className="font-semibold text-slate-600 dark:text-slate-300">
+              角度(°)
+            </span>
+            <input
+              type="number"
+              step="1"
+              data-cad-control-input="true"
+              value={jwwAngleDeg}
+              onChange={(e) => setJwwAngleDeg(e.target.value)}
+              className="w-16 rounded border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 font-mono"
+            />
+          </label>
+          <label className="inline-flex items-center gap-1">
+            <span className="font-semibold text-slate-600 dark:text-slate-300">
+              オフセット(mm)
+            </span>
+            <input
+              type="number"
+              step="10"
+              data-cad-control-input="true"
+              value={offsetDistMm}
+              onChange={(e) => setOffsetDistMm(Number(e.target.value) || 0)}
+              className="w-20 rounded border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 font-mono"
+            />
+          </label>
+          <span className="text-indigo-800 dark:text-indigo-200">
+            右クリック: 端点と交点読取 / 両ボタンドラッグ: 拡大縮小とパン
+          </span>
+        </div>
       )}
 
-      {/* Main Full-Width CAD Workspace (Top header is strictly max 2 rows; 3rd bar moved to bottom status bar) */}
+      {/* Main Drafting Toolbar (Top position) */}
+      {mainToolbarPos === "top" && mainDraftingToolbar}
+
+      {/* Main Full-Width CAD Workspace (Wide-PC free-plan outer ad sits opposite to subtool side) */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Center 2D CAD Canvas (Maximized full width; Right panel opens as overlay drawer) */}
-        <div className="flex-1 relative overflow-hidden bg-white dark:bg-slate-950">
+        {adSide === "left" && (
+          <EditorWideSideAdColumn
+            side="left"
+            planType={tenantPlanType}
+            showsAds={showsAds}
+          />
+        )}
+        {/* Center 2D CAD Canvas (Maximized full width; subtool drawer respects Left/Right and Docked/Overlay) */}
+        <div
+          className={`flex-1 relative bg-white dark:bg-slate-950 ${
+            subtoolMode === "docked" && commentsPanelOpen
+              ? subtoolPos === "left"
+                ? "md:ml-96"
+                : "md:mr-96"
+              : subtoolMode === "docked" && rightPanelOpen
+                ? subtoolPos === "left"
+                  ? "md:ml-[22rem]"
+                  : "md:mr-[22rem]"
+                : ""
+          }`}
+          onContextMenu={(e) => {
+            if (isJwwStyle) e.preventDefault();
+          }}
+        >
           <canvas
             ref={canvasRef}
             data-testid="cad-base-canvas"
@@ -3765,6 +4126,46 @@ export function CadEditorClient({
             onMouseDown={(e) => {
               // Ignore synthetic mouse events emitted by mobile browsers right after touch gestures
               if (Date.now() - lastTouchTimestampRef.current < 450) return;
+
+              // JWW-style both-button drag -> zoom (vertical) & pan (horizontal)
+              if (isJwwStyle && (e.buttons & 3) === 3) {
+                e.preventDefault();
+                const rect = e.currentTarget.getBoundingClientRect();
+                const sx = e.clientX - rect.left;
+                const sy = e.clientY - rect.top;
+                const w = screenToWorld({ x: sx, y: sy }, vp);
+                bothBtnDragRef.current = {
+                  active: true,
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  lastX: e.clientX,
+                  lastY: e.clientY,
+                  startZoom: vp.zoom,
+                  startWorldX: w.x,
+                  startWorldY: w.y,
+                  moved: false,
+                };
+                return;
+              }
+
+              // Dragging 2-point distance measurement start/end pin (available in both Edit & View modes)
+              if (e.button === 0 && measurePtsRef.current.length > 0 && !pinAddMode) {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const sx = e.clientX - rect.left;
+                const sy = e.clientY - rect.top;
+                const hitMeasureIdx = hitTestMeasurePinScreen(
+                  measurePtsRef.current,
+                  vp,
+                  sx,
+                  sy,
+                  16
+                );
+                if (hitMeasureIdx !== null) {
+                  e.preventDefault();
+                  draggingMeasureIdxRef.current = hitMeasureIdx;
+                  return;
+                }
+              }
 
               // View Mode Mouse Handling: Right-click cancels pinAddMode; Pin click opens thread; Left-drag pans (or drops comment pin when pinAddMode is ON)
               if (isViewMode) {
@@ -3837,9 +4238,32 @@ export function CadEditorClient({
                 }
               }
 
-              // Right mouse button -> finish/cancel current drafting step or clear selection (same as Esc)
+              // Right mouse button -> in JWW-style mode snap to endpoint/intersection to read/commit point; otherwise finish/cancel
               if (e.button === 2) {
                 e.preventDefault();
+                if (isJwwStyle && tool !== "select") {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const sx = e.clientX - rect.left;
+                  const sy = e.clientY - rect.top;
+                  const rawWorld = screenToWorld({ x: sx, y: sy }, vp);
+                  const snap = findEndpointOrIntersectionSnap(
+                    effectiveDoc,
+                    rawWorld,
+                    22 / vp.zoom,
+                    spatialIndex
+                  );
+                  const pt = snap ? snap.point : rawWorld;
+                  activeSnapRef.current = snap;
+                  cursorWorldRef.current = pt;
+                  commitCanvasPoint(pt, e.shiftKey);
+                  setStatusNotice(
+                    snap
+                      ? `読取点取得（${snap.label}）: X:${pt.x.toFixed(0)} Y:${pt.y.toFixed(0)}`
+                      : `座標読取: X:${pt.x.toFixed(0)} Y:${pt.y.toFixed(0)}`
+                  );
+                  scheduleOverlayRender();
+                  return;
+                }
                 handleCancelOrFinishCurrentOp();
                 return;
               }
@@ -3972,6 +4396,64 @@ export function CadEditorClient({
               const sy = e.clientY - rect.top;
               cursorScreenRef.current = { x: sx, y: sy };
 
+              // JWW-style both-button drag (zoom vertically / pan horizontally)
+              if (bothBtnDragRef.current.active) {
+                const b = bothBtnDragRef.current;
+                if ((e.buttons & 3) === 0) {
+                  b.active = false;
+                } else {
+                  const dx = e.clientX - b.lastX;
+                  const dyTotal = e.clientY - b.startY;
+                  if (Math.hypot(e.clientX - b.startX, dyTotal) > 3) {
+                    b.moved = true;
+                  }
+                  b.lastX = e.clientX;
+                  b.lastY = e.clientY;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const startSx = b.startX - rect.left;
+                  const startSy = b.startY - rect.top;
+                  const limits = computeDynamicZoomLimits(
+                    effectiveDoc,
+                    rect.width || 800,
+                    rect.height || 600
+                  );
+                  const nextZoom = Math.max(
+                    limits.minZoom,
+                    Math.min(limits.maxZoom, b.startZoom * Math.exp(-dyTotal * 0.008))
+                  );
+                  setVp((prev) => ({
+                    zoom: nextZoom,
+                    panX:
+                      Math.abs(dyTotal) > 6
+                        ? startSx - b.startWorldX * nextZoom
+                        : prev.panX + dx,
+                    panY:
+                      Math.abs(dyTotal) > 6
+                        ? startSy + b.startWorldY * nextZoom
+                        : prev.panY,
+                  }));
+                  lastMoveMsRef.current = performance.now() - tStart;
+                  return;
+                }
+              }
+
+              // Dragging 2-point distance measurement start/end pin with live distance update
+              if (draggingMeasureIdxRef.current !== null) {
+                const idx = draggingMeasureIdxRef.current;
+                const pt = computeSnappedWorldPoint(sx, sy, e.shiftKey);
+                const nextPts = [...measurePtsRef.current];
+                nextPts[idx] = pt;
+                measurePtsRef.current = nextPts;
+                setMeasurePts(nextPts);
+                if (coordDisplayRef.current && nextPts.length >= 2) {
+                  const dMm = dist2D(nextPts[0], nextPts[1]);
+                  coordDisplayRef.current.textContent = `計測距離: ${dMm.toFixed(1)} mm`;
+                }
+                scheduleOverlayRender();
+                lastMoveMsRef.current = performance.now() - tStart;
+                return;
+              }
+
               // Dragging an existing teardrop comment pin (0 base canvas redraws, 0 React rerenders during drag)
               if (draggingPinRef.current) {
                 const drag = draggingPinRef.current;
@@ -4074,6 +4556,15 @@ export function CadEditorClient({
               lastMoveMsRef.current = performance.now() - tStart;
             }}
             onMouseUp={(e) => {
+              if (bothBtnDragRef.current.active) {
+                bothBtnDragRef.current.active = false;
+                return;
+              }
+              if (draggingMeasureIdxRef.current !== null) {
+                draggingMeasureIdxRef.current = null;
+                scheduleOverlayRender();
+                return;
+              }
               if (draggingPinRef.current) {
                 const drag = draggingPinRef.current;
                 draggingPinRef.current = null;
@@ -4191,6 +4682,24 @@ export function CadEditorClient({
                 const sx = t0.clientX - rect.left;
                 const sy = t0.clientY - rect.top;
                 cursorScreenRef.current = { x: sx, y: sy };
+                if (measurePtsRef.current.length > 0 && !pinAddMode) {
+                  const hitMeasureIdx = hitTestMeasurePinScreen(
+                    measurePtsRef.current,
+                    vp,
+                    sx,
+                    sy,
+                    20
+                  );
+                  if (hitMeasureIdx !== null) {
+                    draggingMeasureIdxRef.current = hitMeasureIdx;
+                    touchStateRef.current = {
+                      activeCount: 1,
+                      startTime: Date.now(),
+                      moved: true,
+                    };
+                    return;
+                  }
+                }
                 if (isViewMode) {
                   const rawPt = screenToWorld({ x: sx, y: sy }, vp);
                   touchStateRef.current = {
@@ -4230,6 +4739,16 @@ export function CadEditorClient({
                 const sx = t0.clientX - rect.left;
                 const sy = t0.clientY - rect.top;
                 cursorScreenRef.current = { x: sx, y: sy };
+                if (draggingMeasureIdxRef.current !== null) {
+                  const idx = draggingMeasureIdxRef.current;
+                  const pt = computeSnappedWorldPoint(sx, sy, false);
+                  const nextPts = [...measurePtsRef.current];
+                  nextPts[idx] = pt;
+                  measurePtsRef.current = nextPts;
+                  setMeasurePts(nextPts);
+                  scheduleOverlayRender();
+                  return;
+                }
                 if (isViewMode) {
                   const prevSx = touchStateRef.current.lastSx ?? sx;
                   const prevSy = touchStateRef.current.lastSy ?? sy;
@@ -4281,6 +4800,12 @@ export function CadEditorClient({
                 touchStateRef.current.activeCount === 1 &&
                 e.touches.length === 0
               ) {
+                if (draggingMeasureIdxRef.current !== null) {
+                  draggingMeasureIdxRef.current = null;
+                  touchStateRef.current.activeCount = 0;
+                  scheduleOverlayRender();
+                  return;
+                }
                 setLoupeActive(false);
                 if (isViewMode) {
                   if (
@@ -4497,8 +5022,18 @@ export function CadEditorClient({
             </div>
           )}
 
-          {/* Right-Edge Slim Vertical Tab Strip (In View mode, only Layers visibility tab is shown) */}
-          <div className="absolute top-3 right-0 z-20 flex flex-col gap-1">
+          {/* Edge Slim Vertical Tab Strip (Follows subtoolPosition Left/Right) */}
+          <div
+            className={`absolute top-3 ${
+              subtoolPos === "left"
+                ? subtoolMode === "docked" && rightPanelOpen
+                  ? "left-0 md:-left-[22rem]"
+                  : "left-0"
+                : subtoolMode === "docked" && rightPanelOpen
+                  ? "right-0 md:-right-[22rem]"
+                  : "right-0"
+            } z-20 flex flex-col gap-1`}
+          >
             {(isViewMode
               ? ([["layers", `レイヤー(${doc.layers.length})`]] as const)
               : ([
@@ -4522,7 +5057,11 @@ export function CadEditorClient({
                       setCommentsPanelOpen(false);
                     }
                   }}
-                  className={`rounded-l-lg border border-r-0 px-2 py-2 text-[11px] font-bold shadow-md transition [writing-mode:vertical-rl] ${
+                  className={`${
+                    subtoolPos === "left"
+                      ? "rounded-r-lg border border-l-0"
+                      : "rounded-l-lg border border-r-0"
+                  } px-2 py-2 text-[11px] font-bold shadow-md transition [writing-mode:vertical-rl] ${
                     active
                       ? "border-blue-600 bg-blue-600 text-white"
                       : "border-slate-300 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -4547,8 +5086,19 @@ export function CadEditorClient({
               commentDisplayMode={commentDisplayMode}
               onChangeCommentDisplayMode={setCommentDisplayMode}
               pinAddMode={pinAddMode}
-              onTogglePinAddMode={() => setPinAddMode((v) => !v)}
+              onTogglePinAddMode={() =>
+                setPinAddMode((v) => {
+                  const next = !v;
+                  if (next) {
+                    setRightPanelOpen(false);
+                    setCommentsPanelOpen(false);
+                  }
+                  return next;
+                })
+              }
               isProtected={isProtected}
+              side={subtoolPos}
+              displayMode={subtoolMode}
               onJumpToComment={handleJumpToComment}
               onReply={handleReplyComment}
               onToggleResolve={handleToggleResolveComment}
@@ -4557,9 +5107,24 @@ export function CadEditorClient({
             />
           )}
 
-          {/* Collapsible Slide-In Right Inspector Overlay Drawer (Initially Collapsed) */}
+          {/* Collapsible Slide-In Inspector Drawer (Follows Left/Right & Docked/Overlay preferences) */}
           {rightPanelOpen && (
-            <aside className="absolute top-0 right-8 bottom-0 z-20 w-80 border-l border-slate-200 dark:border-slate-800 bg-white/98 dark:bg-slate-900/98 backdrop-blur shadow-2xl flex flex-col text-xs">
+            <aside
+              data-testid="editor-subtool-panel"
+              data-panel-side={subtoolPos}
+              data-panel-mode={subtoolMode}
+              className={`absolute top-0 bottom-0 ${
+                subtoolPos === "left"
+                  ? subtoolMode === "docked"
+                    ? "left-8 md:-left-80 border-r"
+                    : "left-8 border-r"
+                  : subtoolMode === "docked"
+                    ? "right-8 md:-right-80 border-l"
+                    : "right-8 border-l"
+              } z-20 w-80 ${
+                subtoolMode === "docked" ? "md:shadow-none" : ""
+              } border-slate-200 dark:border-slate-800 bg-white/98 dark:bg-slate-900/98 backdrop-blur shadow-2xl flex flex-col text-xs`}
+            >
               <div className="flex items-center border-b border-slate-200 dark:border-slate-800">
                 <div
                   className={`flex-1 grid ${
@@ -5558,7 +6123,17 @@ export function CadEditorClient({
             </aside>
           )}
         </div>
+        {adSide === "right" && (
+          <EditorWideSideAdColumn
+            side="right"
+            planType={tenantPlanType}
+            showsAds={showsAds}
+          />
+        )}
       </div>
+
+      {/* Main Drafting Toolbar (Bottom position) */}
+      {mainToolbarPos === "bottom" && mainDraftingToolbar}
 
       {/* Slim 1-Line Bottom Canvas Status Bar (Snap / Ortho / Frame / Base Copy / Direct Numeric / Command / Guide / Coords) */}
       <footer

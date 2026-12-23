@@ -2,10 +2,15 @@ import {
   isLineWidthDisplayMode,
   type LineWidthDisplayMode,
 } from "@/lib/cad/line-width-mode";
+import {
+  isCadOperationMode,
+  type CadOperationMode,
+} from "@/lib/editor-layout";
 
 export type DeviceKind = "pc" | "tablet" | "mobile";
 export type DeviceThemeMode = "system" | "light" | "dark";
 export type DeviceInputMode = "auto" | "pc" | "tablet";
+export type { CadOperationMode };
 
 export interface SingleDeviceSettings {
   theme: DeviceThemeMode;
@@ -14,6 +19,7 @@ export interface SingleDeviceSettings {
   shortcutsEnabled: boolean;
   showUndoRedoButtons: boolean;
   inputMode: DeviceInputMode;
+  operationMode: CadOperationMode;
 }
 
 export type DeviceSettingKey = keyof SingleDeviceSettings;
@@ -75,6 +81,7 @@ export function createDefaultDeviceSettings(legacy?: {
       shortcutsEnabled: false,
       showUndoRedoButtons: false,
       inputMode: false,
+      operationMode: true,
     },
     profiles: {
       pc: {
@@ -84,6 +91,7 @@ export function createDefaultDeviceSettings(legacy?: {
         shortcutsEnabled: true,
         showUndoRedoButtons: false,
         inputMode: "auto",
+        operationMode: "standard",
       },
       tablet: {
         theme: legacyTheme,
@@ -92,6 +100,7 @@ export function createDefaultDeviceSettings(legacy?: {
         shortcutsEnabled: false,
         showUndoRedoButtons: true,
         inputMode: "auto",
+        operationMode: "standard",
       },
       mobile: {
         theme: legacyTheme,
@@ -100,6 +109,7 @@ export function createDefaultDeviceSettings(legacy?: {
         shortcutsEnabled: false,
         showUndoRedoButtons: true,
         inputMode: "auto",
+        operationMode: "standard",
       },
     },
   };
@@ -126,6 +136,9 @@ function normalizeSingleProfile(
         ? obj.showUndoRedoButtons
         : fallback.showUndoRedoButtons,
     inputMode: isInputMode(obj.inputMode) ? obj.inputMode : fallback.inputMode,
+    operationMode: isCadOperationMode(obj.operationMode)
+      ? obj.operationMode
+      : fallback.operationMode,
   };
 }
 
@@ -177,6 +190,10 @@ export function normalizeUserDeviceSettings(
         typeof rawLinked.inputMode === "boolean"
           ? rawLinked.inputMode
           : defaults.linked.inputMode,
+      operationMode:
+        typeof rawLinked.operationMode === "boolean"
+          ? rawLinked.operationMode
+          : defaults.linked.operationMode,
     },
     profiles: {
       pc: normalizeSingleProfile(rawProfiles.pc, defaults.profiles.pc),

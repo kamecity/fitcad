@@ -349,6 +349,8 @@ export function CommentsListDrawer({
   pinAddMode = false,
   onTogglePinAddMode,
   isProtected = false,
+  side = "right",
+  displayMode = "overlay",
   onJumpToComment,
   onReply,
   onToggleResolve,
@@ -371,6 +373,8 @@ export function CommentsListDrawer({
   pinAddMode?: boolean;
   onTogglePinAddMode?: () => void;
   isProtected?: boolean;
+  side?: "left" | "right";
+  displayMode?: "docked" | "overlay";
   onJumpToComment: (comment: DrawingCommentItem) => void;
   onReply: (
     commentId: string,
@@ -454,10 +458,25 @@ export function CommentsListDrawer({
     },
   ];
 
+  const edgeBorderClass =
+    side === "left"
+      ? "border-r border-slate-200 dark:border-slate-800"
+      : "border-l border-slate-200 dark:border-slate-800";
+  const drawerPositionClass =
+    displayMode === "docked"
+      ? `absolute top-0 bottom-0 ${
+          side === "left"
+            ? "left-0 md:-left-96"
+            : "right-0 md:-right-96"
+        } z-30 w-full sm:w-96 md:shadow-none`
+      : `absolute top-0 bottom-0 ${side === "left" ? "left-0" : "right-0"} z-30 w-full sm:w-96`;
+
   return (
     <aside
       data-testid="comments-list-panel"
-      className="absolute top-0 right-0 bottom-0 z-30 w-full sm:w-96 border-l border-slate-200 dark:border-slate-800 bg-white/98 dark:bg-slate-900/98 backdrop-blur shadow-2xl flex flex-col text-xs select-auto"
+      data-panel-side={side}
+      data-panel-mode={displayMode}
+      className={`${drawerPositionClass} ${edgeBorderClass} bg-white/98 dark:bg-slate-900/98 backdrop-blur shadow-2xl flex flex-col text-xs select-auto`}
     >
       <div className="shrink-0 px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-bold text-sm">

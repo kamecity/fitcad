@@ -14,6 +14,7 @@ import {
   COMMENT_STATUS_META,
   type DrawingCommentStatus,
 } from "@/components/EditorCommentsAndModals";
+import { readGuestViewHistory } from "@/lib/guest-promotion-client";
 
 interface GuestSharedDrawingItem {
   drawingId: string;
@@ -57,6 +58,7 @@ export function GuestPortalClient({
 
   useEffect(() => {
     let cancelled = false;
+    const localHistory = readGuestViewHistory();
     fetch("/api/public/guest/overview", {
       credentials: "include",
       cache: "no-store",
@@ -70,12 +72,48 @@ export function GuestPortalClient({
             tasks?: GuestTaskItem[];
           } | null
         ) => {
-          if (cancelled || !data) return;
-          if (data.displayName) setDisplayName(data.displayName);
-          setSharedDrawings(data.sharedDrawings || []);
-          setTasks(data.tasks || []);
+          if (cancelled) return;
+          if (data?.displayName) setDisplayName(data.displayName);
+          const apiList = data?.sharedDrawings || [];
+          const seenTokens = new Set(apiList.map((item) => item.shareToken));
+          const merged: GuestSharedDrawingItem[] = [...apiList];
+          for (const h of localHistory) {
+            if (!seenTokens.has(h.token)) {
+              seenTokens.add(h.token);
+              merged.push({
+                drawingId: `local-${h.token}`,
+                shareToken: h.token,
+                projectName: "この端末の閲覧履歴",
+                ownerTenantName: h.companyName || "",
+                drawingNumber: h.drawingNumber || "",
+                title: h.title || "共有図面",
+                currentRevisionNo: 1,
+                lastViewedAt: h.viewedAt,
+                updatedAt: h.viewedAt,
+              });
+            }
+          }
+          setSharedDrawings(merged);
+          setTasks(data?.tasks || []);
         }
       )
+      .catch(() => {
+        if (!cancelled && localHistory.length > 0) {
+          setSharedDrawings(
+            localHistory.map((h) => ({
+              drawingId: `local-${h.token}`,
+              shareToken: h.token,
+              projectName: "この端末の閲覧履歴",
+              ownerTenantName: h.companyName || "",
+              drawingNumber: h.drawingNumber || "",
+              title: h.title || "共有図面",
+              currentRevisionNo: 1,
+              lastViewedAt: h.viewedAt,
+              updatedAt: h.viewedAt,
+            }))
+          );
+        }
+      })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });

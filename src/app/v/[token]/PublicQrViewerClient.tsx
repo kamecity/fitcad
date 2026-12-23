@@ -3,7 +3,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import QRCode from "qrcode";
-import { FolderOpen, MapPin, Maximize2, MessageSquare, QrCode, Share2 } from "lucide-react";
+import {
+  FolderOpen,
+  Layers,
+  MapPin,
+  Maximize2,
+  MessageSquare,
+  Ruler,
+  Settings,
+  X,
+} from "lucide-react";
 import {
   LanguageThemeControls,
   useAppPreferences,
@@ -16,10 +25,14 @@ import {
 } from "@/components/EditorCommentsAndModals";
 import type { CadDocument, Point2D } from "@/lib/cad/types";
 import { findBestSnapPoint } from "@/lib/cad/geometry";
-import { recordGuestShareVisitInLocalStorage } from "@/lib/guest-promotion-client";
+import {
+  recordGuestShareVisitInLocalStorage,
+  recordGuestViewHistory,
+} from "@/lib/guest-promotion-client";
 import {
   computeDynamicZoomLimits,
   computeFitViewport,
+  hitTestMeasurePinScreen,
   hitTestTeardropPinScreen,
   renderCadScene,
   screenToWorld,
@@ -52,7 +65,18 @@ export function PublicQrViewerClient({
   initialFocusCommentId?: string;
   initialDrawing: SharedDrawingPayload | null;
 }) {
-  const { t, resolvedDark, showGrid, lineWidthMode } = useAppPreferences();
+  const {
+    t,
+    resolvedDark,
+    showGrid,
+    lineWidthMode,
+    editorLayout,
+    setEditorLayout,
+    operationMode,
+    setOperationMode,
+  } = useAppPreferences();
+  const subtoolPos = editorLayout.subtoolPosition;
+  const subtoolMode = editorLayout.subtoolDisplayMode;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -72,8 +96,17 @@ export function PublicQrViewerClient({
     panY: 500,
     zoom: 0.065,
   });
+  const vpRef = useRef(vp);
+  useEffect(() => {
+    vpRef.current = vp;
+  }, [vp]);
   const [measureActive, setMeasureActive] = useState(false);
   const [measurePts, setMeasurePts] = useState<Point2D[]>([]);
+  const measurePtsRef = useRef<Point2D[]>([]);
+  const draggingMeasureIdxRef = useRef<0 | 1 | null>(null);
+  useEffect(() => {
+    measurePtsRef.current = measurePts;
+  }, [measurePts]);
   const initialFitDoneRef = useRef(false);
   const focusAppliedRef = useRef(false);
 
@@ -84,14 +117,10 @@ export function PublicQrViewerClient({
   const [authenticatedAuthorLabel, setAuthenticatedAuthorLabel] = useState<
     string | null
   >(null);
-  const [guestSessionReady, setGuestSessionReady] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [allowComments, setAllowComments] = useState(true);
-  const [showShareModal, setShowShareModal] = useState(false);
-  const [shareQrDataUrl, setShareQrDataUrl] = useState("");
-  const [shareUrlCopied, setShareUrlCopied] = useState(false);
-  const [guestSharedCount, setGuestSharedCount] = useState(0);
-  const [guestTaskCount, setGuestTaskCount] = useState(0);
+  const [showSettingsPopover, setShowSettingsPopover] = useState(false);
+  const [layersPanelOpen, setLayersPanelOpen] = useState(false);
   const [comments, setComments] = useState<DrawingCommentItem[]>([]);
   const [commentsPanelOpen, setCommentsPanelOpen] = useState(
     Boolean(initialFocusCommentId)
@@ -176,19 +205,29 @@ export function PublicQrViewerClient({
           if (typeof data.allowComments === "boolean") {
             setAllowComments(data.allowComments);
           }
-          setGuestSharedCount(data.sharedCount || 0);
-          setGuestTaskCount(data.taskCount || 0);
           setComments(data.comments || []);
-          setGuestSessionReady(true);
         }
       )
-      .catch(() => {
-        if (!cancelled) setGuestSessionReady(true);
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [unlocked, token]);
+
+  // Persist unauthenticated guest viewing history in browser localStorage
+  useEffect(() => {
+    if (!unlocked || !drawing || isAuthenticated) return;
+    recordGuestViewHistory({
+      token,
+      title: drawing.title,
+      drawingNumber: drawing.drawingNumber,
+      companyName: drawing.companyName,
+    });
+    recordGuestShareVisitInLocalStorage({
+      drawingToken: token,
+      displayName: guestDisplayName,
+    });
+  }, [unlocked, drawing, isAuthenticated, token, guestDisplayName]);
 
   const handleZoomFit = useCallback(() => {
     const canvas = canvasRef.current;
@@ -370,6 +409,21 @@ export function PublicQrViewerClient({
             panY: curMidSy + worldY * nextZoom,
           };
         });
+      } else if (e.touches.length === 1 && draggingMeasureIdxRef.current !== null) {
+        e.preventDefault();
+        const rect = canvas.getBoundingClientRect();
+        const t0 = e.touches[0];
+        const rawWorld = screenToWorld(
+          { x: t0.clientX - rect.left, y: t0.clientY - rect.top },
+          vpRef.current
+        );
+        const snap = findBestSnapPoint(doc, rawWorld, 24 / vpRef.current.zoom);
+        const pt = snap ? snap.point : rawWorld;
+        const idx = draggingMeasureIdxRef.current;
+        const nextPts = [...measurePtsRef.current];
+        nextPts[idx] = pt;
+        measurePtsRef.current = nextPts;
+        setMeasurePts(nextPts);
       } else if (e.touches.length === 1 && dragRef.current.panning) {
         e.preventDefault();
         const t0 = e.touches[0];
@@ -482,7 +536,6 @@ export function PublicQrViewerClient({
         }
         const created = out.comment;
         setComments((prev) => [...prev, created]);
-        setGuestTaskCount((n) => n + 1);
         setActiveCommentId(created.id);
         setPendingPinPoint(null);
         setPinAddMode(false);
@@ -699,166 +752,272 @@ export function PublicQrViewerClient({
       ref={rootRef}
       className="h-screen w-screen overflow-hidden flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 select-none"
     >
-      <header className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <span className="rounded bg-emerald-600 text-white px-2 py-0.5 text-xs font-bold">
-            {t("viewer.readonlyBadge")}
-          </span>
-          <span
-            className={`rounded px-2 py-0.5 text-[11px] font-bold ${
-              drawing.isPinnedRevision
-                ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
-                : "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300"
-            }`}
+      <header className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1.5 flex items-center justify-between gap-2 whitespace-nowrap">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Link
+            href={isAuthenticated ? "/projects" : "/guest"}
+            data-testid="guest-portal-link"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700 shrink-0"
           >
-            {drawing.isPinnedRevision
-              ? `版固定 (Rev.${drawing.pinnedRevisionNo})`
-              : `最新版追従 (現在 Rev.${drawing.currentRevisionNo})`}
-          </span>
-          <div>
-            <div className="font-bold text-sm">
-              [{drawing.drawingNumber}] {drawing.title} (Rev.
-              {drawing.currentRevisionNo})
-            </div>
-            <div className="text-[11px] text-slate-500">
-              {drawing.companyName} | {drawing.paperSize} / {drawing.scale}
-              {guestDisplayName ? ` | 閲覧名: ${guestDisplayName}` : ""}
-            </div>
-          </div>
+            <FolderOpen className="h-3.5 w-3.5" />
+            <span>図面一覧</span>
+          </Link>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {guestSessionReady && (
-            <Link
-              href={isAuthenticated ? "/projects" : "/guest"}
-              data-testid="guest-portal-link"
-              className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100"
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-              <span>
-                {isAuthenticated
-                  ? "図面一覧へ"
-                  : `共有図面とタスク (${guestSharedCount}/${guestTaskCount})`}
-              </span>
-            </Link>
-          )}
-          {!isAuthenticated && (
-            <Link
-              href="/login?promote=1"
-              data-testid="guest-promote-login-link"
-              onClick={() =>
-                recordGuestShareVisitInLocalStorage({
-                  drawingToken: token,
-                  displayName: guestDisplayName,
-                })
-              }
-              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 px-2.5 py-1.5 text-xs font-bold text-white shadow-xs"
-            >
-              <span>アカウントで保存して管理</span>
-            </Link>
-          )}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <button
             type="button"
-            data-testid="viewer-share-qr-btn"
-            onClick={async () => {
-              setShowShareModal(true);
-              setShareUrlCopied(false);
-              if (typeof window !== "undefined") {
-                const cleanUrl = `${window.location.origin}/v/${token}`;
-                const dataUrl = await QRCode.toDataURL(cleanUrl, {
-                  margin: 2,
-                  width: 320,
-                });
-                setShareQrDataUrl(dataUrl);
-              }
-            }}
-            className="inline-flex items-center gap-1 rounded-lg border border-emerald-400 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100"
+            data-testid="guest-layers-toggle"
+            onClick={() =>
+              setLayersPanelOpen((v) => {
+                const next = !v;
+                if (next) setCommentsPanelOpen(false);
+                return next;
+              })
+            }
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-bold transition ${
+              layersPanelOpen
+                ? "border-blue-600 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300"
+                : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700"
+            }`}
+            title="レイヤー表示切替"
           >
-            <QrCode className="h-3.5 w-3.5" />
-            <span>共有</span>
+            <Layers className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">レイヤー</span>
           </button>
+
           {allowComments && (
             <button
               type="button"
               data-testid="guest-pin-add-toggle"
               onClick={() => {
                 setMeasureActive(false);
-                setPinAddMode((v) => !v);
+                setPinAddMode((v) => {
+                  const next = !v;
+                  if (next) {
+                    setLayersPanelOpen(false);
+                    setCommentsPanelOpen(false);
+                  }
+                  return next;
+                });
               }}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-bold transition ${
                 pinAddMode
                   ? "border-rose-600 bg-rose-600 text-white"
                   : "border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300"
               }`}
+              title="コメント追加"
             >
               <MapPin className="h-3.5 w-3.5" />
-              <span>{pinAddMode ? "コメント追加: ON" : "コメント追加"}</span>
+              <span className="hidden sm:inline">
+                {pinAddMode ? "追加中" : "コメント追加"}
+              </span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() =>
-              setCommentDisplayMode((v) =>
-                v === "none" ? "pins" : v === "pins" ? "balloons" : "none"
-              )
-            }
-            className={`rounded-lg border px-2 py-1.5 text-xs font-bold ${
-              commentDisplayMode === "balloons"
-                ? "border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300"
-                : commentDisplayMode === "pins"
-                  ? "border-blue-400 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300"
-                  : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500"
-            }`}
-            title="コメント表示を切替（表示なし / ピン表示 / 吹き出し表示）"
-          >
-            {commentDisplayMode === "none"
-              ? "表示なし"
-              : commentDisplayMode === "pins"
-                ? "ピン表示"
-                : "吹き出し表示"}
-          </button>
+
           <button
             type="button"
             data-testid="guest-comments-toggle"
-            onClick={() => setCommentsPanelOpen((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold ${
+            onClick={() =>
+              setCommentsPanelOpen((v) => {
+                const next = !v;
+                if (next) setLayersPanelOpen(false);
+                return next;
+              })
+            }
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-bold ${
               commentsPanelOpen
                 ? "border-rose-600 bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300"
                 : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             }`}
+            title="コメント一覧"
           >
             <MessageSquare className="h-3.5 w-3.5" />
-            <span>コメント</span>
+            <span className="hidden sm:inline">コメント</span>
             {unresolvedCount > 0 && (
               <span className="rounded-full bg-rose-600 text-white px-1.5 text-[10px] font-extrabold">
                 {unresolvedCount}
               </span>
             )}
           </button>
+
           <button
             type="button"
             onClick={handleZoomFit}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700"
+            title="全体表示"
           >
             <Maximize2 className="h-3.5 w-3.5" />
-            <span>全体表示</span>
+            <span className="hidden md:inline">全体表示</span>
           </button>
+
           <button
             type="button"
+            data-testid="guest-measure-toggle"
             onClick={() => {
               setPinAddMode(false);
               setMeasureActive((v) => !v);
               setMeasurePts([]);
             }}
-            className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold transition ${
               measureActive
                 ? "bg-pink-600 text-white"
                 : "border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
             }`}
+            title={t("viewer.measureTool")}
           >
-            📏 {t("viewer.measureTool")}
+            <Ruler className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">計測</span>
           </button>
-          <LanguageThemeControls />
+
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="viewer-settings-btn"
+              onClick={() => setShowSettingsPopover((v) => !v)}
+              className={`inline-flex items-center justify-center rounded-lg border px-2 py-1.5 text-xs font-bold transition ${
+                showSettingsPopover
+                  ? "border-blue-600 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300"
+                  : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700"
+              }`}
+              title="設定"
+              aria-label="設定"
+            >
+              <Settings className="h-3.5 w-3.5" />
+            </button>
+
+            {showSettingsPopover && (
+              <div
+                data-testid="viewer-settings-panel"
+                className="absolute right-0 top-full mt-1.5 z-50 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 shadow-2xl space-y-3 text-xs whitespace-normal select-auto"
+              >
+                <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-1.5">
+                  <span className="font-bold">表示と操作設定</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSettingsPopover(false)}
+                    className="rounded p-0.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="font-semibold text-[11px] text-slate-500">
+                    言語とテーマ
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <LanguageThemeControls />
+                  </div>
+                </div>
+
+                <div className="space-y-1 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="font-semibold text-[11px] text-slate-500">
+                    コメント表示
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        ["none", "表示なし"],
+                        ["pins", "ピン"],
+                        ["balloons", "吹き出し"],
+                      ] as const
+                    ).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setCommentDisplayMode(mode)}
+                        className={`rounded-md border py-1 font-bold ${
+                          commentDisplayMode === mode
+                            ? "border-blue-600 bg-blue-600 text-white"
+                            : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="font-semibold text-[11px] text-slate-500">
+                    サブツール配置
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        ["right", "右"],
+                        ["left", "左"],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() =>
+                          setEditorLayout((p) => ({
+                            ...p,
+                            subtoolPosition: val,
+                          }))
+                        }
+                        className={`rounded-md border py-1 font-bold ${
+                          subtoolPos === val
+                            ? "border-blue-600 bg-blue-600 text-white"
+                            : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="font-semibold text-[11px] text-slate-500">
+                    操作モード
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        ["standard", "標準"],
+                        ["jww_style", "JWWスタイル"],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setOperationMode(val)}
+                        className={`rounded-md border py-1 font-bold ${
+                          operationMode === val
+                            ? "border-indigo-600 bg-indigo-600 text-white"
+                            : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {!isAuthenticated && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+                    <Link
+                      href="/login?promote=1"
+                      data-testid="guest-promote-login-link"
+                      onClick={() =>
+                        recordGuestShareVisitInLocalStorage({
+                          drawingToken: token,
+                          displayName: guestDisplayName,
+                        })
+                      }
+                      className="block w-full text-center rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-2 text-xs font-bold text-white"
+                    >
+                      アカウントで保存して管理
+                    </Link>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -876,41 +1035,20 @@ export function PublicQrViewerClient({
       )}
 
       <div className="flex-1 flex overflow-hidden">
-        {/* Layer Visibility Toggle Panel */}
-        <aside className="hidden sm:block w-48 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 overflow-y-auto space-y-1 text-xs">
-          <div className="font-bold text-[11px] text-slate-500 uppercase tracking-wider mb-1">
-            レイヤー表示切替 ({doc.layers.length})
-          </div>
-          {doc.layers.map((layer) => (
-            <label
-              key={layer.id}
-              className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              <input
-                type="checkbox"
-                checked={layer.visible}
-                onChange={(e) => {
-                  setDoc({
-                    ...doc,
-                    layers: doc.layers.map((l) =>
-                      l.id === layer.id
-                        ? { ...l, visible: e.target.checked }
-                        : l
-                    ),
-                  });
-                }}
-              />
-              <span
-                className="inline-block h-3 w-3 rounded-xs border border-slate-400 shrink-0"
-                style={{ backgroundColor: layer.color }}
-              />
-              <span className="truncate">{layer.name}</span>
-            </label>
-          ))}
-        </aside>
-
-        {/* Interactive Read-Only Canvas (Canvas-Only Pinch-Zoom, Pan, Measure, Comment Pins) */}
-        <div className="flex-1 relative overflow-hidden">
+        {/* Interactive Read-Only Canvas (Canvas-Only Pinch-Zoom, Pan, Measure Pin Drag, Comment Pins) */}
+        <div
+          className={`flex-1 relative bg-white dark:bg-slate-950 ${
+            subtoolMode === "docked" && commentsPanelOpen
+              ? subtoolPos === "left"
+                ? "md:ml-96"
+                : "md:mr-96"
+              : subtoolMode === "docked" && layersPanelOpen
+                ? subtoolPos === "left"
+                  ? "md:ml-56"
+                  : "md:mr-56"
+                : ""
+          }`}
+        >
           <canvas
             ref={canvasRef}
             data-testid="guest-viewer-canvas"
@@ -920,10 +1058,28 @@ export function PublicQrViewerClient({
                 ? "cursor-cell"
                 : "cursor-grab active:cursor-grabbing"
             }`}
+            onContextMenu={(e) => {
+              e.preventDefault();
+            }}
             onMouseDown={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
               const sx = e.clientX - rect.left;
               const sy = e.clientY - rect.top;
+
+              if (e.button === 0 && measurePtsRef.current.length > 0 && !pinAddMode) {
+                const hitIdx = hitTestMeasurePinScreen(
+                  measurePtsRef.current,
+                  vp,
+                  sx,
+                  sy,
+                  16
+                );
+                if (hitIdx !== null) {
+                  e.preventDefault();
+                  draggingMeasureIdxRef.current = hitIdx;
+                  return;
+                }
+              }
 
               if (measureActive && e.button === 0) {
                 const rawWorld = screenToWorld({ x: sx, y: sy }, vp);
@@ -939,6 +1095,7 @@ export function PublicQrViewerClient({
                 if (hit) {
                   setActiveCommentId(hit.id);
                   setCommentsPanelOpen(true);
+                  setLayersPanelOpen(false);
                   return;
                 }
               }
@@ -955,6 +1112,17 @@ export function PublicQrViewerClient({
               const rect = e.currentTarget.getBoundingClientRect();
               const sx = e.clientX - rect.left;
               const sy = e.clientY - rect.top;
+              if (draggingMeasureIdxRef.current !== null) {
+                const rawWorld = screenToWorld({ x: sx, y: sy }, vp);
+                const snap = findBestSnapPoint(doc, rawWorld, 16 / vp.zoom);
+                const pt = snap ? snap.point : rawWorld;
+                const idx = draggingMeasureIdxRef.current;
+                const nextPts = [...measurePtsRef.current];
+                nextPts[idx] = pt;
+                measurePtsRef.current = nextPts;
+                setMeasurePts(nextPts);
+                return;
+              }
               if (!dragRef.current.panning) {
                 const hit = hitTestPin(sx, sy);
                 const nextId = hit ? hit.id : null;
@@ -979,6 +1147,10 @@ export function PublicQrViewerClient({
               }
             }}
             onMouseUp={(e) => {
+              if (draggingMeasureIdxRef.current !== null) {
+                draggingMeasureIdxRef.current = null;
+                return;
+              }
               const wasMoved = dragRef.current.moved;
               dragRef.current.panning = false;
               if (pinAddMode && !wasMoved && e.button === 0) {
@@ -997,11 +1169,23 @@ export function PublicQrViewerClient({
               const rect = e.currentTarget.getBoundingClientRect();
               if (e.touches.length === 1) {
                 const t0 = e.touches[0];
-                if (measureActive) {
-                  const rawWorld = screenToWorld(
-                    { x: t0.clientX - rect.left, y: t0.clientY - rect.top },
-                    vp
+                const sx = t0.clientX - rect.left;
+                const sy = t0.clientY - rect.top;
+                if (measurePtsRef.current.length > 0 && !pinAddMode) {
+                  const hitIdx = hitTestMeasurePinScreen(
+                    measurePtsRef.current,
+                    vp,
+                    sx,
+                    sy,
+                    20
                   );
+                  if (hitIdx !== null) {
+                    draggingMeasureIdxRef.current = hitIdx;
+                    return;
+                  }
+                }
+                if (measureActive) {
+                  const rawWorld = screenToWorld({ x: sx, y: sy }, vp);
                   const snap = findBestSnapPoint(doc, rawWorld, 24 / vp.zoom);
                   const pt = snap ? snap.point : rawWorld;
                   setMeasurePts((prev) =>
@@ -1020,6 +1204,7 @@ export function PublicQrViewerClient({
               } else if (e.touches.length >= 2) {
                 const t0 = e.touches[0];
                 const t1 = e.touches[1];
+                draggingMeasureIdxRef.current = null;
                 dragRef.current.panning = false;
                 dragRef.current.pinchDist = Math.hypot(
                   t1.clientX - t0.clientX,
@@ -1032,6 +1217,10 @@ export function PublicQrViewerClient({
               }
             }}
             onTouchEnd={(e) => {
+              if (draggingMeasureIdxRef.current !== null) {
+                draggingMeasureIdxRef.current = null;
+                return;
+              }
               const wasMoved = dragRef.current.moved;
               if (e.touches.length < 2) {
                 dragRef.current.pinchDist = undefined;
@@ -1055,6 +1244,61 @@ export function PublicQrViewerClient({
               }
             }}
           />
+
+          {/* Collapsible Layer Visibility Panel (Overlay on mobile, follows Left/Right & Docked/Overlay) */}
+          {layersPanelOpen && (
+            <aside
+              data-testid="guest-layers-panel"
+              className={`absolute top-0 bottom-0 ${
+                subtoolPos === "left"
+                  ? subtoolMode === "docked"
+                    ? "left-0 md:-left-56 border-r"
+                    : "left-0 border-r"
+                  : subtoolMode === "docked"
+                    ? "right-0 md:-right-56 border-l"
+                    : "right-0 border-l"
+              } z-30 w-56 border-slate-200 dark:border-slate-800 bg-white/98 dark:bg-slate-900/98 backdrop-blur shadow-xl p-2.5 overflow-y-auto space-y-1 text-xs select-auto`}
+            >
+              <div className="flex items-center justify-between mb-1">
+                <div className="font-bold text-[11px] text-slate-500 uppercase tracking-wider">
+                  レイヤー ({doc.layers.length})
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLayersPanelOpen(false)}
+                  className="rounded p-0.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {doc.layers.map((layer) => (
+                <label
+                  key={layer.id}
+                  className="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={layer.visible}
+                    onChange={(e) => {
+                      setDoc({
+                        ...doc,
+                        layers: doc.layers.map((l) =>
+                          l.id === layer.id
+                            ? { ...l, visible: e.target.checked }
+                            : l
+                        ),
+                      });
+                    }}
+                  />
+                  <span
+                    className="inline-block h-3 w-3 rounded-xs border border-slate-400 shrink-0"
+                    style={{ backgroundColor: layer.color }}
+                  />
+                  <span className="truncate">{layer.name}</span>
+                </label>
+              ))}
+            </aside>
+          )}
 
           {commentsPanelOpen && (
             <CommentsListDrawer
@@ -1082,10 +1326,19 @@ export function PublicQrViewerClient({
                 allowComments
                   ? () => {
                       setMeasureActive(false);
-                      setPinAddMode((v) => !v);
+                      setPinAddMode((v) => {
+                        const next = !v;
+                        if (next) {
+                          setLayersPanelOpen(false);
+                          setCommentsPanelOpen(false);
+                        }
+                        return next;
+                      });
                     }
                   : undefined
               }
+              side={subtoolPos}
+              displayMode={subtoolMode}
               onJumpToComment={handleJumpToComment}
               onReply={handleReplyGuestComment}
               onToggleResolve={handleToggleGuestResolve}
@@ -1106,60 +1359,6 @@ export function PublicQrViewerClient({
           onSubmit={handleCreateGuestComment}
           onCancel={() => setPendingPinPoint(null)}
         />
-      )}
-
-      {showShareModal && (
-        <div
-          data-testid="viewer-share-qr-modal"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 select-auto"
-        >
-          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="font-bold text-base flex items-center gap-1.5">
-                  <Share2 className="h-4 w-4 text-emerald-600" />
-                  <span>この図面を共有（QR）</span>
-                </h2>
-                <p className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[240px]">
-                  [{drawing.drawingNumber}] {drawing.title}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowShareModal(false)}
-                className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1"
-              >
-                閉じる
-              </button>
-            </div>
-            {shareQrDataUrl && (
-              <div className="flex flex-col items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-4">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={shareQrDataUrl}
-                  alt="共有QRコード"
-                  className="h-52 w-52 object-contain"
-                />
-                <div className="text-[11px] text-slate-600 font-semibold">
-                  カメラで読み取って同じ図面を開けます
-                </div>
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={async () => {
-                if (typeof window === "undefined") return;
-                const cleanUrl = `${window.location.origin}/v/${token}`;
-                await navigator.clipboard.writeText(cleanUrl);
-                setShareUrlCopied(true);
-                setTimeout(() => setShareUrlCopied(false), 1800);
-              }}
-              className="w-full rounded-lg bg-blue-600 hover:bg-blue-700 py-2 font-bold text-white"
-            >
-              {shareUrlCopied ? "URLをコピーしました" : "共有URLをコピー"}
-            </button>
-          </div>
-        </div>
       )}
     </div>
   );

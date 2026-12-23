@@ -86,6 +86,16 @@ const SETTING_ROWS: SettingRowSpec[] = [
       { value: "tablet", label: "タッチ" },
     ],
   },
+  {
+    key: "operationMode",
+    label: "CAD操作モード",
+    description: "標準 / JWWスタイル（上部コントロールバー、右クリック読取点取得、両ボタンドラッグ）",
+    kind: "select",
+    options: [
+      { value: "standard", label: "標準" },
+      { value: "jww_style", label: "JWWスタイル" },
+    ],
+  },
 ];
 
 function DeviceIcon({ kind }: { kind: DeviceKind }) {

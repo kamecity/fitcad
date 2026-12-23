@@ -106,7 +106,13 @@ export function SettingsClient({
   };
   quota: EffectiveQuotaSummary;
 }) {
-  const { t, language, setLanguage } = useAppPreferences();
+  const {
+    t,
+    language,
+    setLanguage,
+    operationMode,
+    setOperationMode,
+  } = useAppPreferences();
   const router = useRouter();
 
   const [displayName, setDisplayName] = useState(profile.displayName);
@@ -538,7 +544,7 @@ export function SettingsClient({
               <span>端末設定を開く →</span>
             </Link>
           </div>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-6 gap-4">
             <div>
               <label className="block text-xs font-medium mb-1">
                 表示名（図面枠およびコメント連動）
@@ -592,6 +598,24 @@ export function SettingsClient({
                     {LANGUAGE_LABELS[code]} ({code})
                   </option>
                 ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                CAD操作モード
+              </label>
+              <select
+                data-testid="settings-operation-mode-select"
+                value={operationMode}
+                onChange={(e) =>
+                  setOperationMode(
+                    e.target.value === "jww_style" ? "jww_style" : "standard"
+                  )
+                }
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+              >
+                <option value="standard">標準</option>
+                <option value="jww_style">JWWスタイル</option>
               </select>
             </div>
             <div>

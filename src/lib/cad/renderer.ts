@@ -826,23 +826,15 @@ function drawOverlayInternals(
     }
   }
 
-  // 4. 2-point distance measure overlay
+  // 4. 2-point distance measure overlay (draggable start & end pins)
   if (opts.measurePoints && opts.measurePoints.length > 0) {
     ctx.save();
-    ctx.strokeStyle = "#ec4899";
-    ctx.fillStyle = "#ec4899";
-    ctx.lineWidth = 2;
     const pA = worldToScreen(opts.measurePoints[0], vp);
-    ctx.beginPath();
-    ctx.arc(pA.x, pA.y, 5, 0, Math.PI * 2);
-    ctx.fill();
 
     if (opts.measurePoints.length >= 2) {
       const pB = worldToScreen(opts.measurePoints[1], vp);
-      ctx.beginPath();
-      ctx.arc(pB.x, pB.y, 5, 0, Math.PI * 2);
-      ctx.fill();
-
+      ctx.strokeStyle = "#ec4899";
+      ctx.lineWidth = 2;
       ctx.setLineDash([5, 3]);
       ctx.beginPath();
       ctx.moveTo(pA.x, pA.y);
@@ -855,15 +847,27 @@ function drawOverlayInternals(
       const dy = Math.abs(opts.measurePoints[1].y - opts.measurePoints[0].y);
       const label = `${dMm.toFixed(1)} mm (ΔX:${dx.toFixed(0)} / ΔY:${dy.toFixed(0)})`;
       const mx = (pA.x + pB.x) / 2;
-      const my = (pA.y + pB.y) / 2 - 10;
+      const my = (pA.y + pB.y) / 2 - 12;
 
       ctx.font = "bold 12px sans-serif";
       const tw = ctx.measureText(label).width;
-      ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+      ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
       ctx.fillRect(mx - tw / 2 - 6, my - 13, tw + 12, 20);
       ctx.fillStyle = "#f9a8d4";
       ctx.textAlign = "center";
       ctx.fillText(label, mx, my + 1);
+    }
+
+    // Crisp draggable pin handles (start & end)
+    for (let i = 0; i < Math.min(2, opts.measurePoints.length); i += 1) {
+      const p = i === 0 ? pA : worldToScreen(opts.measurePoints[1], vp);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+      ctx.fillStyle = "#ec4899";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
     }
     ctx.restore();
   }
@@ -1375,6 +1379,27 @@ export function renderCadOverlayScene(
   ctx.save();
   drawOverlayInternals(ctx, doc, vp, opts, layerMap, true);
   ctx.restore();
+}
+
+export function hitTestMeasurePinScreen(
+  measurePoints: Point2D[] | undefined | null,
+  vp: ViewportTransform,
+  sx: number,
+  sy: number,
+  radiusPx = 16
+): 0 | 1 | null {
+  if (!measurePoints || measurePoints.length === 0) return null;
+  let bestIdx: 0 | 1 | null = null;
+  let bestDist = radiusPx;
+  for (let i = 0; i < Math.min(2, measurePoints.length); i += 1) {
+    const sp = worldToScreen(measurePoints[i], vp);
+    const d = Math.hypot(sp.x - sx, sp.y - sy);
+    if (d <= bestDist) {
+      bestDist = d;
+      bestIdx = i === 0 ? 0 : 1;
+    }
+  }
+  return bestIdx;
 }
 
 /**

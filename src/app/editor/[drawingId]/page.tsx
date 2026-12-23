@@ -13,6 +13,7 @@ import {
 } from "@/lib/projects-access";
 import { resolveAuthenticatedDrawingAccess } from "@/lib/drawing-access";
 import { normalizeUserDeviceSettings } from "@/lib/device-settings";
+import { planShowsAds } from "@/lib/quota";
 import { CadEditorClient } from "./CadEditorClient";
 
 export const viewport: Viewport = {
@@ -153,6 +154,11 @@ export default async function EditorPage(context: {
   return (
     <CadEditorClient
       drawingId={drawing.id}
+      tenantPlanType={ctx.tenant.planType}
+      showsAds={planShowsAds(ctx.tenant.planType, {
+        isAdHidden: ctx.tenant.isAdHidden,
+        planCode: ctx.tenant.planCode,
+      })}
       currentProject={{
         id: accessInfo.projectId,
         name: accessInfo.projectName,

@@ -30,8 +30,23 @@ import {
   type DeviceKind,
   type UserDeviceSettingsMatrix,
 } from "@/lib/device-settings";
+import {
+  DEFAULT_EDITOR_LAYOUT,
+  readEditorLayoutFromStorage,
+  readOperationModeFromStorage,
+  saveEditorLayoutToStorage,
+  saveOperationModeToStorage,
+  type CadOperationMode,
+  type EditorLayoutPreferences,
+} from "@/lib/editor-layout";
 
-export type { LineWidthDisplayMode, DeviceKind, UserDeviceSettingsMatrix };
+export type {
+  LineWidthDisplayMode,
+  DeviceKind,
+  UserDeviceSettingsMatrix,
+  EditorLayoutPreferences,
+  CadOperationMode,
+};
 export type ThemePreference = "light" | "dark" | "system";
 export type InputModePreference = "auto" | "pc" | "tablet";
 
@@ -53,6 +68,14 @@ interface PreferencesContextValue {
   lineWidthOverride: LineWidthDisplayMode | null;
   detectedLineWidthMode: LineWidthDisplayMode;
   setLineWidthOverride: (mode: LineWidthDisplayMode | null) => void;
+  editorLayout: EditorLayoutPreferences;
+  setEditorLayout: (
+    next:
+      | EditorLayoutPreferences
+      | ((prev: EditorLayoutPreferences) => EditorLayoutPreferences)
+  ) => void;
+  operationMode: CadOperationMode;
+  setOperationMode: (mode: CadOperationMode) => void;
   currentDeviceKind: DeviceKind;
   deviceSettings: UserDeviceSettingsMatrix | null;
   setDeviceSettings: (next: UserDeviceSettingsMatrix) => void;
@@ -76,6 +99,10 @@ const PreferencesContext = createContext<PreferencesContextValue>({
   lineWidthOverride: null,
   detectedLineWidthMode: "standard",
   setLineWidthOverride: () => {},
+  editorLayout: DEFAULT_EDITOR_LAYOUT,
+  setEditorLayout: () => {},
+  operationMode: "standard",
+  setOperationMode: () => {},
   currentDeviceKind: "pc",
   deviceSettings: null,
   setDeviceSettings: () => {},
@@ -102,6 +129,11 @@ export function AppPreferencesProvider({
   const [detectedLineWidthMode, setDetectedLineWidthMode] =
     useState<LineWidthDisplayMode>("standard");
   const [currentDeviceKind, setCurrentDeviceKind] = useState<DeviceKind>("pc");
+  const [editorLayout, setEditorLayoutState] = useState<EditorLayoutPreferences>(
+    DEFAULT_EDITOR_LAYOUT
+  );
+  const [operationMode, setOperationModeState] =
+    useState<CadOperationMode>("standard");
   const [deviceSettings, setDeviceSettingsState] =
     useState<UserDeviceSettingsMatrix | null>(null);
   const [systemDark, setSystemDark] = useState(false);
@@ -125,6 +157,7 @@ export function AppPreferencesProvider({
       );
       window.localStorage.setItem(INPUT_MODE_STORAGE_KEY, active.inputMode);
       saveLineWidthModeOverride(active.lineWidthMode);
+      saveOperationModeToStorage(active.operationMode);
     } catch {
       // ignore storage errors
     }
@@ -188,6 +221,8 @@ export function AppPreferencesProvider({
       setLineWidthOverrideState(readLineWidthModeOverride());
       setDetectedLineWidthMode(detectDefaultLineWidthMode());
       setCurrentDeviceKind(detectCurrentDeviceKind());
+      setEditorLayoutState(readEditorLayoutFromStorage());
+      setOperationModeState(readOperationModeFromStorage());
     };
 
     queueMicrotask(() => {
@@ -268,6 +303,9 @@ export function AppPreferencesProvider({
   const effectiveLineWidthMode: LineWidthDisplayMode = activeDeviceProfile
     ? activeDeviceProfile.lineWidthMode
     : (lineWidthOverride ?? detectedLineWidthMode);
+  const effectiveOperationMode: CadOperationMode = activeDeviceProfile
+    ? activeDeviceProfile.operationMode
+    : operationMode;
 
   const resolvedDark =
     effectiveTheme === "dark" || (effectiveTheme === "system" && systemDark);
@@ -358,6 +396,55 @@ export function AppPreferencesProvider({
     []
   );
 
+  const setEditorLayout = useCallback(
+    (
+      next:
+        | EditorLayoutPreferences
+        | ((prev: EditorLayoutPreferences) => EditorLayoutPreferences)
+    ) => {
+      setEditorLayoutState((prev) => {
+        const resolved = typeof next === "function" ? next(prev) : next;
+        saveEditorLayoutToStorage(resolved);
+        return resolved;
+      });
+    },
+    []
+  );
+
+  const setOperationMode = useCallback(
+    (nextMode: CadOperationMode) => {
+      setOperationModeState(nextMode);
+      saveOperationModeToStorage(nextMode);
+      setDeviceSettingsState((prev) => {
+        if (!prev) return prev;
+        const dk = detectCurrentDeviceKind();
+        const nextProfiles = prev.linked.operationMode
+          ? {
+              pc: { ...prev.profiles.pc, operationMode: nextMode },
+              tablet: { ...prev.profiles.tablet, operationMode: nextMode },
+              mobile: { ...prev.profiles.mobile, operationMode: nextMode },
+            }
+          : {
+              ...prev.profiles,
+              [dk]: { ...prev.profiles[dk], operationMode: nextMode },
+            };
+        const updated: UserDeviceSettingsMatrix = {
+          ...prev,
+          profiles: nextProfiles,
+        };
+        persistDeviceCache(updated);
+        // Best-effort account persistence when logged in
+        void fetch("/api/settings/device", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ deviceSettings: updated }),
+        }).catch(() => {});
+        return updated;
+      });
+    },
+    [persistDeviceCache]
+  );
+
   const t = useCallback(
     (key: TranslationKey) => translate(language, key),
     [language]
@@ -382,6 +469,10 @@ export function AppPreferencesProvider({
       lineWidthOverride,
       detectedLineWidthMode,
       setLineWidthOverride,
+      editorLayout,
+      setEditorLayout,
+      operationMode: effectiveOperationMode,
+      setOperationMode,
       currentDeviceKind,
       deviceSettings,
       setDeviceSettings,
@@ -404,6 +495,10 @@ export function AppPreferencesProvider({
       lineWidthOverride,
       detectedLineWidthMode,
       setLineWidthOverride,
+      editorLayout,
+      setEditorLayout,
+      effectiveOperationMode,
+      setOperationMode,
       currentDeviceKind,
       deviceSettings,
       setDeviceSettings,

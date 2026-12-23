@@ -993,3 +993,140 @@ export function detectLayerInterferences(doc: CadDocument): Point2D[] {
   }
   return unique;
 }
+
+function scalePointAround(p: Point2D, origin: Point2D, factor: number): Point2D {
+  return {
+    x: origin.x + (p.x - origin.x) * factor,
+    y: origin.y + (p.y - origin.y) * factor,
+  };
+}
+
+/**
+ * 基準点を中心にエンティティを等倍スケーリング（JWWスタイル移動/複写の倍率適用用）
+ */
+export function scaleEntityAround(
+  ent: CadEntity,
+  origin: Point2D,
+  factor: number
+): CadEntity {
+  if (!Number.isFinite(factor) || factor <= 0 || Math.abs(factor - 1) < 1e-6) {
+    return ent;
+  }
+  switch (ent.type) {
+    case "line":
+    case "dimension":
+      return {
+        ...ent,
+        p1: scalePointAround(ent.p1, origin, factor),
+        p2: scalePointAround(ent.p2, origin, factor),
+        ...(ent.type === "dimension"
+          ? { offset: ent.offset * factor }
+          : {}),
+      };
+    case "rect":
+    case "cloud":
+    case "hatch": {
+      const originCorner = scalePointAround(
+        { x: ent.x, y: ent.y },
+        origin,
+        factor
+      );
+      return {
+        ...ent,
+        x: originCorner.x,
+        y: originCorner.y,
+        width: ent.width * factor,
+        height: ent.height * factor,
+        ...(ent.type === "hatch" ? { pitch: ent.pitch * factor } : {}),
+      };
+    }
+    case "circle":
+      return {
+        ...ent,
+        center: scalePointAround(ent.center, origin, factor),
+        radius: ent.radius * factor,
+      };
+    case "arc":
+      return {
+        ...ent,
+        center: scalePointAround(ent.center, origin, factor),
+        radius: ent.radius * factor,
+      };
+    case "polyline":
+      return {
+        ...ent,
+        points: ent.points.map((p) => scalePointAround(p, origin, factor)),
+      };
+    case "polygon":
+      return {
+        ...ent,
+        center: scalePointAround(ent.center, origin, factor),
+        radius: ent.radius * factor,
+      };
+    case "gridAxis":
+      return {
+        ...ent,
+        p1: scalePointAround(ent.p1, origin, factor),
+        p2: scalePointAround(ent.p2, origin, factor),
+      };
+    case "leader":
+      return {
+        ...ent,
+        arrowTip: scalePointAround(ent.arrowTip, origin, factor),
+        elbow: scalePointAround(ent.elbow, origin, factor),
+        landing: scalePointAround(ent.landing, origin, factor),
+      };
+    case "text":
+      return {
+        ...ent,
+        position: scalePointAround(ent.position, origin, factor),
+        fontSize: ent.fontSize * factor,
+      };
+    default:
+      return ent;
+  }
+}
+
+/**
+ * 右クリック読取点取得用：交点・端点を優先して最寄りスナップ点を返す
+ */
+export function findEndpointOrIntersectionSnap(
+  doc: CadDocument,
+  worldPt: Point2D,
+  toleranceWorld: number,
+  spatialIndex?: CadSpatialIndex | null
+): SnapCandidate | null {
+  const best = findBestSnapPoint(
+    doc,
+    worldPt,
+    toleranceWorld,
+    null,
+    true,
+    spatialIndex
+  );
+  if (best && (best.kind === "endpoint" || best.kind === "intersection")) {
+    return best;
+  }
+  const idx = spatialIndex ?? getOrBuildSpatialIndex(doc);
+  const candidates = idx.queryBBox({
+    minX: worldPt.x - toleranceWorld,
+    minY: worldPt.y - toleranceWorld,
+    maxX: worldPt.x + toleranceWorld,
+    maxY: worldPt.y + toleranceWorld,
+  });
+  let nearest: SnapCandidate | null = null;
+  let nearestDist = toleranceWorld;
+  for (const item of candidates) {
+    const segs = extractEntitySegments(item.entity);
+    for (const s of segs) {
+      for (const p of [s.a, s.b]) {
+        const d = dist2D(worldPt, p);
+        if (d <= nearestDist) {
+          nearestDist = d;
+          nearest = { point: p, kind: "endpoint", label: "端点" };
+        }
+      }
+    }
+  }
+  return nearest ?? best;
+}
