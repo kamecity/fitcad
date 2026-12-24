@@ -3842,3 +3842,41 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+## 73. 料金ページの準備中プラン「図面/容量」表記を「準備中」へ統一（2026-12-25）
+
+### デプロイ情報
+- 実装コミット: `8508c7f`（`main`）
+- Cloud Build: `38f2af57-20fa-435f-9b0b-74acadec1d41`（`asia-northeast1` / `SUCCESS` / `2026-12-24T23:48:47Z` → `23:54:29Z`）
+- Cloud Run リビジョン: `fitcad-00044-xgh`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション: なし
+
+### 改修内容
+- `src/lib/plans.ts`（`PUBLIC_SHOWCASE_PLANS`）:
+  - `Trial`: `10図面 / 10MB`（維持）
+  - `Mini`: `1,000図面 / 5GB` → `準備中`
+  - `Basic`: `10,000図面 / 50GB` → `準備中`
+  - `Pro`: `50,000図面 / 100GB` → `準備中`
+  - 料金ページ（上部プランカード・下部PC/タブレット比較表・モバイル比較カード）はいずれも `PUBLIC_SHOWCASE_PLANS` を共通参照しているため、全表示箇所へ自動反映。
+  - `src/i18n/` および `src/app/` 内に仮数値が残っていないことを確認済み。
+  - 他の項目（料金・初期ユーザー数・プロジェクト数・広告表示など）は現行のまま変更なし。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 21: `PUBLIC_SHOWCASE_PLANS` の `drawingsAndStorageLabel` 回帰チェックを追加）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 54キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS
+- `npm run build`: PASS（73/73ページ生成）
+- 差分コンプライアンスチェック（`git diff src/`）: 中黒（`・`）追加0件 / 他社登録商標0件
+- 本番疎通確認:
+  - `https://fitcad.app/pricing` → HTTP `200`（`96819 bytes` / `10図面 / 10MB` あり / `1,000図面`・`10,000図面`・`50,000図面`・`5GB`・`50GB`・`100GB` すべて 0件）
+  - `https://fitcad.app/nonexistent-stealth-check-73` → HTTP `404`（`0 bytes`）
+
+### 変更ファイル
+- `src/lib/plans.ts`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
