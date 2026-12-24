@@ -15,7 +15,15 @@ import {
   extractCroppedSegmentsAndCircles,
   type DrawingViewDefinition,
 } from "../src/lib/cad/drawing-views";
-import { extractPreModelViewGeometry } from "../src/lib/cad/premodel-layout";
+import {
+  excludeGridLinesFromView,
+  extractPreModelViewGeometry,
+  isGridLineExcluded,
+  resolveGridTabEntitySets,
+  restoreAllGridLinesInView,
+  restoreGridLineInView,
+  toggleGridEntityInView,
+} from "../src/lib/cad/premodel-layout";
 import {
   FONT_SIZE_OPTIONS,
   normalizeFontSizePercent,
@@ -503,6 +511,93 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.equal(normalizeFontSizePercent(undefined), 100);
   const normalizedSettings = normalizeUserDeviceSettings({ fontSizePercent: 125 });
   assert.equal(normalizedSettings.fontSizePercent, 125);
+}
+
+// 6. Unified grid line data source, X2 ID stability, excluded circle/text dimming & restore sync
+{
+  const gridDoc = {
+    ...makeDoc([
+      // X1, X2 vertical center lines (multi-entity for X2 to verify full cluster sync)
+      { id: "jww-ent-x1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1000, y: 0 }, p2: { x: 1000, y: 6000 } },
+      { id: "jww-ent-x2a", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 4000, y: 0 }, p2: { x: 4000, y: 3000 } },
+      { id: "jww-ent-x2b", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 4000, y: 3000 }, p2: { x: 4000, y: 6000 } },
+      // Y1, Y2 horizontal center lines
+      { id: "jww-ent-y1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 1000 }, p2: { x: 6000, y: 1000 } },
+      { id: "jww-ent-y2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 4000 }, p2: { x: 6000, y: 4000 } },
+      // Round label circle + text near Y2 endpoint
+      { id: "jww-ent-y2-circle", type: "circle", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "solid", center: { x: -200, y: 4000 }, radius: 180 },
+      { id: "jww-ent-y2-text", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: -200, y: 4000 }, text: "Y2", fontSize: 180 },
+      // Non-grid design line
+      { id: "jww-ent-wall", type: "line", layerId: "layer-1", color: "#ffffff", lineWidth: 2, lineStyle: "solid", p1: { x: 1000, y: 1000 }, p2: { x: 4000, y: 1000 } },
+    ] as CadEntity[]),
+    layers: [
+      { id: "layer-1", name: "01_設計", color: "#ffffff", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+      { id: "layer-grid", name: "02_通り芯", color: "#00ffff", visible: true, locked: false, lineWidth: 1, lineStyle: "center" },
+    ],
+  } as unknown as CadDocument;
+
+  const baseView: DrawingViewDefinition = {
+    ...makePlanPart("vp-grid-sync", "d-grid", "通り芯テスト", "GROUND", true),
+    cropBounds: { x: -500, y: -500, width: 7000, height: 7000 },
+  };
+
+  const g0 = extractPreModelViewGeometry(gridDoc, baseView);
+  assert.equal(g0.allGridLines.length, 4);
+  assert.equal(g0.gridLines.length, 4);
+  assert.deepEqual(
+    g0.gridLines.map((g) => g.label),
+    ["X1", "X2", "Y1", "Y2"]
+  );
+  const x2Before = g0.allGridLines.find((g) => g.label === "X2")!;
+  assert.equal(x2Before.id, "grid-v-1");
+  assert.deepEqual(
+    new Set(x2Before.sourceEntityIds),
+    new Set(["jww-ent-x2a", "jww-ent-x2b"])
+  );
+
+  // Exclude X2 by clicking one of its source entities -> entire X2 cluster excluded, IDs stay stable
+  const afterEx = toggleGridEntityInView(baseView, "jww-ent-x2a", "gridAxis", g0.allGridLines);
+  assert.equal(afterEx.action, "excluded");
+  const g1 = extractPreModelViewGeometry(gridDoc, afterEx.nextView);
+  assert.equal(g1.allGridLines.length, 4, "allGridLines must keep stable count & IDs");
+  assert.equal(g1.gridLines.length, 3, "active gridLines must drop X2");
+  assert.deepEqual(
+    g1.gridLines.map((g) => g.label),
+    ["X1", "Y1", "Y2"]
+  );
+  const x2Excluded = g1.allGridLines.find((g) => g.id === "grid-v-1")!;
+  assert.equal(x2Excluded.excluded, true);
+
+  // Restore X2 -> BOTH grid-v-1 AND jww-ent-x2a/x2b must be cleared from gridExcludedIds
+  const restoredView = restoreGridLineInView(afterEx.nextView, x2Excluded);
+  assert.equal(restoredView.gridExcludedIds, undefined);
+  const g2 = extractPreModelViewGeometry(gridDoc, restoredView);
+  assert.equal(g2.gridLines.length, 4);
+  assert.ok(g2.gridLines.some((g) => g.id === "grid-v-1" && g.label === "X2"));
+
+  // Legacy data: only raw entity ID "jww-ent-y2" in gridExcludedIds
+  const legacyExView: DrawingViewDefinition = {
+    ...baseView,
+    gridExcludedIds: ["jww-ent-y2"],
+  };
+  const gLegacy = extractPreModelViewGeometry(gridDoc, legacyExView);
+  const y2Legacy = gLegacy.allGridLines.find((g) => g.label === "Y2")!;
+  assert.equal(isGridLineExcluded(y2Legacy, new Set(legacyExView.gridExcludedIds)), true);
+  assert.equal(y2Legacy.excluded, true);
+  assert.equal(gLegacy.gridLines.length, 3);
+
+  const sets = resolveGridTabEntitySets(gridDoc, legacyExView, gLegacy.allGridLines);
+  assert.ok(sets.excludedGridEntityIds.has("jww-ent-y2"), "excluded grid line must be in excludedGridEntityIds");
+  assert.ok(sets.excludedGridEntityIds.has("jww-ent-y2-circle"), "circle label near excluded grid must be dimmed/hidden");
+  assert.ok(sets.excludedGridTextIds.has("jww-ent-y2-text"), "text label near excluded grid must be dimmed/hidden");
+  assert.ok(!sets.activeGridEntityIds.has("jww-ent-y2"), "excluded grid line must NOT stay cyan active");
+  assert.ok(sets.activeGridEntityIds.has("jww-ent-x1"), "active grid X1 must remain cyan active");
+
+  // Restore all clears both grid-* and raw entity IDs
+  const exMulti = excludeGridLinesFromView(baseView, [x2Before, y2Legacy]);
+  const cleared = restoreAllGridLinesInView(exMulti, gLegacy.allGridLines);
+  assert.equal(cleared.gridExcludedIds, undefined);
+  assert.equal(extractPreModelViewGeometry(gridDoc, cleared).gridLines.length, 4);
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

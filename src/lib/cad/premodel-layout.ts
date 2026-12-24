@@ -111,6 +111,8 @@ export interface ViewGridLine {
   midY: number;
   label: string;
   isFallback?: boolean;
+  sourceEntityIds?: string[];
+  excluded?: boolean;
 }
 
 export interface PreModelViewGeometry {
@@ -120,6 +122,7 @@ export interface PreModelViewGeometry {
   designSegments: PreModelSegment[];
   designCircles: PreModelCircle[];
   gridLines: ViewGridLine[];
+  allGridLines: ViewGridLine[];
 }
 
 export interface ConnectionCheckResult {
@@ -145,6 +148,7 @@ export interface ViewPairAlignment {
 }
 
 interface RawGridFrag {
+  entityId: string;
   x1: number;
   y1: number;
   x2: number;
@@ -159,6 +163,316 @@ function clamp(v: number, min: number, max: number): number {
 function formatSignedMm(mm: number): string {
   const rounded = Math.round(mm);
   return rounded > 0 ? `+${rounded}mm` : `${rounded}mm`;
+}
+
+function pointToSegDistLocal(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-9) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + dx * t), py - (y1 + dy * t));
+}
+
+function isCyanLikeColor(hexColor: string): boolean {
+  const clean = hexColor.replace("#", "").trim().toLowerCase();
+  if (!/^[0-9a-f]{6}$/.test(clean)) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return r <= 110 && g >= 160 && b >= 160;
+}
+
+export function isGridLineExcluded(
+  g: ViewGridLine,
+  gridExcludedSet: Set<string>
+): boolean {
+  if (gridExcludedSet.has(g.id)) return true;
+  if (g.sourceEntityIds && g.sourceEntityIds.some((eid) => gridExcludedSet.has(eid))) {
+    return true;
+  }
+  return false;
+}
+
+export function excludeGridLinesFromView(
+  view: DrawingViewDefinition,
+  targets: ViewGridLine[],
+  extraEntityIds: string[] = []
+): DrawingViewDefinition {
+  const nextExcluded = new Set(view.gridExcludedIds || []);
+  const removePromoted = new Set<string>();
+  for (const t of targets) {
+    nextExcluded.add(t.id);
+    for (const eid of t.sourceEntityIds || []) {
+      nextExcluded.add(eid);
+      removePromoted.add(eid);
+    }
+  }
+  for (const eid of extraEntityIds) {
+    if (eid) {
+      nextExcluded.add(eid);
+      removePromoted.add(eid);
+    }
+  }
+  const nextPromoted = (view.promotedGridEntityIds || []).filter(
+    (id) => !removePromoted.has(id)
+  );
+  const rest: DrawingViewDefinition = {
+    ...view,
+    gridExcludedIds: Array.from(nextExcluded),
+  };
+  if (nextPromoted.length > 0) rest.promotedGridEntityIds = nextPromoted;
+  else delete rest.promotedGridEntityIds;
+  return rest;
+}
+
+export function restoreGridLineInView(
+  view: DrawingViewDefinition,
+  target: ViewGridLine
+): DrawingViewDefinition {
+  const clearIds = new Set<string>([target.id, ...(target.sourceEntityIds || [])]);
+  const nextGridExcluded = (view.gridExcludedIds || []).filter(
+    (id) => !clearIds.has(id)
+  );
+  const nextManualExcluded = (view.excludedEntityIds || []).filter(
+    (id) => !clearIds.has(id)
+  );
+  const rest: DrawingViewDefinition = { ...view };
+  if (nextGridExcluded.length > 0) rest.gridExcludedIds = nextGridExcluded;
+  else delete rest.gridExcludedIds;
+  if (nextManualExcluded.length > 0) rest.excludedEntityIds = nextManualExcluded;
+  else delete rest.excludedEntityIds;
+  return rest;
+}
+
+export function restoreAllGridLinesInView(
+  view: DrawingViewDefinition,
+  allGridLines: ViewGridLine[]
+): DrawingViewDefinition {
+  const clearEntityIds = new Set<string>();
+  for (const g of allGridLines) {
+    for (const eid of g.sourceEntityIds || []) {
+      clearEntityIds.add(eid);
+    }
+  }
+  const nextManualExcluded = (view.excludedEntityIds || []).filter(
+    (id) => !clearEntityIds.has(id)
+  );
+  const rest: DrawingViewDefinition = { ...view };
+  delete rest.gridExcludedIds;
+  if (nextManualExcluded.length > 0) rest.excludedEntityIds = nextManualExcluded;
+  else delete rest.excludedEntityIds;
+  return rest;
+}
+
+export function toggleGridEntityInView(
+  view: DrawingViewDefinition,
+  entityId: string,
+  baseCategory: ExtractedEntityCategory,
+  allGridLines: ViewGridLine[]
+): { nextView: DrawingViewDefinition; action: "excluded" | "restored" | "promoted" } {
+  const matched = allGridLines.find(
+    (g) => g.id === entityId || (g.sourceEntityIds || []).includes(entityId)
+  );
+  if (matched) {
+    if (!matched.excluded) {
+      return {
+        nextView: excludeGridLinesFromView(view, [matched], [entityId]),
+        action: "excluded",
+      };
+    }
+    return {
+      nextView: restoreGridLineInView(view, matched),
+      action: "restored",
+    };
+  }
+  const promoted = new Set(view.promotedGridEntityIds || []);
+  const gridExcluded = new Set(view.gridExcludedIds || []);
+  const manualExcluded = new Set(view.excludedEntityIds || []);
+  if (baseCategory === "gridAxis" && !gridExcluded.has(entityId) && !manualExcluded.has(entityId)) {
+    gridExcluded.add(entityId);
+    promoted.delete(entityId);
+    const rest: DrawingViewDefinition = {
+      ...view,
+      gridExcludedIds: Array.from(gridExcluded),
+    };
+    if (promoted.size > 0) rest.promotedGridEntityIds = Array.from(promoted);
+    else delete rest.promotedGridEntityIds;
+    return { nextView: rest, action: "excluded" };
+  }
+  gridExcluded.delete(entityId);
+  manualExcluded.delete(entityId);
+  if (baseCategory !== "gridAxis") promoted.add(entityId);
+  const rest: DrawingViewDefinition = { ...view };
+  if (gridExcluded.size > 0) rest.gridExcludedIds = Array.from(gridExcluded);
+  else delete rest.gridExcludedIds;
+  if (manualExcluded.size > 0) rest.excludedEntityIds = Array.from(manualExcluded);
+  else delete rest.excludedEntityIds;
+  if (promoted.size > 0) rest.promotedGridEntityIds = Array.from(promoted);
+  else delete rest.promotedGridEntityIds;
+  return {
+    nextView: rest,
+    action: baseCategory === "gridAxis" ? "restored" : "promoted",
+  };
+}
+
+export function resolveGridTabEntitySets(
+  cadData: CadDocument,
+  view: DrawingViewDefinition,
+  allGridLines: ViewGridLine[]
+): {
+  activeGridEntityIds: Set<string>;
+  excludedGridEntityIds: Set<string>;
+  excludedGridTextIds: Set<string>;
+} {
+  const activeGridEntityIds = new Set<string>();
+  const excludedGridEntityIds = new Set<string>();
+  const excludedGridTextIds = new Set<string>();
+
+  const bounds = view.cropBounds;
+  const minX = Math.min(bounds.x, bounds.x + bounds.width);
+  const minY = Math.min(bounds.y, bounds.y + bounds.height);
+  const maxX = Math.max(bounds.x, bounds.x + bounds.width);
+  const maxY = Math.max(bounds.y, bounds.y + bounds.height);
+  const gridExcludedSet = new Set(view.gridExcludedIds || []);
+
+  const worldGrids = allGridLines.map((g) => ({
+    grid: g,
+    x1: minX + g.x1,
+    y1: minY + g.y1,
+    x2: minX + g.x2,
+    y2: minY + g.y2,
+    excluded: Boolean(g.excluded),
+  }));
+
+  for (const wg of worldGrids) {
+    for (const eid of wg.grid.sourceEntityIds || []) {
+      if (wg.excluded) excludedGridEntityIds.add(eid);
+      else activeGridEntityIds.add(eid);
+    }
+  }
+
+  for (const eid of gridExcludedSet) {
+    if (!activeGridEntityIds.has(eid)) {
+      excludedGridEntityIds.add(eid);
+    }
+  }
+
+  const activeWorldGrids = worldGrids.filter((wg) => !wg.excluded);
+  const excludedWorldGrids = worldGrids.filter((wg) => wg.excluded);
+  if (excludedWorldGrids.length === 0 && activeWorldGrids.length === 0) {
+    return { activeGridEntityIds, excludedGridEntityIds, excludedGridTextIds };
+  }
+
+  const layerMap = new Map<string, CadLayer>();
+  for (const l of cadData?.layers || []) layerMap.set(l.id, l);
+
+  const nearestDistToGrids = (
+    px: number,
+    py: number,
+    list: typeof worldGrids
+  ): { dist: number; label: string } => {
+    let best = Infinity;
+    let bestLabel = "";
+    for (const wg of list) {
+      const dSeg = pointToSegDistLocal(px, py, wg.x1, wg.y1, wg.x2, wg.y2);
+      const dEnd = Math.min(
+        Math.hypot(px - wg.x1, py - wg.y1),
+        Math.hypot(px - wg.x2, py - wg.y2)
+      );
+      const d = Math.min(dSeg, dEnd);
+      if (d < best) {
+        best = d;
+        bestLabel = wg.grid.label;
+      }
+    }
+    return { dist: best, label: bestLabel };
+  };
+
+  for (const ent of cadData?.entities || []) {
+    if (ent.type === "text") {
+      if (excludedWorldGrids.length === 0) continue;
+      const tx = ent.position.x;
+      const ty = ent.position.y;
+      if (tx < minX - 100 || tx > maxX + 100 || ty < minY - 100 || ty > maxY + 100) {
+        continue;
+      }
+      const txt = (ent.text || "").trim();
+      if (!txt || txt.length > 8) continue;
+      const nearEx = nearestDistToGrids(tx, ty, excludedWorldGrids);
+      const nearAct = nearestDistToGrids(tx, ty, activeWorldGrids);
+      const matchesExcludedLabel = excludedWorldGrids.some(
+        (wg) => wg.grid.label.trim().toLowerCase() === txt.toLowerCase()
+      );
+      if (
+        (nearEx.dist <= 600 && nearEx.dist < nearAct.dist) ||
+        (matchesExcludedLabel && nearEx.dist <= 1200 && nearEx.dist < nearAct.dist)
+      ) {
+        excludedGridTextIds.add(ent.id);
+      }
+      continue;
+    }
+
+    if (activeGridEntityIds.has(ent.id) || excludedGridEntityIds.has(ent.id)) {
+      continue;
+    }
+
+    if (ent.type === "circle" || ent.type === "arc") {
+      const cx = ent.center.x;
+      const cy = ent.center.y;
+      if (cx < minX - ent.radius || cx > maxX + ent.radius || cy < minY - ent.radius || cy > maxY + ent.radius) {
+        continue;
+      }
+      const thresh = Math.max(ent.radius * 3, 500);
+      const nearEx = nearestDistToGrids(cx, cy, excludedWorldGrids);
+      const nearAct = nearestDistToGrids(cx, cy, activeWorldGrids);
+      if (nearEx.dist <= thresh && nearEx.dist < nearAct.dist) {
+        excludedGridEntityIds.add(ent.id);
+      } else if (nearAct.dist <= thresh && nearAct.dist <= nearEx.dist) {
+        const attrs = getEntityEffectiveAttributes(ent, layerMap);
+        if (ent.radius <= 600 && isCyanLikeColor(attrs.color)) {
+          activeGridEntityIds.add(ent.id);
+        }
+      }
+      continue;
+    }
+
+    if (ent.type === "line" || ent.type === "gridAxis" || ent.type === "dimension") {
+      const attrs = getEntityEffectiveAttributes(ent, layerMap);
+      const isCyanOrGrid =
+        ent.type === "gridAxis" ||
+        ent.type === "dimension" ||
+        isCyanLikeColor(attrs.color);
+      if (!isCyanOrGrid || excludedWorldGrids.length === 0) continue;
+      if (!clipSegmentToRect(ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, bounds)) continue;
+      const mx = (ent.p1.x + ent.p2.x) / 2;
+      const my = (ent.p1.y + ent.p2.y) / 2;
+      const nearEx = nearestDistToGrids(mx, my, excludedWorldGrids);
+      const nearAct = nearestDistToGrids(mx, my, activeWorldGrids);
+      const tol = Math.max(80, Math.min(bounds.width, bounds.height) * 0.04);
+      const isAlignedWithExcluded = excludedWorldGrids.some((wg) => {
+        if (wg.grid.orientation === "vertical") {
+          return Math.abs(ent.p1.x - wg.x1) <= tol && Math.abs(ent.p2.x - wg.x1) <= tol;
+        }
+        if (wg.grid.orientation === "horizontal") {
+          return Math.abs(ent.p1.y - wg.y1) <= tol && Math.abs(ent.p2.y - wg.y1) <= tol;
+        }
+        return false;
+      });
+      if ((isAlignedWithExcluded && nearEx.dist < nearAct.dist) || (nearEx.dist <= tol && nearEx.dist < nearAct.dist)) {
+        excludedGridEntityIds.add(ent.id);
+      }
+    }
+  }
+
+  return { activeGridEntityIds, excludedGridEntityIds, excludedGridTextIds };
 }
 
 function mergeOrthogonalFrags(
@@ -177,6 +491,7 @@ function mergeOrthogonalFrags(
     minSpan: number;
     maxSpan: number;
     label?: string;
+    entityIds: Set<string>;
   };
 
   const verts: Cluster[] = [];
@@ -196,6 +511,7 @@ function mergeOrthogonalFrags(
         hit.count += 1;
         hit.minSpan = Math.min(hit.minSpan, yMin);
         hit.maxSpan = Math.max(hit.maxSpan, yMax);
+        hit.entityIds.add(frag.entityId);
         if (!hit.label && frag.explicitLabel) hit.label = frag.explicitLabel;
       } else {
         verts.push({
@@ -204,6 +520,7 @@ function mergeOrthogonalFrags(
           minSpan: yMin,
           maxSpan: yMax,
           label: frag.explicitLabel,
+          entityIds: new Set([frag.entityId]),
         });
       }
     } else if (dx >= 2 && dy <= Math.max(4, dx * 0.06)) {
@@ -216,6 +533,7 @@ function mergeOrthogonalFrags(
         hit.count += 1;
         hit.minSpan = Math.min(hit.minSpan, xMin);
         hit.maxSpan = Math.max(hit.maxSpan, xMax);
+        hit.entityIds.add(frag.entityId);
         if (!hit.label && frag.explicitLabel) hit.label = frag.explicitLabel;
       } else {
         horizs.push({
@@ -224,6 +542,7 @@ function mergeOrthogonalFrags(
           minSpan: xMin,
           maxSpan: xMax,
           label: frag.explicitLabel,
+          entityIds: new Set([frag.entityId]),
         });
       }
     } else {
@@ -250,6 +569,7 @@ function mergeOrthogonalFrags(
       midX: x,
       midY: (c.minSpan + c.maxSpan) / 2,
       label: c.label?.trim() || `X${idx + 1}`,
+      sourceEntityIds: Array.from(c.entityIds),
       ...(isFallback ? { isFallback: true } : {}),
     });
   });
@@ -268,6 +588,7 @@ function mergeOrthogonalFrags(
       midX: (c.minSpan + c.maxSpan) / 2,
       midY: y,
       label: c.label?.trim() || `Y${idx + 1}`,
+      sourceEntityIds: Array.from(c.entityIds),
       ...(isFallback ? { isFallback: true } : {}),
     });
   });
@@ -286,6 +607,7 @@ function mergeOrthogonalFrags(
         midX: (f.x1 + f.x2) / 2,
         midY: (f.y1 + f.y2) / 2,
         label: f.explicitLabel?.trim() || `G${idx + 1}`,
+        sourceEntityIds: [f.entityId],
       });
     });
   }
@@ -376,7 +698,7 @@ export function extractPreModelViewGeometry(
         (dx >= width * 0.6 && dy <= Math.max(4, dx * 0.04))
       ) {
         if (segLen >= Math.min(width, height) * 0.55) {
-          fallbackRefFrags.push({ x1: lx1, y1: ly1, x2: lx2, y2: ly2 });
+          fallbackRefFrags.push({ entityId: meta.entityId, x1: lx1, y1: ly1, x2: lx2, y2: ly2 });
         }
       }
     }
@@ -389,12 +711,13 @@ export function extractPreModelViewGeometry(
 
     const isPromotedGrid = promotedGridSet.has(ent.id);
     if ((cat === "gridAxis" || isPromotedGrid) && cat !== "hatching") {
-      if (excludedLayerSet.has(ent.layerId) || gridExcludedSet.has(ent.id)) continue;
+      if (excludedLayerSet.has(ent.layerId)) continue;
       if (ent.type === "line" || ent.type === "gridAxis") {
         const clipped = clipSegmentToRect(ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, bounds);
         if (!clipped) continue;
         if (Math.hypot(clipped.x2 - clipped.x1, clipped.y2 - clipped.y1) < 2) continue;
         gridFrags.push({
+          entityId: ent.id,
           x1: clipped.x1 - minX,
           y1: clipped.y1 - minY,
           x2: clipped.x2 - minX,
@@ -413,6 +736,7 @@ export function extractPreModelViewGeometry(
           if (!clipped) continue;
           if (Math.hypot(clipped.x2 - clipped.x1, clipped.y2 - clipped.y1) < 2) continue;
           gridFrags.push({
+            entityId: ent.id,
             x1: clipped.x1 - minX,
             y1: clipped.y1 - minY,
             x2: clipped.x2 - minX,
@@ -515,12 +839,16 @@ export function extractPreModelViewGeometry(
       : mergeOrthogonalFrags(view.id, fallbackRefFrags, width, height, true);
 
   const labelOverrides = view.gridLabels || {};
-  const gridLines = rawGridLines
-    .filter((g) => !gridExcludedSet.has(g.id))
-    .map((g) => {
-      const override = labelOverrides[g.id]?.trim();
-      return override ? { ...g, label: override } : g;
-    });
+  const allGridLines = rawGridLines.map((g) => {
+    const override = labelOverrides[g.id]?.trim();
+    const excluded = isGridLineExcluded(g, gridExcludedSet);
+    return {
+      ...g,
+      ...(override ? { label: override } : {}),
+      excluded,
+    };
+  });
+  const gridLines = allGridLines.filter((g) => !g.excluded);
 
   return {
     viewId: view.id,
@@ -529,6 +857,7 @@ export function extractPreModelViewGeometry(
     designSegments,
     designCircles,
     gridLines,
+    allGridLines,
   };
 }
 

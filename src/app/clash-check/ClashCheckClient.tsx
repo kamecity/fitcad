@@ -2540,7 +2540,7 @@ export function ClashCheckClient({
         if (!target) return null;
         return (
           <DrawingViewExtractorModal
-            key={`${target.id}-${extractorInitViewId || "new"}-${extractorInitCleanup ? "c" : "s"}`}
+            key={activeModel?.id || "parts-manager"}
             drawing={target}
             allDrawings={loadedDrawings}
             initialSelectedViewId={extractorInitViewId}
@@ -2576,6 +2576,33 @@ export function ClashCheckClient({
               void loadCatalog();
               setStatusNotice(
                 `モデルパーツ（${savedViews.length}件）を保存し、モデルへ反映しました。`
+              );
+            }}
+            onSavedAll={(updates) => {
+              const updateMap = new Map(updates.map((u) => [u.drawingId, u.views]));
+              setLoadedDrawings((prev) => {
+                const next = prev.map((item) =>
+                  updateMap.has(item.id)
+                    ? { ...item, drawingViews: updateMap.get(item.id) || [] }
+                    : item
+                );
+                const nextParts = next.reduce(
+                  (acc, item) => acc + (item.drawingViews?.length || 0),
+                  0
+                );
+                if (activeModel) {
+                  setModelSets((ms) =>
+                    ms.map((m) =>
+                      m.id === activeModel.id ? { ...m, partCount: nextParts } : m
+                    )
+                  );
+                }
+                return next;
+              });
+              void loadCatalog();
+              const totalSaved = updates.reduce((acc, u) => acc + u.views.length, 0);
+              setStatusNotice(
+                `モデルパーツ（計${totalSaved}件）を保存し、モデルへ反映しました。`
               );
             }}
             onClose={closePartsManager}

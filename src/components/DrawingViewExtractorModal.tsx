@@ -53,8 +53,13 @@ import {
   type PickedEntityInfo,
 } from "@/lib/cad/drawing-views";
 import {
+  excludeGridLinesFromView,
   extractPreModelViewGeometry,
+  resolveGridTabEntitySets,
   resolvePartCanvasPosition,
+  restoreAllGridLinesInView,
+  restoreGridLineInView,
+  toggleGridEntityInView,
 } from "@/lib/cad/premodel-layout";
 import { PreModelLayoutCanvas } from "@/components/PreModelLayoutCanvas";
 import {
@@ -272,6 +277,7 @@ export function DrawingViewExtractorModal({
   initialCleanupMode = false,
   readOnly = false,
   onSaved,
+  onSavedAll,
   onClose,
 }: {
   drawing: ModelDrawingInput;
@@ -281,6 +287,7 @@ export function DrawingViewExtractorModal({
   initialCleanupMode?: boolean;
   readOnly?: boolean;
   onSaved: (drawingId: string, views: DrawingViewDefinition[]) => void;
+  onSavedAll?: (updates: { drawingId: string; views: DrawingViewDefinition[] }[]) => void;
   onClose: () => void;
 }) {
   const defaultSheetDenom = useMemo(
@@ -288,37 +295,86 @@ export function DrawingViewExtractorModal({
     [drawing.sheetScale, drawing.cadData?.titleBlock?.scale]
   );
 
+  const modelDrawings = useMemo(
+    () => (allDrawings && allDrawings.length > 0 ? allDrawings : [drawing]),
+    [allDrawings, drawing]
+  );
+
   const [workspaceMode, setWorkspaceMode] = useState<"crop" | "premodel" | "3d">("crop");
   const [rightTab, setRightTab] = useState<RightTab>("grid");
-  const [views, setViews] = useState<DrawingViewDefinition[]>(
-    () => drawing.drawingViews || []
+  const [viewsByDrawing, setViewsByDrawing] = useState<Record<string, DrawingViewDefinition[]>>(
+    () => {
+      const map: Record<string, DrawingViewDefinition[]> = {};
+      const list = allDrawings && allDrawings.length > 0 ? allDrawings : [drawing];
+      for (const d of list) {
+        map[d.id] = d.drawingViews || [];
+      }
+      return map;
+    }
   );
+  const [dirtyDrawingIds, setDirtyDrawingIds] = useState<string[]>([]);
+
+  // Unified model-wide parts list across all linked drawings
+  const allModelParts = useMemo(() => {
+    const list: { drawing: ModelDrawingInput; view: DrawingViewDefinition }[] = [];
+    for (const d of modelDrawings) {
+      const dViews = viewsByDrawing[d.id] ?? d.drawingViews ?? [];
+      for (const v of dViews) {
+        list.push({ drawing: d, view: v });
+      }
+    }
+    return list;
+  }, [modelDrawings, viewsByDrawing]);
+
+  const views = useMemo(
+    () => viewsByDrawing[drawing.id] ?? drawing.drawingViews ?? [],
+    [viewsByDrawing, drawing.id, drawing.drawingViews]
+  );
+
+  const setViews = useCallback(
+    (updater: (prev: DrawingViewDefinition[]) => DrawingViewDefinition[]) => {
+      const targetDrawingId = drawing.id;
+      setViewsByDrawing((prev) => {
+        const cur = prev[targetDrawingId] ?? drawing.drawingViews ?? [];
+        return { ...prev, [targetDrawingId]: updater(cur) };
+      });
+      setDirtyDrawingIds((prev) =>
+        prev.includes(targetDrawingId) ? prev : [...prev, targetDrawingId]
+      );
+    },
+    [drawing.id, drawing.drawingViews]
+  );
+
+  const setViewsForDrawing = useCallback(
+    (targetDrawingId: string, nextViews: DrawingViewDefinition[]) => {
+      setViewsByDrawing((prev) => ({ ...prev, [targetDrawingId]: nextViews }));
+      setDirtyDrawingIds((prev) =>
+        prev.includes(targetDrawingId) ? prev : [...prev, targetDrawingId]
+      );
+    },
+    []
+  );
+
   const [selectedViewId, setSelectedViewId] = useState<string | null>(() => {
-    if (
-      initialSelectedViewId &&
-      (drawing.drawingViews || []).some((v) => v.id === initialSelectedViewId)
-    ) {
-      return initialSelectedViewId;
+    if (!initialSelectedViewId) return null;
+    const list = allDrawings && allDrawings.length > 0 ? allDrawings : [drawing];
+    for (const d of list) {
+      if ((d.drawingViews || []).some((v) => v.id === initialSelectedViewId)) {
+        return initialSelectedViewId;
+      }
     }
     return null;
   });
   const [cleanupMode, setCleanupMode] = useState<boolean>(() =>
-    Boolean(
-      initialCleanupMode &&
-        initialSelectedViewId &&
-        (drawing.drawingViews || []).some((v) => v.id === initialSelectedViewId)
-    )
+    Boolean(initialCleanupMode && initialSelectedViewId)
   );
-  const [toolMode, setToolMode] = useState<CanvasToolMode>(() => {
-    if (
-      initialCleanupMode &&
-      initialSelectedViewId &&
-      (drawing.drawingViews || []).some((v) => v.id === initialSelectedViewId)
-    ) {
-      return "cleanup_select";
-    }
-    return "pan";
-  });
+  const [toolMode, setToolMode] = useState<CanvasToolMode>(() =>
+    initialCleanupMode && initialSelectedViewId ? "cleanup_select" : "pan"
+  );
+  const [pendingFitTarget, setPendingFitTarget] = useState<{
+    drawingId: string;
+    bounds: DrawingViewCropBounds | null;
+  } | null>(null);
 
   const [cleanupSelectedIds, setCleanupSelectedIds] = useState<Set<string>>(new Set());
   const [showRestorePanel, setShowRestorePanel] = useState(false);
@@ -390,9 +446,14 @@ export function DrawingViewExtractorModal({
     return map;
   }, [drawing.cadData]);
 
+  const selectedPartEntry = useMemo(
+    () => allModelParts.find((p) => p.view.id === selectedViewId) || null,
+    [allModelParts, selectedViewId]
+  );
+
   const selectedView = useMemo(
-    () => views.find((v) => v.id === selectedViewId) || null,
-    [views, selectedViewId]
+    () => (selectedPartEntry?.drawing.id === drawing.id ? selectedPartEntry.view : null),
+    [selectedPartEntry, drawing.id]
   );
 
   const selectedViewFilter = useMemo<DrawingViewEntityFilter>(
@@ -405,17 +466,7 @@ export function DrawingViewExtractorModal({
     [selectedView]
   );
 
-  const gridExcludedSet = useMemo(
-    () => new Set(selectedView?.gridExcludedIds || []),
-    [selectedView]
-  );
-
-  const promotedGridSet = useMemo(
-    () => new Set(selectedView?.promotedGridEntityIds || []),
-    [selectedView]
-  );
-
-  // Per-part summary stats for rich left-pane cards
+  // Single source of truth for per-part stats & grid lines across ALL model drawings
   const partSummaries = useMemo(() => {
     const map = new Map<
       string,
@@ -424,30 +475,53 @@ export function DrawingViewExtractorModal({
         gridCount: number;
         gridLabels: string[];
         gridLines: ReturnType<typeof extractPreModelViewGeometry>["gridLines"];
+        allGridLines: ReturnType<typeof extractPreModelViewGeometry>["allGridLines"];
       }
     >();
-    for (const v of views) {
-      const geo = extractPreModelViewGeometry(drawing.cadData, v);
+    for (const part of allModelParts) {
+      const geo = extractPreModelViewGeometry(part.drawing.cadData, part.view);
       const activeDesign = geo.designSegments.filter((s) => !s.excluded).length;
-      map.set(v.id, {
+      map.set(part.view.id, {
         designCount: activeDesign,
         gridCount: geo.gridLines.length,
         gridLabels: geo.gridLines.map((g) => g.label),
         gridLines: geo.gridLines,
+        allGridLines: geo.allGridLines,
       });
     }
     return map;
-  }, [drawing.cadData, views]);
+  }, [allModelParts]);
 
-  // All raw grid candidates (ignoring gridExcludedIds) so user can restore excluded grids
-  const allGridCandidatesForSelected = useMemo(() => {
-    if (!selectedView) return [];
-    const viewWithoutExclusions: DrawingViewDefinition = {
-      ...selectedView,
-      gridExcludedIds: [],
-    };
-    return extractPreModelViewGeometry(drawing.cadData, viewWithoutExclusions).gridLines;
-  }, [drawing.cadData, selectedView]);
+  const selectedSummary = useMemo(
+    () => (selectedView ? partSummaries.get(selectedView.id) || null : null),
+    [selectedView, partSummaries]
+  );
+
+  const activeGridLinesForSelected = useMemo(
+    () => selectedSummary?.gridLines || [],
+    [selectedSummary]
+  );
+
+  const allGridLinesForSelected = useMemo(
+    () => selectedSummary?.allGridLines || [],
+    [selectedSummary]
+  );
+
+  const excludedGridLinesForSelected = useMemo(
+    () => allGridLinesForSelected.filter((g) => g.excluded),
+    [allGridLinesForSelected]
+  );
+
+  const gridTabEntitySets = useMemo(() => {
+    if (!selectedView || !drawing.cadData || rightTab !== "grid") {
+      return {
+        activeGridEntityIds: new Set<string>(),
+        excludedGridEntityIds: new Set<string>(),
+        excludedGridTextIds: new Set<string>(),
+      };
+    }
+    return resolveGridTabEntitySets(drawing.cadData, selectedView, allGridLinesForSelected);
+  }, [drawing.cadData, selectedView, rightTab, allGridLinesForSelected]);
 
   const selectedViewStats = useMemo(() => {
     if (!selectedView) return null;
@@ -489,11 +563,7 @@ export function DrawingViewExtractorModal({
         map.set(ent.id, `線種「${LINE_STYLE_LABELS[attrs.lineStyle] || attrs.lineStyle}」が除外設定`);
         continue;
       }
-      let cat = classifyEntityForExtraction(ent, layerMap);
-      if (promotedGridSet.has(ent.id) && cat !== "hatching") {
-        cat = "gridAxis";
-      }
-      if (rightTab === "grid" && cat === "gridAxis" && gridExcludedSet.has(ent.id)) {
+      if (rightTab === "grid" && gridTabEntitySets.excludedGridEntityIds.has(ent.id)) {
         map.set(ent.id, "通り芯から除外");
       }
     }
@@ -503,8 +573,7 @@ export function DrawingViewExtractorModal({
     selectedView,
     selectedViewFilter,
     manualExcludedSet,
-    gridExcludedSet,
-    promotedGridSet,
+    gridTabEntitySets,
     rightTab,
     layerMap,
   ]);
@@ -552,7 +621,6 @@ export function DrawingViewExtractorModal({
     const entities: typeof sourceCadData.entities = [];
     for (const ent of sourceCadData.entities) {
       if (ent.type === "text" || ent.type === "leader") {
-        if (textDisplayMode === "hide") continue;
         if (cropBounds && ent.type === "text") {
           if (
             ent.position.x < cMinX ||
@@ -563,6 +631,18 @@ export function DrawingViewExtractorModal({
             continue;
           }
         }
+        const isExcludedGridText =
+          selectedView && rightTab === "grid" && gridTabEntitySets.excludedGridTextIds.has(ent.id);
+        if (isExcludedGridText) {
+          if (excludedDisplayMode === "hide") continue;
+          if (excludedDisplayMode === "dim") {
+            entities.push({ ...ent, color: "rgba(148, 163, 184, 0.22)" });
+            continue;
+          }
+          entities.push(ent);
+          continue;
+        }
+        if (textDisplayMode === "hide") continue;
         if (textDisplayMode === "dim") {
           entities.push({ ...ent, color: "rgba(148, 163, 184, 0.34)" });
         } else {
@@ -580,16 +660,19 @@ export function DrawingViewExtractorModal({
       const isExcluded = exclusionReasonMap.has(ent.id);
 
       if (selectedView && rightTab === "grid") {
-        let cat = classifyEntityForExtraction(ent, layerMap);
-        if (promotedGridSet.has(ent.id) && cat !== "hatching") cat = "gridAxis";
         const isActiveGrid =
-          cat === "gridAxis" && !gridExcludedSet.has(ent.id) && !manualExcludedSet.has(ent.id);
+          gridTabEntitySets.activeGridEntityIds.has(ent.id) && !isExcluded;
+        const isExcludedGrid = gridTabEntitySets.excludedGridEntityIds.has(ent.id);
 
         if (isActiveGrid) {
           entities.push({ ...ent, color: "#22d3ee", lineWidth: 2.2 });
-        } else if (isExcluded) {
+        } else if (isExcludedGrid || isExcluded) {
           if (excludedDisplayMode === "show") {
-            entities.push({ ...ent, lineWidth: Math.max(1.2, ent.lineWidth || 1.2) });
+            if (isExcludedGrid) {
+              entities.push({ ...ent, color: "#22d3ee", lineWidth: 1.8 });
+            } else {
+              entities.push({ ...ent, lineWidth: Math.max(1.2, ent.lineWidth || 1.2) });
+            }
           } else if (excludedDisplayMode === "dim") {
             entities.push({ ...ent, color: "rgba(148, 163, 184, 0.22)", lineWidth: 0.6 });
           }
@@ -620,10 +703,7 @@ export function DrawingViewExtractorModal({
     cropEntityIdSet,
     exclusionReasonMap,
     rightTab,
-    layerMap,
-    promotedGridSet,
-    gridExcludedSet,
-    manualExcludedSet,
+    gridTabEntitySets,
     excludedDisplayMode,
     textDisplayMode,
   ]);
@@ -699,6 +779,19 @@ export function DrawingViewExtractorModal({
     return () => ro.disconnect();
   }, [computeFitVp]);
 
+  // Fit viewport automatically when a part selection triggers a source drawing switch
+  useEffect(() => {
+    if (!pendingFitTarget || pendingFitTarget.drawingId !== drawing.id) return;
+    if (canvasSize.w <= 40 || canvasSize.h <= 40) return;
+    const nextVp = pendingFitTarget.bounds
+      ? computeFitCropVp(canvasSize.w, canvasSize.h, pendingFitTarget.bounds)
+      : computeFitBoundsVp(canvasSize.w, canvasSize.h, computeDocBounds(drawing));
+    queueMicrotask(() => {
+      setVp(nextVp);
+      setPendingFitTarget(null);
+    });
+  }, [pendingFitTarget, drawing, canvasSize.w, canvasSize.h, computeFitCropVp, computeFitBoundsVp]);
+
   // Space+drag panning
   useEffect(() => {
     const isEditable = (el: Element | null) => {
@@ -734,16 +827,16 @@ export function DrawingViewExtractorModal({
     };
   }, []);
 
-  // Live 3D preview scene (includes cropped parts in this modal for previewing)
+  // Live 3D preview scene (includes all model parts across linked drawings)
   const previewScene = useMemo(() => {
-    const synthDrawing: ModelDrawingInput = {
-      ...drawing,
-      drawingViews: views,
-    };
-    return build25DScene([synthDrawing], ALL_DISCIPLINES, new Set(), {
+    const synthDrawings: ModelDrawingInput[] = modelDrawings.map((d) => ({
+      ...d,
+      drawingViews: viewsByDrawing[d.id] ?? d.drawingViews ?? [],
+    }));
+    return build25DScene(synthDrawings, ALL_DISCIPLINES, new Set(), {
       includeUnplacedParts: true,
     });
-  }, [drawing, views]);
+  }, [modelDrawings, viewsByDrawing]);
 
   const [previewCamOverride, setPreviewCamOverride] = useState<Camera3D | null>(null);
   const previewCam = useMemo(
@@ -861,7 +954,7 @@ export function DrawingViewExtractorModal({
       }
     }
 
-    // Grid axis labels overlay when rightTab === "grid"
+    // Grid axis labels overlay when rightTab === "grid" (unified single source with right/left panes)
     if (rightTab === "grid" && selectedView) {
       const summary = partSummaries.get(selectedView.id);
       if (summary) {
@@ -874,12 +967,17 @@ export function DrawingViewExtractorModal({
           selectedView.cropBounds.y + selectedView.cropBounds.height
         );
         ctx.save();
-        ctx.strokeStyle = "#22d3ee";
-        ctx.lineWidth = 2;
-        ctx.setLineDash([8, 3, 2, 3]);
-        for (const g of summary.gridLines) {
+        for (const g of summary.allGridLines) {
+          const isExcludedGrid = Boolean(g.excluded);
+          if (isExcludedGrid && excludedDisplayMode === "hide") continue;
+
           const sp1 = worldToScreen({ x: minX + g.x1, y: minY + g.y1 }, vp);
           const sp2 = worldToScreen({ x: minX + g.x2, y: minY + g.y2 }, vp);
+          const dimmed = isExcludedGrid && excludedDisplayMode === "dim";
+
+          ctx.strokeStyle = dimmed ? "rgba(148, 163, 184, 0.22)" : "#22d3ee";
+          ctx.lineWidth = dimmed ? 1.1 : 2;
+          ctx.setLineDash([8, 3, 2, 3]);
           ctx.beginPath();
           ctx.moveTo(sp1.x, sp1.y);
           ctx.lineTo(sp2.x, sp2.y);
@@ -889,12 +987,12 @@ export function DrawingViewExtractorModal({
           ctx.setLineDash([]);
           ctx.font = "bold 11px sans-serif";
           const tw = Math.max(24, ctx.measureText(g.label).width + 10);
-          ctx.fillStyle = "#083344";
-          ctx.strokeStyle = "#22d3ee";
-          ctx.lineWidth = 1.4;
+          ctx.fillStyle = dimmed ? "rgba(15, 23, 42, 0.35)" : "#083344";
+          ctx.strokeStyle = dimmed ? "rgba(148, 163, 184, 0.28)" : "#22d3ee";
+          ctx.lineWidth = dimmed ? 1 : 1.4;
           ctx.fillRect(sp1.x - tw / 2, sp1.y - 9, tw, 18);
           ctx.strokeRect(sp1.x - tw / 2, sp1.y - 9, tw, 18);
-          ctx.fillStyle = "#a5f3fc";
+          ctx.fillStyle = dimmed ? "rgba(148, 163, 184, 0.45)" : "#a5f3fc";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText(g.label, sp1.x, sp1.y);
@@ -965,6 +1063,7 @@ export function DrawingViewExtractorModal({
     cleanupMode,
     rightTab,
     partSummaries,
+    excludedDisplayMode,
     toolMode,
     vp,
     canvasSize,
@@ -982,7 +1081,7 @@ export function DrawingViewExtractorModal({
         prev.map((item) => (item.id === selectedViewId ? updater(item) : item))
       );
     },
-    [selectedViewId]
+    [selectedViewId, setViews]
   );
 
   const pushUndoSnapshot = useCallback((view: DrawingViewDefinition) => {
@@ -1006,27 +1105,13 @@ export function DrawingViewExtractorModal({
       pushUndoSnapshot(selectedView);
 
       if (rightTab === "grid") {
-        const nextSet = new Set(selectedView.gridExcludedIds || []);
-        const nextPromoted = (selectedView.promotedGridEntityIds || []).filter(
-          (id) => !toAdd.includes(id)
+        const matchedGrids = allGridLinesForSelected.filter((g) =>
+          toAdd.some((id) => g.id === id || (g.sourceEntityIds || []).includes(id))
         );
-        let added = 0;
-        for (const id of toAdd) {
-          if (!nextSet.has(id)) {
-            nextSet.add(id);
-            added += 1;
-          }
-        }
-        updateSelectedView((v) => ({
-          ...v,
-          gridExcludedIds: Array.from(nextSet),
-          ...(nextPromoted.length > 0
-            ? { promotedGridEntityIds: nextPromoted }
-            : { promotedGridEntityIds: undefined }),
-        }));
+        updateSelectedView((v) => excludeGridLinesFromView(v, matchedGrids, toAdd));
         setCleanupSelectedIds(new Set());
         setPickedEntity(null);
-        setNotice(`${added}件を通り芯候補から除外しました。`);
+        setNotice(`${matchedGrids.length > 0 ? matchedGrids.length : toAdd.length}件を通り芯候補から除外しました。`);
         return;
       }
 
@@ -1048,34 +1133,37 @@ export function DrawingViewExtractorModal({
       setPickedEntity(null);
       setNotice(`${added}件の要素をパーツから除外しました（元に戻すで復元できます）。`);
     },
-    [selectedView, readOnly, rightTab, pushUndoSnapshot, updateSelectedView, setNotice]
+    [
+      selectedView,
+      readOnly,
+      rightTab,
+      allGridLinesForSelected,
+      pushUndoSnapshot,
+      updateSelectedView,
+      setNotice,
+    ]
   );
 
   const togglePromoteGridEntity = useCallback(
     (entityId: string) => {
       if (!selectedView || readOnly) return;
       pushUndoSnapshot(selectedView);
-      const promoted = new Set(selectedView.promotedGridEntityIds || []);
-      const excluded = new Set(selectedView.gridExcludedIds || []);
       const ent = drawing.cadData?.entities.find((e) => e.id === entityId);
       const baseCat = ent ? classifyEntityForExtraction(ent, layerMap) : "design";
-      const currentlyGrid =
-        (baseCat === "gridAxis" || promoted.has(entityId)) && !excluded.has(entityId);
-
-      if (currentlyGrid) {
-        promoted.delete(entityId);
-        excluded.add(entityId);
-        setNotice("選択した線を通り芯から除外しました。");
-      } else {
-        excluded.delete(entityId);
-        if (baseCat !== "gridAxis") promoted.add(entityId);
-        setNotice("選択した線を通り芯として採用しました。");
-      }
-      updateSelectedView((v) => ({
-        ...v,
-        promotedGridEntityIds: promoted.size > 0 ? Array.from(promoted) : undefined,
-        gridExcludedIds: excluded.size > 0 ? Array.from(excluded) : undefined,
-      }));
+      const { nextView, action } = toggleGridEntityInView(
+        selectedView,
+        entityId,
+        baseCat,
+        allGridLinesForSelected
+      );
+      updateSelectedView(() => nextView);
+      setNotice(
+        action === "excluded"
+          ? "選択した通り芯を除外しました。"
+          : action === "restored"
+            ? "選択した通り芯を復元しました。"
+            : "選択した線を通り芯として採用しました。"
+      );
     },
     [
       selectedView,
@@ -1083,6 +1171,7 @@ export function DrawingViewExtractorModal({
       pushUndoSnapshot,
       drawing.cadData,
       layerMap,
+      allGridLinesForSelected,
       updateSelectedView,
       setNotice,
     ]
@@ -1269,6 +1358,7 @@ export function DrawingViewExtractorModal({
     canvasSize.w,
     canvasSize.h,
     views,
+    setViews,
     drawing.id,
     defaultSheetDenom,
     setNotice,
@@ -1581,30 +1671,55 @@ export function DrawingViewExtractorModal({
     setSaving(true);
     setNotice(null);
     try {
-      const res = await fetch(`/api/drawings/${drawing.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ drawingViews: views }),
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        drawingViews?: DrawingViewDefinition[];
-        error?: string;
-      };
-      if (!res.ok || !json.ok) {
-        setNotice(json.error || "モデルパーツの保存に失敗しました。");
-        return;
+      const targetIds =
+        dirtyDrawingIds.length > 0
+          ? Array.from(new Set(dirtyDrawingIds))
+          : [drawing.id];
+      const savedUpdates: { drawingId: string; views: DrawingViewDefinition[] }[] = [];
+
+      for (const dId of targetIds) {
+        const dViews = viewsByDrawing[dId] ?? [];
+        const res = await fetch(`/api/drawings/${dId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ drawingViews: dViews }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          drawingViews?: DrawingViewDefinition[];
+          error?: string;
+        };
+        if (!res.ok || !json.ok) {
+          setNotice(json.error || "モデルパーツの保存に失敗しました。");
+          return;
+        }
+        savedUpdates.push({ drawingId: dId, views: json.drawingViews || dViews });
       }
-      const saved = json.drawingViews || views;
-      setViews(saved);
-      onSaved(drawing.id, saved);
-      setNotice(`元図面を変更せず、${saved.length}件のモデルパーツを保存しました。`);
+
+      setViewsByDrawing((prev) => {
+        const next = { ...prev };
+        for (const u of savedUpdates) {
+          next[u.drawingId] = u.views;
+        }
+        return next;
+      });
+      setDirtyDrawingIds([]);
+      if (onSavedAll) {
+        onSavedAll(savedUpdates);
+      } else {
+        for (const u of savedUpdates) onSaved(u.drawingId, u.views);
+      }
+      const totalSaved = modelDrawings.reduce((acc, d) => {
+        const updated = savedUpdates.find((u) => u.drawingId === d.id);
+        return acc + (updated ? updated.views.length : (viewsByDrawing[d.id] ?? d.drawingViews ?? []).length);
+      }, 0);
+      setNotice(`元図面を変更せず、計${totalSaved}件のモデルパーツを保存しました。`);
     } finally {
       setSaving(false);
     }
   };
 
-  const openMetaEditModal = (v: DrawingViewDefinition) => {
+  const openInlineMetaEdit = (v: DrawingViewDefinition) => {
     setEditingMetaId(v.id);
     setMetaDraft({
       label: v.label,
@@ -1614,25 +1729,42 @@ export function DrawingViewExtractorModal({
     });
   };
 
-  const commitMetaEditModal = (e: React.FormEvent) => {
+  const commitInlineMetaEdit = (e: React.FormEvent, targetDrawingId: string) => {
     e.preventDefault();
     if (!editingMetaId || !metaDraft) return;
-    setViews((prev) =>
-      prev.map((item) =>
-        item.id === editingMetaId
-          ? {
-              ...item,
-              label: metaDraft.label.trim() || item.label,
-              kind: metaDraft.kind,
-              discipline: metaDraft.discipline,
-              partStatus: metaDraft.partStatus,
-            }
-          : item
-      )
+    const currentViews = viewsByDrawing[targetDrawingId] ?? [];
+    const nextViews = currentViews.map((item) =>
+      item.id === editingMetaId
+        ? {
+            ...item,
+            label: metaDraft.label.trim() || item.label,
+            kind: metaDraft.kind,
+            discipline: metaDraft.discipline,
+            partStatus: metaDraft.partStatus,
+          }
+        : item
     );
+    setViewsForDrawing(targetDrawingId, nextViews);
     setEditingMetaId(null);
     setMetaDraft(null);
-    setNotice("パーツ情報を更新しました。");
+    setNotice("パーツ属性を確定しました。");
+  };
+
+  const deletePartFromDrawing = (targetDrawingId: string, viewId: string) => {
+    const currentViews = viewsByDrawing[targetDrawingId] ?? [];
+    setViewsForDrawing(
+      targetDrawingId,
+      currentViews.filter((item) => item.id !== viewId)
+    );
+    if (editingMetaId === viewId) {
+      setEditingMetaId(null);
+      setMetaDraft(null);
+    }
+    if (selectedViewId === viewId) {
+      setSelectedViewId(null);
+      setCleanupMode(false);
+      setToolMode("pan");
+    }
   };
 
   const startAddPart = () => {
@@ -1690,18 +1822,37 @@ export function DrawingViewExtractorModal({
               <Crop className="h-4 w-4 text-sky-400" />
               <span>モデルパーツ管理</span>
             </span>
-            {allDrawings && allDrawings.length > 1 && onSelectDrawing ? (
-              <select
-                value={drawing.id}
-                onChange={(e) => onSelectDrawing(e.target.value)}
-                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-semibold"
-              >
-                {allDrawings.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.title} ({d.drawingViews?.length || 0}パーツ)
-                  </option>
-                ))}
-              </select>
+            {modelDrawings.length > 1 && onSelectDrawing ? (
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+                <span className="shrink-0">切り出し元</span>
+                <select
+                  data-testid="extractor-source-drawing-select"
+                  title="中央で切り出し元として開く図面"
+                  value={drawing.id}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    if (nextId === drawing.id) return;
+                    setPendingCropBounds(null);
+                    setHoverCropHandle(null);
+                    setCleanupSelectedIds(new Set());
+                    setPickedEntity(null);
+                    setEditingMetaId(null);
+                    setMetaDraft(null);
+                    setSelectedViewId(null);
+                    setCleanupMode(false);
+                    setToolMode("pan");
+                    setPendingFitTarget({ drawingId: nextId, bounds: null });
+                    onSelectDrawing(nextId);
+                  }}
+                  className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs font-semibold text-slate-100"
+                >
+                  {modelDrawings.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
             ) : (
               <span className="rounded bg-slate-800 px-2 py-1 font-mono text-[11px]">
                 {drawing.title}
@@ -1790,27 +1941,36 @@ export function DrawingViewExtractorModal({
         {/* Body */}
         {workspaceMode === "premodel" ? (
           <PreModelLayoutCanvas
-            sources={[
-              {
-                drawingId: drawing.id,
-                drawingTitle: drawing.title,
-                cadData: drawing.cadData,
-                views,
-              },
-            ]}
+            sources={modelDrawings.map((d) => ({
+              drawingId: d.id,
+              drawingTitle: d.title,
+              cadData: d.cadData,
+              views: viewsByDrawing[d.id] ?? d.drawingViews ?? [],
+            }))}
             onChangeSources={(updates) => {
-              const mine = updates.find((u) => u.drawingId === drawing.id);
-              if (mine) setViews(mine.views);
+              for (const u of updates) {
+                setViewsForDrawing(u.drawingId, u.views);
+              }
             }}
-            onEditPart={(_dId, vId) => {
-              const target = views.find((item) => item.id === vId);
+            onEditPart={(dId, vId) => {
+              const owner = modelDrawings.find((d) => d.id === dId);
+              const ownerViews = viewsByDrawing[dId] ?? owner?.drawingViews ?? [];
+              const target = ownerViews.find((item) => item.id === vId);
               setSelectedViewId(vId);
               setPendingCropBounds(null);
               setWorkspaceMode("crop");
               setCleanupMode(true);
               setRightTab("grid");
               setToolMode("cleanup_select");
-              if (target) setVp(computeFitCropVp(canvasSize.w, canvasSize.h, target.cropBounds));
+              if (dId !== drawing.id && onSelectDrawing) {
+                setPendingFitTarget({
+                  drawingId: dId,
+                  bounds: target?.cropBounds || null,
+                });
+                onSelectDrawing(dId);
+              } else if (target) {
+                setVp(computeFitCropVp(canvasSize.w, canvasSize.h, target.cropBounds));
+              }
             }}
             onCreatePart={() => {
               setWorkspaceMode("crop");
@@ -1882,7 +2042,7 @@ export function DrawingViewExtractorModal({
             >
               <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
                 <span className="font-bold text-xs text-slate-100">
-                  モデルパーツ ({views.length})
+                  モデルパーツ ({allModelParts.length})
                 </span>
                 {!readOnly && (
                   <button
@@ -1902,7 +2062,7 @@ export function DrawingViewExtractorModal({
               </div>
 
               <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2">
-                {views.length === 0 ? (
+                {allModelParts.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-slate-700 p-3 text-[11px] text-slate-400 space-y-2">
                     <p>まだモデルパーツがありません。</p>
                     <p className="text-[10px] text-slate-500">
@@ -1910,10 +2070,11 @@ export function DrawingViewExtractorModal({
                     </p>
                   </div>
                 ) : (
-                  views.map((v) => {
+                  allModelParts.map(({ drawing: ownerDrawing, view: v }) => {
                     const kindMeta = getDrawingViewKindMeta(v.kind);
                     const discMeta = getDisciplineMeta(v.discipline);
                     const isSel = v.id === selectedViewId;
+                    const isInlineEditing = !readOnly && editingMetaId === v.id && metaDraft !== null;
                     const summary = partSummaries.get(v.id);
                     const statusKey: ModelPartStatus =
                       toolMode === "crop_edit" && isSel
@@ -1923,115 +2084,259 @@ export function DrawingViewExtractorModal({
                     const isPlaced = resolvePartCanvasPosition(v) !== null;
                     const labelPreview = summary?.gridLabels.slice(0, 6).join(" / ") || "未設定";
 
+                    const handleSelectPartCard = () => {
+                      setSelectedViewId(v.id);
+                      setPendingCropBounds(null);
+                      setHoverCropHandle(null);
+                      setCleanupSelectedIds(new Set());
+                      setPickedEntity(null);
+                      setCleanupMode(true);
+                      setRightTab("grid");
+                      setToolMode("cleanup_select");
+                      if (!readOnly && editingMetaId !== v.id) {
+                        openInlineMetaEdit(v);
+                      }
+                      if (ownerDrawing.id !== drawing.id && onSelectDrawing) {
+                        setPendingFitTarget({
+                          drawingId: ownerDrawing.id,
+                          bounds: v.cropBounds,
+                        });
+                        onSelectDrawing(ownerDrawing.id);
+                      } else {
+                        setVp(computeFitCropVp(canvasSize.w, canvasSize.h, v.cropBounds));
+                      }
+                    };
+
                     return (
                       <div
-                        key={v.id}
+                        key={`${ownerDrawing.id}::${v.id}`}
                         data-testid={`extractor-part-card-${v.id}`}
-                        onClick={() => {
-                          setSelectedViewId(v.id);
-                          setPendingCropBounds(null);
-                          setHoverCropHandle(null);
-                          setCleanupSelectedIds(new Set());
-                          setPickedEntity(null);
-                          setCleanupMode(true);
-                          setRightTab("grid");
-                          setToolMode("cleanup_select");
-                          setVp(computeFitCropVp(canvasSize.w, canvasSize.h, v.cropBounds));
-                        }}
+                        onClick={handleSelectPartCard}
                         className={`rounded-xl border p-2.5 cursor-pointer transition space-y-1.5 ${
                           isSel
                             ? "border-sky-500 bg-sky-950/35 shadow-md"
                             : "border-slate-800 bg-slate-950/60 hover:border-slate-700"
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-1.5">
-                          <div className="min-w-0">
-                            <div className="font-bold text-xs text-slate-100 truncate">
-                              {v.label}
-                            </div>
-                            <div className="text-[10px] text-slate-500 truncate">
-                              {drawing.title}
-                            </div>
-                          </div>
-                          <span
-                            className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${stMeta.className}`}
+                        {isInlineEditing && metaDraft ? (
+                          <form
+                            data-testid={`part-inline-edit-form-${v.id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            onSubmit={(e) => commitInlineMetaEdit(e, ownerDrawing.id)}
+                            className="space-y-2 text-[11px]"
                           >
-                            {stMeta.label}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-1 text-[9px]">
-                          <span
-                            className="rounded px-1.5 py-0.5 font-bold text-slate-950"
-                            style={{ backgroundColor: kindMeta.color }}
-                          >
-                            {kindMeta.label}
-                          </span>
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
-                            {discMeta.label}
-                          </span>
-                          <span
-                            className={`rounded px-1.5 py-0.5 font-semibold ${
-                              isPlaced
-                                ? "bg-emerald-950/80 text-emerald-300"
-                                : "bg-slate-800/80 text-slate-400"
-                            }`}
-                          >
-                            {isPlaced ? "配置済み" : "未配置"}
-                          </span>
-                        </div>
-
-                        <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-2 py-1.5 space-y-0.5 text-[10px]">
-                          <div className="flex items-center justify-between text-slate-300">
-                            <span>設計実線</span>
-                            <span className="font-mono font-bold text-slate-100">
-                              {summary?.designCount ?? 0}本
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between text-slate-300">
-                            <span>通り芯</span>
-                            <span className="font-mono font-bold text-cyan-300">
-                              {summary?.gridCount ?? 0}本
-                            </span>
-                          </div>
-                          <div className="text-[9px] text-cyan-200/80 truncate">
-                            {labelPreview}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-end gap-1 pt-0.5">
-                          {!readOnly && (
-                            <>
-                              <button
-                                type="button"
-                                data-testid={`extractor-edit-part-meta-${v.id}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openMetaEditModal(v);
-                                }}
-                                className="inline-flex items-center gap-1 rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[10px] font-semibold text-slate-200"
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[10px] font-bold text-sky-300 truncate">
+                                {ownerDrawing.title}
+                              </span>
+                              <span
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${stMeta.className}`}
                               >
-                                <Pencil className="h-2.5 w-2.5" />
-                                <span>編集</span>
-                              </button>
+                                {stMeta.label}
+                              </span>
+                            </div>
+
+                            <label className="block space-y-0.5">
+                              <span className="text-[10px] text-slate-400">パーツ名</span>
+                              <input
+                                type="text"
+                                data-testid="part-inline-label-input"
+                                autoFocus
+                                required
+                                value={metaDraft.label}
+                                onChange={(e) =>
+                                  setMetaDraft({ ...metaDraft, label: e.target.value })
+                                }
+                                className="w-full rounded-md border border-slate-600 bg-slate-900 px-2 py-1 text-xs text-white focus:outline-none focus:border-sky-400"
+                              />
+                            </label>
+
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <label className="block space-y-0.5">
+                                <span className="text-[10px] text-slate-400">図面種別</span>
+                                <select
+                                  data-testid="part-inline-kind-select"
+                                  value={metaDraft.kind}
+                                  onChange={(e) =>
+                                    setMetaDraft({
+                                      ...metaDraft,
+                                      kind: e.target.value as DrawingViewKind,
+                                    })
+                                  }
+                                  className="w-full rounded-md border border-slate-600 bg-slate-900 px-1.5 py-1 text-[11px] text-white focus:outline-none focus:border-sky-400"
+                                >
+                                  {DRAWING_VIEW_KIND_OPTIONS.map((o) => (
+                                    <option key={o.value} value={o.value}>
+                                      {o.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label className="block space-y-0.5">
+                                <span className="text-[10px] text-slate-400">区分</span>
+                                <select
+                                  data-testid="part-inline-discipline-select"
+                                  value={metaDraft.discipline}
+                                  onChange={(e) =>
+                                    setMetaDraft({
+                                      ...metaDraft,
+                                      discipline: e.target.value as DrawingDiscipline,
+                                    })
+                                  }
+                                  className="w-full rounded-md border border-slate-600 bg-slate-900 px-1.5 py-1 text-[11px] text-white focus:outline-none focus:border-sky-400"
+                                >
+                                  {DISCIPLINE_OPTIONS.map((d) => (
+                                    <option key={d.value} value={d.value}>
+                                      {d.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            </div>
+
+                            <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-2 py-1 flex items-center justify-between text-[10px]">
+                              <span className="text-slate-300">
+                                設計実線 <b className="font-mono text-slate-100">{summary?.designCount ?? 0}</b>
+                              </span>
+                              <span className="text-slate-300">
+                                通り芯 <b className="font-mono text-cyan-300">{summary?.gridCount ?? 0}</b>
+                              </span>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-1 pt-0.5">
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setViews((prev) => prev.filter((item) => item.id !== v.id));
-                                  if (selectedViewId === v.id) {
-                                    setSelectedViewId(null);
-                                    setCleanupMode(false);
-                                  }
+                                  deletePartFromDrawing(ownerDrawing.id, v.id);
                                 }}
                                 className="rounded p-1 text-slate-400 hover:text-rose-400 hover:bg-rose-950/50"
                                 title="削除"
                               >
                                 <Trash2 className="h-3 w-3" />
                               </button>
-                            </>
-                          )}
-                        </div>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setEditingMetaId(null);
+                                    setMetaDraft(null);
+                                  }}
+                                  className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[10px] font-semibold text-slate-200"
+                                >
+                                  キャンセル
+                                </button>
+                                <button
+                                  type="submit"
+                                  data-testid="part-inline-confirm-btn"
+                                  className="inline-flex items-center gap-0.5 rounded bg-sky-600 hover:bg-sky-500 px-2.5 py-1 text-[10px] font-bold text-white"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  <span>確定</span>
+                                </button>
+                              </div>
+                            </div>
+                          </form>
+                        ) : (
+                          <>
+                            <div className="flex items-start justify-between gap-1.5">
+                              <div className="min-w-0">
+                                <div className="font-bold text-xs text-slate-100 truncate">
+                                  {v.label}
+                                </div>
+                                <div className="text-[10px] text-slate-500 truncate">
+                                  {ownerDrawing.title}
+                                </div>
+                              </div>
+                              <span
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${stMeta.className}`}
+                              >
+                                {stMeta.label}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1 text-[9px]">
+                              <span
+                                className="rounded px-1.5 py-0.5 font-bold text-slate-950"
+                                style={{ backgroundColor: kindMeta.color }}
+                              >
+                                {kindMeta.label}
+                              </span>
+                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                                {discMeta.label}
+                              </span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-semibold ${
+                                  isPlaced
+                                    ? "bg-emerald-950/80 text-emerald-300"
+                                    : "bg-slate-800/80 text-slate-400"
+                                }`}
+                              >
+                                {isPlaced ? "配置済み" : "未配置"}
+                              </span>
+                            </div>
+
+                            <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-2 py-1.5 space-y-0.5 text-[10px]">
+                              <div className="flex items-center justify-between text-slate-300">
+                                <span>設計実線</span>
+                                <span className="font-mono font-bold text-slate-100">
+                                  {summary?.designCount ?? 0}本
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between text-slate-300">
+                                <span>通り芯</span>
+                                <span className="font-mono font-bold text-cyan-300">
+                                  {summary?.gridCount ?? 0}本
+                                </span>
+                              </div>
+                              <div className="text-[9px] text-cyan-200/80 truncate">
+                                {labelPreview}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-1 pt-0.5">
+                              {!readOnly && (
+                                <>
+                                  <button
+                                    type="button"
+                                    data-testid={`extractor-edit-part-meta-${v.id}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (ownerDrawing.id !== drawing.id && onSelectDrawing) {
+                                        setPendingFitTarget({
+                                          drawingId: ownerDrawing.id,
+                                          bounds: v.cropBounds,
+                                        });
+                                        onSelectDrawing(ownerDrawing.id);
+                                      }
+                                      setSelectedViewId(v.id);
+                                      setCleanupMode(true);
+                                      setRightTab("grid");
+                                      setToolMode("cleanup_select");
+                                      openInlineMetaEdit(v);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[10px] font-semibold text-slate-200"
+                                  >
+                                    <Pencil className="h-2.5 w-2.5" />
+                                    <span>編集</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      deletePartFromDrawing(ownerDrawing.id, v.id);
+                                    }}
+                                    className="rounded p-1 text-slate-400 hover:text-rose-400 hover:bg-rose-950/50"
+                                    title="削除"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </>
+                        )}
                       </div>
                     );
                   })
@@ -2445,9 +2750,8 @@ export function DrawingViewExtractorModal({
                       );
                       const styleExcluded = selectedViewFilter.excludedLineStyles.includes(pickedStyleKey);
                       const isCurrentlyGrid =
-                        (pickedEntity.info.category === "gridAxis" ||
-                          promotedGridSet.has(pickedEntity.info.entityId)) &&
-                        !gridExcludedSet.has(pickedEntity.info.entityId);
+                        gridTabEntitySets.activeGridEntityIds.has(pickedEntity.info.entityId) &&
+                        !gridTabEntitySets.excludedGridEntityIds.has(pickedEntity.info.entityId);
                       const isManuallyExcluded = manualExcludedSet.has(pickedEntity.info.entityId);
 
                       return (
@@ -2898,19 +3202,16 @@ export function DrawingViewExtractorModal({
                       <div className="flex items-center justify-between text-[10px] font-bold text-slate-400">
                         <span>通り芯一覧</span>
                         <span className="font-mono text-cyan-300">
-                          {partSummaries.get(selectedView.id)?.gridCount ?? 0}本
+                          {activeGridLinesForSelected.length}本
                         </span>
                       </div>
 
-                      {allGridCandidatesForSelected.filter((g) => !gridExcludedSet.has(g.id))
-                        .length === 0 ? (
+                      {activeGridLinesForSelected.length === 0 ? (
                         <div className="rounded-lg border border-dashed border-slate-700 p-2.5 text-[10px] text-slate-400">
                           有効な通り芯がありません。キャンバス上の線分をクリックして採用してください。
                         </div>
                       ) : (
-                        allGridCandidatesForSelected
-                          .filter((g) => !gridExcludedSet.has(g.id))
-                          .map((g) => {
+                        activeGridLinesForSelected.map((g) => {
                             const orientLabel =
                               g.orientation === "vertical"
                                 ? "縦"
@@ -2947,7 +3248,11 @@ export function DrawingViewExtractorModal({
                                 {!readOnly && (
                                   <button
                                     type="button"
-                                    onClick={() => excludeIdsFromSelected([g.id])}
+                                    onClick={() => {
+                                      pushUndoSnapshot(selectedView);
+                                      updateSelectedView((v) => excludeGridLinesFromView(v, [g]));
+                                      setNotice(`通り芯「${currentLabel}」を除外しました。`);
+                                    }}
                                     className="rounded p-0.5 text-slate-400 hover:text-rose-400 hover:bg-rose-950/50"
                                     title="通り芯から除外"
                                   >
@@ -2960,23 +3265,23 @@ export function DrawingViewExtractorModal({
                       )}
                     </div>
 
-                    {/* Excluded grid lines restore section */}
-                    {(selectedView.gridExcludedIds?.length || 0) > 0 && (
+                    {/* Excluded grid lines restore section (single source from allGridLines) */}
+                    {(excludedGridLinesForSelected.length > 0 || (selectedView.gridExcludedIds?.length || 0) > 0) && (
                       <div className="space-y-1 pt-2 border-t border-slate-800">
                         <div className="flex items-center justify-between text-[10px]">
                           <span className="text-slate-400 font-bold">
-                            除外中の通り芯 ({selectedView.gridExcludedIds!.length})
+                            除外中の通り芯 ({excludedGridLinesForSelected.length})
                           </span>
                           {!readOnly && (
                             <button
                               type="button"
+                              data-testid="grid-restore-all-btn"
                               onClick={() => {
                                 pushUndoSnapshot(selectedView);
-                                updateSelectedView((v) => {
-                                  const rest = { ...v };
-                                  delete rest.gridExcludedIds;
-                                  return rest;
-                                });
+                                updateSelectedView((v) =>
+                                  restoreAllGridLinesInView(v, allGridLinesForSelected)
+                                );
+                                setNotice("除外中の通り芯をすべて復元しました。");
                               }}
                               className="text-sky-300 hover:underline"
                             >
@@ -2984,28 +3289,26 @@ export function DrawingViewExtractorModal({
                             </button>
                           )}
                         </div>
-                        <div className="flex flex-wrap gap-1">
-                          {selectedView.gridExcludedIds!.map((gid) => (
-                            <button
-                              key={gid}
-                              type="button"
-                              disabled={readOnly}
-                              onClick={() => {
-                                pushUndoSnapshot(selectedView);
-                                updateSelectedView((v) => {
-                                  const next = (v.gridExcludedIds || []).filter((x) => x !== gid);
-                                  const rest = { ...v };
-                                  if (next.length > 0) rest.gridExcludedIds = next;
-                                  else delete rest.gridExcludedIds;
-                                  return rest;
-                                });
-                              }}
-                              className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500"
-                            >
-                              {gid} 復元
-                            </button>
-                          ))}
-                        </div>
+                        {excludedGridLinesForSelected.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {excludedGridLinesForSelected.map((g) => (
+                              <button
+                                key={g.id}
+                                type="button"
+                                data-testid={`grid-restore-btn-${g.id}`}
+                                disabled={readOnly}
+                                onClick={() => {
+                                  pushUndoSnapshot(selectedView);
+                                  updateSelectedView((v) => restoreGridLineInView(v, g));
+                                  setNotice(`通り芯「${g.label}」を復元しました。`);
+                                }}
+                                className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500"
+                              >
+                                {g.label} 復元
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -3043,124 +3346,6 @@ export function DrawingViewExtractorModal({
           </div>
         )}
       </div>
-
-      {/* Centered Modal: Part Metadata Edit */}
-      {editingMetaId && metaDraft && (
-        <div
-          data-testid="part-meta-edit-modal"
-          onClick={() => {
-            setEditingMetaId(null);
-            setMetaDraft(null);
-          }}
-          className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={commitMetaEditModal}
-            className="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-4 space-y-3 text-xs text-slate-100 shadow-2xl"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-sm text-white">モデルパーツ情報編集</h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingMetaId(null);
-                  setMetaDraft(null);
-                }}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">パーツ名</span>
-              <input
-                autoFocus
-                required
-                value={metaDraft.label}
-                onChange={(e) => setMetaDraft({ ...metaDraft, label: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs"
-              />
-            </label>
-
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block space-y-1">
-                <span className="text-[11px] text-slate-400">種別</span>
-                <select
-                  value={metaDraft.kind}
-                  onChange={(e) =>
-                    setMetaDraft({ ...metaDraft, kind: e.target.value as DrawingViewKind })
-                  }
-                  className="w-full rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs"
-                >
-                  {DRAWING_VIEW_KIND_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block space-y-1">
-                <span className="text-[11px] text-slate-400">区分</span>
-                <select
-                  value={metaDraft.discipline}
-                  onChange={(e) =>
-                    setMetaDraft({
-                      ...metaDraft,
-                      discipline: e.target.value as DrawingDiscipline,
-                    })
-                  }
-                  className="w-full rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs"
-                >
-                  {DISCIPLINE_OPTIONS.map((d) => (
-                    <option key={d.value} value={d.value}>
-                      {d.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <label className="block space-y-1">
-              <span className="text-[11px] text-slate-400">作業ステータス</span>
-              <select
-                value={metaDraft.partStatus}
-                onChange={(e) =>
-                  setMetaDraft({
-                    ...metaDraft,
-                    partStatus: e.target.value as ModelPartStatus,
-                  })
-                }
-                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs"
-              >
-                <option value="cropping">範囲指定中</option>
-                <option value="selecting">選別中</option>
-                <option value="done">完了</option>
-              </select>
-            </label>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingMetaId(null);
-                  setMetaDraft(null);
-                }}
-                className="rounded-lg bg-slate-800 hover:bg-slate-700 px-3 py-1.5 font-semibold text-slate-200"
-              >
-                キャンセル
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-1.5 font-bold text-white"
-              >
-                更新する
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 }
