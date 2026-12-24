@@ -3145,3 +3145,50 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+---
+
+## 61. 通り芯の初回のみ自動設定化・手動作成の除外オーバーライド・初回抽出の絞り込み（2026-12-24）
+
+### 実装内容
+1. **自動抽出を初回（新規作成）のみに限定・スナップショット永続化**（`src/lib/cad/drawing-views.ts`, `src/lib/cad/premodel-layout.ts`, `src/components/DrawingViewExtractorModal.tsx`）
+   - `DrawingViewDefinition` に `savedGridLines?: SavedGridLineSnapshot[]` を追加し、`normalizeDrawingViews` で `undefined`（未初期化・初回抽出対象）と `[]`（初期化済み 0 件・再抽出禁止）を区別して往復保持。
+   - `buildSavedGridLinesSnapshot` / `ensureSavedGridSnapshot` / `shiftSavedGridLinesForCropChange` を実装し、新規切り出し確定時・通り芯編集時（`★` 切替・除外・復元・採用・ラベル編集・`★ 以外を一括除外`・パーツ完了）・パーツ保存時に現在の有効/除外/`★`/ラベル状態をスナップショットとして永続化。
+   - `extractPreModelViewGeometry` は `Array.isArray(view.savedGridLines)` の場合に自動抽出を完全にスキップし、再オープン・図面切替・再保存で `G1`〜`G32` 等が勝手に追加されない構造へ変更。`UndoSnapshot` にも `savedGridLines` を含めて元に戻す整合性を維持。
+2. **`通り芯として作成（採用）` 時のレイヤー・属性除外オーバーライド**（`src/lib/cad/premodel-layout.ts`, `src/components/DrawingViewExtractorModal.tsx`）
+   - `buildPromotedGridLineFromEntity` を追加し、`isPromotedGrid`（手動採用エンティティ）抽出時に `excludedLayerSet` / `excludedColorSet` / `excludedStyleSet` および `cat === "hatching"` によるスキップを撤廃。
+   - `DrawingViewExtractorModal.tsx` の `exclusionReasonMap` で `rightTab === "grid" && gridTabEntitySets.activeGridEntityIds.has(ent.id)` を最優先スキップし、除外中レイヤーに属する線分でも採用直後に `状態：有効`（緑）・シアン破線＋四角ラベル・左ペイン件数・右ペイン `通り芯一覧` へ即時反映されるよう修正。
+3. **初回（新規読み込み時）の通り芯自動抽出の絞り込み**（`src/lib/cad/premodel-layout.ts`）
+   - `fallbackRefFrags`（通常実線からの自動候補化）を撤廃。
+   - **線種条件**：`center` / `center2` / `dashdot` / `dashdotdot` / `phantom`（および `gridAxis`）のみを候補とし、実線・破線・点線を除外。
+   - **長さ条件**：同一座標連結（`1.0mm`）後に切り出し領域スパン比 `>= 25%`（縦は `height * 0.25`、横は `width * 0.25`、斜めは `min(width, height) * 0.25`）を満たさない短線を除外。
+   - **レイヤー・端点ラベル条件**：レイヤー名に `通り` / `芯` / `grid` / `axis` / `center` を含む線、または端点付近に `X1` / `Y1` / `X1通り` 等のラベル文字がある線を優先（端点ラベルは自動付与）。一致候補が 0 件の場合のみ、汎用未命名レイヤーかつスパン比 `>= 55%` の鎖線に限りフォールバック許可。
+
+### DBスキーマ・環境変数変更
+- なし（DBマイグレーション不要・環境変数追加なし）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`scripts/verify-model-hierarchy-3d.ts`）：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（新規セクション 10：スナップショット不変性・空配列 `[]` 往復・範囲変更シフト・除外中レイヤー上の手動採用オーバーライド＆除外/復元サイクル・初回厳格抽出フィルタ 7 ケース全 PASS）。
+- クリーンルーム商標・中黒チェック（変更 4 ファイル）：他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win`）**0件**、差分新規コード行の中黒（`・`）**0件**。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（公式サンプル15件 22,564図形同期 OK、拒否0件、巨大円0件）
+  - `npm run build`：PASS（全67ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- ビルド成果物 JS チャンク確認（`.next/static/chunks/*.js`）：`savedGridLines` / `通り芯として作成（採用）` / `状態：有効` / `promotedGridEntityIds` 全 4 トークン含有確認 PASS。
+- GitHub `origin/main` プッシュ（コミット `6effc2a`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `f9e6b455-426a-430d-8547-dc079d3c2b3e`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00032-r8f`**（100% トラフィック、`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`)・`/pricing` (`200`)・`/faq` (`200`)・`/login` (`200`)
+  - 未認証 0バイト HTTP 404：`/projects`・`/clash-check`・`/nonexistent-check-t61` すべて `status=404`, `bytes=0`, `cl=0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`
+
+### 変更ファイル一覧
+- `src/lib/cad/drawing-views.ts`
+- `src/lib/cad/premodel-layout.ts`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
