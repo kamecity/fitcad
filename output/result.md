@@ -2845,3 +2845,60 @@
 - `scripts/verify-model-hierarchy-3d.ts`（新規）
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 55. パーツ基準3D生成ルール徹底・モデルパーツ管理（8ハンドル切り出し＆除外済み3状態）・モデル編集スクロール解消・フルワイド共通ヘッダー・ブラウザ戻る履歴連動（2026-12-24）
+
+### 実施概要
+1. **パーツ基準の3D生成ルール徹底と空状態ガイダンス（`src/lib/cad/model-25d.ts`・`src/app/clash-check/ClashCheckClient.tsx`）**
+   - 図面生データから直接3Dモデルを起こす旧フォールバック（`entityWeight` 全図面押出）を完全廃止し、`isModelPartPlaced(view)`（自由配置 `canvasPosition` またはレガシー `layoutSlot` 配置済み）を満たす切り出し済み **`モデルパーツ`** のみから 3D 要素・青色補完線・非直交注記バッジ・干渉候補を生成するよう統一（同一 `.jww` シート内から切り出した異区分パーツ同士の干渉も検出できるよう `viewInput.id` を `${drawingId}:${viewId}` に分離）。
+   - 配置済みパーツが `0` 件のときは 3D オブジェクト・青色補完線・黄色非直交注記を一切描画せず、右ペインの `干渉候補` / `角度確認（非直交）` も `0` 件表示とし、中央ビューポートに空状態ガイダンスカード（**`「モデル編集」機能で、モデルパーツを図面から切り出してください。`** ＋ **`モデル編集（配置と組立）`** ボタン）を表示。
+2. **`モデルパーツ管理` 画面への整理・8ハンドル切り出し・タブ順変更・初期全表示＆`除外済み` 3状態トグル（`src/components/DrawingViewExtractorModal.tsx`）**
+   - 左上タイトルを `モデルパーツ編集` から **`モデルパーツ管理`** に変更。
+   - 初期表示（パーツ未選択時）は `selectedViewId = null` / `toolMode = "pan"` とし、自動切り出しや自動選択を行わず図面全体の閲覧（パンとズーム）のみに限定。
+   - **`+ パーツを追加`** ボタン押下で **`モデルパーツ切り出し`** モードへ遷移し、ドラッグで描いた切り出し矩形を **四隅＋4辺中央の計8ハンドル**（および枠内ドラッグ移動）で微調整したうえで **`切り出しを確定`**（または `Enter` キー）で左ペインの `モデルパーツ` 一覧へ追加・選択状態へ移行。
+   - 右操作ペインのタブ順を **`通り芯`（左・切り出し確定直後およびパーツ選択時の初期タブ）→ `設計実線`（右）** に変更。
+   - 初期状態ではハッチング等の自動非表示を行わず元図面の全要素を 100% 表示し、従来の2値トグルを **`除外済み：表示`**（初期値・通常明度）／**`除外済み：薄く表示`**（減光表示）／**`除外済み：消す`**（非表示）の3状態トグルに刷新。
+3. **モデル編集画面（階層2）のスクロール・左端見切れ解消（`src/app/clash-check/ClashCheckClient.tsx`・`src/components/PreModelLayoutCanvas.tsx`）**
+   - 外枠を `h-screen w-full max-w-full overflow-hidden flex flex-col`、キャンバス領域を `flex-1 min-h-0 min-w-0 overflow-hidden` に統一してページ全体の縦横スクロールバーと左端文字見切れ（`モデル一覧へ戻る`・`モデル前配置`・`モデルパーツ` 等）を解消し、スクロールは左パーツ一覧等の内部リスト（`overflow-y-auto`）のみに限定。
+4. **全画面共通ヘッダーのフルワイド化・アイコン追加・重複ボタン削除（`src/components/MemberHeader.tsx`・`src/app/projects/ProjectsClient.tsx`）**
+   - `MemberHeader.tsx` の `max-w-[1440px] mx-auto` を撤廃して `w-full px-4` フルワイド化し、左端にロゴ＋ナビゲーション、右端（`ml-auto`）にワークスペース切替・ユーザー表示・ログアウトを配置。
+   - ロゴ下の `ID: ...` 表示を削除し、`図面管理`（`FolderOpen`）・`契約設定`（`Settings`）にアイコンを追加して全ナビ項目をアイコン付きに統一。
+   - `ProjectsClient.tsx` 右上ツールバーから共通ヘッダーと重複していた `干渉チェック`・`マニュアル` ボタンを撤去し、`図面取込`・`図面出力`・`+ 新規図面`（および複数選択時の削除）に整理。
+5. **ブラウザ／マウス「戻る」ボタン履歴連動（`src/lib/clash-history-url.ts`・`src/app/clash-check/page.tsx`・`src/app/clash-check/ClashCheckClient.tsx`）**
+   - クライアント安全な URL 履歴ヘルパー `src/lib/clash-history-url.ts`（`buildClashCheckHistoryUrl` / `parseClashCheckHistorySearch`）を新設し、階層1（`/clash-check?modelId=xxx`）↔ 階層2（`/clash-check?modelId=xxx&view=layout`）↔ 階層3（`/clash-check?modelId=xxx&view=parts&drawingId=yyy`）の遷移時に `history.pushState` / `replaceState` を同期。
+   - `popstate` リスナーおよび SSR `searchParams` 初期復元により、ブラウザ／マウスの「戻る」「進む」で `階層3 → 階層2 → 階層1` と段階的に戻れるほか、リロード時も該当階層をそのまま復元。
+
+### DBスキーマ・環境変数変更
+- なし（DBマイグレーション不要・環境変数追加なし）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`scripts/verify-model-hierarchy-3d.ts`）：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（パーツ0件時および未配置パーツのみ時の 3D 要素0・青色補完線0・非直交注記0・干渉0 検証、配置済みパーツでの 3D 生成・青色補完線・非直交注記・実干渉のみ検出検証、および History URL 生成・パース往復検証すべて PASS）。
+- 中黒・クリーンルーム商標チェック（変更・新規9ファイル）：新規・変更 UI ラベル・見出し・ボタンでの不要な `・` および他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win`）**0件**。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（公式サンプル15件 22,564図形同期 OK、拒否0件、巨大円0件）
+  - `npm run build`：PASS（全67ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- ビルド成果物 JS チャンク確認（`.next/static/chunks/*.js`）：`モデルパーツ管理` / `モデルパーツ切り出し` / `切り出しを確定` / `除外済み：` / `empty-model-parts-guidance` / `モデルパーツを図面から切り出してください` / `fitcadClashNav` 含有確認、および撤去した `projects-clash-check-link` / `projects-manual-link` 非含有確認 PASS。
+- GitHub `origin/main` プッシュ（コミット `cc61a93`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `82282164-8c40-4139-8ab2-b544eb8bdd6f`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00026-sqs`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`)・`/pricing` (`200`)・`/faq` (`200`)・`/login` (`200`)
+  - 未認証 0バイト HTTP 404：`/clash-check`・`/projects`・`/nonexistent-check-t55` すべて `status=404`, `bytes=0`, `Content-Length: 0`, `cache-control: no-store`, `x-robots-tag: noindex, nofollow, noarchive`（`set-cookie` / `x-powered-by` 非付与）
+
+### 変更・新規作成ファイル一覧
+- `src/lib/cad/model-25d.ts`
+- `src/lib/clash-history-url.ts`（新規）
+- `src/app/clash-check/page.tsx`
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/components/PreModelLayoutCanvas.tsx`
+- `src/components/MemberHeader.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
