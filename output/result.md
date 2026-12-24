@@ -3058,3 +3058,47 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 59. 通り芯の選択・★ハイライト ID ズレ修正とポップオーバー内 `★` トグル追加（2026-12-24）
+
+### 実施概要
+1. **`gridId` 基準の厳密逆引きとクラスタ上限改善（`src/lib/cad/premodel-layout.ts`）**
+   - `findGridLineForEntity(allGridLines, entityId, clickLocalPt)` を新設。`id === entityId` または `sourceEntityIds.includes(entityId)` の一致のみを返し、複数クラスタを共有するポリラインではクリック座標から最短セグメントの通り芯を選択。非通り芯エンティティでは `null` を返して近傍通り芯への誤フォールバックを排除。
+   - `toggleGridEntityInView` に `preferredGridId?: string` 引数を追加し、ポップオーバー経由の操作でも確定した `gridId` に対してトグルできるよう統一。
+   - 密集図面での25本目以降切り捨てによるズレ防止のため、`mergeOrthogonalFrags` の上限（`isFallback === false` 時）を縦・横 `24 → 120`、斜め `8 → 32` へ拡張。
+2. **キャンバス ⇔ 右ペイン紐づけの `gridId` 完全統一（`src/components/DrawingViewExtractorModal.tsx`）**
+   - `pickedEntity` に `worldPt` を保持し、`pan` / `cleanup_select` 単クリック時に CAD エンティティ `hit` がある場合は `findGridLineForEntity` のみで `matched` を特定（`|| findNearestGridOnCanvas` 誤フォールバックを削除）。未一致時は `setFocusedGridId(null)` で旧青枠ハイライトをクリア。
+   - 右ペイン `通り芯一覧` の行クリック・`★` ボタンクリック時は古いピンク選択（`pickedEntity` / `cleanupSelectedIds`）をクリアして `focusedGridId` と一致させ、`useEffect` で `sortedActiveGridLines` 変化後の該当 `gridId` 行へ自動スクロール。
+3. **ポップオーバー内への `★` トグルボタン追加（`src/components/DrawingViewExtractorModal.tsx`）**
+   - ポップオーバー見出し付近に該当通り芯のラベルバッジ（`data-testid="popover-grid-label-badge"`、`★` 時は黄色表記）を追加。
+   - 有効通り芯選択時、`通り芯から除外` ボタンの直上に **`★ 有効（確認済み）にする` / `★ を解除`** ボタン（`data-testid="popover-grid-star-toggle"`）を追加。押下時は Undo スナップショット記録、`starredGridIds` トグル、`focusedGridId` 同期、ホバー強調・上寄せソート・黄色破線＆`★` ラベルへ即時反映。
+   - `通り芯から除外` / `通り芯として採用` ボタン（`data-testid="grid-toggle-promote"`）も `pickedGridLine?.id` を渡すよう一本化。
+
+### DBスキーマ・環境変数変更
+- なし（DBマイグレーション不要・環境変数追加なし）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`scripts/verify-model-hierarchy-3d.ts`）：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（`X3`/`Y2` を `★` 上寄せソート後に `ent-x2` から `findGridLineForEntity` で逆引きすると正確に `grid-v-1` / `X2` が返り、`★` トグルで `X2` のみが上部へ移動すること、非通り芯 `ent-wall` は `null` となり `X5` 等へ誤マッチしないこと、共有ポリライン `poly-shared` がクリック位置に応じて `X1` / `Y1` を正確に識別することを PASS）。
+- クリーンルーム商標・中黒チェック（変更3ファイル）：他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win`）**0件**、差分新規行の中黒（`・`）**0件**。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（公式サンプル15件 22,564図形同期 OK、拒否0件、巨大円0件）
+  - `npm run build`：PASS（全67ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- ビルド成果物 JS チャンク確認（`.next/static/chunks/*.js`）：`popover-grid-star-toggle` / `有効（確認済み）にする` / `★ を解除` / `popover-grid-label-badge` 全4トークン含有確認 PASS。
+- GitHub `origin/main` プッシュ（コミット `6c630fd`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `586a6eda-262e-4459-843c-e5428ac466b4`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00030-rdk`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`)・`/pricing` (`200`)・`/faq` (`200`)・`/login` (`200`)
+  - 未認証 0バイト HTTP 404：`/projects`・`/clash-check`・`/nonexistent-check-t59` すべて `status=404`, `bytes=0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`（`set-cookie` / `x-powered-by` 非付与）
+
+### 変更ファイル一覧
+- `src/lib/cad/premodel-layout.ts`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
