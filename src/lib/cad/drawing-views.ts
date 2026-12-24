@@ -157,6 +157,23 @@ export interface CanvasPosition {
   order?: number;
 }
 
+export interface SavedGridLineSnapshot {
+  id: string;
+  orientation: "vertical" | "horizontal" | "oblique";
+  posOnAxis: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  midX: number;
+  midY: number;
+  label: string;
+  sourceEntityIds?: string[];
+  excluded?: boolean;
+  starred?: boolean;
+  isManual?: boolean;
+}
+
 export interface DrawingViewDefinition {
   id: string;
   label: string;
@@ -171,6 +188,7 @@ export interface DrawingViewDefinition {
   gridExcludedIds?: string[];
   starredGridIds?: string[];
   promotedGridEntityIds?: string[];
+  savedGridLines?: SavedGridLineSnapshot[];
   partStatus?: ModelPartStatus;
   canvasPosition?: CanvasPosition | null;
   layoutSlot?: PreModelSlotId | null;
@@ -624,6 +642,76 @@ export function normalizeDrawingViews(
         )
       : [];
 
+    let savedGridLines: SavedGridLineSnapshot[] | undefined;
+    if (Array.isArray(obj.savedGridLines)) {
+      const parsed: SavedGridLineSnapshot[] = [];
+      for (let gIdx = 0; gIdx < obj.savedGridLines.length && parsed.length < 256; gIdx++) {
+        const rawG = obj.savedGridLines[gIdx];
+        if (!rawG || typeof rawG !== "object") continue;
+        const g = rawG as Record<string, unknown>;
+        const id = typeof g.id === "string" ? g.id.trim().slice(0, 120) : "";
+        if (!id) continue;
+        const orientRaw = typeof g.orientation === "string" ? g.orientation.trim() : "";
+        const orientation: SavedGridLineSnapshot["orientation"] =
+          orientRaw === "vertical" || orientRaw === "horizontal" || orientRaw === "oblique"
+            ? orientRaw
+            : "vertical";
+        const x1 = g.x1;
+        const y1 = g.y1;
+        const x2 = g.x2;
+        const y2 = g.y2;
+        const posOnAxis = g.posOnAxis;
+        const midX = g.midX;
+        const midY = g.midY;
+        if (
+          typeof x1 !== "number" ||
+          !Number.isFinite(x1) ||
+          typeof y1 !== "number" ||
+          !Number.isFinite(y1) ||
+          typeof x2 !== "number" ||
+          !Number.isFinite(x2) ||
+          typeof y2 !== "number" ||
+          !Number.isFinite(y2) ||
+          typeof posOnAxis !== "number" ||
+          !Number.isFinite(posOnAxis) ||
+          typeof midX !== "number" ||
+          !Number.isFinite(midX) ||
+          typeof midY !== "number" ||
+          !Number.isFinite(midY)
+        ) {
+          continue;
+        }
+        const gLabel = typeof g.label === "string" ? g.label.trim().slice(0, 24) : "";
+        const sourceEntityIds = Array.isArray(g.sourceEntityIds)
+          ? Array.from(
+              new Set(
+                g.sourceEntityIds
+                  .filter((eid): eid is string => typeof eid === "string" && eid.trim().length > 0)
+                  .map((eid) => eid.trim().slice(0, 120))
+                  .slice(0, 128)
+              )
+            )
+          : undefined;
+        parsed.push({
+          id,
+          orientation,
+          posOnAxis,
+          x1,
+          y1,
+          x2,
+          y2,
+          midX,
+          midY,
+          label: gLabel,
+          ...(sourceEntityIds && sourceEntityIds.length > 0 ? { sourceEntityIds } : {}),
+          ...(g.excluded === true ? { excluded: true } : {}),
+          ...(g.starred === true ? { starred: true } : {}),
+          ...(g.isManual === true ? { isManual: true } : {}),
+        });
+      }
+      savedGridLines = parsed;
+    }
+
     const rawStatus = typeof obj.partStatus === "string" ? obj.partStatus.trim() : "";
     const partStatus: ModelPartStatus | undefined =
       rawStatus === "cropping" || rawStatus === "selecting" || rawStatus === "done"
@@ -653,6 +741,7 @@ export function normalizeDrawingViews(
       ...(gridExcludedIds.length > 0 ? { gridExcludedIds } : {}),
       ...(starredGridIds.length > 0 ? { starredGridIds } : {}),
       ...(promotedGridEntityIds.length > 0 ? { promotedGridEntityIds } : {}),
+      ...(savedGridLines !== undefined ? { savedGridLines } : {}),
       ...(partStatus ? { partStatus } : {}),
       ...(canvasPosition !== undefined ? { canvasPosition } : {}),
       ...(layoutSlot ? { layoutSlot } : {}),

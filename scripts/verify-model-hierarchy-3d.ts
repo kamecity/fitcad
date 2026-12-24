@@ -17,6 +17,8 @@ import {
   type DrawingViewDefinition,
 } from "../src/lib/cad/drawing-views";
 import {
+  buildSavedGridLinesSnapshot,
+  ensureSavedGridSnapshot,
   excludeGridLinesFromView,
   excludeNonStarredGridLinesFromView,
   extractPreModelViewGeometry,
@@ -28,6 +30,7 @@ import {
   resolveGridTabEntitySets,
   restoreAllGridLinesInView,
   restoreGridLineInView,
+  shiftSavedGridLinesForCropChange,
   sortGridLinesWithStarredFirst,
   toggleGridEntityInView,
   toggleStarredGridInView,
@@ -824,6 +827,162 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     excludeGridObliques: false,
   });
   assert.equal(setsOff.excludedByRuleEntityIds.size, 0);
+}
+
+// 10. Initial-only snapshot persistence, exclusion override on manual promotion, and strict initial filtering
+{
+  // 10a. Snapshot immutability on reopen / drawing edits / toggle
+  const doc10Base = {
+    ...makeDoc([
+      { id: "s10-x1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1000, y: 0 }, p2: { x: 1000, y: 6000 } },
+      { id: "s10-x2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 4000, y: 0 }, p2: { x: 4000, y: 6000 } },
+      { id: "s10-y1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 2000 }, p2: { x: 6000, y: 2000 } },
+    ] as CadEntity[]),
+    layers: [
+      { id: "layer-1", name: "01_設計", color: "#ffffff", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+      { id: "layer-grid", name: "02_通り芯", color: "#00ffff", visible: true, locked: false, lineWidth: 1, lineStyle: "center" },
+    ],
+  } as unknown as CadDocument;
+
+  const bounds10 = { x: -500, y: -500, width: 7000, height: 7000 };
+  const freshView10: DrawingViewDefinition = {
+    ...makePlanPart("vp-snap-10", "d10", "スナップショット検証", "GROUND", true),
+    cropBounds: bounds10,
+  };
+  const initGeo10 = extractPreModelViewGeometry(doc10Base, freshView10);
+  assert.equal(initGeo10.allGridLines.length, 3);
+  let snapView = ensureSavedGridSnapshot(freshView10, initGeo10.allGridLines);
+  // Star X1 (grid-v-0), exclude X2 (grid-v-1), rename Y1 (grid-h-0) -> A通
+  snapView = toggleStarredGridInView(snapView, "grid-v-0");
+  const x2Snap = initGeo10.allGridLines.find((g) => g.id === "grid-v-1")!;
+  snapView = excludeGridLinesFromView(snapView, [x2Snap]);
+  snapView = {
+    ...snapView,
+    gridLabels: { "grid-h-0": "A通" },
+    savedGridLines: snapView.savedGridLines?.map((s) =>
+      s.id === "grid-h-0" ? { ...s, label: "A通" } : s
+    ),
+  };
+  const persisted10 = normalizeDrawingViews([snapView], "d10", "1:100")[0];
+  assert.ok(Array.isArray(persisted10.savedGridLines));
+  assert.equal(persisted10.savedGridLines!.length, 3);
+
+  // Add brand-new center lines & oblique lines to the drawing and re-evaluate with excludeObliqueGrids: false
+  const doc10Modified = {
+    ...doc10Base,
+    entities: [
+      ...doc10Base.entities,
+      { id: "s10-new-v", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 2500, y: 0 }, p2: { x: 2500, y: 6000 } },
+      { id: "s10-new-ob", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 0 }, p2: { x: 5000, y: 5000 } },
+    ] as CadEntity[],
+  } as unknown as CadDocument;
+
+  const reopenGeo10 = extractPreModelViewGeometry(doc10Modified, persisted10, {
+    excludeObliqueGrids: false,
+  });
+  assert.deepEqual(
+    reopenGeo10.allGridLines.map((g) => g.id),
+    ["grid-v-0", "grid-v-1", "grid-h-0"],
+    "saved snapshot must NEVER auto-add new grids (e.g. G1/X3) on reopen"
+  );
+  assert.equal(reopenGeo10.allGridLines.find((g) => g.id === "grid-v-0")?.starred, true);
+  assert.equal(reopenGeo10.allGridLines.find((g) => g.id === "grid-v-1")?.excluded, true);
+  assert.equal(reopenGeo10.allGridLines.find((g) => g.id === "grid-h-0")?.label, "A通");
+  assert.equal(reopenGeo10.gridLines.length, 2);
+
+  // Empty snapshot [] MUST stay [] across normalizeDrawingViews and NOT trigger auto-extraction
+  const emptySnapView: DrawingViewDefinition = {
+    ...freshView10,
+    savedGridLines: buildSavedGridLinesSnapshot([]),
+  };
+  const persistedEmpty = normalizeDrawingViews([emptySnapView], "d10", "1:100")[0];
+  assert.deepEqual(persistedEmpty.savedGridLines, []);
+  const reopenEmpty = extractPreModelViewGeometry(doc10Modified, persistedEmpty, {
+    excludeObliqueGrids: false,
+  });
+  assert.equal(reopenEmpty.allGridLines.length, 0, "empty savedGridLines must NOT re-run auto-extraction");
+
+  // Crop shift helper keeps existing snapshot entries without re-extracting
+  const shifted = shiftSavedGridLinesForCropChange(
+    persisted10.savedGridLines!,
+    bounds10,
+    { x: -1000, y: -500, width: 7000, height: 7000 }
+  );
+  assert.equal(shifted.length, 3);
+  assert.equal(Math.round(shifted[0].x1), Math.round(persisted10.savedGridLines![0].x1 + 500));
+
+  // 10b. Exclusion override when promoting an entity on an excluded layer/color/lineStyle
+  const exLayerView: DrawingViewDefinition = {
+    ...persisted10,
+    entityFilter: {
+      ...DEFAULT_VIEW_ENTITY_FILTER,
+      excludedLayerIds: ["layer-grid"],
+      excludedColors: ["#00ffff"],
+      excludedLineStyles: ["center"],
+    },
+  };
+  const promotedEx = promoteEntityAsNewGridInView(exLayerView, "s10-new-v", doc10Modified);
+  assert.equal(promotedEx.createdGridId, "grid-p-s10-new-v");
+  const geoPromEx = extractPreModelViewGeometry(doc10Modified, promotedEx.nextView);
+  const createdExGrid = geoPromEx.allGridLines.find((g) => g.id === "grid-p-s10-new-v");
+  assert.ok(createdExGrid, "promoted line on excluded layer must be added to allGridLines");
+  assert.equal(createdExGrid.excluded, false, "promoted line must immediately be active (not excluded)");
+  assert.ok(geoPromEx.gridLines.some((g) => g.id === "grid-p-s10-new-v"));
+  const setsPromEx = resolveGridTabEntitySets(doc10Modified, promotedEx.nextView, geoPromEx.allGridLines);
+  assert.ok(setsPromEx.activeGridEntityIds.has("s10-new-v"), "promoted line must be in activeGridEntityIds");
+  assert.ok(!setsPromEx.excludedGridEntityIds.has("s10-new-v"), "promoted line must NOT be in excludedGridEntityIds");
+
+  // Exclude and restore the promoted line on the excluded layer -> must become active again
+  const exAgain = excludeGridLinesFromView(promotedEx.nextView, [createdExGrid]);
+  assert.equal(
+    extractPreModelViewGeometry(doc10Modified, exAgain).allGridLines.find((g) => g.id === "grid-p-s10-new-v")?.excluded,
+    true
+  );
+  const restoredProm = restoreGridLineInView(exAgain, createdExGrid);
+  const geoRestoredProm = extractPreModelViewGeometry(doc10Modified, restoredProm);
+  assert.equal(
+    geoRestoredProm.allGridLines.find((g) => g.id === "grid-p-s10-new-v")?.excluded,
+    false,
+    "restoring a manual grid on an excluded layer must override exclusion again"
+  );
+
+  // 10c. Strict initial auto-extraction filtering (first load only)
+  const docStrict = {
+    ...makeDoc([
+      // PASS: long center line on 02_通り芯 layer
+      { id: "st-pass-layer", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1000, y: 0 }, p2: { x: 1000, y: 6000 } },
+      // PASS: long center line on 01_設計 layer WITH endpoint label "X3"
+      { id: "st-pass-label", type: "line", layerId: "layer-design", color: "#ffffff", lineWidth: 1, lineStyle: "center", p1: { x: 4000, y: 0 }, p2: { x: 4000, y: 6000 } },
+      { id: "st-label-txt", type: "text", layerId: "layer-design", color: "#ffffff", position: { x: 4000, y: -200 }, text: "X3", fontSize: 180 },
+      // FAIL: long solid line on 02_通り芯 layer
+      { id: "st-fail-solid", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "solid", p1: { x: 2000, y: 0 }, p2: { x: 2000, y: 6000 } },
+      // FAIL: long dashed line on 02_通り芯 layer
+      { id: "st-fail-dashed", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "dashed", p1: { x: 3000, y: 0 }, p2: { x: 3000, y: 6000 } },
+      // FAIL: short center line (< 25% of height=7000 => < 1750) on 02_通り芯 layer
+      { id: "st-fail-short", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 5000, y: 1000 }, p2: { x: 5000, y: 2000 } },
+      // FAIL: long center line on non-grid named layer (03_設備) WITHOUT endpoint label
+      { id: "st-fail-mep", type: "line", layerId: "layer-mep", color: "#00ff00", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 3000 }, p2: { x: 6000, y: 3000 } },
+      // FAIL: long solid wall line on 01_設計 layer (no fallbackRefFrags)
+      { id: "st-fail-wall", type: "line", layerId: "layer-design", color: "#ffffff", lineWidth: 2, lineStyle: "solid", p1: { x: 0, y: 1000 }, p2: { x: 6000, y: 1000 } },
+    ] as CadEntity[]),
+    layers: [
+      { id: "layer-design", name: "01_設計", color: "#ffffff", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+      { id: "layer-grid", name: "02_通り芯", color: "#00ffff", visible: true, locked: false, lineWidth: 1, lineStyle: "center" },
+      { id: "layer-mep", name: "03_設備", color: "#00ff00", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+    ],
+  } as unknown as CadDocument;
+
+  const strictView: DrawingViewDefinition = {
+    ...makePlanPart("vp-strict-10", "d10-strict", "初回厳格抽出検証", "GROUND", true),
+    cropBounds: { x: -500, y: -500, width: 7000, height: 7000 },
+  };
+  const geoStrict = extractPreModelViewGeometry(docStrict, strictView);
+  assert.equal(geoStrict.allGridLines.length, 2, "only chain lines meeting length and layer/label rules should pass");
+  assert.deepEqual(
+    geoStrict.allGridLines.map((g) => g.sourceEntityIds?.[0]),
+    ["st-pass-layer", "st-pass-label"]
+  );
+  assert.equal(geoStrict.allGridLines[1].label, "X3", "nearby endpoint text must be picked up as label");
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

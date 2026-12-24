@@ -51,8 +51,11 @@ import {
   type ExtractedEntityCategory,
   type ModelPartStatus,
   type PickedEntityInfo,
+  type SavedGridLineSnapshot,
 } from "@/lib/cad/drawing-views";
 import {
+  buildSavedGridLinesSnapshot,
+  ensureSavedGridSnapshot,
   excludeGridLinesFromView,
   excludeNonStarredGridLinesFromView,
   extractPreModelViewGeometry,
@@ -64,6 +67,7 @@ import {
   resolvePartCanvasPosition,
   restoreAllGridLinesInView,
   restoreGridLineInView,
+  shiftSavedGridLinesForCropChange,
   sortGridLinesWithStarredFirst,
   toggleGridEntityInView,
   toggleStarredGridInView,
@@ -274,6 +278,7 @@ interface UndoSnapshot {
   gridExcludedIds: string[];
   starredGridIds: string[];
   promotedGridEntityIds: string[];
+  savedGridLines?: SavedGridLineSnapshot[];
   entityFilter: DrawingViewEntityFilter;
 }
 
@@ -584,6 +589,10 @@ export function DrawingViewExtractorModal({
 
     for (const ent of drawing.cadData.entities) {
       if (ent.type === "text" || ent.type === "leader" || ent.type === "cloud" || ent.type === "hatch") {
+        continue;
+      }
+      // Requirement 2: Active grids (including manually promoted grids on excluded layers) override exclusion in Grid tab
+      if (rightTab === "grid" && gridTabEntitySets.activeGridEntityIds.has(ent.id)) {
         continue;
       }
       if (manualExcludedSet.has(ent.id)) {
@@ -1214,6 +1223,14 @@ export function DrawingViewExtractorModal({
       gridExcludedIds: [...(view.gridExcludedIds || [])],
       starredGridIds: [...(view.starredGridIds || [])],
       promotedGridEntityIds: [...(view.promotedGridEntityIds || [])],
+      ...(Array.isArray(view.savedGridLines)
+        ? {
+            savedGridLines: view.savedGridLines.map((s) => ({
+              ...s,
+              ...(s.sourceEntityIds ? { sourceEntityIds: [...s.sourceEntityIds] } : {}),
+            })),
+          }
+        : {}),
       entityFilter: normalizeEntityFilter(view.entityFilter),
     };
     setUndoStack((prev) => {
@@ -1233,7 +1250,13 @@ export function DrawingViewExtractorModal({
         const matchedGrids = allGridLinesForSelected.filter((g) =>
           toAdd.some((id) => g.id === id || (g.sourceEntityIds || []).includes(id))
         );
-        updateSelectedView((v) => excludeGridLinesFromView(v, matchedGrids, toAdd));
+        updateSelectedView((v) =>
+          excludeGridLinesFromView(
+            ensureSavedGridSnapshot(v, allGridLinesForSelected),
+            matchedGrids,
+            toAdd
+          )
+        );
         setCleanupSelectedIds(new Set());
         setPickedEntity(null);
         setNotice(`${matchedGrids.length > 0 ? matchedGrids.length : toAdd.length}件を通り芯候補から除外しました。`);
@@ -1275,8 +1298,9 @@ export function DrawingViewExtractorModal({
       pushUndoSnapshot(selectedView);
       const ent = drawing.cadData?.entities.find((e) => e.id === entityId);
       const baseCat = ent ? classifyEntityForExtraction(ent, layerMap) : "design";
+      const snappedView = ensureSavedGridSnapshot(selectedView, allGridLinesForSelected);
       const { nextView, action } = toggleGridEntityInView(
-        selectedView,
+        snappedView,
         entityId,
         baseCat,
         allGridLinesForSelected,
@@ -1326,6 +1350,7 @@ export function DrawingViewExtractorModal({
       starredGridIds: last.starredGridIds.length > 0 ? last.starredGridIds : undefined,
       promotedGridEntityIds:
         last.promotedGridEntityIds.length > 0 ? last.promotedGridEntityIds : undefined,
+      savedGridLines: last.savedGridLines,
     }));
     setCleanupSelectedIds(new Set());
     setPickedEntity(null);
@@ -1410,6 +1435,15 @@ export function DrawingViewExtractorModal({
         ...v,
         cropBounds: bounds,
         partStatus: v.partStatus === "done" ? "done" : "selecting",
+        ...(Array.isArray(v.savedGridLines)
+          ? {
+              savedGridLines: shiftSavedGridLinesForCropChange(
+                v.savedGridLines,
+                v.cropBounds,
+                bounds
+              ),
+            }
+          : {}),
       }));
       setPendingCropBounds(null);
       setHoverCropHandle(null);
@@ -1425,7 +1459,7 @@ export function DrawingViewExtractorModal({
     const isFirstPlan = !views.some((v) => v.kind === "plan");
     const kind: DrawingViewKind = isFirstPlan ? "plan" : "section";
     const label = isFirstPlan ? `基礎伏図` : `断面図 ${nextIdx}`;
-    const created: DrawingViewDefinition = {
+    const draftCreated: DrawingViewDefinition = {
       id: makeViewId(),
       label,
       sourceDrawingId: drawing.id,
@@ -1468,6 +1502,13 @@ export function DrawingViewExtractorModal({
             },
           }),
     };
+    const initialGeo = extractPreModelViewGeometry(drawing.cadData, draftCreated, {
+      excludeObliqueGrids: excludeGridObliques,
+    });
+    const created: DrawingViewDefinition = {
+      ...draftCreated,
+      savedGridLines: buildSavedGridLinesSnapshot(initialGeo.allGridLines),
+    };
     setViews((prev) => [...prev, created]);
     setSelectedViewId(created.id);
     setPendingCropBounds(null);
@@ -1493,6 +1534,8 @@ export function DrawingViewExtractorModal({
     views,
     setViews,
     drawing.id,
+    drawing.cadData,
+    excludeGridObliques,
     defaultSheetDenom,
     setNotice,
   ]);
@@ -1905,7 +1948,19 @@ export function DrawingViewExtractorModal({
       const savedUpdates: { drawingId: string; views: DrawingViewDefinition[] }[] = [];
 
       for (const dId of targetIds) {
-        const dViews = viewsByDrawing[dId] ?? [];
+        const owner = modelDrawings.find((d) => d.id === dId);
+        const rawViews = viewsByDrawing[dId] ?? [];
+        const dViews = owner
+          ? rawViews.map((v) => {
+              const geo = extractPreModelViewGeometry(owner.cadData, v, {
+                excludeObliqueGrids: excludeGridObliques,
+              });
+              return {
+                ...v,
+                savedGridLines: buildSavedGridLinesSnapshot(geo.allGridLines),
+              };
+            })
+          : rawViews;
         const res = await fetch(`/api/drawings/${dId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -3094,7 +3149,10 @@ export function DrawingViewExtractorModal({
                                       pushUndoSnapshot(selectedView);
                                       const wasStarred = Boolean(pickedGridLine.starred);
                                       updateSelectedView((v) =>
-                                        toggleStarredGridInView(v, pickedGridLine.id)
+                                        toggleStarredGridInView(
+                                          ensureSavedGridSnapshot(v, allGridLinesForSelected),
+                                          pickedGridLine.id
+                                        )
                                       );
                                       setFocusedGridId(pickedGridLine.id);
                                       setNotice(
@@ -3159,10 +3217,15 @@ export function DrawingViewExtractorModal({
                                 onClick={() => {
                                   setHoverPreviewTarget(null);
                                   pushUndoSnapshot(selectedView);
+                                  const snapped = ensureSavedGridSnapshot(
+                                    selectedView,
+                                    allGridLinesForSelected
+                                  );
                                   const { nextView, createdGridId } =
                                     promoteEntityAsNewGridInView(
-                                      selectedView,
-                                      pickedEntity.info.entityId
+                                      snapped,
+                                      pickedEntity.info.entityId,
+                                      drawing.cadData
                                     );
                                   updateSelectedView(() => nextView);
                                   setFocusedGridId(createdGridId);
@@ -3573,7 +3636,10 @@ export function DrawingViewExtractorModal({
                         <button
                           type="button"
                           onClick={() => {
-                            updateSelectedView((v) => ({ ...v, partStatus: "done" }));
+                            updateSelectedView((v) => ({
+                              ...ensureSavedGridSnapshot(v, allGridLinesForSelected),
+                              partStatus: "done",
+                            }));
                             setNotice(`パーツ「${selectedView.label}」を完了にしました。`);
                           }}
                           className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-white"
@@ -3640,9 +3706,13 @@ export function DrawingViewExtractorModal({
                             disabled={starredGridCount === 0 || nonStarredGridCount === 0}
                             onClick={() => {
                               pushUndoSnapshot(selectedView);
+                              const snapped = ensureSavedGridSnapshot(
+                                selectedView,
+                                allGridLinesForSelected
+                              );
                               const { nextView, excludedCount } =
                                 excludeNonStarredGridLinesFromView(
-                                  selectedView,
+                                  snapped,
                                   activeGridLinesForSelected
                                 );
                               if (excludedCount === 0) return;
@@ -3712,7 +3782,10 @@ export function DrawingViewExtractorModal({
                                     e.stopPropagation();
                                     pushUndoSnapshot(selectedView);
                                     updateSelectedView((v) =>
-                                      toggleStarredGridInView(v, g.id)
+                                      toggleStarredGridInView(
+                                        ensureSavedGridSnapshot(v, allGridLinesForSelected),
+                                        g.id
+                                      )
                                     );
                                     setPickedEntity(null);
                                     setCleanupSelectedIds(new Set());
@@ -3751,13 +3824,26 @@ export function DrawingViewExtractorModal({
                                   }}
                                   onChange={(e) => {
                                     const val = e.target.value;
-                                    updateSelectedView((v) => ({
-                                      ...v,
-                                      gridLabels: {
-                                        ...(v.gridLabels || {}),
-                                        [g.id]: val,
-                                      },
-                                    }));
+                                    updateSelectedView((v) => {
+                                      const snapped = ensureSavedGridSnapshot(
+                                        v,
+                                        allGridLinesForSelected
+                                      );
+                                      return {
+                                        ...snapped,
+                                        gridLabels: {
+                                          ...(snapped.gridLabels || {}),
+                                          [g.id]: val,
+                                        },
+                                        ...(Array.isArray(snapped.savedGridLines)
+                                          ? {
+                                              savedGridLines: snapped.savedGridLines.map((s) =>
+                                                s.id === g.id ? { ...s, label: val } : s
+                                              ),
+                                            }
+                                          : {}),
+                                      };
+                                    });
                                   }}
                                   className="flex-1 min-w-0 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-bold text-cyan-200 focus:outline-none focus:border-cyan-400"
                                 />
@@ -3767,7 +3853,12 @@ export function DrawingViewExtractorModal({
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       pushUndoSnapshot(selectedView);
-                                      updateSelectedView((v) => excludeGridLinesFromView(v, [g]));
+                                      updateSelectedView((v) =>
+                                        excludeGridLinesFromView(
+                                          ensureSavedGridSnapshot(v, allGridLinesForSelected),
+                                          [g]
+                                        )
+                                      );
                                       if (focusedGridId === g.id) setFocusedGridId(null);
                                       if (hoveredGridId === g.id) setHoveredGridId(null);
                                       setNotice(`通り芯「${currentLabel}」を除外しました。`);
@@ -3798,7 +3889,10 @@ export function DrawingViewExtractorModal({
                               onClick={() => {
                                 pushUndoSnapshot(selectedView);
                                 updateSelectedView((v) =>
-                                  restoreAllGridLinesInView(v, allGridLinesForSelected)
+                                  restoreAllGridLinesInView(
+                                    ensureSavedGridSnapshot(v, allGridLinesForSelected),
+                                    allGridLinesForSelected
+                                  )
                                 );
                                 setNotice("除外中の通り芯をすべて復元しました。");
                               }}
@@ -3818,7 +3912,12 @@ export function DrawingViewExtractorModal({
                                 disabled={readOnly}
                                 onClick={() => {
                                   pushUndoSnapshot(selectedView);
-                                  updateSelectedView((v) => restoreGridLineInView(v, g));
+                                  updateSelectedView((v) =>
+                                    restoreGridLineInView(
+                                      ensureSavedGridSnapshot(v, allGridLinesForSelected),
+                                      g
+                                    )
+                                  );
                                   setNotice(`通り芯「${g.label}」を復元しました。`);
                                 }}
                                 className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500"
@@ -3848,7 +3947,10 @@ export function DrawingViewExtractorModal({
                           type="button"
                           data-testid="extractor-confirm-part-btn"
                           onClick={() => {
-                            updateSelectedView((v) => ({ ...v, partStatus: "done" }));
+                            updateSelectedView((v) => ({
+                              ...ensureSavedGridSnapshot(v, allGridLinesForSelected),
+                              partStatus: "done",
+                            }));
                             setNotice(`パーツ「${selectedView.label}」を完了にしました。`);
                           }}
                           className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-white"
