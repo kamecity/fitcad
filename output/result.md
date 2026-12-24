@@ -3411,3 +3411,74 @@
 - `scripts/verify-jww-dxf.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+---
+
+## 66. 特商法表記の修正・Stripe サンドボックス疎通準備（2026-12-24）
+
+### 実装内容
+1. **特定商取引法に基づく表記の修正**（`src/lib/legal.ts`）
+   - `DEFAULT_LEGAL_NOTICE.paymentMethods` の表記を `銀行振込（法人年額契約のみ / Stripe バーチャル口座）` から **`銀行振込（年額契約のみ）`** へ変更。
+   - `normalizeLegalNoticeConfig` にも旧文言の正規化置換を追加し、DB（`SystemConfig.legalNoticeJson`）に旧文言が残っていても本番表示で確実に置換されるよう対応。
+2. **Stripe Webhook ルート互換追加と 6 イベント完全対応**（`src/app/api/stripe/webhook/route.ts`, `src/app/api/webhooks/stripe/route.ts`, `src/proxy.ts`）
+   - 既存ルート `/api/webhooks/stripe` を互換維持したまま、Stripe サンドボックス登録先 `https://fitcad.app/api/stripe/webhook`（送信先名: `fitcad-webhook-sandbox`）向けの互換ルート `src/app/api/stripe/webhook/route.ts` を追加。
+   - `src/proxy.ts` で `/api/stripe/webhook` および `/api/webhooks/stripe` の双方を **`POST` かつ `stripe-signature` ヘッダ必須**（GET や署名なし POST は 0 バイト HTTP 404）に設定。
+   - リッスン対象 6 イベント（`checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_succeeded`, `invoice.payment_failed`）＋ `invoice.paid` の全件を処理可能化。
+   - `extractInvoiceSubscriptionId` を追加し、Stripe 新 API 仕様の `parent.subscription_details.subscription` フォールバックに対応。
+3. **内税（`inclusive` / 税込価格）整合と価格 ID 環境変数名の拡充**（`src/app/api/billing/checkout/route.ts`, `src/lib/stripe.ts`, `src/lib/plans.ts`, `.env.example`）
+   - `checkout/route.ts` の `price_data` フォールバック生成時、および `stripe.ts` の `syncCustomStripePriceForTenant` の双方に **`tax_behavior: "inclusive"`**（税込価格前提・二重課税防止）を明示。
+   - `checkout/route.ts` 内の不要コメント（`Stripe バーチャル口座`）を整理。
+   - `src/lib/plans.ts` および `.env.example` に全有料プラン向けの `price_...` 環境変数キーを整理（実キー値は未収録）。
+
+### Cloud Run / Secret Manager 設定用の環境変数一覧（実値なし）
+- **Secret Manager 登録推奨（機密値）**:
+  - `STRIPE_SECRET_KEY`（サンドボックス: `sk_test_...` / 本番: `sk_live_...`）
+  - `STRIPE_WEBHOOK_SECRET`（`fitcad-webhook-sandbox` の署名シークレット `whsec_...`）
+- **Cloud Run 環境変数（またはビルド引数・Secret Manager）**:
+  - `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`（サンドボックス: `pk_test_...` / 本番: `pk_live_...`）
+  - プラン別 Price ID（Stripe ダッシュボード側で `tax_behavior: inclusive` / 日本円税込で作成）:
+    - `STRIPE_PRICE_PERSONAL_MINI`
+    - `STRIPE_PRICE_PERSONAL_BASIC`
+    - `STRIPE_PRICE_PERSONAL_ADFREE`
+    - `STRIPE_PRICE_PERSONAL_PRO`
+    - `STRIPE_PRICE_PERSONAL_MAX`
+    - `STRIPE_PRICE_CORP_MINI_MONTHLY` / `STRIPE_PRICE_CORP_MINI_ANNUAL`
+    - `STRIPE_PRICE_CORP_BASIC_MONTHLY` / `STRIPE_PRICE_CORP_BASIC_ANNUAL`
+    - `STRIPE_PRICE_CORP_PRO_MONTHLY` / `STRIPE_PRICE_CORP_PRO_ANNUAL`
+    - `STRIPE_PRICE_CORP_STANDARD_MONTHLY` / `STRIPE_PRICE_CORP_STANDARD_ANNUAL`
+- **設定手順（GCP）**:
+  1. Secret Manager に `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` を作成し、サービスアカウント `fitcad-cloudrun@fitcad.iam.gserviceaccount.com` へ `roles/secretmanager.secretAccessor` を付与する。
+  2. `cloudbuild-fitcad.yaml` の `--set-secrets` に `STRIPE_SECRET_KEY=STRIPE_SECRET_KEY:latest,STRIPE_WEBHOOK_SECRET=STRIPE_WEBHOOK_SECRET:latest` を追記し、必要な `STRIPE_PRICE_*` を `--set-env-vars` へ設定する（`NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` はビルド引数にも設定）。
+  3. 疎通確認後、料金公開切替時に `src/lib/plans.ts` の `PAID_PLANS_COMING_SOON` を制御する。
+
+### DBスキーマ・環境変数実値変更
+- なし（DBマイグレーション不要・リポジトリへの実キー値追加なし）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（`verify:dxf-rich`＋公式サンプル15件 22,564図形同期 OK）
+  - `npm run build`：PASS（全68ルート正常ビルド、`/api/stripe/webhook` および `/api/webhooks/stripe` の双方出力確認）
+- クリーンルーム商標・中黒・シークレット混入チェック：**すべて 0 件**。
+- GitHub `origin/main` プッシュ（コミット `fb84b45`）→ Cloud Build トリガー `fitcad-main-deploy`（`asia-northeast1`、ビルド ID `86f5297d-477d-402c-86c4-b010ca5c0e42`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00037-fqp`**（100% トラフィック、`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`)・`/faq` (`200`)・`/pricing` (`200`)・`/login` (`200`)・`/legal` (`200`)
+  - **`/legal` 文言検証**：`銀行振込（年額契約のみ）` **あり** / `バーチャル口座` **なし**
+  - ステルス 0バイト HTTP 404：`GET /projects`・`GET /clash-check`・`GET /nonexistent-check-t66`・`GET /api/stripe/webhook`・`GET /api/webhooks/stripe`・`POST(署名なし) /api/stripe/webhook` すべて `status=404`, `bytes=0`, `cl=0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`
+
+### 変更ファイル一覧
+- `src/lib/legal.ts`
+- `src/app/api/stripe/webhook/route.ts`（新規）
+- `src/app/api/webhooks/stripe/route.ts`
+- `src/proxy.ts`
+- `src/app/api/billing/checkout/route.ts`
+- `src/lib/stripe.ts`
+- `src/lib/plans.ts`
+- `.env.example`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
