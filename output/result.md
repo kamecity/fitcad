@@ -3786,3 +3786,59 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+## 72. 図面取込 500（OOM）エラー解消 / Cloud Run 1Gi 増強 / FCファビコン追加（2026-12-24）
+
+### デプロイ情報
+- 実装コミット: `46a2d44`（`main`）
+- Cloud Build: `0ff2b87f-dcd4-4c7e-9400-d568a77aaf5b`（`asia-northeast1` / `SUCCESS`）
+- Cloud Run リビジョン: `fitcad-00043-ktj`（トラフィック 100% / `cpu=1;memory=1Gi`）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション: なし
+
+### 調査結果（根本原因）
+- Cloud Run ログにて、`POST /api/drawings/import` の全500エラー（`08:21:59Z` / `08:22:23Z` / `08:23:43Z` / `08:26:00Z`）が **メモリ上限超過（512 MiB 上限に対して 536〜563 MiB 使用）による OOM** であることを特定。
+- 主な要因:
+  1. `decodeAutoCp932OrUtf8` が Shift-JIS（CP932）の DXF ファイルに対して UTF-8 デコード文字列を丸ごと生成してから破棄し、二重にメモリを確保していた。
+  2. `parseImportedCadBuffer` が `text.split(/\r?\n/)`・全 `pairs` 配列・不要な `HEADER`/`CLASSES`/`OBJECTS`/`HATCH` 等の `Map<number, string[]>` を同時保持していた。
+  3. Cloud Run コンテナのメモリ上限が `512Mi` だった。
+- `favicon.ico` 404 はアイコンファイル未配置および `src/proxy.ts` でのステルス 404 遮断が原因。
+
+### 改修内容
+1. **DXF パーサーの省メモリ化（`src/lib/cad/jww-dxf.ts`）**
+   - `isValidUtf8Buffer(buffer)` によるゼロアロケーション UTF-8 バイト列検証を導入し、CP932 DXF の二重デコードを解消。
+   - `parseImportedCadBuffer` をカーソルベースの単一パス・ストリーミング走査へ刷新し、全行 `split`・全 `pairs` 配列を廃止。利用コード（`USED_DXF_CODES`）および対応図形（`SUPPORTED_DXF_ENTITY_KINDS`）以外を割り当てなしでスキップし、展開完了後に `blockDefs` / `topEntities` を即時解放。
+2. **取込 API 堅牢化・Cloud Run メモリ増強**
+   - `src/app/api/drawings/import/route.ts`: 1ファイル 30MB 上限チェック、`parseFileToCadDoc` ヘルパー分離による `Buffer` 早期GC、`formData` 読込例外（400）および想定外例外（500 + `console.error`）のハンドリングを追加。全ファイル失敗/スキップ時は警告付き HTTP 400 を返却し UI に原因を表示。
+   - `cloudbuild-fitcad.yaml`: `--memory=512Mi` → `--memory=1Gi` へ引き上げ（`cpu=1` / `min-instances=0` / `max-instances=3` は維持）。
+3. **FC ファビコン追加・プロキシ許可**
+   - `src/app/icon.svg`: ヘッダー左上の「FC」ロゴ準拠（ブルー角丸スクエア `#2563eb` / 白文字 `FC`）。
+   - `src/app/favicon.ico`: 32×32 PNG 内包の正当な ICO バイナリ（243 bytes / マジック `0000010001002020`）。
+   - `src/proxy.ts`: `PUBLIC_EXACT_PATHS` に `/favicon.ico` と `/icon.svg` を追加（`/robots.txt`・`/sitemap.xml`・未知パス・未認可APIの0バイト404は維持）。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 20: 大容量ダミー `HATCH`/`OBJECTS` を含むDXFストリーミング解析・空白保持・ICOヘッダ・プロキシ許可・`--memory=1Gi` 検証を追加）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 54キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS（Ver.600 / Ver.803 / DXF / 参照15ファイル22,564要素）
+- `npm run build`: PASS（73/73ページ生成）
+- 差分コンプライアンスチェック（`git diff src/`）: 中黒（`・`）追加0件 / 他社登録商標0件
+- 本番疎通確認（`fitcad-00043-ktj` / `cpu=1;memory=1Gi`）:
+  - `https://fitcad.app/` → HTTP `200`（`57003 bytes`）
+  - `https://fitcad.app/favicon.ico` → HTTP `200`（`image/x-icon` / `243 bytes`）
+  - `https://fitcad.app/icon.svg` → HTTP `200`（`image/svg+xml` / `374 bytes`）
+  - `https://fitcad.app/nonexistent-stealth-check-72` → HTTP `404`（`0 bytes`, `Content-Length: 0`）
+  - `POST https://fitcad.app/api/drawings/import`（未認証 / `Content-Length: 0`）→ HTTP `404`（`0 bytes`）
+
+### 変更ファイル
+- `src/lib/cad/jww-dxf.ts`
+- `src/app/api/drawings/import/route.ts`
+- `cloudbuild-fitcad.yaml`
+- `src/app/icon.svg`（新規）
+- `src/app/favicon.ico`（新規）
+- `src/proxy.ts`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
