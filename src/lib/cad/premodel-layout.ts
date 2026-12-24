@@ -10,6 +10,7 @@ import {
   type DrawingViewCropBounds,
   type DrawingViewDefinition,
   type ExtractedEntityCategory,
+  type GridAnchorSide,
   type PreModelGridConnection,
   type PreModelSlotId,
   type SavedGridLineSnapshot,
@@ -2197,6 +2198,7 @@ export interface GridBadgeAnchor {
   viewId: string;
   gridId: string;
   label: string;
+  side: GridAnchorSide;
   x1: number;
   y1: number;
   x2: number;
@@ -2212,25 +2214,128 @@ export interface RectObstacle {
   h: number;
 }
 
-export function resolveGridBadgeAnchor(entry: {
+type GridEntryInput = {
   viewId: string;
   grid: ViewGridLine;
   x1: number;
   y1: number;
   x2: number;
   y2: number;
-}): GridBadgeAnchor {
-  // Canonical badge center is ALWAYS (x1, y1), matching the SVG label badge <rect>/<text> position
-  return {
+  isPlan?: boolean;
+};
+
+/**
+ * SVG座標系（Y下向き）で通り芯の両端を top/bottom または left/right に分類し、
+ * 平面図・伏図カード（isPlanView=true）では両端2個のバッジアンカーを返す。
+ */
+export function resolveGridBadgeAnchorsForEntry(
+  entry: GridEntryInput,
+  isPlanView: boolean
+): GridBadgeAnchor[] {
+  const isVertical =
+    entry.grid.orientation === "vertical" ||
+    (entry.grid.orientation === "oblique" &&
+      Math.abs(entry.y2 - entry.y1) > Math.abs(entry.x2 - entry.x1));
+
+  const end1Side: GridAnchorSide = isVertical
+    ? entry.y1 <= entry.y2
+      ? "top"
+      : "bottom"
+    : entry.x1 <= entry.x2
+      ? "left"
+      : "right";
+  const end2Side: GridAnchorSide = isVertical
+    ? end1Side === "top"
+      ? "bottom"
+      : "top"
+    : end1Side === "left"
+      ? "right"
+      : "left";
+
+  const makeAnchor = (bx: number, by: number, side: GridAnchorSide): GridBadgeAnchor => ({
     viewId: entry.viewId,
     gridId: entry.grid.id,
     label: entry.grid.label,
+    side,
     x1: entry.x1,
     y1: entry.y1,
     x2: entry.x2,
     y2: entry.y2,
-    badgeX: entry.x1,
-    badgeY: entry.y1,
+    badgeX: bx,
+    badgeY: by,
+  });
+
+  const a1 = makeAnchor(entry.x1, entry.y1, end1Side);
+  if (!isPlanView) {
+    return [a1];
+  }
+  const a2 = makeAnchor(entry.x2, entry.y2, end2Side);
+  // Keep consistent reading order: top -> bottom, left -> right
+  if (isVertical) {
+    return a1.side === "top" ? [a1, a2] : [a2, a1];
+  }
+  return a1.side === "left" ? [a1, a2] : [a2, a1];
+}
+
+export function resolveGridBadgeAnchor(
+  entry: GridEntryInput,
+  preferredSide?: GridAnchorSide
+): GridBadgeAnchor {
+  if (preferredSide) {
+    const both = resolveGridBadgeAnchorsForEntry(entry, true);
+    const matched = both.find((b) => b.side === preferredSide);
+    if (matched) return matched;
+  }
+  return resolveGridBadgeAnchorsForEntry(entry, false)[0];
+}
+
+export function selectBestGridConnectionAnchors(
+  a: GridEntryInput,
+  b: GridEntryInput,
+  opts?: {
+    fromAnchorSide?: GridAnchorSide;
+    toAnchorSide?: GridAnchorSide;
+    badgeOffsetPx?: number;
+  }
+): {
+  fromAnchor: GridBadgeAnchor;
+  toAnchor: GridBadgeAnchor;
+  sx: number;
+  sy: number;
+  ex: number;
+  ey: number;
+} {
+  const aCands = opts?.fromAnchorSide
+    ? [resolveGridBadgeAnchor(a, opts.fromAnchorSide)]
+    : resolveGridBadgeAnchorsForEntry(a, Boolean(a.isPlan));
+  const bCands = opts?.toAnchorSide
+    ? [resolveGridBadgeAnchor(b, opts.toAnchorSide)]
+    : resolveGridBadgeAnchorsForEntry(b, Boolean(b.isPlan));
+
+  let bestA = aCands[0];
+  let bestB = bCands[0];
+  let bestDist = Infinity;
+
+  for (const ca of aCands) {
+    for (const cb of bCands) {
+      const d = Math.hypot(cb.badgeX - ca.badgeX, cb.badgeY - ca.badgeY);
+      if (d < bestDist) {
+        bestDist = d;
+        bestA = ca;
+        bestB = cb;
+      }
+    }
+  }
+
+  const pts = computeGridConnectionAnchorPoints(
+    bestA,
+    bestB,
+    opts?.badgeOffsetPx ?? 10
+  );
+  return {
+    fromAnchor: bestA,
+    toAnchor: bestB,
+    ...pts,
   };
 }
 
@@ -2329,10 +2434,12 @@ export function computeNonOverlappingPillPosition(
 export interface ConnectedSectionAxisResult {
   orientationAxis: SectionOrientationAxis;
   gridLabel: string;
+  anchorSide?: GridAnchorSide;
   pairs: {
     baseGrid: ViewGridLine;
     sectionGrid: ViewGridLine;
     label: string;
+    baseAnchorSide?: GridAnchorSide;
   }[];
 }
 
@@ -2348,17 +2455,21 @@ export function resolveConnectedSectionAxisAndLabel(
     baseGrid: ViewGridLine;
     sectionGrid: ViewGridLine;
     label: string;
+    baseAnchorSide?: GridAnchorSide;
   }[] = [];
 
   for (const c of connections) {
     let baseGridId: string | null = null;
     let secGridId: string | null = null;
+    let baseAnchorSide: GridAnchorSide | undefined;
     if (c.fromViewId === baseView.id && c.toViewId === sectionView.id) {
       baseGridId = c.fromGridId;
       secGridId = c.toGridId;
+      baseAnchorSide = c.fromAnchorSide;
     } else if (c.fromViewId === sectionView.id && c.toViewId === baseView.id) {
       baseGridId = c.toGridId;
       secGridId = c.fromGridId;
+      baseAnchorSide = c.toAnchorSide;
     }
     if (!baseGridId || !secGridId) continue;
     const baseGrid = baseGeo.gridLines.find((g) => g.id === baseGridId);
@@ -2368,6 +2479,7 @@ export function resolveConnectedSectionAxisAndLabel(
       baseGrid,
       sectionGrid,
       label: (baseGrid.label || sectionGrid.label || "").trim(),
+      ...(baseAnchorSide ? { baseAnchorSide } : {}),
     });
   }
 
@@ -2411,7 +2523,26 @@ export function resolveConnectedSectionAxisAndLabel(
       ? `${uniqueLabels[0]}-${uniqueLabels[uniqueLabels.length - 1]}`
       : uniqueLabels[0] || sectionView.sectionAnchor?.gridLabel || "X1";
 
-  return { orientationAxis, gridLabel, pairs };
+  const sideCounts = new Map<GridAnchorSide, number>();
+  for (const p of pairs) {
+    if (!p.baseAnchorSide) continue;
+    sideCounts.set(p.baseAnchorSide, (sideCounts.get(p.baseAnchorSide) || 0) + 1);
+  }
+  let anchorSide: GridAnchorSide | undefined;
+  let bestSideCnt = 0;
+  sideCounts.forEach((cnt, side) => {
+    if (cnt > bestSideCnt) {
+      bestSideCnt = cnt;
+      anchorSide = side;
+    }
+  });
+
+  return {
+    orientationAxis,
+    gridLabel,
+    ...(anchorSide ? { anchorSide } : {}),
+    pairs,
+  };
 }
 
 /**
@@ -2490,6 +2621,9 @@ export function applyRecommendedAlignmentToViews(
                   ? {
                       orientationAxis: resolvedAxis.orientationAxis,
                       gridLabel: resolvedAxis.gridLabel,
+                      ...(resolvedAxis.anchorSide
+                        ? { anchorSide: resolvedAxis.anchorSide }
+                        : {}),
                     }
                   : {}),
               },

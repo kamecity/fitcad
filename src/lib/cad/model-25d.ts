@@ -2,6 +2,7 @@ import type { CadDocument } from "./types";
 import {
   extractCroppedSegmentsAndCircles,
   type DrawingViewDefinition,
+  type GridAnchorSide,
   type SectionOrientationAxis,
 } from "./drawing-views";
 import {
@@ -203,6 +204,7 @@ export interface VerticalPlanePrimitive {
   maxZ: number;
   planeY: number;
   orientationAxis?: SectionOrientationAxis;
+  anchorSide?: GridAnchorSide;
   planeX?: number;
   minY?: number;
   maxY?: number;
@@ -863,6 +865,7 @@ export function build25DScene(
     let axis: SectionOrientationAxis = sa?.orientationAxis === "Y" ? "Y" : "X";
     let offset = Number.isFinite(sa?.planeOffsetMm) ? sa!.planeOffsetMm : 0;
     let resolvedGridLabel = sa?.gridLabel || "X1";
+    let resolvedAnchorSide: GridAnchorSide | undefined = sa?.anchorSide;
     let connectedPlanId: string | null = null;
     let anchorU = 0;
 
@@ -900,6 +903,9 @@ export function build25DScene(
 
       axis = resolved.orientationAxis;
       resolvedGridLabel = resolved.gridLabel;
+      if (resolved.anchorSide) {
+        resolvedAnchorSide = resolved.anchorSide;
+      }
       connectedPlanId = planView.id;
 
       const mappedPairs = resolved.pairs.map((p) => {
@@ -941,10 +947,28 @@ export function build25DScene(
 
       // Compute plane offset perpendicular to the section axis when caller left planeOffsetMm at 0
       if (!Number.isFinite(sa?.planeOffsetMm) || sa!.planeOffsetMm === 0) {
-        offset =
-          axis === "Y"
-            ? (planMinX + mappedPairs[0].p.baseGrid.midX - planAx) * planFactor
-            : (planMinY + mappedPairs[0].p.baseGrid.midY - planAy) * planFactor;
+        const bg = mappedPairs[0].p.baseGrid;
+        if (axis === "Y") {
+          const minGX = Math.min(bg.x1, bg.x2);
+          const maxGX = Math.max(bg.x1, bg.x2);
+          const refX =
+            resolvedAnchorSide === "left"
+              ? minGX
+              : resolvedAnchorSide === "right"
+                ? maxGX
+                : bg.midX;
+          offset = (planMinX + refX - planAx) * planFactor;
+        } else {
+          const minGY = Math.min(bg.y1, bg.y2);
+          const maxGY = Math.max(bg.y1, bg.y2);
+          const refY =
+            resolvedAnchorSide === "top"
+              ? maxGY
+              : resolvedAnchorSide === "bottom"
+                ? minGY
+                : bg.midY;
+          offset = (planMinY + refY - planAy) * planFactor;
+        }
       }
       break;
     }
@@ -1028,6 +1052,7 @@ export function build25DScene(
         planeY: axis === "X" ? offset : (pMinY + pMaxY) / 2,
         planeX: axis === "Y" ? offset : (pMinX + pMaxX) / 2,
         orientationAxis: axis,
+        ...(resolvedAnchorSide ? { anchorSide: resolvedAnchorSide } : {}),
         anchorPoint,
         anchorLabel: `${resolvedGridLabel} / ${levelLabel}=${elevZ}`,
         segments,

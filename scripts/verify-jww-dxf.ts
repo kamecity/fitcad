@@ -11,6 +11,9 @@ import {
   exportCadToDxfBuffer,
   exportCadToJwwBuffer,
   inspectJwwBinaryDiagnostics,
+  mapDxfAciToHex,
+  mapDxfLtypeToLineStyle,
+  normalizeDxfMtextToPlainText,
   parseGenuineJwwBinary,
   parseImportedCadBuffer,
 } from "../src/lib/cad/jww-dxf";
@@ -757,6 +760,81 @@ function main() {
     `[verify:dxf] OK — AC1009 CP932 DXF size=${dxfBuf.length} bytes | layers=${parsedDxf.layers.length} | entities=${parsedDxf.entities.length}`
   );
   assert(parsedDxf.entities.length >= 30, "DXF round-trip lost entities");
+
+  // =========================================================================
+  // 5. DXF MTEXT 制御コード・線種・全レイヤー・ACI/TrueColor 検証
+  // =========================================================================
+  assert(
+    normalizeDxfMtextToPlainText("\\pxql;nf_2\\P内装_革\\P0.35mm") ===
+      "nf_2\n内装_革\n0.35mm",
+    "MTEXT paragraph format & \\P newline normalization failed"
+  );
+  assert(
+    normalizeDxfMtextToPlainText("{\\fMS Gothic;\\C1;\\H2.0x;仕上\\P\\L確認済\\l\\U+00B12mm}") ===
+      "仕上\n確認済±2mm",
+    "MTEXT inline font/color/height/underline/unicode normalization failed"
+  );
+  assert(mapDxfLtypeToLineStyle("HIDDEN") === "dashed", "HIDDEN must map to dashed");
+  assert(mapDxfLtypeToLineStyle("DASHED2") === "dashed", "DASHED2 must map to dashed");
+  assert(mapDxfLtypeToLineStyle("CENTER") === "center", "CENTER must map to center");
+  assert(mapDxfLtypeToLineStyle("DOT") === "dotted", "DOT must map to dotted");
+  assert(mapDxfAciToHex(1) === "#dc2626" && mapDxfAciToHex(3) === "#16a34a" && mapDxfAciToHex(6) === "#9333ea" && mapDxfAciToHex(7) === "#ffffff", "Base ACI colors mismatch");
+
+  const richDxfLines = [
+    "0", "SECTION", "2", "HEADER", "9", "$ACADVER", "1", "AC1015", "0", "ENDSEC",
+    "0", "SECTION", "2", "TABLES",
+    // Define LAYER table BEFORE LTYPE table to verify second-pass resolution too
+    "0", "TABLE", "2", "LAYER", "70", "6",
+    "0", "LAYER", "2", "0", "70", "0", "62", "7", "6", "CONTINUOUS",
+    "0", "LAYER", "2", "赤壁", "70", "0", "62", "1", "6", "CONTINUOUS",
+    "0", "LAYER", "2", "緑隠れ線", "70", "0", "62", "3", "6", "HIDDEN",
+    "0", "LAYER", "2", "マゼンタ中心", "70", "0", "62", "6", "6", "CENTER",
+    "0", "LAYER", "2", "TrueColor枠", "70", "0", "62", "5", "420", "16744192", "6", "MY_CUSTOM_DASH",
+    "0", "LAYER", "2", "未使用レイヤー", "70", "0", "62", "-252", "6", "DOT",
+    "0", "ENDTAB",
+    "0", "TABLE", "2", "LTYPE", "70", "3",
+    "0", "LTYPE", "2", "HIDDEN", "70", "0", "73", "2", "40", "15", "49", "10", "49", "-5",
+    "0", "LTYPE", "2", "CENTER", "70", "0", "73", "4", "40", "40", "49", "25", "49", "-5", "49", "5", "49", "-5",
+    "0", "LTYPE", "2", "MY_CUSTOM_DASH", "70", "0", "73", "2", "40", "20", "49", "12", "49", "-8",
+    "0", "ENDTAB",
+    "0", "ENDSEC",
+    "0", "SECTION", "2", "ENTITIES",
+    "0", "LINE", "8", "緑隠れ線", "10", "0", "20", "0", "11", "2000", "21", "0",
+    "0", "LINE", "8", "0", "6", "HIDDEN", "62", "1", "10", "0", "20", "500", "11", "2000", "21", "500",
+    "0", "LWPOLYLINE", "8", "赤壁", "62", "3", "70", "1", "10", "0", "20", "0", "10", "1000", "20", "0", "10", "1000", "20", "1000",
+    "0", "MTEXT", "8", "マゼンタ中心", "10", "200", "20", "200", "40", "120", "1", "\\pxql;nf_2\\P内装_革\\P0.35mm",
+    "0", "ENDSEC",
+    "0", "EOF",
+  ].join("\r\n");
+
+  const richDoc = parseImportedCadBuffer("rich_test.dxf", Buffer.from(richDxfLines, "utf8"));
+  assert(
+    richDoc.layers.length === 6,
+    `Expected all 6 DXF layers preserved (incl. unused hidden layer), got ${richDoc.layers.length}: ${richDoc.layers.map((l) => l.name).join(", ")}`
+  );
+  const layRed = richDoc.layers.find((l) => l.name === "赤壁");
+  const layGreenHid = richDoc.layers.find((l) => l.name === "緑隠れ線");
+  const layMagCen = richDoc.layers.find((l) => l.name === "マゼンタ中心");
+  const layTrueCol = richDoc.layers.find((l) => l.name === "TrueColor枠");
+  const layUnused = richDoc.layers.find((l) => l.name === "未使用レイヤー");
+  assert(layRed?.color === "#dc2626", `赤壁 color mismatch: ${layRed?.color}`);
+  assert(layGreenHid?.color === "#16a34a" && layGreenHid?.lineStyle === "dashed", `緑隠れ線 mismatch: ${JSON.stringify(layGreenHid)}`);
+  assert(layMagCen?.color === "#9333ea" && layMagCen?.lineStyle === "center", `マゼンタ中心 mismatch: ${JSON.stringify(layMagCen)}`);
+  assert(layTrueCol?.color === "#ff7f00" && layTrueCol?.lineStyle === "dashed", `TrueColor枠 mismatch: ${JSON.stringify(layTrueCol)}`);
+  assert(layUnused?.visible === false && layUnused?.color === "#696969" && layUnused?.lineStyle === "dotted", `未使用レイヤー mismatch: ${JSON.stringify(layUnused)}`);
+
+  const entHidLine = richDoc.entities.find((e) => e.type === "line" && e.color === "#dc2626");
+  assert(entHidLine?.lineStyle === "dashed", `Entity explicit HIDDEN lineStyle mismatch: ${JSON.stringify(entHidLine)}`);
+  const entPoly = richDoc.entities.find((e) => e.type === "polyline");
+  assert(entPoly?.color === "#16a34a", `LWPOLYLINE explicit color mismatch: ${JSON.stringify(entPoly)}`);
+  const entMtext = richDoc.entities.find((e) => e.type === "text");
+  assert(
+    Boolean(entMtext && entMtext.type === "text" && entMtext.text === "nf_2\n内装_革\n0.35mm"),
+    `Parsed MTEXT mismatch: ${JSON.stringify(entMtext)}`
+  );
+  console.log(
+    `[verify:dxf-rich] OK — layers=${richDoc.layers.length}, ACI/TrueColor, HIDDEN/CENTER/DOT/custom LTYPE, MTEXT multiline`
+  );
 
   // =========================================================================
   // 4. ローカル検証用サンプル .jww ファイル全件のストリーム同期・外接矩形検証

@@ -554,7 +554,11 @@ function drawSingleCadEntity(
     const fontStyle = ent.italic ? "italic " : "";
     const fontWeight = ent.bold ? "bold " : "";
     ctx.font = `${fontStyle}${fontWeight}${px}px sans-serif`;
-    ctx.fillText(ent.text, 0, 0);
+    const lines = ent.text.split(/\r?\n/);
+    const lineHeightPx = px * 1.3;
+    for (let i = 0; i < lines.length; i++) {
+      ctx.fillText(lines[i], 0, i * lineHeightPx);
+    }
     ctx.restore();
     return;
   }

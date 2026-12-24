@@ -41,6 +41,8 @@ import {
 } from "@/components/AppPreferencesProvider";
 import { EditorWideSideAdColumn } from "@/components/AdSlot";
 import { CadToolIcon } from "@/components/CadToolIcon";
+import { CursorDynamicInputOverlay } from "@/components/CursorDynamicInputOverlay";
+import { computeClampedCursorOverlayPosition } from "@/lib/cad/cursor-overlay";
 import {
   CommentsListDrawer,
   EditorJwwExportDialog,
@@ -434,6 +436,9 @@ export function CadEditorClient({
   // Tool parameters
   const [numericBuffer, setNumericBuffer] = useState("");
   const [offsetDistMm, setOffsetDistMm] = useState(150);
+  const [offsetDistText, setOffsetDistText] = useState("150");
+  const offsetHudRef = useRef<HTMLDivElement | null>(null);
+  const offsetInputRef = useRef<HTMLInputElement | null>(null);
   const [filletRadiusMm, setFilletRadiusMm] = useState(200);
   const [polygonSides, setPolygonSides] = useState(6);
   const [axisLabelInput, setAxisLabelInput] = useState("X3");
@@ -1042,6 +1047,24 @@ export function CadEditorClient({
   // Build live preview entity on demand from current target ref (called inside rAF overlay renderer)
   const buildPreviewEntity = useCallback(
     (targetWorld: Point2D): CadEntity | null => {
+      if (tool === "offset" && offsetSourceId) {
+        const src = doc.entities.find((e) => e.id === offsetSourceId);
+        if (!src) return null;
+        const ghost = createOffsetEntity(
+          src,
+          offsetDistMm,
+          targetWorld,
+          "__offset_preview",
+          doc.activeLayerId
+        );
+        if (!ghost) return null;
+        return {
+          ...ghost,
+          color: "#38bdf8",
+          lineStyle: "dashed",
+          lineWidth: Math.max(1.5, ghost.lineWidth || 1.5),
+        };
+      }
       if (draftPoints.length === 0) return null;
       const p1 = draftPoints[0];
       const p2 = targetWorld;
@@ -1189,6 +1212,10 @@ export function CadEditorClient({
     [
       draftPoints,
       tool,
+      offsetSourceId,
+      offsetDistMm,
+      doc.entities,
+      doc.activeLayerId,
       activeLayer,
       doc.layers,
       axisLabelInput,
@@ -1480,7 +1507,11 @@ export function CadEditorClient({
             return;
           }
           setOffsetSourceId(hit.id);
-          setStatusNotice("オフセット配置する側をクリックしてください。");
+          setStatusNotice("配置する側へカーソルを動かし、距離を入力してEnterまたはクリックで確定してください。");
+          requestAnimationFrame(() => {
+            offsetInputRef.current?.focus();
+            offsetInputRef.current?.select();
+          });
           return;
         }
         const src = doc.entities.find((e) => e.id === offsetSourceId);
@@ -2222,7 +2253,8 @@ export function CadEditorClient({
       const isCmdFocused = activeEl === commandInputRef.current;
       const isDynFocused =
         activeEl === dynDistInputRef.current ||
-        activeEl === dynAngleInputRef.current;
+        activeEl === dynAngleInputRef.current ||
+        activeEl === offsetInputRef.current;
 
       // Let dedicated input handlers process keys when command box or dynamic input box has explicit DOM focus
       if (isCmdFocused || isDynFocused) {
@@ -2437,7 +2469,8 @@ export function CadEditorClient({
         const isCmdOrDyn =
           activeEl === commandInputRef.current ||
           activeEl === dynDistInputRef.current ||
-          activeEl === dynAngleInputRef.current;
+          activeEl === dynAngleInputRef.current ||
+          activeEl === offsetInputRef.current;
 
         if (
           !isViewMode &&
@@ -2629,11 +2662,18 @@ export function CadEditorClient({
         }
       : null;
 
+    const effectiveSelectedIds =
+      !isViewMode && tool === "offset" && offsetSourceId
+        ? new Set([offsetSourceId])
+        : isViewMode
+          ? new Set<string>()
+          : selectedIds;
+
     renderCadOverlayScene(ctx, w, h, effectiveDoc, vp, {
       darkCanvas: resolvedDark,
       hideBackgroundGrid: !showGrid,
       lineWidthMode,
-      selectedIds: isViewMode ? new Set<string>() : selectedIds,
+      selectedIds: effectiveSelectedIds,
       previewEntity,
       previewEntities,
       dynamicRubberBand,
@@ -2660,11 +2700,15 @@ export function CadEditorClient({
       coordDisplayRef.current.textContent = `X:${displayPt.x.toFixed(1)} Y:${displayPt.y.toFixed(1)} mm`;
     }
 
-    // Imperative DOM update: Floating Dynamic Input HUD position & unlocked numeric values
+    // Imperative DOM update: Floating Dynamic Input HUD position & unlocked numeric values (clamped inside canvas)
     if (!isViewMode && dynamicAnchorPt && dynHudRef.current) {
       const cs = cursorScreenRef.current;
-      dynHudRef.current.style.left = `${Math.max(8, cs.x + 18)}px`;
-      dynHudRef.current.style.top = `${Math.max(8, cs.y + 18)}px`;
+      const hudPos = computeClampedCursorOverlayPosition(cs.x, cs.y, w, h, {
+        width: dynHudRef.current.offsetWidth || 260,
+        height: dynHudRef.current.offsetHeight || 34,
+      });
+      dynHudRef.current.style.left = `${hudPos.left}px`;
+      dynHudRef.current.style.top = `${hudPos.top}px`;
       if (
         !dynDistLocked &&
         dynDistInputRef.current &&
@@ -2679,6 +2723,17 @@ export function CadEditorClient({
       ) {
         dynAngleInputRef.current.value = dynState.liveAngleDeg.toFixed(1);
       }
+    }
+
+    // Imperative DOM update: Offset cursor-following distance input HUD (clamped inside canvas)
+    if (!isViewMode && tool === "offset" && offsetSourceId && offsetHudRef.current) {
+      const cs = cursorScreenRef.current;
+      const offsetPos = computeClampedCursorOverlayPosition(cs.x, cs.y, w, h, {
+        width: offsetHudRef.current.offsetWidth || 256,
+        height: offsetHudRef.current.offsetHeight || 34,
+      });
+      offsetHudRef.current.style.left = `${offsetPos.left}px`;
+      offsetHudRef.current.style.top = `${offsetPos.top}px`;
     }
 
     // Imperative DOM update: Tablet Offset Magnifier Loupe position & canvas
@@ -2737,6 +2792,8 @@ export function CadEditorClient({
     buildPreviewEntity,
     buildPreviewEntities,
     isViewMode,
+    tool,
+    offsetSourceId,
     dynamicAnchorPt,
     effectiveDoc,
     vp,
@@ -2781,6 +2838,22 @@ export function CadEditorClient({
       dynAngleInputRef.current.value = dynAngleText;
     }
   }, [dynAngleLocked, dynAngleText]);
+
+  const handleOffsetDistChange = useCallback((raw: string) => {
+    setOffsetDistText(raw);
+    const parsed = Number(raw);
+    if (raw.trim() !== "" && Number.isFinite(parsed) && parsed >= 0) {
+      setOffsetDistMm(parsed);
+    } else if (raw.trim() === "") {
+      setOffsetDistMm(0);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tool === "offset" && offsetSourceId) {
+      scheduleOverlayRender();
+    }
+  }, [tool, offsetSourceId, offsetDistMm, scheduleOverlayRender]);
 
   // Layer 1 (Base Canvas): Re-renders ONLY on document/viewport/layer/theme/grid/QR/resize changes — NEVER on pointermove!
   useEffect(() => {
@@ -4073,8 +4146,8 @@ export function CadEditorClient({
               type="number"
               step="10"
               data-cad-control-input="true"
-              value={offsetDistMm}
-              onChange={(e) => setOffsetDistMm(Number(e.target.value) || 0)}
+              value={offsetDistText}
+              onChange={(e) => handleOffsetDistChange(e.target.value)}
               className="w-20 rounded border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 font-mono"
             />
           </label>
@@ -4847,6 +4920,52 @@ export function CadEditorClient({
             data-testid="cad-overlay-canvas"
             style={{ touchAction: "none" }}
             className="pointer-events-none absolute inset-0 block"
+          />
+
+          {/* Cursor-following Offset Distance Input Overlay (reusable component, bidirectional sync with bottom status bar) */}
+          <CursorDynamicInputOverlay
+            hudRef={offsetHudRef}
+            inputRef={offsetInputRef}
+            visible={!isViewMode && tool === "offset" && offsetSourceId !== null}
+            label="オフセット距離"
+            unit="mm"
+            value={offsetDistText}
+            onChange={handleOffsetDistChange}
+            onCommit={() => {
+              const distVal = Number(offsetDistText);
+              const useDist =
+                offsetDistText.trim() !== "" && Number.isFinite(distVal) && distVal > 0
+                  ? distVal
+                  : offsetDistMm;
+              if (!offsetSourceId || !Number.isFinite(useDist) || useDist <= 0) {
+                setStatusNotice("正のオフセット距離を入力してください。");
+                return;
+              }
+              const src = doc.entities.find((e) => e.id === offsetSourceId);
+              setOffsetSourceId(null);
+              if (!src) return;
+              const created = createOffsetEntity(
+                src,
+                useDist,
+                cursorWorldRef.current,
+                `ofs-${Date.now()}`,
+                doc.activeLayerId
+              );
+              if (created) {
+                commitDocUpdate((prev) => ({
+                  ...prev,
+                  entities: [...prev.entities, created],
+                }));
+              }
+              offsetInputRef.current?.blur();
+              completeOperationAndReturnToSelect("offset");
+            }}
+            onCancel={() => {
+              offsetInputRef.current?.blur();
+              handleCancelOrFinishCurrentOp();
+            }}
+            hint="Enterまたはクリックで確定"
+            testId="offset-dynamic-input-overlay"
           />
 
           {/* Floating Dynamic Input HUD (Edit mode only; position & unlocked values updated imperatively on rAF) */}
@@ -6229,8 +6348,9 @@ export function CadEditorClient({
                   <input
                     type="number"
                     data-cad-control-input="true"
-                    value={offsetDistMm}
-                    onChange={(e) => setOffsetDistMm(Number(e.target.value))}
+                    data-testid="status-offset-distance-input"
+                    value={offsetDistText}
+                    onChange={(e) => handleOffsetDistChange(e.target.value)}
                     className="w-16 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
                   />
                 </label>

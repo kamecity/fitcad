@@ -11,14 +11,22 @@ export type PreModelSlotId =
   | "right"
   | "top_right";
 
+export type GridAnchorSide = "top" | "bottom" | "left" | "right";
+
+export function isValidGridAnchorSide(val: unknown): val is GridAnchorSide {
+  return val === "top" || val === "bottom" || val === "left" || val === "right";
+}
+
 export interface PreModelGridConnection {
   id: string;
   fromViewId: string;
   fromGridId: string;
   fromLabel?: string;
+  fromAnchorSide?: GridAnchorSide;
   toViewId: string;
   toGridId: string;
   toLabel?: string;
+  toAnchorSide?: GridAnchorSide;
 }
 
 export type DrawingViewDiscipline =
@@ -71,6 +79,7 @@ export interface SectionViewAnchor {
   elevationMm: number;
   orientationAxis: SectionOrientationAxis;
   planeOffsetMm: number;
+  anchorSide?: GridAnchorSide;
 }
 
 export type ExtractedEntityCategory =
@@ -495,6 +504,9 @@ export function normalizeDrawingViews(
       const sa = (obj.sectionAnchor || {}) as Record<string, unknown>;
       const axis: SectionOrientationAxis =
         sa.orientationAxis === "Y" ? "Y" : "X";
+      const rawAnchorSide = isValidGridAnchorSide(sa.anchorSide)
+        ? sa.anchorSide
+        : undefined;
       sectionAnchor = {
         x: finiteOr(sa.x, x),
         y: finiteOr(sa.y, y),
@@ -509,6 +521,7 @@ export function normalizeDrawingViews(
         elevationMm: finiteOr(sa.elevationMm, 0),
         orientationAxis: axis,
         planeOffsetMm: finiteOr(sa.planeOffsetMm, 0),
+        ...(rawAnchorSide ? { anchorSide: rawAnchorSide } : {}),
       };
     }
 
@@ -543,18 +556,26 @@ export function normalizeDrawingViews(
           typeof g.fromLabel === "string" && g.fromLabel.trim()
             ? g.fromLabel.trim().slice(0, 24)
             : undefined;
+        const fromAnchorSide = isValidGridAnchorSide(g.fromAnchorSide)
+          ? g.fromAnchorSide
+          : undefined;
         const toLabel =
           typeof g.toLabel === "string" && g.toLabel.trim()
             ? g.toLabel.trim().slice(0, 24)
             : undefined;
+        const toAnchorSide = isValidGridAnchorSide(g.toAnchorSide)
+          ? g.toAnchorSide
+          : undefined;
         gridConnections.push({
           id,
           fromViewId,
           fromGridId,
           ...(fromLabel ? { fromLabel } : {}),
+          ...(fromAnchorSide ? { fromAnchorSide } : {}),
           toViewId,
           toGridId,
           ...(toLabel ? { toLabel } : {}),
+          ...(toAnchorSide ? { toAnchorSide } : {}),
         });
       }
     }

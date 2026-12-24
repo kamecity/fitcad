@@ -3498,6 +3498,217 @@ export function exportCadToDxfBuffer(
 }
 
 /**
+ * DXF MTEXT 制御コード（\pxql; \f...; \C...; \H...; \S...; {} 等）を除去し、
+ * \P を改行 (\n) へ変換・\U+XXXX および建築記号を正規化する純粋関数
+ */
+export function normalizeDxfMtextToPlainText(raw: string): string {
+  if (!raw) return "";
+  const ESC_BS = "\uE000";
+  const ESC_LC = "\uE001";
+  const ESC_RC = "\uE002";
+
+  let s = raw
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/\\\\/g, ESC_BS)
+    .replace(/\\\{/g, ESC_LC)
+    .replace(/\\\}/g, ESC_RC);
+
+  // Unicode escape sequences (\U+XXXX)
+  s = s.replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, hex: string) => {
+    const code = Number.parseInt(hex, 16);
+    return Number.isFinite(code) ? String.fromCharCode(code) : "";
+  });
+
+  // Paragraph breaks & non-breaking spaces
+  s = s.replace(/\\P/g, "\n").replace(/\\~/g, " ");
+
+  // Stacked text / fractions: \Sa/b; or \Sa^b; or \Sa#b;
+  s = s.replace(/\\S([^;]*);/g, (_, inner: string) =>
+    inner.replace(/\^/g, "/").replace(/#/g, "/")
+  );
+
+  // Paragraph formatting codes (\pxql;, \pxqr;, \pxqc;, \pxi...;, \pt...;, etc.)
+  s = s.replace(/\\p[^;]*;/g, "");
+
+  // Inline formatting codes with semicolon terminator (\f...;, \F...;, \C...;, \c...;, \H...;, \W...;, \T...;, \Q...;, \A...;, \q...;)
+  s = s.replace(/\\[fFcChHwWtTqQaA][^;]*;/g, "");
+
+  // Formatting toggle flags (\L, \l, \O, \o, \K, \k)
+  s = s.replace(/\\[LlOoKk]/g, "");
+
+  // Strip grouping braces
+  s = s.replace(/[{}]/g, "");
+
+  // Restore escaped literals
+  s = s
+    .replaceAll(ESC_BS, "\\")
+    .replaceAll(ESC_LC, "{")
+    .replaceAll(ESC_RC, "}");
+
+  return normalizeArchitecturalSymbolsToUnicode(s);
+}
+
+const DXF_BASE_ACI_HEX: Record<number, string> = {
+  1: "#dc2626", // Red
+  2: "#ca8a04", // Yellow
+  3: "#16a34a", // Green
+  4: "#0891b2", // Cyan
+  5: "#2563eb", // Blue
+  6: "#9333ea", // Magenta
+  7: "#ffffff", // White (auto-inverted to dark slate on light canvas / print)
+  8: "#94a3b8", // Dark gray
+  9: "#cbd5e1", // Light gray
+  30: "#ea580c", // Orange
+};
+
+const DXF_GRAY_ACI_HEX: Record<number, string> = {
+  250: "#333333",
+  251: "#505050",
+  252: "#696969",
+  253: "#828282",
+  254: "#bebebe",
+  255: "#ffffff",
+};
+
+function hslToHexString(hDeg: number, sPct: number, lPct: number): string {
+  const h = ((hDeg % 360) + 360) % 360;
+  const s = Math.max(0, Math.min(1, sPct));
+  const l = Math.max(0, Math.min(1, lPct));
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (h < 60) [r, g, b] = [c, x, 0];
+  else if (h < 120) [r, g, b] = [x, c, 0];
+  else if (h < 180) [r, g, b] = [0, c, x];
+  else if (h < 240) [r, g, b] = [0, x, c];
+  else if (h < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  const to2 = (v: number) =>
+    Math.max(0, Math.min(255, Math.round((v + m) * 255)))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${to2(r)}${to2(g)}${to2(b)}`;
+}
+
+/**
+ * DXF カラーインデックス（ACI 1..255）を #rrggbb へ変換する
+ */
+export function mapDxfAciToHex(aci: number): string | null {
+  const idx = Math.abs(Math.trunc(aci));
+  if (idx < 1 || idx > 255) return null;
+  if (DXF_BASE_ACI_HEX[idx]) return DXF_BASE_ACI_HEX[idx];
+  if (DXF_GRAY_ACI_HEX[idx]) return DXF_GRAY_ACI_HEX[idx];
+  if (idx >= 10 && idx <= 249) {
+    const offset = idx - 10;
+    const hueIdx = Math.floor(offset / 10); // 0..23
+    const subIdx = offset % 10; // 0..9
+    const lightnessLevels = [0.55, 0.72, 0.42, 0.30, 0.20];
+    const row = Math.floor(subIdx / 2); // 0..4
+    const muted = subIdx % 2 === 1;
+    const hueDeg = hueIdx * 15;
+    const sat = muted ? 0.5 : 1.0;
+    const light = lightnessLevels[row] ?? 0.5;
+    return hslToHexString(hueDeg, sat, light);
+  }
+  return null;
+}
+
+/**
+ * DXF TrueColor（グループコード 420、24bit RGB整数）を #rrggbb へ変換する
+ */
+export function mapDxfTrueColorToHex(rgbInt: number): string | null {
+  if (!Number.isFinite(rgbInt)) return null;
+  const val = Math.trunc(rgbInt);
+  if (val < 0 || val > 0xffffff) return null;
+  return `#${val.toString(16).padStart(6, "0")}`;
+}
+
+/**
+ * DXF LTYPE テーブルのダッシュ配列（グループコード 49）から FitCAD 線種を判定する
+ */
+export function classifyDxfLtypePattern(dashes: number[]): LineStyle {
+  if (dashes.length < 2) return "solid";
+  const positives = dashes.filter((d) => d > 0);
+  const negatives = dashes.filter((d) => d < 0);
+  if (negatives.length === 0) return "solid";
+  if (positives.length === 0) return "dotted";
+  if (positives.length >= 2) {
+    const maxPos = Math.max(...positives);
+    const minPos = Math.min(...positives);
+    if (maxPos >= minPos * 2.0) {
+      return "center";
+    }
+  }
+  const maxPos = Math.max(...positives);
+  const maxNeg = Math.max(...negatives.map((d) => Math.abs(d)));
+  if (maxPos <= 0.1 || maxNeg >= maxPos * 3.0) {
+    return "dotted";
+  }
+  return "dashed";
+}
+
+/**
+ * DXF 線種名および LTYPE テーブル定義を FitCAD LineStyle へマッピングする
+ */
+export function mapDxfLtypeToLineStyle(
+  ltypeName: string,
+  ltypeTable?: ReadonlyMap<string, LineStyle>
+): LineStyle {
+  const upper = (ltypeName || "").trim().toUpperCase();
+  if (!upper || upper === "CONTINUOUS" || upper === "SOLID" || upper === "BYLAYER" || upper === "BYBLOCK") {
+    return "solid";
+  }
+  const fromTable = ltypeTable?.get(upper);
+  if (fromTable && fromTable !== "solid") {
+    return fromTable;
+  }
+  if (
+    upper.includes("CENTER") ||
+    upper.includes("PHANTOM") ||
+    upper.includes("DASHDOT") ||
+    upper.includes("DIVIDE") ||
+    upper.includes("BORDER") ||
+    upper.includes("ISO04") ||
+    upper.includes("ISO05") ||
+    upper.includes("ISO08") ||
+    upper.includes("ISO09") ||
+    upper.includes("ISO10") ||
+    upper.includes("ISO11") ||
+    upper.includes("ISO12") ||
+    upper.includes("一点鎖") ||
+    upper.includes("二点鎖") ||
+    upper.includes("鎖線") ||
+    upper.includes("中心")
+  ) {
+    return "center";
+  }
+  if (
+    upper.includes("DOT") ||
+    upper.includes("ISO07") ||
+    upper.includes("点線")
+  ) {
+    return "dotted";
+  }
+  if (
+    upper.includes("HIDDEN") ||
+    upper.includes("DASH") ||
+    upper.includes("FENCELINE") ||
+    upper.includes("ISO02") ||
+    upper.includes("ISO03") ||
+    upper.includes("JIS_02") ||
+    upper.includes("破線") ||
+    upper.includes("隠れ")
+  ) {
+    return "dashed";
+  }
+  return fromTable || "solid";
+}
+
+/**
  * DXF / JWW ファイルのCP932デコード＋特殊記号正規化インポーター
  * 正規 MFC CArchive JWW バイナリ、旧インターチェンジ形式、および DXF を自動判別して読み込む
  */
@@ -3529,179 +3740,479 @@ export function parseImportedCadBuffer(
   // Standard DXF group-code parser (CP932 / UTF-8 auto-detection)
   const text = decodeAutoCp932OrUtf8(buffer);
   const rawLines = text.split(/\r?\n/);
+  // Skip leading blank lines if any so group code/value pairs stay aligned
+  let startLine = 0;
+  while (startLine < rawLines.length && rawLines[startLine].trim() === "") {
+    startLine++;
+  }
   const pairs: Array<{ code: number; val: string }> = [];
-  for (let i = 0; i + 1 < rawLines.length; i += 2) {
+  for (let i = startLine; i + 1 < rawLines.length; i += 2) {
     const code = Number.parseInt(rawLines[i].trim(), 10);
     if (!Number.isNaN(code)) {
-      pairs.push({ code, val: rawLines[i + 1].trim() });
+      const rawVal = rawLines[i + 1].replace(/\r$/, "");
+      // Preserve intentional spaces in text payloads (codes 1, 3)
+      const val = code === 1 || code === 3 ? rawVal : rawVal.trim();
+      pairs.push({ code, val });
     }
   }
 
+  const ltypeTable = new Map<string, LineStyle>();
+  const importedLayers: CadLayer[] = [];
+  const importedLayerRawLtypes = new Map<string, string>();
   const layerByName = new Map<string, string>();
-  for (const l of doc.layers) {
-    layerByName.set(l.name, l.id);
+  const layerByLower = new Map<string, string>();
+
+  const registerLayer = (layer: CadLayer) => {
+    const normName = layer.name.trim() || "0";
+    if (layerByLower.has(normName.toLowerCase())) return;
+    importedLayers.push({ ...layer, name: normName });
+    layerByName.set(normName, layer.id);
+    layerByLower.set(normName.toLowerCase(), layer.id);
+  };
+
+  interface RawDxfEntityRecord {
+    kind: string;
+    props: Map<number, string[]>;
+    vertices?: Array<{ x: number; y: number }>;
   }
+  interface RawDxfBlockDef {
+    name: string;
+    baseX: number;
+    baseY: number;
+    records: RawDxfEntityRecord[];
+  }
+  const blockDefs = new Map<string, RawDxfBlockDef>();
+  const topEntities: RawDxfEntityRecord[] = [];
+
+  const readRecordProps = (startIdx: number): { props: Map<number, string[]>; nextIdx: number } => {
+    const props = new Map<number, string[]>();
+    let k = startIdx;
+    while (k < pairs.length && pairs[k].code !== 0) {
+      const item = pairs[k];
+      const arr = props.get(item.code) || [];
+      arr.push(item.val);
+      props.set(item.code, arr);
+      k++;
+    }
+    return { props, nextIdx: k };
+  };
+
+  const resolveColorFromProps = (props: Map<number, string[]>, defaultColor: string): string => {
+    const trueColorRaw = Number.parseInt(props.get(420)?.[0] ?? "", 10);
+    if (!Number.isNaN(trueColorRaw)) {
+      const hex = mapDxfTrueColorToHex(trueColorRaw);
+      if (hex) return hex;
+    }
+    const aciRaw = Number.parseInt(props.get(62)?.[0] ?? "", 10);
+    if (!Number.isNaN(aciRaw) && aciRaw !== 0 && Math.abs(aciRaw) !== 256) {
+      const hex = mapDxfAciToHex(Math.abs(aciRaw));
+      if (hex) return hex;
+    }
+    return defaultColor;
+  };
+
+  // Parse all sections: TABLES (LTYPE, LAYER), BLOCKS, ENTITIES
+  let section: "" | "HEADER" | "CLASSES" | "TABLES" | "BLOCKS" | "ENTITIES" | "OBJECTS" = "";
+  let activeTable = "";
+  let activeBlock: RawDxfBlockDef | null = null;
+  let activePolylineRec: { list: RawDxfEntityRecord[]; rec: RawDxfEntityRecord } | null = null;
+
+  let idx = 0;
+  while (idx < pairs.length) {
+    const p = pairs[idx];
+    if (p.code === 0 && p.val === "SECTION") {
+      const next = pairs[idx + 1];
+      if (next && next.code === 2) {
+        const sName = next.val.toUpperCase();
+        if (
+          sName === "HEADER" ||
+          sName === "CLASSES" ||
+          sName === "TABLES" ||
+          sName === "BLOCKS" ||
+          sName === "ENTITIES" ||
+          sName === "OBJECTS"
+        ) {
+          section = sName;
+        } else {
+          section = "";
+        }
+        activeTable = "";
+        activeBlock = null;
+        activePolylineRec = null;
+        idx += 2;
+        continue;
+      }
+    }
+    if (p.code === 0 && p.val === "ENDSEC") {
+      section = "";
+      activeTable = "";
+      activeBlock = null;
+      activePolylineRec = null;
+      idx++;
+      continue;
+    }
+
+    if (section === "TABLES") {
+      if (p.code === 0 && p.val === "TABLE") {
+        const { props, nextIdx } = readRecordProps(idx + 1);
+        activeTable = (props.get(2)?.[0] ?? "").toUpperCase();
+        idx = nextIdx;
+        continue;
+      }
+      if (p.code === 0 && p.val === "ENDTAB") {
+        activeTable = "";
+        idx++;
+        continue;
+      }
+      if (p.code === 0 && activeTable === "LTYPE" && p.val === "LTYPE") {
+        const { props, nextIdx } = readRecordProps(idx + 1);
+        const rawName = (props.get(2)?.[0] ?? "").trim().toUpperCase();
+        if (rawName) {
+          const dashes = (props.get(49) || [])
+            .map((v) => Number(v))
+            .filter((n) => Number.isFinite(n));
+          const style = dashes.length >= 2
+            ? classifyDxfLtypePattern(dashes)
+            : mapDxfLtypeToLineStyle(rawName);
+          ltypeTable.set(rawName, style);
+        }
+        idx = nextIdx;
+        continue;
+      }
+      if (p.code === 0 && activeTable === "LAYER" && p.val === "LAYER") {
+        const { props, nextIdx } = readRecordProps(idx + 1);
+        const rawName = normalizeArchitecturalSymbolsToUnicode(props.get(2)?.[0] ?? "").trim();
+        if (rawName) {
+          const flags = Number.parseInt(props.get(70)?.[0] ?? "0", 10) || 0;
+          const aciRaw = Number.parseInt(props.get(62)?.[0] ?? "7", 10);
+          const isHiddenByNegColor = !Number.isNaN(aciRaw) && aciRaw < 0;
+          const isFrozen = (flags & 1) === 1;
+          const isLocked = (flags & 4) === 4;
+          const rawLtype = (props.get(6)?.[0] ?? "CONTINUOUS").trim();
+          const lineweightRaw = Number.parseInt(props.get(370)?.[0] ?? "", 10);
+          const lineWidth =
+            !Number.isNaN(lineweightRaw) && lineweightRaw > 0
+              ? Math.max(0.5, Math.min(4.0, (lineweightRaw / 100) * 3.0))
+              : 1.5;
+          const layerColor = resolveColorFromProps(props, "#ffffff");
+          const newLayerId = `layer-dxf-${importedLayers.length + 1}`;
+          importedLayerRawLtypes.set(newLayerId, rawLtype);
+          registerLayer({
+            id: newLayerId,
+            name: rawName,
+            color: layerColor,
+            lineStyle: mapDxfLtypeToLineStyle(rawLtype, ltypeTable),
+            lineWidth: Math.round(lineWidth * 10) / 10,
+            visible: !isHiddenByNegColor && !isFrozen,
+            locked: isLocked,
+          });
+        }
+        idx = nextIdx;
+        continue;
+      }
+      idx++;
+      continue;
+    }
+
+    if (section === "BLOCKS") {
+      if (p.code === 0 && p.val === "BLOCK") {
+        const { props, nextIdx } = readRecordProps(idx + 1);
+        const name = (props.get(2)?.[0] ?? "").trim();
+        activeBlock = {
+          name,
+          baseX: Number(props.get(10)?.[0]) || 0,
+          baseY: Number(props.get(20)?.[0]) || 0,
+          records: [],
+        };
+        activePolylineRec = null;
+        idx = nextIdx;
+        continue;
+      }
+      if (p.code === 0 && p.val === "ENDBLK") {
+        if (activeBlock && activeBlock.name) {
+          blockDefs.set(activeBlock.name, activeBlock);
+        }
+        activeBlock = null;
+        activePolylineRec = null;
+        idx++;
+        continue;
+      }
+      if (p.code === 0 && activeBlock) {
+        const kind = p.val.toUpperCase();
+        const { props, nextIdx } = readRecordProps(idx + 1);
+        if (kind === "VERTEX" && activePolylineRec) {
+          const vx = Number(props.get(10)?.[0]) || 0;
+          const vy = Number(props.get(20)?.[0]) || 0;
+          activePolylineRec.rec.vertices?.push({ x: vx, y: vy });
+        } else if (kind === "SEQEND") {
+          activePolylineRec = null;
+        } else if (kind === "POLYLINE") {
+          const rec: RawDxfEntityRecord = { kind, props, vertices: [] };
+          activeBlock.records.push(rec);
+          activePolylineRec = { list: activeBlock.records, rec };
+        } else {
+          activePolylineRec = null;
+          activeBlock.records.push({ kind, props });
+        }
+        idx = nextIdx;
+        continue;
+      }
+      idx++;
+      continue;
+    }
+
+    if (section === "ENTITIES") {
+      if (p.code === 0) {
+        const kind = p.val.toUpperCase();
+        const { props, nextIdx } = readRecordProps(idx + 1);
+        if (kind === "VERTEX" && activePolylineRec) {
+          const vx = Number(props.get(10)?.[0]) || 0;
+          const vy = Number(props.get(20)?.[0]) || 0;
+          activePolylineRec.rec.vertices?.push({ x: vx, y: vy });
+        } else if (kind === "SEQEND") {
+          activePolylineRec = null;
+        } else if (kind === "POLYLINE") {
+          const rec: RawDxfEntityRecord = { kind, props, vertices: [] };
+          topEntities.push(rec);
+          activePolylineRec = { list: topEntities, rec };
+        } else {
+          activePolylineRec = null;
+          topEntities.push({ kind, props });
+        }
+        idx = nextIdx;
+        continue;
+      }
+      idx++;
+      continue;
+    }
+
+    idx++;
+  }
+
+  // Re-evaluate imported layer lineStyles with complete LTYPE table (handles LAYER appearing before LTYPE)
+  for (const layer of importedLayers) {
+    const rawLtype = importedLayerRawLtypes.get(layer.id);
+    if (rawLtype) {
+      layer.lineStyle = mapDxfLtypeToLineStyle(rawLtype, ltypeTable);
+    }
+  }
+
+  // Replace default blank placeholder layer when DXF defines its own layers
+  if (importedLayers.length > 0) {
+    doc.layers = importedLayers;
+    doc.activeLayerId = importedLayers[0].id;
+  } else {
+    doc.layers = [];
+  }
+
   const ensureLayerId = (rawLayerName: string): string => {
     const normalized =
       normalizeArchitecturalSymbolsToUnicode(rawLayerName || "0").trim() || "0";
-    const existing = layerByName.get(normalized);
-    if (existing) return existing;
+    const exact = layerByName.get(normalized);
+    if (exact) return exact;
+    const byLower = layerByLower.get(normalized.toLowerCase());
+    if (byLower) return byLower;
     const id = `layer-imp-${doc.layers.length + 1}`;
     doc.layers.push({
       id,
       name: normalized,
-      color: "#2563eb",
+      color: "#ffffff",
       lineStyle: "solid",
       lineWidth: 1.5,
       visible: true,
       locked: false,
     });
     layerByName.set(normalized, id);
+    layerByLower.set(normalized.toLowerCase(), id);
+    if (!doc.activeLayerId) doc.activeLayerId = id;
     return id;
   };
 
-  let inEntities = false;
-  let idx = 0;
-  while (idx < pairs.length) {
-    const p = pairs[idx];
-    if (p.code === 2 && p.val === "ENTITIES") {
-      inEntities = true;
-      idx++;
-      continue;
-    }
-    if (inEntities && p.code === 0 && p.val === "ENDSEC") {
-      break;
-    }
-    if (!inEntities || p.code !== 0) {
-      idx++;
-      continue;
-    }
+  interface Xform2D {
+    tx: number;
+    ty: number;
+    sx: number;
+    sy: number;
+    rotRad: number;
+    inheritLayerName?: string;
+    inheritColor?: string;
+  }
 
-    const entityKind = p.val;
-    idx++;
-    const props = new Map<number, string[]>();
-    while (idx < pairs.length && pairs[idx].code !== 0) {
-      const item = pairs[idx];
-      const arr = props.get(item.code) || [];
-      arr.push(item.val);
-      props.set(item.code, arr);
-      idx++;
-    }
-
-    const getSingle = (c: number) => props.get(c)?.[0] ?? "";
-    const layerId = ensureLayerId(getSingle(8) || "0");
-    const aciRaw = Number.parseInt(getSingle(62), 10);
-    const mapAciToHex = (aci: number): string | null => {
-      switch (aci) {
-        case 1: return "#dc2626";
-        case 2: return "#ca8a04";
-        case 3: return "#16a34a";
-        case 4: return "#0891b2";
-        case 5: return "#2563eb";
-        case 6: return "#9333ea";
-        case 7: return "#0f172a";
-        case 8:
-        case 9: return "#94a3b8";
-        case 30: return "#ea580c";
-        default: return null;
-      }
+  const transformPoint = (x: number, y: number, xf: Xform2D): { x: number; y: number } => {
+    const px = x * xf.sx;
+    const py = y * xf.sy;
+    const cos = Math.cos(xf.rotRad);
+    const sin = Math.sin(xf.rotRad);
+    return {
+      x: xf.tx + px * cos - py * sin,
+      y: xf.ty + px * sin + py * cos,
     };
+  };
+
+  const MAX_ENTITIES = 50000;
+  const emitRecord = (rec: RawDxfEntityRecord, xf: Xform2D, depth: number) => {
+    if (doc.entities.length >= MAX_ENTITIES) return;
+    const { kind, props } = rec;
+    const getSingle = (c: number) => props.get(c)?.[0] ?? "";
+    const rawLayer = (getSingle(8) || "0").trim();
+    const effectiveLayerName =
+      rawLayer === "0" && xf.inheritLayerName ? xf.inheritLayerName : rawLayer;
+    const layerId = ensureLayerId(effectiveLayerName);
+
+    const rawColor = resolveColorFromProps(props, "BYLAYER");
     const entColor =
-      !Number.isNaN(aciRaw) && aciRaw >= 1 && aciRaw <= 255
-        ? mapAciToHex(aciRaw) || "BYLAYER"
-        : "BYLAYER";
+      rawColor === "BYLAYER" && Number.parseInt(getSingle(62), 10) === 0 && xf.inheritColor
+        ? xf.inheritColor
+        : rawColor;
+
+    const rawLtype = getSingle(6).trim();
+    const upperLtype = rawLtype.toUpperCase();
+    const entLineStyle: CadEntity["lineStyle"] =
+      !rawLtype || upperLtype === "BYLAYER" || upperLtype === "BYBLOCK"
+        ? "BYLAYER"
+        : mapDxfLtypeToLineStyle(rawLtype, ltypeTable);
+
     const entId = `dxf-${doc.entities.length + 1}`;
 
-    if (entityKind === "LINE") {
-      const ent: CadEntity = {
+    if (kind === "INSERT" && depth < 4) {
+      const bName = getSingle(2).trim();
+      const bDef = blockDefs.get(bName);
+      if (!bDef) return;
+      const insX = Number(getSingle(10)) || 0;
+      const insY = Number(getSingle(20)) || 0;
+      const insSx = props.has(41) ? Number(getSingle(41)) || 1 : 1;
+      const insSy = props.has(42) ? Number(getSingle(42)) || 1 : 1;
+      const insRot = ((Number(getSingle(50)) || 0) * Math.PI) / 180;
+      const origin = transformPoint(
+        insX - bDef.baseX * insSx * Math.cos(insRot) + bDef.baseY * insSy * Math.sin(insRot),
+        insY - bDef.baseX * insSx * Math.sin(insRot) - bDef.baseY * insSy * Math.cos(insRot),
+        xf
+      );
+      const childXf: Xform2D = {
+        tx: origin.x,
+        ty: origin.y,
+        sx: xf.sx * insSx,
+        sy: xf.sy * insSy,
+        rotRad: xf.rotRad + insRot,
+        inheritLayerName: effectiveLayerName,
+        inheritColor: entColor !== "BYLAYER" ? entColor : xf.inheritColor,
+      };
+      for (const child of bDef.records) {
+        emitRecord(child, childXf, depth + 1);
+      }
+      return;
+    }
+
+    if (kind === "LINE") {
+      const p1 = transformPoint(Number(getSingle(10)) || 0, Number(getSingle(20)) || 0, xf);
+      const p2 = transformPoint(Number(getSingle(11)) || 0, Number(getSingle(21)) || 0, xf);
+      doc.entities.push({
         id: entId,
         type: "line",
         layerId,
         color: entColor,
-        lineStyle: "BYLAYER",
+        lineStyle: entLineStyle,
         lineWidth: 0,
-        p1: {
-          x: Number(getSingle(10)) || 0,
-          y: Number(getSingle(20)) || 0,
-        },
-        p2: {
-          x: Number(getSingle(11)) || 0,
-          y: Number(getSingle(21)) || 0,
-        },
-      };
-      doc.entities.push(ent);
-    } else if (entityKind === "CIRCLE") {
+        p1,
+        p2,
+      });
+    } else if (kind === "CIRCLE") {
+      const center = transformPoint(Number(getSingle(10)) || 0, Number(getSingle(20)) || 0, xf);
+      const scaleR = Math.max(Math.abs(xf.sx), Math.abs(xf.sy));
       doc.entities.push({
         id: entId,
         type: "circle",
         layerId,
         color: entColor,
-        lineStyle: "BYLAYER",
+        lineStyle: entLineStyle,
         lineWidth: 0,
-        center: {
-          x: Number(getSingle(10)) || 0,
-          y: Number(getSingle(20)) || 0,
-        },
-        radius: Number(getSingle(40)) || 100,
+        center,
+        radius: Math.max(0.01, (Number(getSingle(40)) || 100) * scaleR),
       });
-    } else if (entityKind === "ARC") {
-      const startRad = ((Number(getSingle(50)) || 0) * Math.PI) / 180;
-      let endRad = ((Number(getSingle(51)) || 90) * Math.PI) / 180;
+    } else if (kind === "ARC") {
+      const center = transformPoint(Number(getSingle(10)) || 0, Number(getSingle(20)) || 0, xf);
+      const scaleR = Math.max(Math.abs(xf.sx), Math.abs(xf.sy));
+      const startRad = ((Number(getSingle(50)) || 0) * Math.PI) / 180 + xf.rotRad;
+      let endRad = ((Number(getSingle(51)) || 90) * Math.PI) / 180 + xf.rotRad;
       while (endRad <= startRad) endRad += Math.PI * 2;
       doc.entities.push({
         id: entId,
         type: "arc",
         layerId,
         color: entColor,
-        lineStyle: "BYLAYER",
+        lineStyle: entLineStyle,
         lineWidth: 0,
-        center: {
-          x: Number(getSingle(10)) || 0,
-          y: Number(getSingle(20)) || 0,
-        },
-        radius: Number(getSingle(40)) || 100,
+        center,
+        radius: Math.max(0.01, (Number(getSingle(40)) || 100) * scaleR),
         startAngle: startRad,
         endAngle: endRad,
       });
-    } else if (entityKind === "TEXT" || entityKind === "MTEXT") {
+    } else if (kind === "TEXT" || kind === "MTEXT") {
       const obliqueDeg = Number(getSingle(51)) || 0;
-      const rotDeg = Number(getSingle(50)) || 0;
+      const rotDeg = (Number(getSingle(50)) || 0) + (xf.rotRad * 180) / Math.PI;
+      const position = transformPoint(Number(getSingle(10)) || 0, Number(getSingle(20)) || 0, xf);
+      const joinedRaw = [...(props.get(3) || []), ...(props.get(1) || [])].join("");
+      const normalizedText =
+        kind === "MTEXT"
+          ? normalizeDxfMtextToPlainText(joinedRaw || "TEXT")
+          : normalizeArchitecturalSymbolsToUnicode(joinedRaw || "TEXT");
+      const scaleH = Math.max(0.1, Math.abs(xf.sy));
       doc.entities.push({
         id: entId,
         type: "text",
         layerId,
         color: entColor,
-        lineStyle: "BYLAYER",
+        lineStyle: entLineStyle,
         lineWidth: 0,
-        position: {
-          x: Number(getSingle(10)) || 0,
-          y: Number(getSingle(20)) || 0,
-        },
-        fontSize: Number(getSingle(40)) || 140,
-        ...(rotDeg ? { rotation: rotDeg } : {}),
+        position,
+        fontSize: (Number(getSingle(40)) || 140) * scaleH,
+        ...(Math.abs(rotDeg) > 1e-3 ? { rotation: rotDeg } : {}),
         ...(Math.abs(obliqueDeg) >= 1 ? { italic: true } : {}),
-        text: normalizeArchitecturalSymbolsToUnicode(getSingle(1) || "TEXT"),
+        text: normalizedText,
       });
-    } else if (entityKind === "LWPOLYLINE") {
+    } else if (kind === "LWPOLYLINE") {
       const xs = props.get(10) || [];
       const ys = props.get(20) || [];
-      const pts = xs.map((xv, i) => ({
-        x: Number(xv) || 0,
-        y: Number(ys[i]) || 0,
-      }));
+      const pts = xs.map((xv, i) =>
+        transformPoint(Number(xv) || 0, Number(ys[i]) || 0, xf)
+      );
       if (pts.length >= 2) {
         doc.entities.push({
           id: entId,
           type: "polyline",
           layerId,
-          color: "BYLAYER",
-          lineStyle: "BYLAYER",
+          color: entColor,
+          lineStyle: entLineStyle,
           lineWidth: 0,
           points: pts,
           closed: (Number(getSingle(70)) & 1) === 1,
         });
       }
+    } else if (kind === "POLYLINE" && rec.vertices && rec.vertices.length >= 2) {
+      const pts = rec.vertices.map((v) => transformPoint(v.x, v.y, xf));
+      doc.entities.push({
+        id: entId,
+        type: "polyline",
+        layerId,
+        color: entColor,
+        lineStyle: entLineStyle,
+        lineWidth: 0,
+        points: pts,
+        closed: (Number(getSingle(70)) & 1) === 1,
+      });
     }
+  };
+
+  const identityXf: Xform2D = { tx: 0, ty: 0, sx: 1, sy: 1, rotRad: 0 };
+  for (const rec of topEntities) {
+    emitRecord(rec, identityXf, 0);
+  }
+
+  if (doc.layers.length === 0) {
+    ensureLayerId("0");
+  }
+  if (!doc.activeLayerId || !doc.layers.some((l) => l.id === doc.activeLayerId)) {
+    doc.activeLayerId = doc.layers[0].id;
   }
 
   return doc;

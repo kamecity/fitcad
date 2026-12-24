@@ -288,10 +288,13 @@ export function getEntityBoundingBox(ent: CadEntity): BoundingBox2D {
       maxY: Math.max(...ys),
     };
   }
+  const textLines = ent.text.split(/\r?\n/);
+  const maxLineLen = textLines.reduce((m, line) => Math.max(m, line.length), 1);
+  const lineCount = Math.max(1, textLines.length);
   return {
     minX: ent.position.x,
-    minY: ent.position.y - ent.fontSize,
-    maxX: ent.position.x + ent.text.length * ent.fontSize * 0.7,
+    minY: ent.position.y - ent.fontSize * (1 + (lineCount - 1) * 1.3),
+    maxX: ent.position.x + maxLineLen * ent.fontSize * 0.75,
     maxY: ent.position.y + ent.fontSize * 0.3,
   };
 }

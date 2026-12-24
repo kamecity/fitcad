@@ -22,6 +22,7 @@ import {
   normalizeEntityFilter,
   type CanvasPosition,
   type DrawingViewDefinition,
+  type GridAnchorSide,
   type PreModelGridConnection,
 } from "@/lib/cad/drawing-views";
 import {
@@ -29,7 +30,6 @@ import {
   attachGridConnectionsToViews,
   autoArrangePartsOnCanvas,
   collectGridConnections,
-  computeGridConnectionAnchorPoints,
   computeNonOverlappingPillPosition,
   computeSnapGuides,
   evaluatePreModelAlignment,
@@ -39,7 +39,9 @@ import {
   PREMODEL_VB_H,
   PREMODEL_VB_W,
   resolveGridBadgeAnchor,
+  resolveGridBadgeAnchorsForEntry,
   resolvePartCanvasPosition,
+  selectBestGridConnectionAnchors,
   type PreModelViewGeometry,
   type RectObstacle,
   type SnapGuide,
@@ -65,6 +67,7 @@ interface FlattenedPart {
 interface ScreenGridEntry {
   viewId: string;
   grid: ViewGridLine;
+  isPlan: boolean;
   x1: number;
   y1: number;
   x2: number;
@@ -212,6 +215,7 @@ export function PreModelLayoutCanvas({
     viewId: string;
     gridId: string;
     label: string;
+    anchorSide: GridAnchorSide;
     sx: number;
     sy: number;
   } | null>(null);
@@ -219,6 +223,7 @@ export function PreModelLayoutCanvas({
     fromViewId: string;
     fromGridId: string;
     fromLabel: string;
+    fromAnchorSide: GridAnchorSide;
     startX: number;
     startY: number;
     currX: number;
@@ -456,6 +461,7 @@ export function PreModelLayoutCanvas({
         const entry: ScreenGridEntry = {
           viewId: part.view.id,
           grid: g,
+          isPlan: part.view.kind === "plan",
           x1: p1.x,
           y1: p1.y,
           x2: p2.x,
@@ -500,21 +506,53 @@ export function PreModelLayoutCanvas({
     };
   }, []);
 
+  const pickClosestAnchorSide = useCallback(
+    (entry: ScreenGridEntry, sx: number, sy: number): GridAnchorSide => {
+      const anchors = resolveGridBadgeAnchorsForEntry(entry, entry.isPlan);
+      let best = anchors[0];
+      let bestD = Infinity;
+      for (const a of anchors) {
+        const d = Math.hypot(sx - a.badgeX, sy - a.badgeY);
+        if (d < bestD) {
+          bestD = d;
+          best = a;
+        }
+      }
+      return best.side;
+    },
+    []
+  );
+
   const findNearestOtherGrid = useCallback(
-    (sx: number, sy: number, excludeViewId: string): ScreenGridEntry | null => {
-      let best: ScreenGridEntry | null = null;
+    (
+      sx: number,
+      sy: number,
+      excludeViewId: string
+    ): { entry: ScreenGridEntry; side: GridAnchorSide } | null => {
+      let bestEntry: ScreenGridEntry | null = null;
+      let bestSide: GridAnchorSide | null = null;
       let bestDist = 18;
       for (const entry of screenGrids) {
         if (entry.viewId === excludeViewId) continue;
+        const anchors = resolveGridBadgeAnchorsForEntry(entry, entry.isPlan);
+        for (const a of anchors) {
+          const db = Math.hypot(sx - a.badgeX, sy - a.badgeY);
+          if (db <= 16 && db < bestDist) {
+            bestDist = db;
+            bestEntry = entry;
+            bestSide = a.side;
+          }
+        }
         const d = pointToSegmentDist(sx, sy, entry.x1, entry.y1, entry.x2, entry.y2);
         if (d < bestDist) {
           bestDist = d;
-          best = entry;
+          bestEntry = entry;
+          bestSide = pickClosestAnchorSide(entry, sx, sy);
         }
       }
-      return best;
+      return bestEntry && bestSide ? { entry: bestEntry, side: bestSide } : null;
     },
-    [screenGrids]
+    [screenGrids, pickClosestAnchorSide]
   );
 
   const createConnection = useCallback(
@@ -524,7 +562,9 @@ export function PreModelLayoutCanvas({
       fromLabel: string,
       toViewId: string,
       toGridId: string,
-      toLabel: string
+      toLabel: string,
+      fromAnchorSide?: GridAnchorSide,
+      toAnchorSide?: GridAnchorSide
     ) => {
       if (readOnly || fromViewId === toViewId) return;
       const exists = connections.some(
@@ -547,9 +587,11 @@ export function PreModelLayoutCanvas({
         fromViewId,
         fromGridId,
         fromLabel,
+        ...(fromAnchorSide ? { fromAnchorSide } : {}),
         toViewId,
         toGridId,
         toLabel,
+        ...(toAnchorSide ? { toAnchorSide } : {}),
       };
       const nextConns = [...connections, newConn];
       let nextViews = attachGridConnectionsToViews(allViews, nextConns);
@@ -732,18 +774,22 @@ export function PreModelLayoutCanvas({
     });
   };
 
-  // Grid line D&D / 2-click
+  // Grid line D&D / 2-click (remembers which end badge side was grabbed or closest)
   const handleGridPointerDown = (
     e: React.PointerEvent<SVGElement>,
-    entry: ScreenGridEntry
+    entry: ScreenGridEntry,
+    preferredSide?: GridAnchorSide
   ) => {
     if (readOnly || e.button !== 0) return;
     e.stopPropagation();
-    const anchor = resolveGridBadgeAnchor(entry);
+    const pt = toSvgPoint(e.clientX, e.clientY);
+    const chosenSide = preferredSide ?? pickClosestAnchorSide(entry, pt.x, pt.y);
+    const anchor = resolveGridBadgeAnchor(entry, chosenSide);
     setDragConn({
       fromViewId: entry.viewId,
       fromGridId: entry.grid.id,
       fromLabel: entry.grid.label,
+      fromAnchorSide: anchor.side,
       startX: anchor.badgeX,
       startY: anchor.badgeY,
       currX: anchor.badgeX,
@@ -789,7 +835,9 @@ export function PreModelLayoutCanvas({
       setDragConn({ ...dragConn, currX: pt.x, currY: pt.y, moved });
       if (moved) {
         const target = findNearestOtherGrid(pt.x, pt.y, dragConn.fromViewId);
-        setHoverTargetKey(target ? `${target.viewId}::${target.grid.id}` : null);
+        setHoverTargetKey(
+          target ? `${target.entry.viewId}::${target.entry.grid.id}` : null
+        );
       }
       return;
     }
@@ -830,9 +878,11 @@ export function PreModelLayoutCanvas({
           dc.fromViewId,
           dc.fromGridId,
           dc.fromLabel,
-          target.viewId,
-          target.grid.id,
-          target.grid.label
+          target.entry.viewId,
+          target.entry.grid.id,
+          target.entry.grid.label,
+          dc.fromAnchorSide,
+          target.side
         );
         setPendingGrid(null);
       }
@@ -841,13 +891,14 @@ export function PreModelLayoutCanvas({
 
     const clicked = screenGridByKey.get(`${dc.fromViewId}::${dc.fromGridId}`);
     if (!clicked) return;
-    const clickedAnchor = resolveGridBadgeAnchor(clicked);
+    const clickedAnchor = resolveGridBadgeAnchor(clicked, dc.fromAnchorSide);
 
     if (!pendingGrid) {
       setPendingGrid({
         viewId: clicked.viewId,
         gridId: clicked.grid.id,
         label: clicked.grid.label,
+        anchorSide: clickedAnchor.side,
         sx: clickedAnchor.badgeX,
         sy: clickedAnchor.badgeY,
       });
@@ -857,7 +908,8 @@ export function PreModelLayoutCanvas({
       );
     } else if (
       pendingGrid.viewId === clicked.viewId &&
-      pendingGrid.gridId === clicked.grid.id
+      pendingGrid.gridId === clicked.grid.id &&
+      pendingGrid.anchorSide === clickedAnchor.side
     ) {
       setPendingGrid(null);
       setHoverSvgPt(null);
@@ -869,7 +921,9 @@ export function PreModelLayoutCanvas({
         pendingGrid.label,
         clicked.viewId,
         clicked.grid.id,
-        clicked.grid.label
+        clicked.grid.label,
+        pendingGrid.anchorSide,
+        clickedAnchor.side
       );
       setPendingGrid(null);
       setHoverSvgPt(null);
@@ -878,6 +932,7 @@ export function PreModelLayoutCanvas({
         viewId: clicked.viewId,
         gridId: clicked.grid.id,
         label: clicked.grid.label,
+        anchorSide: clickedAnchor.side,
         sx: clickedAnchor.badgeX,
         sy: clickedAnchor.badgeY,
       });
@@ -1865,6 +1920,8 @@ export function PreModelLayoutCanvas({
                       ? "#f59e0b"
                       : "#22d3ee";
 
+              const badges = resolveGridBadgeAnchorsForEntry(entry, entry.isPlan);
+
               return (
                 <g
                   key={key}
@@ -1883,27 +1940,6 @@ export function PreModelLayoutCanvas({
                     strokeDasharray="8 3 2 3"
                     strokeOpacity={isPending || isHoveredTarget ? 1 : 0.92}
                   />
-                  <rect
-                    x={entry.x1 - 12}
-                    y={entry.y1 - 8}
-                    width="24"
-                    height="15"
-                    rx="4"
-                    fill="#0f172a"
-                    stroke={color}
-                    strokeWidth="1.2"
-                  />
-                  <text
-                    x={entry.x1}
-                    y={entry.y1 + 0.5}
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                    fill={color}
-                    fontSize="8.5"
-                    fontWeight="700"
-                  >
-                    {entry.grid.label}
-                  </text>
                   <line
                     x1={entry.x1}
                     y1={entry.y1}
@@ -1912,16 +1948,53 @@ export function PreModelLayoutCanvas({
                     stroke="transparent"
                     strokeWidth="14"
                   />
+                  {badges.map((ba) => (
+                    <g
+                      key={`${key}::${ba.side}`}
+                      data-testid={`premodel-grid-badge-${entry.viewId}-${entry.grid.id}-${ba.side}`}
+                      className={readOnly ? "" : "cursor-grab active:cursor-grabbing"}
+                      onPointerDown={(e) => handleGridPointerDown(e, entry, ba.side)}
+                    >
+                      <rect
+                        x={ba.badgeX - 12}
+                        y={ba.badgeY - 8}
+                        width="24"
+                        height="15"
+                        rx="4"
+                        fill="#0f172a"
+                        stroke={color}
+                        strokeWidth={
+                          (isPending && pendingGrid?.anchorSide === ba.side) ||
+                          (isDragOrigin && dragConn?.fromAnchorSide === ba.side)
+                            ? "2"
+                            : "1.2"
+                        }
+                      />
+                      <text
+                        x={ba.badgeX}
+                        y={ba.badgeY + 0.5}
+                        textAnchor="middle"
+                        dominantBaseline="middle"
+                        fill={color}
+                        fontSize="8.5"
+                        fontWeight="700"
+                      >
+                        {entry.grid.label}
+                      </text>
+                    </g>
+                  ))}
                 </g>
               );
             })}
 
-            {/* Connection lines between paired grid axes (unified badge anchors + non-overlapping pills) */}
+            {/* Connection lines between paired grid axes (dual-end badge anchors + non-overlapping pills) */}
             {(() => {
-              const obstacles: RectObstacle[] = screenGrids.map((sg) => {
-                const ba = resolveGridBadgeAnchor(sg);
-                return { x: ba.badgeX - 14, y: ba.badgeY - 9, w: 28, h: 18 };
-              });
+              const obstacles: RectObstacle[] = [];
+              for (const sg of screenGrids) {
+                for (const ba of resolveGridBadgeAnchorsForEntry(sg, sg.isPlan)) {
+                  obstacles.push({ x: ba.badgeX - 14, y: ba.badgeY - 9, w: 28, h: 18 });
+                }
+              }
               const pairTotals = new Map<string, number>();
               const pairSeen = new Map<string, number>();
               for (const c of connections) {
@@ -1946,11 +2019,11 @@ export function PreModelLayoutCanvas({
                 pairSeen.set(pk, connIdx + 1);
                 const totalPair = pairTotals.get(pk) || 1;
 
-                const { sx, sy, ex, ey } = computeGridConnectionAnchorPoints(
-                  resolveGridBadgeAnchor(a),
-                  resolveGridBadgeAnchor(b),
-                  10
-                );
+                const { sx, sy, ex, ey } = selectBestGridConnectionAnchors(a, b, {
+                  fromAnchorSide: conn.fromAnchorSide,
+                  toAnchorSide: conn.toAnchorSide,
+                  badgeOffsetPx: 10,
+                });
                 const d = buildConnectorPath(sx, sy, ex, ey);
                 const pillText =
                   status === "mismatch" && check && check.diffMm !== null
@@ -2046,7 +2119,7 @@ export function PreModelLayoutCanvas({
                   `${dragConn.fromViewId}::${dragConn.fromGridId}`
                 );
                 if (!origin) return null;
-                const ba = resolveGridBadgeAnchor(origin);
+                const ba = resolveGridBadgeAnchor(origin, dragConn.fromAnchorSide);
                 return (
                   <g pointerEvents="none">
                     <circle cx={ba.badgeX} cy={ba.badgeY} r={4} fill="#f472b6" />
@@ -2067,7 +2140,7 @@ export function PreModelLayoutCanvas({
                   `${pendingGrid.viewId}::${pendingGrid.gridId}`
                 );
                 if (!origin) return null;
-                const ba = resolveGridBadgeAnchor(origin);
+                const ba = resolveGridBadgeAnchor(origin, pendingGrid.anchorSide);
                 return (
                   <g pointerEvents="none">
                     <circle cx={ba.badgeX} cy={ba.badgeY} r={4} fill="#f472b6" />

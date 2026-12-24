@@ -37,14 +37,17 @@ import {
   promoteEntityAsNewGridInView,
   reopenPartForReediting,
   resolveGridBadgeAnchor,
+  resolveGridBadgeAnchorsForEntry,
   resolveGridTabEntitySets,
   restoreAllGridLinesInView,
   restoreGridLineInView,
+  selectBestGridConnectionAnchors,
   shiftSavedGridLinesForCropChange,
   sortGridLinesWithStarredFirst,
   toggleGridEntityInView,
   toggleStarredGridInView,
 } from "../src/lib/cad/premodel-layout";
+import { computeClampedCursorOverlayPosition } from "../src/lib/cad/cursor-overlay";
 import {
   FONT_SIZE_OPTIONS,
   normalizeFontSizePercent,
@@ -1525,6 +1528,200 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.equal(activeActions[0]?.kind, "exclude_one");
   assert.equal(activeActions[0]?.isPrimaryRestore, false);
   assert.equal(activeActions.length, 4);
+}
+
+// 14. Plan dual-end X/Y grid badges, anchorSide persistence & 3D side orientation, and cursor overlay clamping
+{
+  // 14a. Plan card shows top/bottom badges for X vertical lines and left/right badges for Y horizontal lines
+  const xGrid = {
+    viewId: "plan-1",
+    grid: {
+      id: "g-x1",
+      viewId: "plan-1",
+      orientation: "vertical" as const,
+      posOnAxis: 100,
+      x1: 100,
+      y1: 0,
+      x2: 100,
+      y2: 200,
+      midX: 100,
+      midY: 100,
+      label: "X1",
+    },
+    x1: 420,
+    y1: 220,
+    x2: 420,
+    y2: 440,
+    isPlan: true,
+  };
+  const yGrid = {
+    viewId: "plan-1",
+    grid: {
+      id: "g-y1",
+      viewId: "plan-1",
+      orientation: "horizontal" as const,
+      posOnAxis: 100,
+      x1: 0,
+      y1: 100,
+      x2: 200,
+      y2: 100,
+      midX: 100,
+      midY: 100,
+      label: "Y1",
+    },
+    x1: 360,
+    y1: 300,
+    x2: 680,
+    y2: 300,
+    isPlan: true,
+  };
+  const xPlanBadges = resolveGridBadgeAnchorsForEntry(xGrid, true);
+  assert.deepEqual(xPlanBadges.map((b) => b.side), ["top", "bottom"]);
+  assert.equal(xPlanBadges[0].badgeY, 220);
+  assert.equal(xPlanBadges[1].badgeY, 440);
+
+  const yPlanBadges = resolveGridBadgeAnchorsForEntry(yGrid, true);
+  assert.deepEqual(yPlanBadges.map((b) => b.side), ["left", "right"]);
+  assert.equal(yPlanBadges[0].badgeX, 360);
+  assert.equal(yPlanBadges[1].badgeX, 680);
+
+  // Non-plan section card emits single badge
+  assert.equal(resolveGridBadgeAnchorsForEntry(yGrid, false).length, 1);
+
+  // 14b. selectBestGridConnectionAnchors picks closest end (right) when target card sits to the right, or respects explicit side
+  const rightSecGrid = {
+    viewId: "sec-1",
+    grid: {
+      id: "s-y1",
+      viewId: "sec-1",
+      orientation: "vertical" as const,
+      posOnAxis: 0,
+      x1: 0,
+      y1: 0,
+      x2: 0,
+      y2: 150,
+      midX: 0,
+      midY: 75,
+      label: "Y1",
+    },
+    x1: 790,
+    y1: 300,
+    x2: 790,
+    y2: 430,
+    isPlan: false,
+  };
+  const autoPicked = selectBestGridConnectionAnchors(yGrid, rightSecGrid);
+  assert.equal(autoPicked.fromAnchor.side, "right", "must connect to right badge so line does not cross plan card");
+  const forcedLeft = selectBestGridConnectionAnchors(yGrid, rightSecGrid, { fromAnchorSide: "left" });
+  assert.equal(forcedLeft.fromAnchor.side, "left", "explicit fromAnchorSide must override auto nearest end");
+
+  // 14c. normalizeDrawingViews round-trips fromAnchorSide / toAnchorSide / sectionAnchor.anchorSide
+  const planForSide: DrawingViewDefinition = {
+    ...makePlanPart("plan-side", "d-side", "基礎伏図", "GROUND", true),
+    cropBounds: { x: 0, y: 0, width: 6000, height: 6000 },
+    gridConnections: [
+      {
+        id: "c-side-1",
+        fromViewId: "plan-side",
+        fromGridId: "grid-h-0",
+        fromLabel: "Y1",
+        fromAnchorSide: "right",
+        toViewId: "sec-side",
+        toGridId: "grid-v-0",
+        toLabel: "Y1",
+        toAnchorSide: "top",
+      },
+    ],
+  };
+  const secForSide: DrawingViewDefinition = {
+    ...makePlanPart("sec-side", "d-side-sec", "Y1-Y2断面", "STRUCTURAL", true),
+    kind: "section",
+    cropBounds: { x: 0, y: 0, width: 6000, height: 3000 },
+    planAnchor: undefined,
+    sectionAnchor: {
+      x: 0,
+      y: 0,
+      gridLabel: "Y1",
+      levelLabel: "GL",
+      elevationMm: 0,
+      orientationAxis: "Y",
+      planeOffsetMm: 0,
+      anchorSide: "left",
+    },
+  };
+  const normPlan = normalizeDrawingViews([planForSide], "d-side", "1:100")[0];
+  assert.equal(normPlan.gridConnections?.[0].fromAnchorSide, "right");
+  assert.equal(normPlan.gridConnections?.[0].toAnchorSide, "top");
+  const normSec = normalizeDrawingViews([secForSide], "d-side-sec", "1:100")[0];
+  assert.equal(normSec.sectionAnchor?.anchorSide, "left");
+
+  // 14d. build25DScene places Y1-Y2 section on west (left) vs east (right) edge according to anchorSide
+  const sidePlanDoc = {
+    ...makeDoc([
+      { id: "sy-1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 1000 }, p2: { x: 6000, y: 1000 } },
+      { id: "sy-2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 4000 }, p2: { x: 6000, y: 4000 } },
+      { id: "sp-w", type: "line", layerId: "layer-1", color: "#ffffff", lineWidth: 1, lineStyle: "solid", p1: { x: 0, y: 1000 }, p2: { x: 6000, y: 1000 } },
+    ] as CadEntity[]),
+    layers: [
+      { id: "layer-1", name: "設計", color: "#ffffff", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+      { id: "layer-grid", name: "通り芯", color: "#00ffff", visible: true, locked: false, lineWidth: 1, lineStyle: "center" },
+    ],
+  } as unknown as CadDocument;
+  const sideSecDoc = {
+    ...makeDoc([
+      { id: "ss-1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 0 }, p2: { x: 0, y: 2000 } },
+      { id: "ss-2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 3000, y: 0 }, p2: { x: 3000, y: 2000 } },
+      { id: "ss-w", type: "line", layerId: "layer-1", color: "#fde68a", lineWidth: 1, lineStyle: "solid", p1: { x: 0, y: 0 }, p2: { x: 3000, y: 0 } },
+    ] as CadEntity[]),
+    layers: sidePlanDoc.layers,
+  } as unknown as CadDocument;
+
+  const makeSidePairInputs = (side: "left" | "right"): ModelDrawingInput[] => [
+    {
+      ...makeDrawing("d-side", "平面図", "GROUND", sidePlanDoc.entities, [
+        {
+          ...planForSide,
+          gridConnections: [
+            { id: "cs-1", fromViewId: "plan-side", fromGridId: "grid-h-0", fromAnchorSide: side, toViewId: "sec-side", toGridId: "grid-v-0" },
+            { id: "cs-2", fromViewId: "plan-side", fromGridId: "grid-h-1", fromAnchorSide: side, toViewId: "sec-side", toGridId: "grid-v-1" },
+          ],
+        },
+      ]),
+      cadData: sidePlanDoc,
+    },
+    {
+      ...makeDrawing("d-side-sec", "Y断面図", "STRUCTURAL", sideSecDoc.entities, [
+        { ...secForSide, sectionAnchor: { ...secForSide.sectionAnchor!, anchorSide: undefined } },
+      ]),
+      cadData: sideSecDoc,
+    },
+  ];
+
+  const allDisc14 = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.value));
+  const leftScene = build25DScene(makeSidePairInputs("left"), allDisc14, new Set());
+  const rightScene = build25DScene(makeSidePairInputs("right"), allDisc14, new Set());
+  const leftPlane = leftScene.verticalPlanes[0];
+  const rightPlane = rightScene.verticalPlanes[0];
+  assert.ok(leftPlane && rightPlane);
+  assert.equal(leftPlane.anchorSide, "left");
+  assert.equal(rightPlane.anchorSide, "right");
+  assert.ok(
+    (leftPlane.planeX ?? 0) < (rightPlane.planeX ?? 0),
+    `left anchorSide planeX (${leftPlane.planeX}) must be west of right anchorSide planeX (${rightPlane.planeX})`
+  );
+
+  // 14e. Cursor dynamic overlay clamping flips inward near right/bottom edges
+  const midPos = computeClampedCursorOverlayPosition(200, 200, 1000, 700, { width: 250, height: 34 });
+  assert.equal(midPos.left, 218);
+  assert.equal(midPos.top, 218);
+  assert.equal(midPos.flippedX, false);
+  assert.equal(midPos.flippedY, false);
+
+  const edgePos = computeClampedCursorOverlayPosition(980, 690, 1000, 700, { width: 250, height: 34 });
+  assert.equal(edgePos.flippedX, true);
+  assert.equal(edgePos.flippedY, true);
+  assert.ok(edgePos.left + 250 <= 992 && edgePos.left >= 8);
+  assert.ok(edgePos.top + 34 <= 692 && edgePos.top >= 8);
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

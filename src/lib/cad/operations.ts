@@ -18,6 +18,9 @@ export function createOffsetEntity(
   newId: string,
   targetLayerId?: string
 ): CadEntity | null {
+  if (!Number.isFinite(offsetDistMm) || offsetDistMm <= 0) {
+    return null;
+  }
   const layerId = targetLayerId || source.layerId;
   if (source.type === "line" || source.type === "gridAxis") {
     const dx = source.p2.x - source.p1.x;
