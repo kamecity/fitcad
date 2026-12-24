@@ -3303,3 +3303,53 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+---
+
+## 64. 除外済み線分の表示・薄く表示モード・ポップアップ整合性修正（2026-12-24）
+
+> 注記：同一改修指示文の項目2〜6（3D回転・ラベル同期、不要な立ち上がり抑制、`z=0` 基準線化、接合線端点統一・ピル非重複、カード設計実線コントラスト統一、スマホ上部ツールバー整理）はセクション63（コミット `41a6739` / 本番リビジョン `fitcad-00034-vff`）で実装・検証・デプロイ済み。本セクションは項目1の対応記録。
+
+### 実装内容
+1. **表示ドキュメント生成の純粋関数化・レイヤー可視性正規化・描画順3層化**（`src/lib/cad/drawing-views.ts`, `src/components/DrawingViewExtractorModal.tsx`）
+   - `buildExtractorDisplayDocument` を追加し、`DrawingViewExtractorModal.tsx` の `displayCadData` 構築を集約。
+   - `layers` の `visible` を表示側で `true` に正規化し、元図面で非表示だったレイヤーが `薄く表示` や `表示` 時に黙って消える不具合を解消。
+   - `exclusionReasonMap` に含まれる全要素が3状態トグル（`薄く表示`: `EXTRACTOR_DIM_COLOR` で必ず減光描画 / `消す`: 完全非表示 / `表示`: 元色表示）に厳密に従うよう統一。
+   - 描画配列を `[除外済み下層 → 参照線/テキスト → 有効最前面]` の3バケットに分離し、同一座標に重複線分があっても除外線が有効線の上に描画されないよう統一。
+   - `ExtractorTextDisplayMode`（`"clear" | "dim" | "hide"`）を型分離し、テキスト3状態トグルと完全整合。
+2. **元CAD属性参照・有効優先ヒットテスト**（`src/lib/cad/drawing-views.ts`, `src/components/DrawingViewExtractorModal.tsx`）
+   - `findNearestEntityAtPoint` に `sourceCadData` / `excludedEntityIds` オプションを追加。
+   - 距離判定は `displayCadData`（表示中の要素のみ）、属性解決（色・線種・レイヤー・カテゴリ）は元図面 `sourceCadData` の実エンティティから取得し、減光色 `rgba(148, 163, 184, ...)` がポップアップへ漏れて `同じ色を除外 (0)` になる問題を解消。
+   - 同一座標の重複線分では有効要素（最前面描画）を除外要素（下層描画）より優先して選択。
+   - 矩形ドラッグ選択および `hide` モード判定も `manualExcludedSet` から `exclusionReasonMap` 基準へ統一。
+3. **ポップアップアクション整合性（除外中要素での復元優先・個別除外非表示）**（`src/lib/cad/drawing-views.ts`, `src/components/DrawingViewExtractorModal.tsx`）
+   - `resolveDesignPopoverActions` を追加。
+   - 除外済み要素（個別除外／レイヤー除外／色除外／線種除外）では `この要素を個別除外 (Delete)` を表示せず、原因に対応する復元ボタン（例：`レイヤーを有効に戻す (N)`）を最上部のプライマリボタンとして表示し、ボタン重複を排除。
+   - 描画時にも元エンティティ属性（`getEntityEffectiveAttributes`）から色スウォッチ・カラーコード・`matchColorCount`・トグル引数を解決し、色/線種除外判定を正規化比較に統一。
+
+### DBスキーマ・環境変数変更
+- なし（DBマイグレーション不要・環境変数追加なし）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`scripts/verify-model-hierarchy-3d.ts`）：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（新規セクション13：`dim`/`hide`/`show` 3状態反映と非表示レイヤー正規化、重複線分の描画順と有効優先ヒットテスト、除外済み線分クリック時の元CAD色 `#ffffff` 保持、レイヤー除外時の `toggle_layer` プライマリ化・`exclude_one` 非表示・重複なしを含む全13セクション PASS）。
+- クリーンルーム商標・中黒チェック：他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win`）**0件**、UIラベル中黒（`・`）**0件**。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（公式サンプル15件 22,564図形同期 OK、拒否0件、巨大円0件）
+  - `npm run build`：PASS（全67ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- GitHub `origin/main` プッシュ（コミット `6342f59`）→ Cloud Build トリガー `fitcad-main-deploy`（`asia-northeast1`、ビルド ID `b2ed49d8-54f2-475f-9bce-e8f2f9086d85`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00035-ljr`**（100% トラフィック、`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`)・`/faq` (`200`)・`/pricing` (`200`)・`/login` (`200`)
+  - 未認証 0バイト HTTP 404：`/projects`・`/clash-check`・`/nonexistent-check-t64` すべて `status=404`, `bytes=0`, `cl=0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`
+
+### 変更ファイル一覧
+- `src/lib/cad/drawing-views.ts`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
