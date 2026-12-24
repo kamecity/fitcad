@@ -3192,3 +3192,60 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+---
+
+## 62. 通り芯ラベル重複解消・仮番号化・FAQとサービス概要バナー文言修正・ヘッダー見切れ解消（2026-12-24）
+
+### 実装内容
+1. **通り芯ラベルの 1 対 1 消費・距離上限・仮番号化・重複警告＆防止**（`src/lib/cad/premodel-layout.ts`, `src/components/DrawingViewExtractorModal.tsx`）
+   - `mergeOrthogonalFrags` の端点ラベル紐づけを「グローバル最近接ペアによる 1 対 1 消費」へ刷新し、1 つの文字エンティティ（`Y1` 等）は最も近い 1 本の通り芯にのみ消費されるよう変更。距離上限（`labelTol = min(1200, max(350, min(width, height) * 0.08))`、直交誤差 `perpTol = min(600, labelTol * 0.65)`）を導入し、1,900mm や 4,300mm 離れた平行線への誤紐づけを完全に遮断。
+   - `allocateProvisionalGridLabel` / `findDuplicateActiveGridLabels` / `dedupeGridLinesInView` を実装し、未一致または衝突する通り芯（自動抽出時・`buildPromotedGridLineFromEntity`・`promoteEntityAsNewGridInView`・`extractPreModelViewGeometry` すべて）に既存ラベルと衝突しない仮番号（`G1`, `G2`, ...）を連番採番。
+   - `DrawingViewExtractorModal.tsx` に以下を追加：
+     - 保存済み `savedGridLines` に重複ラベルがある場合の警告バナー（`重複ラベルあり: ...`）およびワンクリック `重複を仮番号へ自動リネーム` ボタン（`★` 付き優先保持、元に戻す対応）。
+     - 手動ラベル編集時の空欄・重複バリデーション（`grid-label-error-*` 表示、衝突する名称の確定ブロック）。
+     - 未解決のエラーまたは重複ラベルが残っている場合の `パーツを保存`・`通り芯を確定（パーツ完了）`・`選別を完了（パーツ完了）` 実行ブロック。
+2. **FAQ ページ（`/faq`）文言修正と公開ヘッダー見切れ解消**（`src/lib/plans.ts`, `src/app/(public)/faq/page.tsx`, `src/components/PublicSiteShell.tsx`, `src/components/AppPreferencesProvider.tsx`）
+   - `SELF_SERVICE_SUPPORT_POLICY_TEXT` を `個別サポートは上位契約を除き非対応となっております（FAQおよび自動操作マニュアル、AIガイド対応のみ）。` へ更新。
+   - `/faq` のリード文・メタ説明の `法人メンバー管理` を `メンバー管理` へ変更、Q1 回答の固定上限値を `（上限の最新数値は料金プランページをご確認ください）` へ変更、Q2 の質問・回答を `有料プラン（広告非表示や上位容量、メンバー追加オプション等）` / `各有料プランおよびオプションは現在準備中（近日公開）です。` へ更新、末尾 CTA 本文・ボタンから `（10図面 / 10MB）` を削除。
+   - `PublicSiteShell.tsx` を `max-w-screen-2xl`・`lg` ブレークポイント切替・`whitespace-nowrap`・`shrink-0` 構成へ調整し、`LanguageThemeControls` にも `shrink-0` / `whitespace-nowrap` を付与して右端 `ログイン / 無料開始` の見切れを解消。
+3. **サービス概要トップ（`/`）バナー文言修正**（`src/app/(public)/page.tsx`）
+   - 上部バッジ：`個人Google認証 × チーム共有設計`
+   - 見出し：`個人の Google アカウントのままメンバーを招待、契約終了時はワンクリックでアクセス停止`
+   - 本文：`ワークスペース` / `複数のワークスペース` / `契約者側` へ統一
+   - 右ボタン：`よくある質問を見る`
+
+### DBスキーマ・環境変数変更
+- なし（DBマイグレーション不要・環境変数追加なし）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`scripts/verify-model-hierarchy-3d.ts`）：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（新規セクション 11：1,900mm/4,300mm 離隔平行線および近接平行線での 1 対 1 `Y1` 消費＆`G1`/`G2` 採番、`buildPromotedGridLineFromEntity`/`promoteEntityAsNewGridInView` 衝突回避 `G2`/`G3` 採番、保存済み重複 `Y1`×3 検知＆`★` 優先の自動リネーム `G2`/`G3` 検証を含む全 11 セクション PASS）。
+- クリーンルーム商標・中黒チェック（変更 8 ファイル）：他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win`）**0件**、差分新規コード行の中黒（`・`）**0件**。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（公式サンプル15件 22,564図形同期 OK、拒否0件、巨大円0件）
+  - `npm run build`：PASS（全67ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- ビルド成果物 JS チャンク確認（`.next/static/chunks/*.js`）：`重複ラベルあり:` / `重複を仮番号へ自動リネーム` / `grid-duplicate-warning` / `grid-dedupe-btn` / `grid-label-error-` 全 5 トークン含有確認 PASS。
+- GitHub `origin/main` プッシュ（コミット `3fcba74`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `4cbd4c0d-d70a-4894-ae29-407872fdc6bd`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00033-xnm`**（100% トラフィック、`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`)：新バナー文言 4 件 `OK`、旧文言 2 件 `REMOVED`
+  - `/faq` (`200`)：新文言 4 件 `OK`、旧文言 4 件 `REMOVED`
+  - `/pricing` (`200`)・`/login` (`200`)
+  - 未認証 0バイト HTTP 404：`/projects`・`/clash-check`・`/nonexistent-check-t62` すべて `status=404`, `bytes=0`, `cl=0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`
+
+### 変更ファイル一覧
+- `src/lib/cad/premodel-layout.ts`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/lib/plans.ts`
+- `src/app/(public)/faq/page.tsx`
+- `src/app/(public)/page.tsx`
+- `src/components/PublicSiteShell.tsx`
+- `src/components/AppPreferencesProvider.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
