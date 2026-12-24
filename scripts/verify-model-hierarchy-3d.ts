@@ -22,6 +22,8 @@ import {
   extractPreModelViewGeometry,
   findGridLineForEntity,
   isGridLineExcluded,
+  isObliqueEntityInGridTab,
+  promoteEntityAsNewGridInView,
   reopenPartForReediting,
   resolveGridTabEntitySets,
   restoreAllGridLinesInView,
@@ -742,6 +744,86 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   const pickX1 = findGridLineForEntity(sorted1, "poly-shared", { x: 1000 - bounds.x, y: 3500 - bounds.y });
   assert.equal(pickY1?.label, "Y1");
   assert.equal(pickX1?.label, "X1");
+}
+
+// 9. No proximity merge (distinct X1 vs X5 lines), create new grid from unregistered line, and circle/arc/oblique exclusion
+{
+  const doc9 = {
+    ...makeDoc([
+      // Two coincident fragments at x = 1000 (should merge into 1 grid line)
+      { id: "x1-a", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1000, y: 0 }, p2: { x: 1000, y: 2000 } },
+      { id: "x1-b", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1000, y: 2500 }, p2: { x: 1000, y: 5000 } },
+      // Nearby parallel line at x = 1080 (80mm offset inside a 10,000mm sheet — previously merged by 1.5%=150mm tol!)
+      { id: "x5-near", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1080, y: 0 }, p2: { x: 1080, y: 5000 } },
+      // Unregistered regular design line (not in grid layer)
+      { id: "ent-unreg", type: "line", layerId: "layer-1", color: "#ffffff", lineWidth: 1, lineStyle: "solid", p1: { x: 3000, y: 0 }, p2: { x: 3000, y: 4000 } },
+      // Large & small circles and arc
+      { id: "circ-large", type: "circle", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "solid", center: { x: 1000, y: -250 }, radius: 350 },
+      { id: "circ-small", type: "circle", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "solid", center: { x: 1080, y: 2500 }, radius: 15 },
+      { id: "arc-1", type: "arc", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "solid", center: { x: 2000, y: 2000 }, radius: 200, startAngle: 0, endAngle: Math.PI },
+      // 45-degree oblique line on grid layer
+      { id: "oblique-1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 500, y: 500 }, p2: { x: 2500, y: 2500 } },
+    ] as CadEntity[]),
+    layers: [
+      { id: "layer-1", name: "設計", color: "#ffffff", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+      { id: "layer-grid", name: "通り芯", color: "#00ffff", visible: true, locked: false, lineWidth: 1, lineStyle: "center" },
+    ],
+  } as unknown as CadDocument;
+
+  const bounds = { x: -500, y: -800, width: 10000, height: 7000 };
+  const view9: DrawingViewDefinition = {
+    ...makePlanPart("vp-no-merge", "d9", "非マージ検証", "GROUND", true),
+    cropBounds: bounds,
+  };
+
+  // Default: oblique lines & circles excluded from grid candidates
+  const geoDefault = extractPreModelViewGeometry(doc9, view9);
+  assert.equal(geoDefault.allGridLines.length, 2, "x=1000 and x=1080 must stay separate; oblique must be excluded");
+  assert.equal(geoDefault.allGridLines[0].id, "grid-v-0");
+  assert.deepEqual(new Set(geoDefault.allGridLines[0].sourceEntityIds), new Set(["x1-a", "x1-b"]));
+  assert.equal(geoDefault.allGridLines[1].id, "grid-v-1");
+  assert.deepEqual(geoDefault.allGridLines[1].sourceEntityIds, ["x5-near"]);
+  assert.equal(findGridLineForEntity(geoDefault.allGridLines, "x1-a")?.id, "grid-v-0");
+  assert.equal(findGridLineForEntity(geoDefault.allGridLines, "x5-near")?.id, "grid-v-1");
+
+  // Unregistered regular line is null initially, then promoted as its own independent grid-p-*
+  assert.equal(findGridLineForEntity(geoDefault.allGridLines, "ent-unreg"), null);
+  const created = promoteEntityAsNewGridInView(view9, "ent-unreg");
+  assert.equal(created.createdGridId, "grid-p-ent-unreg");
+  const geoPromoted = extractPreModelViewGeometry(doc9, created.nextView);
+  assert.equal(geoPromoted.gridLines.length, 3);
+  const newGrid = geoPromoted.gridLines.find((g) => g.id === "grid-p-ent-unreg");
+  assert.ok(newGrid, "promoted line must appear as independent grid-p-* entry");
+  assert.equal(geoPromoted.gridLines.find((g) => g.id === "grid-v-0")?.sourceEntityIds?.includes("x1-a"), true);
+  assert.equal(geoPromoted.gridLines.find((g) => g.id === "grid-v-1")?.sourceEntityIds?.includes("x5-near"), true);
+  // Star works on newly created grid
+  const starredNew = toggleStarredGridInView(created.nextView, created.createdGridId);
+  assert.equal(
+    extractPreModelViewGeometry(doc9, starredNew).gridLines.find((g) => g.id === created.createdGridId)?.starred,
+    true
+  );
+
+  // Circle, arc, oblique exclusion ON (default)
+  const setsOn = resolveGridTabEntitySets(doc9, view9, geoDefault.allGridLines);
+  assert.equal(isObliqueEntityInGridTab(doc9.entities.find((e) => e.id === "oblique-1")!), true);
+  assert.ok(setsOn.excludedGridEntityIds.has("circ-large"));
+  assert.ok(setsOn.excludedGridEntityIds.has("circ-small"));
+  assert.ok(setsOn.excludedGridEntityIds.has("arc-1"));
+  assert.ok(setsOn.excludedGridEntityIds.has("oblique-1"));
+  assert.ok(!setsOn.activeGridEntityIds.has("circ-large"));
+  assert.ok(!setsOn.activeGridEntityIds.has("circ-small"));
+  assert.ok(!setsOn.activeGridEntityIds.has("arc-1"));
+  assert.ok(!setsOn.activeGridEntityIds.has("oblique-1"));
+
+  // Toggle OFF: oblique becomes a candidate and circles/arc/oblique leave excludedByRuleEntityIds
+  const geoOff = extractPreModelViewGeometry(doc9, view9, { excludeObliqueGrids: false });
+  assert.equal(geoOff.allGridLines.length, 3);
+  assert.ok(geoOff.allGridLines.some((g) => g.orientation === "oblique"));
+  const setsOff = resolveGridTabEntitySets(doc9, view9, geoOff.allGridLines, {
+    excludeGridCircles: false,
+    excludeGridObliques: false,
+  });
+  assert.equal(setsOff.excludedByRuleEntityIds.size, 0);
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

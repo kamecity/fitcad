@@ -57,6 +57,8 @@ import {
   excludeNonStarredGridLinesFromView,
   extractPreModelViewGeometry,
   findGridLineForEntity,
+  isObliqueEntityInGridTab,
+  promoteEntityAsNewGridInView,
   reopenPartForReediting,
   resolveGridTabEntitySets,
   resolvePartCanvasPosition,
@@ -445,6 +447,8 @@ export function DrawingViewExtractorModal({
 
   const [hoveredGridId, setHoveredGridId] = useState<string | null>(null);
   const [focusedGridId, setFocusedGridId] = useState<string | null>(null);
+  const [excludeGridCircles, setExcludeGridCircles] = useState<boolean>(true);
+  const [excludeGridObliques, setExcludeGridObliques] = useState<boolean>(true);
   const gridRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   const [saving, setSaving] = useState(false);
@@ -490,7 +494,9 @@ export function DrawingViewExtractorModal({
       }
     >();
     for (const part of allModelParts) {
-      const geo = extractPreModelViewGeometry(part.drawing.cadData, part.view);
+      const geo = extractPreModelViewGeometry(part.drawing.cadData, part.view, {
+        excludeObliqueGrids: excludeGridObliques,
+      });
       const activeDesign = geo.designSegments.filter((s) => !s.excluded).length;
       map.set(part.view.id, {
         designCount: activeDesign,
@@ -501,7 +507,7 @@ export function DrawingViewExtractorModal({
       });
     }
     return map;
-  }, [allModelParts]);
+  }, [allModelParts, excludeGridObliques]);
 
   const selectedSummary = useMemo(
     () => (selectedView ? partSummaries.get(selectedView.id) || null : null),
@@ -541,10 +547,21 @@ export function DrawingViewExtractorModal({
         activeGridEntityIds: new Set<string>(),
         excludedGridEntityIds: new Set<string>(),
         excludedGridTextIds: new Set<string>(),
+        excludedByRuleEntityIds: new Set<string>(),
       };
     }
-    return resolveGridTabEntitySets(drawing.cadData, selectedView, allGridLinesForSelected);
-  }, [drawing.cadData, selectedView, rightTab, allGridLinesForSelected]);
+    return resolveGridTabEntitySets(drawing.cadData, selectedView, allGridLinesForSelected, {
+      excludeGridCircles,
+      excludeGridObliques,
+    });
+  }, [
+    drawing.cadData,
+    selectedView,
+    rightTab,
+    allGridLinesForSelected,
+    excludeGridCircles,
+    excludeGridObliques,
+  ]);
 
   const selectedViewStats = useMemo(() => {
     if (!selectedView) return null;
@@ -586,8 +603,22 @@ export function DrawingViewExtractorModal({
         map.set(ent.id, `線種「${LINE_STYLE_LABELS[attrs.lineStyle] || attrs.lineStyle}」が除外設定`);
         continue;
       }
-      if (rightTab === "grid" && gridTabEntitySets.excludedGridEntityIds.has(ent.id)) {
-        map.set(ent.id, "通り芯から除外");
+      if (rightTab === "grid") {
+        if (excludeGridCircles && (ent.type === "circle" || ent.type === "arc")) {
+          map.set(ent.id, "円と円弧を除外中");
+          continue;
+        }
+        if (
+          excludeGridObliques &&
+          !gridTabEntitySets.activeGridEntityIds.has(ent.id) &&
+          isObliqueEntityInGridTab(ent)
+        ) {
+          map.set(ent.id, "斜め線を除外中");
+          continue;
+        }
+        if (gridTabEntitySets.excludedGridEntityIds.has(ent.id)) {
+          map.set(ent.id, "通り芯から除外");
+        }
       }
     }
     return map;
@@ -597,6 +628,8 @@ export function DrawingViewExtractorModal({
     selectedViewFilter,
     manualExcludedSet,
     gridTabEntitySets,
+    excludeGridCircles,
+    excludeGridObliques,
     rightTab,
     layerMap,
   ]);
@@ -685,10 +718,17 @@ export function DrawingViewExtractorModal({
       if (selectedView && rightTab === "grid") {
         const isActiveGrid =
           gridTabEntitySets.activeGridEntityIds.has(ent.id) && !isExcluded;
+        const isExcludedByRule = gridTabEntitySets.excludedByRuleEntityIds.has(ent.id);
         const isExcludedGrid = gridTabEntitySets.excludedGridEntityIds.has(ent.id);
 
         if (isActiveGrid) {
           entities.push({ ...ent, color: "#22d3ee", lineWidth: 2.2 });
+        } else if (isExcludedByRule) {
+          if (excludedDisplayMode === "show") {
+            entities.push({ ...ent, lineWidth: Math.max(1.2, ent.lineWidth || 1.2) });
+          } else if (excludedDisplayMode === "dim") {
+            entities.push({ ...ent, color: "rgba(148, 163, 184, 0.22)", lineWidth: 0.6 });
+          }
         } else if (isExcludedGrid || isExcluded) {
           if (excludedDisplayMode === "show") {
             if (isExcludedGrid) {
@@ -2969,14 +3009,26 @@ export function DrawingViewExtractorModal({
                         <div
                           data-testid="popover-entity-status"
                           className={`rounded px-1.5 py-0.5 text-[10px] font-bold leading-snug ${
-                            pickedReason
-                              ? "bg-amber-950/80 border border-amber-700/80 text-amber-200"
-                              : "bg-emerald-950/80 border border-emerald-700/80 text-emerald-300"
+                            rightTab === "grid"
+                              ? pickedGridLine && !pickedGridLine.excluded
+                                ? "bg-emerald-950/80 border border-emerald-700/80 text-emerald-300"
+                                : pickedReason || pickedGridLine?.excluded
+                                  ? "bg-amber-950/80 border border-amber-700/80 text-amber-200"
+                                  : "bg-slate-800 border border-slate-600 text-slate-200"
+                              : pickedReason
+                                ? "bg-amber-950/80 border border-amber-700/80 text-amber-200"
+                                : "bg-emerald-950/80 border border-emerald-700/80 text-emerald-300"
                           }`}
                         >
-                          {pickedReason
-                            ? `状態：除外中（理由：${pickedReason}）`
-                            : "状態：有効"}
+                          {rightTab === "grid"
+                            ? pickedGridLine && !pickedGridLine.excluded
+                              ? "状態：有効"
+                              : pickedReason || pickedGridLine?.excluded
+                                ? `状態：除外中（理由：${pickedReason || "通り芯から除外"}）`
+                                : "状態：候補外（未登録）"
+                            : pickedReason
+                              ? `状態：除外中（理由：${pickedReason}）`
+                              : "状態：有効"}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
                           <span className="inline-flex items-center gap-1 font-mono">
@@ -3025,45 +3077,78 @@ export function DrawingViewExtractorModal({
                       return (
                         <div className="flex flex-col gap-1">
                           {rightTab === "grid" ? (
-                            <>
-                              {pickedGridLine && !pickedGridLine.excluded && (
+                            pickedGridLine ? (
+                              <>
+                                {!pickedGridLine.excluded && (
+                                  <button
+                                    type="button"
+                                    data-testid="popover-grid-star-toggle"
+                                    aria-pressed={Boolean(pickedGridLine.starred)}
+                                    onMouseEnter={() => setHoveredGridId(pickedGridLine.id)}
+                                    onMouseLeave={() =>
+                                      setHoveredGridId((prev) =>
+                                        prev === pickedGridLine.id ? null : prev
+                                      )
+                                    }
+                                    onClick={() => {
+                                      pushUndoSnapshot(selectedView);
+                                      const wasStarred = Boolean(pickedGridLine.starred);
+                                      updateSelectedView((v) =>
+                                        toggleStarredGridInView(v, pickedGridLine.id)
+                                      );
+                                      setFocusedGridId(pickedGridLine.id);
+                                      setNotice(
+                                        wasStarred
+                                          ? `通り芯「${pickedGridLine.label}」の ★ を解除しました。`
+                                          : `通り芯「${pickedGridLine.label}」を ★ 有効（確認済み）にしました。`
+                                      );
+                                    }}
+                                    className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
+                                      pickedGridLine.starred
+                                        ? "bg-amber-950/80 hover:bg-amber-900 border border-amber-500/80 text-amber-200"
+                                        : "bg-amber-500 hover:bg-amber-400 text-slate-950"
+                                    }`}
+                                  >
+                                    {pickedGridLine.starred
+                                      ? "★ を解除"
+                                      : "★ 有効（確認済み）にする"}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  data-testid="popover-grid-star-toggle"
-                                  aria-pressed={Boolean(pickedGridLine.starred)}
-                                  onMouseEnter={() => setHoveredGridId(pickedGridLine.id)}
-                                  onMouseLeave={() =>
-                                    setHoveredGridId((prev) =>
-                                      prev === pickedGridLine.id ? null : prev
-                                    )
+                                  data-testid="grid-toggle-promote"
+                                  onMouseEnter={() =>
+                                    setHoverPreviewTarget({
+                                      kind: "single",
+                                      value: pickedEntity.info.entityId,
+                                    })
                                   }
+                                  onMouseLeave={() => setHoverPreviewTarget(null)}
                                   onClick={() => {
-                                    pushUndoSnapshot(selectedView);
-                                    const wasStarred = Boolean(pickedGridLine.starred);
-                                    updateSelectedView((v) =>
-                                      toggleStarredGridInView(v, pickedGridLine.id)
-                                    );
-                                    setFocusedGridId(pickedGridLine.id);
-                                    setNotice(
-                                      wasStarred
-                                        ? `通り芯「${pickedGridLine.label}」の ★ を解除しました。`
-                                        : `通り芯「${pickedGridLine.label}」を ★ 有効（確認済み）にしました。`
+                                    setHoverPreviewTarget(null);
+                                    togglePromoteGridEntity(
+                                      pickedEntity.info.entityId,
+                                      pickedGridLine.id
                                     );
                                   }}
-                                  className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
-                                    pickedGridLine.starred
-                                      ? "bg-amber-950/80 hover:bg-amber-900 border border-amber-500/80 text-amber-200"
-                                      : "bg-amber-500 hover:bg-amber-400 text-slate-950"
+                                  className={`w-full rounded-md px-2 py-1 text-left font-bold text-white transition ${
+                                    isCurrentlyGrid
+                                      ? "bg-rose-600 hover:bg-rose-500"
+                                      : "bg-emerald-700 hover:bg-emerald-600"
                                   }`}
                                 >
-                                  {pickedGridLine.starred
-                                    ? "★ を解除"
-                                    : "★ 有効（確認済み）にする"}
+                                  {isCurrentlyGrid ? "通り芯から除外" : "通り芯として採用"}
                                 </button>
-                              )}
+                              </>
+                            ) : pickedEntity.info.entityType === "circle" ||
+                              pickedEntity.info.entityType === "arc" ? (
+                              <div className="rounded-md border border-slate-700 bg-slate-800/70 px-2 py-1 text-[10px] text-slate-300">
+                                円と円弧は通り芯として登録できません
+                              </div>
+                            ) : (
                               <button
                                 type="button"
-                                data-testid="grid-toggle-promote"
+                                data-testid="grid-create-from-entity-btn"
                                 onMouseEnter={() =>
                                   setHoverPreviewTarget({
                                     kind: "single",
@@ -3073,20 +3158,23 @@ export function DrawingViewExtractorModal({
                                 onMouseLeave={() => setHoverPreviewTarget(null)}
                                 onClick={() => {
                                   setHoverPreviewTarget(null);
-                                  togglePromoteGridEntity(
-                                    pickedEntity.info.entityId,
-                                    pickedGridLine?.id
+                                  pushUndoSnapshot(selectedView);
+                                  const { nextView, createdGridId } =
+                                    promoteEntityAsNewGridInView(
+                                      selectedView,
+                                      pickedEntity.info.entityId
+                                    );
+                                  updateSelectedView(() => nextView);
+                                  setFocusedGridId(createdGridId);
+                                  setNotice(
+                                    "新しい通り芯を作成（採用）しました。右ペインで ★ 設定やラベル編集ができます。"
                                   );
                                 }}
-                                className={`w-full rounded-md px-2 py-1 text-left font-bold text-white transition ${
-                                  isCurrentlyGrid
-                                    ? "bg-rose-600 hover:bg-rose-500"
-                                    : "bg-emerald-700 hover:bg-emerald-600"
-                                }`}
+                                className="w-full rounded-md bg-cyan-600 hover:bg-cyan-500 px-2 py-1 text-left font-bold text-white transition"
                               >
-                                {isCurrentlyGrid ? "通り芯から除外" : "通り芯として採用"}
+                                通り芯として作成（採用）
                               </button>
-                            </>
+                            )
                           ) : isManuallyExcluded ? (
                             <button
                               type="button"
@@ -3500,7 +3588,38 @@ export function DrawingViewExtractorModal({
                   /* TAB 2: 通り芯 */
                   <div className="space-y-3">
                     <div className="rounded-lg border border-cyan-900/70 bg-cyan-950/25 px-2.5 py-2 text-[10px] text-cyan-200 leading-relaxed">
-                      中央キャンバスで線分をクリックすると通り芯の採用と除外を切替できます。下の欄で通り芯ラベル（X1, Y1 等）を編集してください。
+                      中央キャンバスで線分をクリックすると通り芯の作成や除外、★ 切替ができます。下の欄で通り芯ラベル（X1, Y1 等）を編集してください。
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                      <button
+                        type="button"
+                        data-testid="grid-toggle-exclude-circles"
+                        aria-pressed={excludeGridCircles}
+                        onClick={() => setExcludeGridCircles((v) => !v)}
+                        className={`inline-flex items-center justify-center gap-1 rounded-md border px-1.5 py-1.5 font-bold transition whitespace-nowrap ${
+                          excludeGridCircles
+                            ? "border-cyan-500/80 bg-cyan-950/60 text-cyan-200"
+                            : "border-slate-700 bg-slate-950/60 text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        {excludeGridCircles && <Check className="h-3 w-3 shrink-0" />}
+                        <span>円と円弧を除外</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="grid-toggle-exclude-obliques"
+                        aria-pressed={excludeGridObliques}
+                        onClick={() => setExcludeGridObliques((v) => !v)}
+                        className={`inline-flex items-center justify-center gap-1 rounded-md border px-1.5 py-1.5 font-bold transition whitespace-nowrap ${
+                          excludeGridObliques
+                            ? "border-cyan-500/80 bg-cyan-950/60 text-cyan-200"
+                            : "border-slate-700 bg-slate-950/60 text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        {excludeGridObliques && <Check className="h-3 w-3 shrink-0" />}
+                        <span>斜め線を除外</span>
+                      </button>
                     </div>
 
                     <div

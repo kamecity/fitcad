@@ -1,4 +1,4 @@
-import type { CadDocument, CadLayer } from "./types";
+import type { CadDocument, CadEntity, CadLayer } from "./types";
 import {
   analyzeNonStructuralEntities,
   classifyEntityWithContext,
@@ -417,18 +417,81 @@ export function toggleGridEntityInView(
   };
 }
 
+export function promoteEntityAsNewGridInView(
+  view: DrawingViewDefinition,
+  entityId: string
+): { nextView: DrawingViewDefinition; createdGridId: string } {
+  const createdGridId = `grid-p-${entityId}`;
+  const promoted = new Set(view.promotedGridEntityIds || []);
+  promoted.add(entityId);
+  const gridExcluded = (view.gridExcludedIds || []).filter(
+    (id) => id !== entityId && id !== createdGridId
+  );
+  const manualExcluded = (view.excludedEntityIds || []).filter(
+    (id) => id !== entityId && id !== createdGridId
+  );
+  const rest: DrawingViewDefinition = {
+    ...view,
+    promotedGridEntityIds: Array.from(promoted),
+  };
+  if (gridExcluded.length > 0) rest.gridExcludedIds = gridExcluded;
+  else delete rest.gridExcludedIds;
+  if (manualExcluded.length > 0) rest.excludedEntityIds = manualExcluded;
+  else delete rest.excludedEntityIds;
+  return { nextView: rest, createdGridId };
+}
+
+function isStrictVerticalDelta(dx: number, dy: number): boolean {
+  return dy >= 2 && dx <= Math.max(1.5, dy * 0.015);
+}
+
+function isStrictHorizontalDelta(dx: number, dy: number): boolean {
+  return dx >= 2 && dy <= Math.max(1.5, dx * 0.015);
+}
+
+export function isObliqueEntityInGridTab(ent: CadEntity): boolean {
+  if (ent.type === "line" || ent.type === "gridAxis" || ent.type === "dimension") {
+    const dx = Math.abs(ent.p2.x - ent.p1.x);
+    const dy = Math.abs(ent.p2.y - ent.p1.y);
+    if (Math.hypot(dx, dy) < 1) return false;
+    return !isStrictVerticalDelta(dx, dy) && !isStrictHorizontalDelta(dx, dy);
+  }
+  if (ent.type === "polyline" && ent.points.length >= 2) {
+    let validCount = 0;
+    for (let i = 1; i < ent.points.length; i++) {
+      const dx = Math.abs(ent.points[i].x - ent.points[i - 1].x);
+      const dy = Math.abs(ent.points[i].y - ent.points[i - 1].y);
+      if (Math.hypot(dx, dy) < 1) continue;
+      validCount += 1;
+      if (isStrictVerticalDelta(dx, dy) || isStrictHorizontalDelta(dx, dy)) {
+        return false;
+      }
+    }
+    return validCount > 0;
+  }
+  return false;
+}
+
 export function resolveGridTabEntitySets(
   cadData: CadDocument,
   view: DrawingViewDefinition,
-  allGridLines: ViewGridLine[]
+  allGridLines: ViewGridLine[],
+  opts?: {
+    excludeGridCircles?: boolean;
+    excludeGridObliques?: boolean;
+  }
 ): {
   activeGridEntityIds: Set<string>;
   excludedGridEntityIds: Set<string>;
   excludedGridTextIds: Set<string>;
+  excludedByRuleEntityIds: Set<string>;
 } {
+  const excludeGridCircles = opts?.excludeGridCircles ?? true;
+  const excludeGridObliques = opts?.excludeGridObliques ?? true;
   const activeGridEntityIds = new Set<string>();
   const excludedGridEntityIds = new Set<string>();
   const excludedGridTextIds = new Set<string>();
+  const excludedByRuleEntityIds = new Set<string>();
 
   const bounds = view.cropBounds;
   const minX = Math.min(bounds.x, bounds.x + bounds.width);
@@ -461,9 +524,6 @@ export function resolveGridTabEntitySets(
 
   const activeWorldGrids = worldGrids.filter((wg) => !wg.excluded);
   const excludedWorldGrids = worldGrids.filter((wg) => wg.excluded);
-  if (excludedWorldGrids.length === 0 && activeWorldGrids.length === 0) {
-    return { activeGridEntityIds, excludedGridEntityIds, excludedGridTextIds };
-  }
 
   const layerMap = new Map<string, CadLayer>();
   for (const l of cadData?.layers || []) layerMap.set(l.id, l);
@@ -514,14 +574,19 @@ export function resolveGridTabEntitySets(
       continue;
     }
 
-    if (activeGridEntityIds.has(ent.id) || excludedGridEntityIds.has(ent.id)) {
-      continue;
-    }
-
     if (ent.type === "circle" || ent.type === "arc") {
       const cx = ent.center.x;
       const cy = ent.center.y;
       if (cx < minX - ent.radius || cx > maxX + ent.radius || cy < minY - ent.radius || cy > maxY + ent.radius) {
+        continue;
+      }
+      if (excludeGridCircles) {
+        activeGridEntityIds.delete(ent.id);
+        excludedGridEntityIds.add(ent.id);
+        excludedByRuleEntityIds.add(ent.id);
+        continue;
+      }
+      if (activeGridEntityIds.has(ent.id) || excludedGridEntityIds.has(ent.id)) {
         continue;
       }
       const thresh = Math.max(ent.radius * 3, 500);
@@ -536,6 +601,37 @@ export function resolveGridTabEntitySets(
         }
       }
       continue;
+    }
+
+    if (activeGridEntityIds.has(ent.id) || excludedGridEntityIds.has(ent.id)) {
+      continue;
+    }
+
+    if (excludeGridObliques && isObliqueEntityInGridTab(ent)) {
+      let inBounds = false;
+      if (ent.type === "line" || ent.type === "gridAxis" || ent.type === "dimension") {
+        inBounds = clipSegmentToRect(ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, bounds) !== null;
+      } else if (ent.type === "polyline" && ent.points.length >= 2) {
+        for (let i = 1; i < ent.points.length; i++) {
+          if (
+            clipSegmentToRect(
+              ent.points[i - 1].x,
+              ent.points[i - 1].y,
+              ent.points[i].x,
+              ent.points[i].y,
+              bounds
+            )
+          ) {
+            inBounds = true;
+            break;
+          }
+        }
+      }
+      if (inBounds) {
+        excludedGridEntityIds.add(ent.id);
+        excludedByRuleEntityIds.add(ent.id);
+        continue;
+      }
     }
 
     if (ent.type === "line" || ent.type === "gridAxis" || ent.type === "dimension") {
@@ -566,18 +662,22 @@ export function resolveGridTabEntitySets(
     }
   }
 
-  return { activeGridEntityIds, excludedGridEntityIds, excludedGridTextIds };
+  return {
+    activeGridEntityIds,
+    excludedGridEntityIds,
+    excludedGridTextIds,
+    excludedByRuleEntityIds,
+  };
 }
 
 function mergeOrthogonalFrags(
   viewId: string,
   frags: RawGridFrag[],
-  width: number,
-  height: number,
-  isFallback: boolean
+  isFallback: boolean,
+  excludeObliques = true
 ): ViewGridLine[] {
-  const tolV = Math.max(10, width * 0.015);
-  const tolH = Math.max(10, height * 0.015);
+  // Only join collinear segments on essentially the exact same coordinate axis (no proximity merge of distinct parallel lines!)
+  const COINCIDENT_AXIS_TOL = 1.0;
 
   type Cluster = {
     posSum: number;
@@ -595,11 +695,11 @@ function mergeOrthogonalFrags(
   for (const frag of frags) {
     const dx = Math.abs(frag.x2 - frag.x1);
     const dy = Math.abs(frag.y2 - frag.y1);
-    if (dy >= 2 && dx <= Math.max(4, dy * 0.06)) {
+    if (isStrictVerticalDelta(dx, dy)) {
       const pos = (frag.x1 + frag.x2) / 2;
       const yMin = Math.min(frag.y1, frag.y2);
       const yMax = Math.max(frag.y1, frag.y2);
-      const hit = verts.find((c) => Math.abs(c.posSum / c.count - pos) <= tolV);
+      const hit = verts.find((c) => Math.abs(c.posSum / c.count - pos) <= COINCIDENT_AXIS_TOL);
       if (hit) {
         hit.posSum += pos;
         hit.count += 1;
@@ -617,11 +717,11 @@ function mergeOrthogonalFrags(
           entityIds: new Set([frag.entityId]),
         });
       }
-    } else if (dx >= 2 && dy <= Math.max(4, dx * 0.06)) {
+    } else if (isStrictHorizontalDelta(dx, dy)) {
       const pos = (frag.y1 + frag.y2) / 2;
       const xMin = Math.min(frag.x1, frag.x2);
       const xMax = Math.max(frag.x1, frag.x2);
-      const hit = horizs.find((c) => Math.abs(c.posSum / c.count - pos) <= tolH);
+      const hit = horizs.find((c) => Math.abs(c.posSum / c.count - pos) <= COINCIDENT_AXIS_TOL);
       if (hit) {
         hit.posSum += pos;
         hit.count += 1;
@@ -687,7 +787,7 @@ function mergeOrthogonalFrags(
     });
   });
 
-  if (!isFallback) {
+  if (!isFallback && !excludeObliques) {
     obliques.slice(0, 32).forEach((f, idx) => {
       out.push({
         id: `grid-o-${idx}`,
@@ -715,8 +815,12 @@ function mergeOrthogonalFrags(
  */
 export function extractPreModelViewGeometry(
   cadData: CadDocument,
-  view: DrawingViewDefinition
+  view: DrawingViewDefinition,
+  opts?: {
+    excludeObliqueGrids?: boolean;
+  }
 ): PreModelViewGeometry {
+  const excludeObliqueGrids = opts?.excludeObliqueGrids ?? true;
   const bounds = view.cropBounds;
   const minX = Math.min(bounds.x, bounds.x + bounds.width);
   const minY = Math.min(bounds.y, bounds.y + bounds.height);
@@ -742,6 +846,7 @@ export function extractPreModelViewGeometry(
   const designSegments: PreModelSegment[] = [];
   const designCircles: PreModelCircle[] = [];
   const gridFrags: RawGridFrag[] = [];
+  const promotedGridLines: ViewGridLine[] = [];
   const fallbackRefFrags: RawGridFrag[] = [];
 
   const pushDesign = (
@@ -804,7 +909,76 @@ export function extractPreModelViewGeometry(
     if (cat === "annotation") continue;
 
     const isPromotedGrid = promotedGridSet.has(ent.id);
-    if ((cat === "gridAxis" || isPromotedGrid) && cat !== "hatching") {
+    if (isPromotedGrid && cat !== "hatching") {
+      if (excludedLayerSet.has(ent.layerId)) continue;
+      if (ent.type === "circle" || ent.type === "arc") continue;
+      const segs: { x1: number; y1: number; x2: number; y2: number; label?: string }[] = [];
+      if (ent.type === "line" || ent.type === "gridAxis" || ent.type === "dimension") {
+        const clipped = clipSegmentToRect(ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, bounds);
+        if (clipped && Math.hypot(clipped.x2 - clipped.x1, clipped.y2 - clipped.y1) >= 1) {
+          segs.push({
+            x1: clipped.x1 - minX,
+            y1: clipped.y1 - minY,
+            x2: clipped.x2 - minX,
+            y2: clipped.y2 - minY,
+            label: ent.type === "gridAxis" ? ent.label : undefined,
+          });
+        }
+      } else if (ent.type === "polyline" && ent.points.length >= 2) {
+        for (let i = 1; i < ent.points.length; i++) {
+          const clipped = clipSegmentToRect(
+            ent.points[i - 1].x,
+            ent.points[i - 1].y,
+            ent.points[i].x,
+            ent.points[i].y,
+            bounds
+          );
+          if (clipped && Math.hypot(clipped.x2 - clipped.x1, clipped.y2 - clipped.y1) >= 1) {
+            segs.push({
+              x1: clipped.x1 - minX,
+              y1: clipped.y1 - minY,
+              x2: clipped.x2 - minX,
+              y2: clipped.y2 - minY,
+            });
+          }
+        }
+      }
+      if (segs.length > 0) {
+        const x1 = segs[0].x1;
+        const y1 = segs[0].y1;
+        const x2 = segs[segs.length - 1].x2;
+        const y2 = segs[segs.length - 1].y2;
+        const dx = Math.abs(x2 - x1);
+        const dy = Math.abs(y2 - y1);
+        const orientation: ViewGridLine["orientation"] = isStrictVerticalDelta(dx, dy)
+          ? "vertical"
+          : isStrictHorizontalDelta(dx, dy)
+            ? "horizontal"
+            : "oblique";
+        promotedGridLines.push({
+          id: `grid-p-${ent.id}`,
+          viewId: view.id,
+          orientation,
+          posOnAxis:
+            orientation === "vertical"
+              ? (x1 + x2) / 2
+              : orientation === "horizontal"
+                ? (y1 + y2) / 2
+                : Math.hypot((x1 + x2) / 2, (y1 + y2) / 2),
+          x1,
+          y1,
+          x2,
+          y2,
+          midX: (x1 + x2) / 2,
+          midY: (y1 + y2) / 2,
+          label: segs[0].label?.trim() || "",
+          sourceEntityIds: [ent.id],
+        });
+      }
+      continue;
+    }
+
+    if (cat === "gridAxis") {
       if (excludedLayerSet.has(ent.layerId)) continue;
       if (ent.type === "line" || ent.type === "gridAxis") {
         const clipped = clipSegmentToRect(ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, bounds);
@@ -927,14 +1101,28 @@ export function extractPreModelViewGeometry(
     }
   }
 
-  const rawGridLines =
+  const rawAutoGridLines =
     gridFrags.length > 0
-      ? mergeOrthogonalFrags(view.id, gridFrags, width, height, false)
-      : mergeOrthogonalFrags(view.id, fallbackRefFrags, width, height, true);
+      ? mergeOrthogonalFrags(view.id, gridFrags, false, excludeObliqueGrids)
+      : mergeOrthogonalFrags(view.id, fallbackRefFrags, true, excludeObliqueGrids);
+
+  let nextX = rawAutoGridLines.filter((g) => g.orientation === "vertical").length + 1;
+  let nextY = rawAutoGridLines.filter((g) => g.orientation === "horizontal").length + 1;
+  let nextG = rawAutoGridLines.filter((g) => g.orientation === "oblique").length + 1;
+  const finalizedPromoted = promotedGridLines.map((pg) => {
+    if (pg.label) return pg;
+    const label =
+      pg.orientation === "vertical"
+        ? `X${nextX++}`
+        : pg.orientation === "horizontal"
+          ? `Y${nextY++}`
+          : `G${nextG++}`;
+    return { ...pg, label };
+  });
 
   const labelOverrides = view.gridLabels || {};
   const starredSet = new Set(view.starredGridIds || []);
-  const allGridLines = rawGridLines.map((g) => {
+  const allGridLines = [...rawAutoGridLines, ...finalizedPromoted].map((g) => {
     const override = labelOverrides[g.id]?.trim();
     const excluded = isGridLineExcluded(g, gridExcludedSet);
     const starred = starredSet.has(g.id);
