@@ -3536,3 +3536,57 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+---
+
+## 68. 断面図のGL=0基準線定義・平面図(上階)ラベル整理（2026-12-24）
+
+### 実装内容
+1. **断面図 `GL=0` 基準線（Z原点）の既定位置見直しと共通ヘルパー追加**（`src/lib/cad/drawing-views.ts`, `src/lib/cad/premodel-layout.ts`, `src/lib/cad/model-25d.ts`）
+   - `DEFAULT_SECTION_GL_Y_RATIO = 0.75`（下端から75%＝上端寄り25%）および共通ヘルパー（`computeDefaultSectionGlY`, `resolveSectionGlY`, `computeSectionGlRatioFromBottom`, `setSectionGlDatumY`, `extractHorizontalEntityY`）を追加。
+   - `normalizeDrawingViews` で断面図の `sectionAnchor.y` が未指定の場合に下端（`cropBounds.y`）ではなく `computeDefaultSectionGlY`（上寄り75%）を既定値とするよう改善。
+   - `applyRecommendedAlignmentToViews` で平面系判定を `isPlanLikeViewKind` へ統一し、断面図の通り芯整合時に `sectionAnchor.y` を縦通り芯中点 `midY` で上書きせず保持（未設定時は既定75%）するよう修正。
+   - `model-25d.ts` の `build25DScene` Pass 1 で `resolveSectionGlY(view)` を使用し、基礎断面で `GL=0` より下の基礎本体をマイナスZとして基礎伏図へ正確に伝播しつつ、`平面図(上階)` は数値パラメータ（`baseHeightMm` / `wallHeightMm`）のみでプラスZ立ち上げを維持。
+2. **モデルパーツ管理画面・モデル前配置での `GL=0` 操作UI追加**（`src/components/DrawingViewExtractorModal.tsx`, `src/components/PreModelLayoutCanvas.tsx`）
+   - `DrawingViewExtractorModal`（断面図・詳細図のみ表示、平面図・平面図(上階)では非表示）:
+     - 2Dキャンバス上にオレンジ破線（`#f97316`）と両端 `GL=0` バッジ（左端に `+` / `-` 方向表示・`↕ GL=0` ドラッグ移動対応）を描画。
+     - クリーンアップツールバーに `GL=0 指定` モード（水平線スナップまたは任意Yクリックで設定）、右ペイン上部に **`GL=0 基準線`** パネル（相対位置表示、4プリセット `上端 (100%)` / `上寄り (75%)` / `中央 (50%)` / `下端 (0%)`、`GL基準 Y` 数値入力）、要素ポップオーバーに **`この線を GL=0 基準線に設定`** ボタン（水平線のみ）、左カードに `GL=0 上端から XX%` バッジを追加。
+     - Undo / Redo（`sectionAnchor` 保存・復元）、範囲編集時の `GL=0` 保持/再計算、図面種別変更時のアンカークリーンアップに対応。
+   - `PreModelLayoutCanvas`:
+     - 配置済み断面図・詳細図カード上にオレンジ破線とドラッグハンドル（`↕GL=0`、`handleGlHandlePointerDown`）を追加し、平面図・平面図(上階)カードには一切表示しないよう整理。
+3. **`平面図(上階)` の高さ入力ラベル明確化**（`src/components/DrawingViewExtractorModal.tsx`, `src/lib/cad/drawing-views.ts`）
+   - `開始高さ (mm)` → **`下端高さ GL基準 (mm)`**
+   - `立ち上がり高さ (mm)` → **`壁高さ (mm)`**
+   - カード上のバッジ表示 **`GL+{base}〜{base+wall}mm`** はそのまま維持。
+
+### DBスキーマ・環境変数変更
+- なし（DBマイグレーション不要・環境変数変更なし）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証：
+  - `npx tsx scripts/verify-model-hierarchy-3d.ts`：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（新規セクション16：既定75%、`setSectionGlDatumY` による平面図非変更、`applyRecommendedAlignmentToViews` での `sectionAnchor.y` 保持、基礎断面 `GL=0` 上端配置時のマイナスZ `[-1400..0]` ＋ `平面図(上階)` `[400..2800]` 整合・`GL=0` シフト時の追従を含む全16セクション PASS）。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（`verify:jww`, `verify:jww-v803`, `verify:dxf`, `verify:dxf-rich`、公式サンプル15件 22,564要素 OK）
+  - `npm run build`：PASS（全68ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- クリーンルーム商標・中黒チェック：`git diff src/` にて他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win`）**0件**、UIラベル中黒（`・`）**0件**。
+- GitHub `origin/main` プッシュ（コミット `d0edf1e`）→ Cloud Build トリガー `fitcad-main-deploy`（`asia-northeast1`、ビルド ID `39d2b4f2-d3e9-4bed-aaad-8b2a8fe92219`）全4ステップ（`docker-build` / `docker-push-build` / `docker-push-latest` / `cloud-run-deploy`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00039-cjk`**（100% トラフィック、`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`)・`/faq` (`200`)・`/pricing` (`200`)・`/login` (`200`)・`/legal` (`200`)
+  - ステルス 0バイト HTTP 404：`/projects`・`/clash-check`・`/nonexistent-check-t68` すべて `status=404`, `bytes=0`, `cl=0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`, `x-powered-by: null`（注: 応答の `content-type: text/html` を観測）。
+
+### 変更ファイル一覧
+- `src/lib/cad/drawing-views.ts`
+- `src/lib/cad/premodel-layout.ts`
+- `src/lib/cad/model-25d.ts`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/components/PreModelLayoutCanvas.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
