@@ -4,6 +4,12 @@ import {
   type DrawingViewDefinition,
   type SectionOrientationAxis,
 } from "./drawing-views";
+import {
+  collectGridConnections,
+  extractPreModelViewGeometry,
+  resolveConnectedSectionAxisAndLabel,
+  type PreModelViewGeometry,
+} from "./premodel-layout";
 
 export type DrawingKind =
   | "PLAN"
@@ -205,9 +211,20 @@ export interface VerticalPlanePrimitive {
   segments: VerticalPlaneSegment3D[];
 }
 
+export interface GroundReferenceLine3D {
+  id: string;
+  drawingId: string;
+  drawingTitle: string;
+  discipline: DrawingDiscipline;
+  color: string;
+  a: Vec3;
+  b: Vec3;
+}
+
 export interface Scene25D {
   boxes: Box3DPrimitive[];
   verticalPlanes: VerticalPlanePrimitive[];
+  groundLines?: GroundReferenceLine3D[];
   nonOrthoAnnotations: NonOrthoAnnotation3D[];
   bounds: Bounds3D;
   stats: {
@@ -729,7 +746,9 @@ function makeCylinderBox(
 
 /**
  * 切り出し済みの配置モデルパーツ（DrawingView）のみから 3D 空間シーンを生成
- * 図面全体からの直接 3D 化フォールバックは行わない（パーツ0件・配置済み0件時は空シーンを返す）
+ * - 断面/立面パーツは接合通り芯の軸方向（Y1-Y2 なら Y軸沿い 90°回転、X1-X2 なら X軸沿い 0°）とラベルを自動同期
+ * - 平面パーツは断面/立面と接合して高さが確定している領域のみ 3D 押し出しを行い、未確定領域は z=0 の基準線に留める
+ * - 角度確認注記は高さ確定済みの実図面線分（長さ >= 250mm）にのみ出力する
  */
 export function build25DScene(
   drawings: ModelDrawingInput[],
@@ -739,6 +758,7 @@ export function build25DScene(
 ): Scene25D {
   const boxes: Box3DPrimitive[] = [];
   const verticalPlanes: VerticalPlanePrimitive[] = [];
+  const groundLines: GroundReferenceLine3D[] = [];
   const nonOrthoAnnotations: NonOrthoAnnotation3D[] = [];
   let interpolatedCount = 0;
   let totalPartCount = 0;
@@ -749,7 +769,7 @@ export function build25DScene(
   let maxY = -Infinity;
   let minZ = Infinity;
   let maxZ = -Infinity;
-  let activeDrawings = 0;
+  const activeDrawingIds = new Set<string>();
 
   const pushAnnotations = (items: NonOrthoAnnotation3D[]) => {
     for (const item of items) {
@@ -767,274 +787,504 @@ export function build25DScene(
     if (z1 > maxZ) maxZ = z1;
   };
 
+  // Pre-pass: gather active views, their geometries, and cross-view grid connections
+  type ActivePartEntry = {
+    drawing: ModelDrawingInput;
+    view: DrawingViewDefinition;
+  };
+  const activeEntries: ActivePartEntry[] = [];
+  const geometryByViewId = new Map<string, PreModelViewGeometry>();
+
   for (const d of drawings) {
     if (excludedDrawingIds.has(d.id)) continue;
     const entities = d.cadData?.entities || [];
     if (!Array.isArray(entities) || entities.length === 0) continue;
     if (!Array.isArray(d.drawingViews) || d.drawingViews.length === 0) continue;
 
-    let usedAnyView = false;
     for (const view of d.drawingViews) {
       totalPartCount += 1;
       const placed = isModelPartPlaced(view);
       if (placed) placedPartCount += 1;
       if (!placed && !options?.includeUnplacedParts) continue;
       if (!visibleDisciplines.has(view.discipline)) continue;
+      activeEntries.push({ drawing: d, view });
+      geometryByViewId.set(view.id, extractPreModelViewGeometry(d.cadData, view));
+    }
+  }
 
-      const vDiscMeta = getDisciplineMeta(view.discipline);
-      const factor =
-        Number.isFinite(view.scale?.calibrationFactor) &&
-        view.scale.calibrationFactor > 0
-          ? view.scale.calibrationFactor
-          : 1;
-      const cropped = extractCroppedSegmentsAndCircles(
-        d.cadData,
-        view.cropBounds,
-        {
-          maxSegments: MAX_PRIMITIVES_PER_DRAWING,
-          maxCircles: 80,
-          filter: view.entityFilter,
-          excludedEntityIds: view.excludedEntityIds,
-          promotedGridEntityIds: view.promotedGridEntityIds,
-        }
-      );
-      if (cropped.segments.length === 0 && cropped.circles.length === 0) {
-        continue;
+  const allViews = activeEntries.map((e) => e.view);
+  const allConnections = collectGridConnections(allViews);
+  const activePlans = activeEntries.filter((e) => e.view.kind === "plan");
+
+  type HeightRegion = {
+    axis: SectionOrientationAxis;
+    minU: number;
+    maxU: number;
+    zMin: number;
+    zMax: number;
+  };
+  const planHeightRegions = new Map<string, HeightRegion[]>();
+
+  // Pass 1: Build section / detail vertical planes FIRST so axis rotation & confirmed height regions are ready for plans
+  for (const { drawing: d, view } of activeEntries) {
+    if (view.kind === "plan") continue;
+
+    const vDiscMeta = getDisciplineMeta(view.discipline);
+    const factor =
+      Number.isFinite(view.scale?.calibrationFactor) &&
+      view.scale.calibrationFactor > 0
+        ? view.scale.calibrationFactor
+        : 1;
+    const cropped = extractCroppedSegmentsAndCircles(
+      d.cadData,
+      view.cropBounds,
+      {
+        maxSegments: MAX_PRIMITIVES_PER_DRAWING,
+        maxCircles: 80,
+        filter: view.entityFilter,
+        excludedEntityIds: view.excludedEntityIds,
+        promotedGridEntityIds: view.promotedGridEntityIds,
       }
-      usedAnyView = true;
+    );
+    if (cropped.segments.length === 0 && cropped.circles.length === 0) {
+      continue;
+    }
+    activeDrawingIds.add(d.id);
 
-      if (view.kind === "plan") {
-        const ax = view.planAnchor?.x ?? view.cropBounds.x;
-        const ay = view.planAnchor?.y ?? view.cropBounds.y;
-        const baseZ = Number.isFinite(view.planAnchor?.elevationMm)
-          ? view.planAnchor!.elevationMm
-          : 0;
-        const extH =
-          Number.isFinite(view.planAnchor?.extrusionHeightMm) &&
-          Math.abs(view.planAnchor!.extrusionHeightMm) >= 20
-            ? view.planAnchor!.extrusionHeightMm
-            : 500;
-        const zMin = Math.min(baseZ, baseZ + extH);
-        const zMax = Math.max(baseZ, baseZ + extH);
-        const partOwnerId = `${d.id}:${view.id}`;
-        const viewInput: ModelDrawingInput = {
-          ...d,
-          id: partOwnerId,
-          title: `${d.title} / ${view.label}`,
-          drawingKind: "PLAN",
-          discipline: view.discipline,
-          floorLabel: `${view.planAnchor?.gridLabelX || "X1"}-${view.planAnchor?.gridLabelY || "Y1"}`,
-        };
-        const lineW = Math.max(120, Math.min(360, vDiscMeta.defaultWidthMm));
-        const planSegs2D: Segment2DInput[] = [];
+    const sa = view.sectionAnchor;
+    const sx = sa?.x ?? view.cropBounds.x;
+    const sy = sa?.y ?? view.cropBounds.y;
+    const elevZ = Number.isFinite(sa?.elevationMm) ? sa!.elevationMm : 0;
+    const levelLabel = sa?.levelLabel || "GL";
 
-        for (const seg of cropped.segments) {
-          const wx1 = (seg.x1 - ax) * factor;
-          const wy1 = (seg.y1 - ay) * factor;
-          const wx2 = (seg.x2 - ax) * factor;
-          const wy2 = (seg.y2 - ay) * factor;
-          planSegs2D.push({ id: seg.id, x1: wx1, y1: wy1, x2: wx2, y2: wy2 });
-          const box = makeSegmentBox(
-            `${d.id}:${view.id}:${seg.id}`,
-            viewInput,
-            vDiscMeta.color,
-            wx1,
-            wy1,
-            wx2,
-            wy2,
-            lineW,
-            zMin,
-            zMax,
-            { source: "drawing", isInterpolated: false }
-          );
-          if (box) {
-            boxes.push(box);
-            expandBounds(
-              box.aabb2D.minX,
-              box.aabb2D.maxX,
-              box.aabb2D.minY,
-              box.aabb2D.maxY,
-              zMin,
-              zMax
-            );
+    const secGeo = geometryByViewId.get(view.id);
+    const secMinX = Math.min(view.cropBounds.x, view.cropBounds.x + view.cropBounds.width);
+
+    let axis: SectionOrientationAxis = sa?.orientationAxis === "Y" ? "Y" : "X";
+    let offset = Number.isFinite(sa?.planeOffsetMm) ? sa!.planeOffsetMm : 0;
+    let resolvedGridLabel = sa?.gridLabel || "X1";
+    let connectedPlanId: string | null = null;
+    let anchorU = 0;
+
+    let mapU = (segX: number) => (segX - sx) * factor;
+    let mapV = (segY: number) => elevZ + (segY - sy) * factor;
+
+    // Resolve connection to an active plan view (if any) to align axis rotation (Y1-Y2 -> 90° along Y), coordinates & labels
+    for (const planEntry of activePlans) {
+      const planGeo = geometryByViewId.get(planEntry.view.id);
+      const resolved = resolveConnectedSectionAxisAndLabel(
+        view,
+        planEntry.view,
+        secGeo,
+        planGeo,
+        allConnections
+      );
+      if (!resolved) continue;
+
+      const planView = planEntry.view;
+      const planAx = planView.planAnchor?.x ?? planView.cropBounds.x;
+      const planAy = planView.planAnchor?.y ?? planView.cropBounds.y;
+      const planFactor =
+        Number.isFinite(planView.scale?.calibrationFactor) &&
+        planView.scale.calibrationFactor > 0
+          ? planView.scale.calibrationFactor
+          : 1;
+      const planMinX = Math.min(
+        planView.cropBounds.x,
+        planView.cropBounds.x + planView.cropBounds.width
+      );
+      const planMinY = Math.min(
+        planView.cropBounds.y,
+        planView.cropBounds.y + planView.cropBounds.height
+      );
+
+      axis = resolved.orientationAxis;
+      resolvedGridLabel = resolved.gridLabel;
+      connectedPlanId = planView.id;
+
+      const mappedPairs = resolved.pairs.map((p) => {
+        const planPos =
+          axis === "Y"
+            ? (planMinY + p.baseGrid.posOnAxis - planAy) * planFactor
+            : (planMinX + p.baseGrid.posOnAxis - planAx) * planFactor;
+        const secX = secMinX + p.sectionGrid.posOnAxis;
+        return { p, planPos, secX };
+      });
+
+      anchorU = mappedPairs[0].planPos;
+
+      // Pick widest-span pair for exact linear U mapping when 2+ pairs are connected
+      let bestPair: [typeof mappedPairs[number], typeof mappedPairs[number]] | null = null;
+      let bestSpan = 0;
+      for (let i = 0; i < mappedPairs.length; i++) {
+        for (let j = i + 1; j < mappedPairs.length; j++) {
+          const dSec = Math.abs(mappedPairs[j].secX - mappedPairs[i].secX);
+          const dPlan = Math.abs(mappedPairs[j].planPos - mappedPairs[i].planPos);
+          if (dSec >= 1 && dPlan >= 1 && dPlan > bestSpan) {
+            bestSpan = dPlan;
+            bestPair = [mappedPairs[i], mappedPairs[j]];
           }
         }
-        const inferredSegs = generateInterpolatedSegments2D(planSegs2D);
-        for (const inf of inferredSegs) {
-          const box = makeSegmentBox(
-            `${d.id}:${view.id}:${inf.id}`,
-            viewInput,
-            INTERPOLATED_LINE_COLOR,
-            inf.x1,
-            inf.y1,
-            inf.x2,
-            inf.y2,
-            Math.max(110, lineW * 0.8),
-            zMin,
-            zMax,
-            {
-              source: "inferred",
-              isInterpolated: true,
-              interpolationReason: inf.interpolationReason,
-            }
-          );
-          if (box) {
-            boxes.push(box);
-            interpolatedCount += 1;
-            expandBounds(
-              box.aabb2D.minX,
-              box.aabb2D.maxX,
-              box.aabb2D.minY,
-              box.aabb2D.maxY,
-              zMin,
-              zMax
-            );
-          }
-        }
-        pushAnnotations(
-          detectNonOrthogonalJunctions2D([...planSegs2D, ...inferredSegs], {
-            drawingId: partOwnerId,
-            drawingTitle: viewInput.title,
-            discipline: view.discipline,
-            z: zMax,
-          })
+      }
+
+      if (bestPair) {
+        const [p0, p1] = bestPair;
+        const uSlope = (p1.planPos - p0.planPos) / (p1.secX - p0.secX);
+        const vScale = Math.abs(uSlope);
+        mapU = (segX: number) => p0.planPos + (segX - p0.secX) * uSlope;
+        mapV = (segY: number) => elevZ + (segY - sy) * vScale;
+      } else {
+        const p0 = mappedPairs[0];
+        mapU = (segX: number) => p0.planPos + (segX - p0.secX) * factor;
+        mapV = (segY: number) => elevZ + (segY - sy) * factor;
+      }
+
+      // Compute plane offset perpendicular to the section axis when caller left planeOffsetMm at 0
+      if (!Number.isFinite(sa?.planeOffsetMm) || sa!.planeOffsetMm === 0) {
+        offset =
+          axis === "Y"
+            ? (planMinX + mappedPairs[0].p.baseGrid.midX - planAx) * planFactor
+            : (planMinY + mappedPairs[0].p.baseGrid.midY - planAy) * planFactor;
+      }
+      break;
+    }
+
+    const segments: VerticalPlaneSegment3D[] = [];
+    const sectionSegs2D: Segment2DInput[] = [];
+    let pMinX = Infinity;
+    let pMaxX = -Infinity;
+    let pMinY = Infinity;
+    let pMaxY = -Infinity;
+    let pMinZ = Infinity;
+    let pMaxZ = -Infinity;
+
+    for (const seg of cropped.segments.slice(
+      0,
+      MAX_VERTICAL_SEGMENTS_PER_DRAWING
+    )) {
+      const u1 = mapU(seg.x1);
+      const v1 = mapV(seg.y1);
+      const u2 = mapU(seg.x2);
+      const v2 = mapV(seg.y2);
+      if (Math.hypot(u2 - u1, v2 - v1) < 1) continue;
+      sectionSegs2D.push({ id: seg.id, x1: u1, y1: v1, x2: u2, y2: v2 });
+
+      const a: Vec3 =
+        axis === "Y"
+          ? { x: offset, y: u1, z: v1 }
+          : { x: u1, y: offset, z: v1 };
+      const b: Vec3 =
+        axis === "Y"
+          ? { x: offset, y: u2, z: v2 }
+          : { x: u2, y: offset, z: v2 };
+      segments.push({ a, b, source: "drawing", isInterpolated: false });
+      pMinX = Math.min(pMinX, a.x, b.x);
+      pMaxX = Math.max(pMaxX, a.x, b.x);
+      pMinY = Math.min(pMinY, a.y, b.y);
+      pMaxY = Math.max(pMaxY, a.y, b.y);
+      pMinZ = Math.min(pMinZ, a.z, b.z);
+      pMaxZ = Math.max(pMaxZ, a.z, b.z);
+    }
+
+    const inferredVert = generateInterpolatedSegments2D(sectionSegs2D);
+    for (const inf of inferredVert) {
+      const a: Vec3 =
+        axis === "Y"
+          ? { x: offset, y: inf.x1, z: inf.y1 }
+          : { x: inf.x1, y: offset, z: inf.y1 };
+      const b: Vec3 =
+        axis === "Y"
+          ? { x: offset, y: inf.x2, z: inf.y2 }
+          : { x: inf.x2, y: offset, z: inf.y2 };
+      segments.push({ a, b, source: "inferred", isInterpolated: true });
+      interpolatedCount += 1;
+      pMinX = Math.min(pMinX, a.x, b.x);
+      pMaxX = Math.max(pMaxX, a.x, b.x);
+      pMinY = Math.min(pMinY, a.y, b.y);
+      pMaxY = Math.max(pMaxY, a.y, b.y);
+      pMinZ = Math.min(pMinZ, a.z, b.z);
+      pMaxZ = Math.max(pMaxZ, a.z, b.z);
+    }
+
+    if (segments.length > 0 && Number.isFinite(pMinZ)) {
+      const anchorPoint: Vec3 =
+        axis === "Y"
+          ? { x: offset, y: anchorU, z: elevZ }
+          : { x: anchorU, y: offset, z: elevZ };
+      verticalPlanes.push({
+        id: `vp-${d.id}-${view.id}`,
+        drawingId: `${d.id}:${view.id}`,
+        drawingTitle: view.label,
+        drawingKind: view.kind === "detail" ? "OTHER" : "SECTION",
+        discipline: view.discipline,
+        floorLabel: `${resolvedGridLabel} ${levelLabel}=${elevZ}`,
+        color: view.kind === "detail" ? "#a855f7" : vDiscMeta.color,
+        minX: pMinX,
+        maxX: pMaxX,
+        minY: pMinY,
+        maxY: pMaxY,
+        minZ: pMinZ,
+        maxZ: pMaxZ,
+        planeY: axis === "X" ? offset : (pMinY + pMaxY) / 2,
+        planeX: axis === "Y" ? offset : (pMinX + pMaxX) / 2,
+        orientationAxis: axis,
+        anchorPoint,
+        anchorLabel: `${resolvedGridLabel} / ${levelLabel}=${elevZ}`,
+        segments,
+      });
+      expandBounds(
+        pMinX - (axis === "Y" ? 150 : 0),
+        pMaxX + (axis === "Y" ? 150 : 0),
+        pMinY - (axis === "X" ? 150 : 0),
+        pMaxY + (axis === "X" ? 150 : 0),
+        pMinZ,
+        pMaxZ
+      );
+
+      if (connectedPlanId) {
+        const regMinU = axis === "Y" ? pMinY : pMinX;
+        const regMaxU = axis === "Y" ? pMaxY : pMaxX;
+        const zSpanOk = pMaxZ - pMinZ >= 50;
+        const regZMin = zSpanOk ? pMinZ : Math.min(pMinZ, elevZ - 500);
+        const regZMax = zSpanOk ? pMaxZ : Math.max(pMaxZ, elevZ);
+        const list = planHeightRegions.get(connectedPlanId) || [];
+        list.push({
+          axis,
+          minU: Math.min(regMinU, regMaxU),
+          maxU: Math.max(regMinU, regMaxU),
+          zMin: regZMin,
+          zMax: regZMax,
+        });
+        planHeightRegions.set(connectedPlanId, list);
+      }
+    }
+  }
+
+  // Pass 2: Build plan views — extrude ONLY regions backed by a connected section/elevation
+  for (const { drawing: d, view } of activePlans) {
+    const vDiscMeta = getDisciplineMeta(view.discipline);
+    const factor =
+      Number.isFinite(view.scale?.calibrationFactor) &&
+      view.scale.calibrationFactor > 0
+        ? view.scale.calibrationFactor
+        : 1;
+    const cropped = extractCroppedSegmentsAndCircles(
+      d.cadData,
+      view.cropBounds,
+      {
+        maxSegments: MAX_PRIMITIVES_PER_DRAWING,
+        maxCircles: 80,
+        filter: view.entityFilter,
+        excludedEntityIds: view.excludedEntityIds,
+        promotedGridEntityIds: view.promotedGridEntityIds,
+      }
+    );
+    if (cropped.segments.length === 0 && cropped.circles.length === 0) {
+      continue;
+    }
+    activeDrawingIds.add(d.id);
+
+    const ax = view.planAnchor?.x ?? view.cropBounds.x;
+    const ay = view.planAnchor?.y ?? view.cropBounds.y;
+    const partOwnerId = `${d.id}:${view.id}`;
+    const viewInput: ModelDrawingInput = {
+      ...d,
+      id: partOwnerId,
+      title: `${d.title} / ${view.label}`,
+      drawingKind: "PLAN",
+      discipline: view.discipline,
+      floorLabel: `${view.planAnchor?.gridLabelX || "X1"}-${view.planAnchor?.gridLabelY || "Y1"}`,
+    };
+    const lineW = Math.max(120, Math.min(360, vDiscMeta.defaultWidthMm));
+    const confirmedRegions = planHeightRegions.get(view.id) || [];
+
+    const findConfirmedHeight = (
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number
+    ): { zMin: number; zMax: number } | null => {
+      if (confirmedRegions.length === 0) return null;
+      const margin = 300;
+      for (const r of confirmedRegions) {
+        const overlaps =
+          r.axis === "Y"
+            ? Math.max(y1, y2) >= r.minU - margin && Math.min(y1, y2) <= r.maxU + margin
+            : Math.max(x1, x2) >= r.minU - margin && Math.min(x1, x2) <= r.maxU + margin;
+        if (overlaps) return { zMin: r.zMin, zMax: r.zMax };
+      }
+      return null;
+    };
+
+    const confirmedPlanSegs2D: Segment2DInput[] = [];
+    let defaultConfirmedZMin = Infinity;
+    let defaultConfirmedZMax = -Infinity;
+    for (const r of confirmedRegions) {
+      if (r.zMin < defaultConfirmedZMin) defaultConfirmedZMin = r.zMin;
+      if (r.zMax > defaultConfirmedZMax) defaultConfirmedZMax = r.zMax;
+    }
+
+    for (const seg of cropped.segments) {
+      const wx1 = (seg.x1 - ax) * factor;
+      const wy1 = (seg.y1 - ay) * factor;
+      const wx2 = (seg.x2 - ax) * factor;
+      const wy2 = (seg.y2 - ay) * factor;
+      const confirmed = findConfirmedHeight(wx1, wy1, wx2, wy2);
+      if (confirmed) {
+        confirmedPlanSegs2D.push({ id: seg.id, x1: wx1, y1: wy1, x2: wx2, y2: wy2 });
+        const box = makeSegmentBox(
+          `${d.id}:${view.id}:${seg.id}`,
+          viewInput,
+          vDiscMeta.color,
+          wx1,
+          wy1,
+          wx2,
+          wy2,
+          lineW,
+          confirmed.zMin,
+          confirmed.zMax,
+          { source: "drawing", isInterpolated: false }
         );
-        for (const c of cropped.circles) {
-          const cyl = makeCylinderBox(
-            `${d.id}:${view.id}:${c.id}`,
-            viewInput,
-            vDiscMeta.color,
-            (c.cx - ax) * factor,
-            (c.cy - ay) * factor,
-            c.radius * factor,
-            zMin,
-            zMax
-          );
-          boxes.push(cyl);
+        if (box) {
+          boxes.push(box);
           expandBounds(
-            cyl.aabb2D.minX,
-            cyl.aabb2D.maxX,
-            cyl.aabb2D.minY,
-            cyl.aabb2D.maxY,
-            zMin,
-            zMax
+            box.aabb2D.minX,
+            box.aabb2D.maxX,
+            box.aabb2D.minY,
+            box.aabb2D.maxY,
+            confirmed.zMin,
+            confirmed.zMax
           );
         }
       } else {
-        // section / detail vertical plane aligned to grid anchor & level elevation
-        const sa = view.sectionAnchor;
-        const sx = sa?.x ?? view.cropBounds.x;
-        const sy = sa?.y ?? view.cropBounds.y;
-        const elevZ = Number.isFinite(sa?.elevationMm) ? sa!.elevationMm : 0;
-        const axis: SectionOrientationAxis =
-          sa?.orientationAxis === "Y" ? "Y" : "X";
-        const offset = Number.isFinite(sa?.planeOffsetMm)
-          ? sa!.planeOffsetMm
-          : 0;
-
-        const segments: VerticalPlaneSegment3D[] = [];
-        const sectionSegs2D: Segment2DInput[] = [];
-        let pMinX = Infinity;
-        let pMaxX = -Infinity;
-        let pMinY = Infinity;
-        let pMaxY = -Infinity;
-        let pMinZ = Infinity;
-        let pMaxZ = -Infinity;
-
-        for (const seg of cropped.segments.slice(
+        // No section/elevation height backing -> keep flat on z=0 ground plane (no fake extrusion)
+        groundLines.push({
+          id: `gnd-${d.id}-${view.id}-${seg.id}`,
+          drawingId: partOwnerId,
+          drawingTitle: viewInput.title,
+          discipline: view.discipline,
+          color: vDiscMeta.color,
+          a: { x: wx1, y: wy1, z: 0 },
+          b: { x: wx2, y: wy2, z: 0 },
+        });
+        expandBounds(
+          Math.min(wx1, wx2),
+          Math.max(wx1, wx2),
+          Math.min(wy1, wy2),
+          Math.max(wy1, wy2),
           0,
-          MAX_VERTICAL_SEGMENTS_PER_DRAWING
-        )) {
-          const u1 = (seg.x1 - sx) * factor;
-          const v1 = elevZ + (seg.y1 - sy) * factor;
-          const u2 = (seg.x2 - sx) * factor;
-          const v2 = elevZ + (seg.y2 - sy) * factor;
-          if (Math.hypot(u2 - u1, v2 - v1) < 1) continue;
-          sectionSegs2D.push({ id: seg.id, x1: u1, y1: v1, x2: u2, y2: v2 });
+          0
+        );
+      }
+    }
 
-          const a: Vec3 =
-            axis === "Y"
-              ? { x: offset, y: u1, z: v1 }
-              : { x: u1, y: offset, z: v1 };
-          const b: Vec3 =
-            axis === "Y"
-              ? { x: offset, y: u2, z: v2 }
-              : { x: u2, y: offset, z: v2 };
-          segments.push({ a, b, source: "drawing", isInterpolated: false });
-          pMinX = Math.min(pMinX, a.x, b.x);
-          pMaxX = Math.max(pMaxX, a.x, b.x);
-          pMinY = Math.min(pMinY, a.y, b.y);
-          pMaxY = Math.max(pMaxY, a.y, b.y);
-          pMinZ = Math.min(pMinZ, a.z, b.z);
-          pMaxZ = Math.max(pMaxZ, a.z, b.z);
-        }
-
-        const inferredVert = generateInterpolatedSegments2D(sectionSegs2D);
-        for (const inf of inferredVert) {
-          const a: Vec3 =
-            axis === "Y"
-              ? { x: offset, y: inf.x1, z: inf.y1 }
-              : { x: inf.x1, y: offset, z: inf.y1 };
-          const b: Vec3 =
-            axis === "Y"
-              ? { x: offset, y: inf.x2, z: inf.y2 }
-              : { x: inf.x2, y: offset, z: inf.y2 };
-          segments.push({ a, b, source: "inferred", isInterpolated: true });
+    if (confirmedPlanSegs2D.length > 0 && Number.isFinite(defaultConfirmedZMin)) {
+      const inferredSegs = generateInterpolatedSegments2D(confirmedPlanSegs2D);
+      for (const inf of inferredSegs) {
+        const confirmed =
+          findConfirmedHeight(inf.x1, inf.y1, inf.x2, inf.y2) || {
+            zMin: defaultConfirmedZMin,
+            zMax: defaultConfirmedZMax,
+          };
+        const box = makeSegmentBox(
+          `${d.id}:${view.id}:${inf.id}`,
+          viewInput,
+          INTERPOLATED_LINE_COLOR,
+          inf.x1,
+          inf.y1,
+          inf.x2,
+          inf.y2,
+          Math.max(110, lineW * 0.8),
+          confirmed.zMin,
+          confirmed.zMax,
+          {
+            source: "inferred",
+            isInterpolated: true,
+            interpolationReason: inf.interpolationReason,
+          }
+        );
+        if (box) {
+          boxes.push(box);
           interpolatedCount += 1;
-          pMinX = Math.min(pMinX, a.x, b.x);
-          pMaxX = Math.max(pMaxX, a.x, b.x);
-          pMinY = Math.min(pMinY, a.y, b.y);
-          pMaxY = Math.max(pMaxY, a.y, b.y);
-          pMinZ = Math.min(pMinZ, a.z, b.z);
-          pMaxZ = Math.max(pMaxZ, a.z, b.z);
-        }
-
-        if (segments.length > 0 && Number.isFinite(pMinZ)) {
-          const anchorPoint: Vec3 =
-            axis === "Y"
-              ? { x: offset, y: 0, z: elevZ }
-              : { x: 0, y: offset, z: elevZ };
-          verticalPlanes.push({
-            id: `vp-${d.id}-${view.id}`,
-            drawingId: `${d.id}:${view.id}`,
-            drawingTitle: view.label,
-            drawingKind: view.kind === "detail" ? "OTHER" : "SECTION",
-            discipline: view.discipline,
-            floorLabel: `${sa?.gridLabel || "X1"} ${sa?.levelLabel || "GL"}=${elevZ}`,
-            color: view.kind === "detail" ? "#a855f7" : vDiscMeta.color,
-            minX: pMinX,
-            maxX: pMaxX,
-            minY: pMinY,
-            maxY: pMaxY,
-            minZ: pMinZ,
-            maxZ: pMaxZ,
-            planeY: axis === "X" ? offset : (pMinY + pMaxY) / 2,
-            planeX: axis === "Y" ? offset : (pMinX + pMaxX) / 2,
-            orientationAxis: axis,
-            anchorPoint,
-            anchorLabel: `${sa?.gridLabel || "X1"} / ${sa?.levelLabel || "GL"}=${elevZ}`,
-            segments,
-          });
           expandBounds(
-            pMinX - (axis === "Y" ? 150 : 0),
-            pMaxX + (axis === "Y" ? 150 : 0),
-            pMinY - (axis === "X" ? 150 : 0),
-            pMaxY + (axis === "X" ? 150 : 0),
-            pMinZ,
-            pMaxZ
+            box.aabb2D.minX,
+            box.aabb2D.maxX,
+            box.aabb2D.minY,
+            box.aabb2D.maxY,
+            confirmed.zMin,
+            confirmed.zMax
           );
         }
       }
+
+      // Only emit 角度確認 warnings for real drawing height-confirmed segments >= 250mm (never ground-only / inferred)
+      const annCandidates = confirmedPlanSegs2D.filter(
+        (s) => Math.hypot(s.x2 - s.x1, s.y2 - s.y1) >= 250
+      );
+      if (annCandidates.length >= 2) {
+        pushAnnotations(
+          detectNonOrthogonalJunctions2D(annCandidates, {
+            drawingId: partOwnerId,
+            drawingTitle: viewInput.title,
+            discipline: view.discipline,
+            z: defaultConfirmedZMax,
+          })
+        );
+      }
     }
-    if (usedAnyView) {
-      activeDrawings += 1;
+
+    for (const c of cropped.circles) {
+      const cx = (c.cx - ax) * factor;
+      const cy = (c.cy - ay) * factor;
+      const r = c.radius * factor;
+      const confirmed = findConfirmedHeight(cx, cy, cx, cy);
+      if (confirmed) {
+        const cyl = makeCylinderBox(
+          `${d.id}:${view.id}:${c.id}`,
+          viewInput,
+          vDiscMeta.color,
+          cx,
+          cy,
+          r,
+          confirmed.zMin,
+          confirmed.zMax
+        );
+        boxes.push(cyl);
+        expandBounds(
+          cyl.aabb2D.minX,
+          cyl.aabb2D.maxX,
+          cyl.aabb2D.minY,
+          cyl.aabb2D.maxY,
+          confirmed.zMin,
+          confirmed.zMax
+        );
+      } else {
+        const steps = 8;
+        for (let i = 0; i < steps; i++) {
+          const a0 = (Math.PI * 2 * i) / steps;
+          const a1 = (Math.PI * 2 * (i + 1)) / steps;
+          groundLines.push({
+            id: `gnd-${d.id}-${view.id}-${c.id}-${i}`,
+            drawingId: partOwnerId,
+            drawingTitle: viewInput.title,
+            discipline: view.discipline,
+            color: vDiscMeta.color,
+            a: { x: cx + Math.cos(a0) * r, y: cy + Math.sin(a0) * r, z: 0 },
+            b: { x: cx + Math.cos(a1) * r, y: cy + Math.sin(a1) * r, z: 0 },
+          });
+        }
+        expandBounds(cx - r, cx + r, cy - r, cy + r, 0, 0);
+      }
     }
   }
+
+  const activeDrawings = activeDrawingIds.size;
 
   if (!Number.isFinite(minX)) {
     return {
       boxes: [],
       verticalPlanes: [],
+      groundLines: [],
       nonOrthoAnnotations: [],
       bounds: { minX: -2000, maxX: 2000, minY: -2000, maxY: 2000, minZ: 0, maxZ: 3000 },
       stats: {
@@ -1052,6 +1302,7 @@ export function build25DScene(
   return {
     boxes,
     verticalPlanes,
+    groundLines,
     nonOrthoAnnotations,
     bounds: { minX, maxX, minY, maxY, minZ, maxZ },
     stats: {

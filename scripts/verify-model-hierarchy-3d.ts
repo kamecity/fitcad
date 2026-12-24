@@ -19,6 +19,8 @@ import {
 import {
   buildPromotedGridLineFromEntity,
   buildSavedGridLinesSnapshot,
+  computeGridConnectionAnchorPoints,
+  computeNonOverlappingPillPosition,
   dedupeGridLinesInView,
   ensureSavedGridSnapshot,
   excludeGridLinesFromView,
@@ -30,6 +32,7 @@ import {
   isObliqueEntityInGridTab,
   promoteEntityAsNewGridInView,
   reopenPartForReediting,
+  resolveGridBadgeAnchor,
   resolveGridTabEntitySets,
   restoreAllGridLinesInView,
   restoreGridLineInView,
@@ -321,9 +324,63 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.equal(unplacedScene.nonOrthoAnnotations.length, 0);
   assert.equal(detectModelClashes(unplacedScene).length, 0);
 
-  // Case C: Placed modelParts generate 3D boxes, blue interpolated lines, non-ortho notes, and real clashes (excluding inferred gaps)
-  const placedPartA = makePlanPart("vp-pa", "struct-1", "構造梁パーツ", "STRUCTURAL", true, 0, 600);
-  const placedPartB = makePlanPart("vp-pb", "mech-1", "ダクトパーツ", "MECHANICAL", true, 0, 400);
+  // Case C1: Plan-only placed parts WITHOUT any connected section MUST NOT extrude 3D boxes or emit 角度確認 warnings
+  const planOnlyPartA = makePlanPart("vp-pa-only", "struct-1", "構造梁パーツ", "STRUCTURAL", true, 0, 600);
+  const planOnlyDrawing = makeDrawing("struct-1", "構造梁", "STRUCTURAL", rawEntitiesA, [planOnlyPartA]);
+  const planOnlyScene = build25DScene([planOnlyDrawing], ALL_DISC, new Set());
+  assert.equal(planOnlyScene.boxes.length, 0, "plan-only part without section must NOT extrude fake 3D boxes");
+  assert.ok((planOnlyScene.groundLines?.length || 0) >= 3, "plan-only part must stay flat in groundLines at z=0");
+  assert.ok(
+    (planOnlyScene.groundLines || []).every((gl) => gl.a.z === 0 && gl.b.z === 0),
+    "groundLines must be strictly flat at z=0"
+  );
+  assert.equal(planOnlyScene.nonOrthoAnnotations.length, 0, "plan-only part must NOT emit 角度確認 warnings");
+
+  // Case C2: Placed modelParts WITH a connected section generate height-confirmed 3D boxes, blue inferred lines, non-ortho notes, and real clashes (excluding inferred gaps)
+  const placedPartA: DrawingViewDefinition = {
+    ...makePlanPart("vp-pa", "struct-1", "構造梁パーツ", "STRUCTURAL", true, 0, 600),
+    savedGridLines: [
+      { id: "g-pa-x1", orientation: "vertical", posOnAxis: 2000, x1: 2000, y1: 0, x2: 2000, y2: 8000, midX: 2000, midY: 4000, label: "X1" },
+      { id: "g-pa-x2", orientation: "vertical", posOnAxis: 6000, x1: 6000, y1: 0, x2: 6000, y2: 8000, midX: 6000, midY: 4000, label: "X2" },
+    ],
+  };
+  const placedPartB: DrawingViewDefinition = {
+    ...makePlanPart("vp-pb", "mech-1", "ダクトパーツ", "MECHANICAL", true, 0, 400),
+    savedGridLines: [
+      { id: "g-pb-x1", orientation: "vertical", posOnAxis: 2000, x1: 2000, y1: 0, x2: 2000, y2: 8000, midX: 2000, midY: 4000, label: "X1" },
+      { id: "g-pb-x2", orientation: "vertical", posOnAxis: 6000, x1: 6000, y1: 0, x2: 6000, y2: 8000, midX: 6000, midY: 4000, label: "X2" },
+    ],
+  };
+  const confirmSecA: DrawingViewDefinition = {
+    id: "vp-sec-a",
+    label: "構造断面X1-X2",
+    sourceDrawingId: "sec-1",
+    kind: "section",
+    discipline: "STRUCTURAL",
+    cropBounds: { x: 0, y: -500, width: 4000, height: 1500 },
+    scale: { scaleDenominator: 100, sourceSheetScaleDenominator: 100, calibrationFactor: 1, calibrationMode: "scale" },
+    canvasPosition: { x: 420, y: 500, order: 2 },
+    sectionAnchor: { x: 0, y: 0, gridLabel: "X1", levelLabel: "GL", elevationMm: 0, orientationAxis: "X", planeOffsetMm: 0 },
+    savedGridLines: [
+      { id: "gs-a-1", orientation: "vertical", posOnAxis: 0, x1: 0, y1: 0, x2: 0, y2: 1500, midX: 0, midY: 750, label: "X1" },
+      { id: "gs-a-2", orientation: "vertical", posOnAxis: 4000, x1: 4000, y1: 0, x2: 4000, y2: 1500, midX: 4000, midY: 750, label: "X2" },
+    ],
+    gridConnections: [
+      { id: "c-a1", fromViewId: "vp-pa", fromGridId: "g-pa-x1", toViewId: "vp-sec-a", toGridId: "gs-a-1" },
+      { id: "c-a2", fromViewId: "vp-pa", fromGridId: "g-pa-x2", toViewId: "vp-sec-a", toGridId: "gs-a-2" },
+    ],
+  };
+  const confirmSecB: DrawingViewDefinition = {
+    ...confirmSecA,
+    id: "vp-sec-b",
+    label: "設備断面X1-X2",
+    sourceDrawingId: "sec-2",
+    discipline: "MECHANICAL",
+    gridConnections: [
+      { id: "c-b1", fromViewId: "vp-pb", fromGridId: "g-pb-x1", toViewId: "vp-sec-b", toGridId: "gs-a-1" },
+      { id: "c-b2", fromViewId: "vp-pb", fromGridId: "g-pb-x2", toViewId: "vp-sec-b", toGridId: "gs-a-2" },
+    ],
+  };
   assert.equal(isModelPartPlaced(placedPartA), true);
 
   const sheetMarginMarks = [
@@ -348,16 +405,22 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     ],
     [placedPartB]
   );
+  const secEntities = [
+    makeLine("sec-bot", 0, -500, 4000, -500),
+    makeLine("sec-top", 0, 600, 4000, 600),
+  ];
+  const secDrawingA = makeDrawing("sec-1", "構造断面", "STRUCTURAL", secEntities, [confirmSecA]);
+  const secDrawingB = makeDrawing("sec-2", "設備断面", "MECHANICAL", secEntities, [confirmSecB]);
 
-  const activeScene = build25DScene([structDrawing, mechDrawing], ALL_DISC, new Set());
-  assert.equal(activeScene.stats.placedPartCount, 2);
+  const activeScene = build25DScene([structDrawing, mechDrawing, secDrawingA, secDrawingB], ALL_DISC, new Set());
+  assert.equal(activeScene.stats.placedPartCount, 4);
   const inferredBoxes = activeScene.boxes.filter((b) => b.isInterpolated);
-  assert.ok(inferredBoxes.length >= 1, "placed parts should emit blue interpolated boxes");
+  assert.ok(inferredBoxes.length >= 1, "height-confirmed placed parts should emit blue interpolated boxes");
   assert.ok(
     inferredBoxes.every((b) => b.color === INTERPOLATED_LINE_COLOR && b.source === "inferred")
   );
   assert.equal(activeScene.stats.interpolatedCount, inferredBoxes.length);
-  assert.ok(activeScene.nonOrthoAnnotations.length >= 1, "placed parts should emit non-ortho annotations");
+  assert.ok(activeScene.nonOrthoAnnotations.length >= 1, "height-confirmed placed parts should emit non-ortho annotations");
 
   const clashes = detectModelClashes(activeScene);
   assert.equal(clashes.length, 1, "only real beam x duct should clash; blue inferred gap must NOT clash");
@@ -1103,6 +1166,209 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.equal(geoDeduped.gridLines.find((g) => g.id === "dup-2")?.label, "Y1", "starred grid keeps original label");
   assert.equal(geoDeduped.gridLines.find((g) => g.id === "dup-1")?.label, "G2", "must skip existing G1");
   assert.equal(geoDeduped.gridLines.find((g) => g.id === "dup-3")?.label, "G3");
+}
+
+// 12. Y1-Y2 90° section rotation & label sync, height-confirmed extrusion / 角度確認 suppression, unified badge endpoints & anti-overlap, dense plan segment budget
+{
+  // 12a & 12b: Y1-Y2 connected section rotates to Y axis (90°), syncs label to "Y1-Y2 GL=0", and unbacked plan region stays flat at z=0 with 0 角度確認 warnings
+  const planView12: DrawingViewDefinition = {
+    id: "vp-plan-12",
+    label: "基礎伏図",
+    sourceDrawingId: "d12-plan",
+    kind: "plan",
+    discipline: "GROUND",
+    cropBounds: { x: 0, y: 0, width: 6000, height: 10000 },
+    scale: { scaleDenominator: 100, sourceSheetScaleDenominator: 100, calibrationFactor: 1, calibrationMode: "scale" },
+    canvasPosition: { x: 500, y: 200, order: 0 },
+    planAnchor: { x: 0, y: 0, gridLabelX: "X1", gridLabelY: "Y1", elevationMm: 0, extrusionHeightMm: 500 },
+    savedGridLines: [
+      { id: "p12-y1", orientation: "horizontal", posOnAxis: 1000, x1: 0, y1: 1000, x2: 6000, y2: 1000, midX: 3000, midY: 1000, label: "Y1" },
+      { id: "p12-y2", orientation: "horizontal", posOnAxis: 5000, x1: 0, y1: 5000, x2: 6000, y2: 5000, midX: 3000, midY: 5000, label: "Y2" },
+    ],
+  };
+  const secView12Y: DrawingViewDefinition = {
+    id: "vp-sec-12y",
+    label: "基礎断面Y1-Y2",
+    sourceDrawingId: "d12-sec",
+    kind: "section",
+    discipline: "STRUCTURAL",
+    cropBounds: { x: 0, y: -600, width: 5000, height: 1400 },
+    scale: { scaleDenominator: 100, sourceSheetScaleDenominator: 100, calibrationFactor: 1, calibrationMode: "scale" },
+    canvasPosition: { x: 100, y: 200, order: 1 },
+    // Intentionally stale default X1 / axis X to verify dynamic override from Y1-Y2 connections
+    sectionAnchor: { x: 500, y: 0, gridLabel: "X1", levelLabel: "GL", elevationMm: 0, orientationAxis: "X", planeOffsetMm: 0 },
+    savedGridLines: [
+      { id: "s12-y1", orientation: "vertical", posOnAxis: 500, x1: 500, y1: 0, x2: 500, y2: 1400, midX: 500, midY: 700, label: "Y1" },
+      { id: "s12-y2", orientation: "vertical", posOnAxis: 4500, x1: 4500, y1: 0, x2: 4500, y2: 1400, midX: 4500, midY: 700, label: "Y2" },
+    ],
+    gridConnections: [
+      { id: "c12-y1", fromViewId: "vp-sec-12y", fromGridId: "s12-y1", toViewId: "vp-plan-12", toGridId: "p12-y1" },
+      { id: "c12-y2", fromViewId: "vp-sec-12y", fromGridId: "s12-y2", toViewId: "vp-plan-12", toGridId: "p12-y2" },
+    ],
+  };
+  const d12Plan = makeDrawing(
+    "d12-plan",
+    "基礎伏図",
+    "GROUND",
+    [
+      // Inside Y1..Y2 (1000..5000) -> MUST extrude
+      makeLine("p-in-1", 1000, 2500, 4000, 2500),
+      // Outside Y1..Y2 (at y=8000, diagonal 45°) -> MUST stay flat at z=0 with 0 角度確認 warnings
+      makeLine("p-out-h", 1000, 8000, 3000, 8000),
+      makeLine("p-out-diag", 3000, 8000, 4000, 9000),
+    ],
+    [planView12]
+  );
+  const d12Sec = makeDrawing(
+    "d12-sec",
+    "基礎断面Y1-Y2",
+    "STRUCTURAL",
+    [
+      makeLine("s-bot", 500, -500, 4500, -500),
+      makeLine("s-top", 500, 200, 4500, 200),
+    ],
+    [secView12Y]
+  );
+  const scene12 = build25DScene([d12Plan, d12Sec], ALL_DISC, new Set());
+  assert.equal(scene12.verticalPlanes.length, 1);
+  const vpY = scene12.verticalPlanes[0];
+  assert.equal(vpY.orientationAxis, "Y", "Y1-Y2 connected section MUST rotate 90° along Y axis");
+  assert.equal(vpY.floorLabel, "Y1-Y2 GL=0", "floorLabel must match connected grids");
+  assert.equal(vpY.anchorLabel, "Y1-Y2 / GL=0", "anchorLabel must match connected grids");
+  assert.ok(Math.abs(vpY.minY! - 1000) < 5 && Math.abs(vpY.maxY! - 5000) < 5, "Y plane must align to plan Y1..Y2 world coordinates");
+  assert.equal(scene12.boxes.filter((b) => b.source === "drawing").length, 1, "only p-in-1 inside Y1..Y2 must extrude");
+  assert.equal(scene12.groundLines?.length, 2, "outside lines p-out-h and p-out-diag must remain flat in groundLines");
+  assert.ok(scene12.groundLines!.every((gl) => gl.a.z === 0 && gl.b.z === 0));
+  assert.equal(scene12.nonOrthoAnnotations.length, 0, "unbacked plan diagonal line must NOT emit 角度確認 warnings");
+
+  // Also verify X1-X2 connected section stays along X axis (0°) with label "X1-X2 GL=0"
+  const planView12X: DrawingViewDefinition = {
+    ...planView12,
+    id: "vp-plan-12x",
+    savedGridLines: [
+      { id: "p12-x1", orientation: "vertical", posOnAxis: 1000, x1: 1000, y1: 0, x2: 1000, y2: 6000, midX: 1000, midY: 3000, label: "X1" },
+      { id: "p12-x2", orientation: "vertical", posOnAxis: 4000, x1: 4000, y1: 0, x2: 4000, y2: 6000, midX: 4000, midY: 3000, label: "X2" },
+    ],
+  };
+  const secView12X: DrawingViewDefinition = {
+    ...secView12Y,
+    id: "vp-sec-12x",
+    label: "基礎断面X1-X2",
+    savedGridLines: [
+      { id: "s12-x1", orientation: "vertical", posOnAxis: 500, x1: 500, y1: 0, x2: 500, y2: 1400, midX: 500, midY: 700, label: "X1" },
+      { id: "s12-x2", orientation: "vertical", posOnAxis: 3500, x1: 3500, y1: 0, x2: 3500, y2: 1400, midX: 3500, midY: 700, label: "X2" },
+    ],
+    gridConnections: [
+      { id: "c12-x1", fromViewId: "vp-sec-12x", fromGridId: "s12-x1", toViewId: "vp-plan-12x", toGridId: "p12-x1" },
+      { id: "c12-x2", fromViewId: "vp-sec-12x", fromGridId: "s12-x2", toViewId: "vp-plan-12x", toGridId: "p12-x2" },
+    ],
+  };
+  const scene12X = build25DScene(
+    [
+      makeDrawing("d12-plan", "基礎伏図", "GROUND", [makeLine("p-in-x", 2000, 1000, 3000, 1000)], [planView12X]),
+      makeDrawing("d12-sec", "基礎断面X1-X2", "STRUCTURAL", [makeLine("sx-bot", 500, -500, 3500, -500)], [secView12X]),
+    ],
+    ALL_DISC,
+    new Set()
+  );
+  assert.equal(scene12X.verticalPlanes[0].orientationAxis, "X");
+  assert.equal(scene12X.verticalPlanes[0].floorLabel, "X1-X2 GL=0");
+
+  // 12c: Unified badge endpoint anchors & non-overlapping pill geometry
+  const a1 = resolveGridBadgeAnchor({
+    viewId: "v-sec",
+    grid: { id: "s-y1", viewId: "v-sec", orientation: "vertical", posOnAxis: 100, x1: 100, y1: 300, x2: 100, y2: 180, midX: 100, midY: 240, label: "Y1" },
+    x1: 120,
+    y1: 320,
+    x2: 120,
+    y2: 200,
+  });
+  const b1 = resolveGridBadgeAnchor({
+    viewId: "v-plan",
+    grid: { id: "p-y1", viewId: "v-plan", orientation: "horizontal", posOnAxis: 100, x1: 500, y1: 320, x2: 750, y2: 320, midX: 625, midY: 320, label: "Y1" },
+    x1: 500,
+    y1: 320,
+    x2: 750,
+    y2: 320,
+  });
+  const pts1 = computeGridConnectionAnchorPoints(a1, b1, 10);
+  assert.equal(pts1.sy, 320, "Y1 connector must start at canonical badgeY (320)");
+  assert.equal(pts1.sx, 130, "Y1 start offset should touch outer rim of badge");
+  assert.equal(pts1.ex, 490, "Y1 end offset should touch outer rim of badge");
+
+  const a2 = resolveGridBadgeAnchor({
+    viewId: "v-sec",
+    grid: { id: "s-y2", viewId: "v-sec", orientation: "vertical", posOnAxis: 200, x1: 220, y1: 320, x2: 220, y2: 200, midX: 220, midY: 260, label: "Y2" },
+    x1: 220,
+    y1: 320,
+    x2: 220,
+    y2: 200,
+  });
+  const b2 = resolveGridBadgeAnchor({
+    viewId: "v-plan",
+    grid: { id: "p-y2", viewId: "v-plan", orientation: "horizontal", posOnAxis: 200, x1: 500, y1: 240, x2: 750, y2: 240, midX: 625, midY: 240, label: "Y2" },
+    x1: 500,
+    y1: 240,
+    x2: 750,
+    y2: 240,
+  });
+  const pts2 = computeGridConnectionAnchorPoints(a2, b2, 10);
+  assert.equal(Math.round(a2.badgeY), 320, "Y2 must also anchor strictly to its canonical badge (never top dot y=200)");
+
+  const obstacles = [a1, b1, a2, b2].map((ba) => ({ x: ba.badgeX - 14, y: ba.badgeY - 9, w: 28, h: 18 }));
+  const pill1 = computeNonOverlappingPillPosition(pts1.sx, pts1.sy, pts1.ex, pts1.ey, 58, 18, 0, 2, obstacles);
+  const obstaclesWith1 = [...obstacles, { x: pill1.mx - 29, y: pill1.my - 9, w: 58, h: 18 }];
+  const pill2 = computeNonOverlappingPillPosition(pts2.sx, pts2.sy, pts2.ex, pts2.ey, 58, 18, 1, 2, obstaclesWith1);
+  const overlaps = (x1: number, y1: number, x2: number, y2: number, w: number, h: number) =>
+    x1 - w / 2 < x2 + w / 2 && x1 + w / 2 > x2 - w / 2 && y1 - h / 2 < y2 + h / 2 && y1 + h / 2 > y2 - h / 2;
+  assert.equal(overlaps(pill1.mx, pill1.my, pill2.mx, pill2.my, 58, 18), false, "Y1-Y1 and Y2-Y2 pills must NOT overlap");
+
+  // 12d: Dense plan view (700 excluded segments before 50 active design segments) must keep ALL 50 active segments visible
+  const denseEntities: CadEntity[] = [];
+  for (let i = 0; i < 700; i++) {
+    denseEntities.push({
+      id: `ex-${i}`,
+      type: "line",
+      layerId: "layer-ex",
+      color: "#94a3b8",
+      lineWidth: 1,
+      lineStyle: "solid",
+      p1: { x: 100, y: 100 + i * 5 },
+      p2: { x: 1000, y: 100 + i * 5 },
+    });
+  }
+  for (let i = 0; i < 50; i++) {
+    denseEntities.push({
+      id: `act-${i}`,
+      type: "line",
+      layerId: "layer-design",
+      color: "#ffffff",
+      lineWidth: 1,
+      lineStyle: "solid",
+      p1: { x: 1200, y: 100 + i * 40 },
+      p2: { x: 3500, y: 100 + i * 40 },
+    });
+  }
+  const denseDoc = {
+    ...makeDoc(denseEntities),
+    layers: [
+      { id: "layer-ex", name: "除外対象", color: "#94a3b8", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+      { id: "layer-design", name: "01_設計", color: "#ffffff", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+    ],
+  } as unknown as CadDocument;
+  const denseView: DrawingViewDefinition = {
+    ...makePlanPart("vp-dense", "d-dense", "基礎伏図", "GROUND", true),
+    cropBounds: { x: 0, y: 0, width: 5000, height: 5000 },
+    entityFilter: {
+      ...DEFAULT_VIEW_ENTITY_FILTER,
+      excludedLayerIds: ["layer-ex"],
+      excludedColors: [],
+      excludedLineStyles: [],
+    },
+  };
+  const denseGeo = extractPreModelViewGeometry(denseDoc, denseView);
+  const activeCount = denseGeo.designSegments.filter((s) => !s.excluded).length;
+  assert.equal(activeCount, 50, "all 50 active design segments on plan MUST survive 700 prior excluded segments");
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

@@ -13,6 +13,7 @@ import {
   type PreModelGridConnection,
   type PreModelSlotId,
   type SavedGridLineSnapshot,
+  type SectionOrientationAxis,
 } from "./drawing-views";
 
 export const PREMODEL_VB_W = 1200;
@@ -1537,6 +1538,15 @@ export function extractPreModelViewGeometry(
     }
   }
 
+  let activeDesignSegCount = 0;
+  let excludedDesignSegCount = 0;
+  let activeDesignCircleCount = 0;
+  let excludedDesignCircleCount = 0;
+  const MAX_ACTIVE_DESIGN_SEGS = 2400;
+  const MAX_EXCLUDED_DESIGN_SEGS = 240;
+  const MAX_ACTIVE_DESIGN_CIRCLES = 300;
+  const MAX_EXCLUDED_DESIGN_CIRCLES = 80;
+
   const pushDesign = (
     ax: number,
     ay: number,
@@ -1556,22 +1566,27 @@ export function extractPreModelViewGeometry(
     const clipped = clipSegmentToRect(ax, ay, bx, by, bounds);
     if (!clipped) return;
     if (Math.hypot(clipped.x2 - clipped.x1, clipped.y2 - clipped.y1) < 0.5) return;
-    if (designSegments.length < 560) {
-      designSegments.push({
-        x1: clipped.x1 - minX,
-        y1: clipped.y1 - minY,
-        x2: clipped.x2 - minX,
-        y2: clipped.y2 - minY,
-        ...(dashed ? { dashed: true } : {}),
-        entityId: meta.entityId,
-        color: meta.color,
-        lineStyle: meta.lineStyle,
-        layerId: meta.layerId,
-        layerName: meta.layerName,
-        category: meta.category,
-        ...(meta.excluded ? { excluded: true } : {}),
-      });
+    if (meta.excluded) {
+      if (excludedDesignSegCount >= MAX_EXCLUDED_DESIGN_SEGS) return;
+      excludedDesignSegCount += 1;
+    } else {
+      if (activeDesignSegCount >= MAX_ACTIVE_DESIGN_SEGS) return;
+      activeDesignSegCount += 1;
     }
+    designSegments.push({
+      x1: clipped.x1 - minX,
+      y1: clipped.y1 - minY,
+      x2: clipped.x2 - minX,
+      y2: clipped.y2 - minY,
+      ...(dashed ? { dashed: true } : {}),
+      entityId: meta.entityId,
+      color: meta.color,
+      lineStyle: meta.lineStyle,
+      layerId: meta.layerId,
+      layerName: meta.layerName,
+      category: meta.category,
+      ...(meta.excluded ? { excluded: true } : {}),
+    });
   };
 
   for (const ent of cadData?.entities || []) {
@@ -1692,13 +1707,18 @@ export function extractPreModelViewGeometry(
         pushDesign(last.x, last.y, first.x, first.y, isDashed, meta);
       }
     } else if (ent.type === "circle") {
+      const canPushCircle = isExcluded
+        ? excludedDesignCircleCount < MAX_EXCLUDED_DESIGN_CIRCLES
+        : activeDesignCircleCount < MAX_ACTIVE_DESIGN_CIRCLES;
       if (
-        designCircles.length < 100 &&
+        canPushCircle &&
         ent.center.x >= minX - ent.radius &&
         ent.center.x <= maxX + ent.radius &&
         ent.center.y >= minY - ent.radius &&
         ent.center.y <= maxY + ent.radius
       ) {
+        if (isExcluded) excludedDesignCircleCount += 1;
+        else activeDesignCircleCount += 1;
         designCircles.push({
           cx: ent.center.x - minX,
           cy: ent.center.y - minY,
@@ -2173,6 +2193,227 @@ export function evaluatePreModelAlignment(
   return { connectionResults, viewAlignments };
 }
 
+export interface GridBadgeAnchor {
+  viewId: string;
+  gridId: string;
+  label: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  badgeX: number;
+  badgeY: number;
+}
+
+export interface RectObstacle {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export function resolveGridBadgeAnchor(entry: {
+  viewId: string;
+  grid: ViewGridLine;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}): GridBadgeAnchor {
+  // Canonical badge center is ALWAYS (x1, y1), matching the SVG label badge <rect>/<text> position
+  return {
+    viewId: entry.viewId,
+    gridId: entry.grid.id,
+    label: entry.grid.label,
+    x1: entry.x1,
+    y1: entry.y1,
+    x2: entry.x2,
+    y2: entry.y2,
+    badgeX: entry.x1,
+    badgeY: entry.y1,
+  };
+}
+
+export function computeGridConnectionAnchorPoints(
+  a: GridBadgeAnchor,
+  b: GridBadgeAnchor,
+  badgeOffsetPx = 10
+): { sx: number; sy: number; ex: number; ey: number } {
+  const dx = b.badgeX - a.badgeX;
+  const dy = b.badgeY - a.badgeY;
+  const dist = Math.hypot(dx, dy);
+  if (dist > badgeOffsetPx * 2.5) {
+    const ux = dx / dist;
+    const uy = dy / dist;
+    return {
+      sx: a.badgeX + ux * badgeOffsetPx,
+      sy: a.badgeY + uy * badgeOffsetPx,
+      ex: b.badgeX - ux * badgeOffsetPx,
+      ey: b.badgeY - uy * badgeOffsetPx,
+    };
+  }
+  return {
+    sx: a.badgeX,
+    sy: a.badgeY,
+    ex: b.badgeX,
+    ey: b.badgeY,
+  };
+}
+
+function rectsOverlap(a: RectObstacle, b: RectObstacle, pad = 2): boolean {
+  return (
+    a.x - pad < b.x + b.w &&
+    a.x + a.w + pad > b.x &&
+    a.y - pad < b.y + b.h &&
+    a.y + a.h + pad > b.y
+  );
+}
+
+export function computeNonOverlappingPillPosition(
+  sx: number,
+  sy: number,
+  ex: number,
+  ey: number,
+  pillWidth: number,
+  pillHeight: number,
+  connIndex: number,
+  totalPairConns: number,
+  obstacles: RectObstacle[]
+): { mx: number; my: number } {
+  const dx = ex - sx;
+  const dy = ey - sy;
+  const len = Math.max(1, Math.hypot(dx, dy));
+  // Perpendicular unit vector
+  const nx = -dy / len;
+  const ny = dx / len;
+  const tx = dx / len;
+  const ty = dy / len;
+
+  const baseMx = (sx + ex) / 2;
+  const baseMy = (sy + ey) / 2;
+  const staggerOffset =
+    totalPairConns > 1 ? (connIndex - (totalPairConns - 1) / 2) * 26 : 0;
+
+  const testPos = (cx: number, cy: number): boolean => {
+    const box: RectObstacle = {
+      x: cx - pillWidth / 2,
+      y: cy - pillHeight / 2,
+      w: pillWidth,
+      h: pillHeight,
+    };
+    return !obstacles.some((ob) => rectsOverlap(box, ob, 3));
+  };
+
+  // Try initial staggered midpoint along the connector normal
+  const startMx = baseMx + nx * staggerOffset;
+  const startMy = baseMy + ny * staggerOffset;
+  if (testPos(startMx, startMy)) {
+    return { mx: startMx, my: startMy };
+  }
+
+  // Nudge perpendicularly, then tangentially until clear of all badges and pills
+  const perpSteps = [18, -18, 36, -36, 54, -54, 72, -72];
+  const tangSteps = [0, 22, -22, 44, -44];
+  for (const ts of tangSteps) {
+    for (const ps of perpSteps) {
+      const cx = startMx + nx * ps + tx * ts;
+      const cy = startMy + ny * ps + ty * ts;
+      if (testPos(cx, cy)) {
+        return { mx: cx, my: cy };
+      }
+    }
+  }
+  return { mx: startMx, my: startMy };
+}
+
+export interface ConnectedSectionAxisResult {
+  orientationAxis: SectionOrientationAxis;
+  gridLabel: string;
+  pairs: {
+    baseGrid: ViewGridLine;
+    sectionGrid: ViewGridLine;
+    label: string;
+  }[];
+}
+
+export function resolveConnectedSectionAxisAndLabel(
+  sectionView: DrawingViewDefinition,
+  baseView: DrawingViewDefinition,
+  sectionGeo: PreModelViewGeometry | undefined,
+  baseGeo: PreModelViewGeometry | undefined,
+  connections: PreModelGridConnection[]
+): ConnectedSectionAxisResult | null {
+  if (!sectionGeo || !baseGeo) return null;
+  const pairs: {
+    baseGrid: ViewGridLine;
+    sectionGrid: ViewGridLine;
+    label: string;
+  }[] = [];
+
+  for (const c of connections) {
+    let baseGridId: string | null = null;
+    let secGridId: string | null = null;
+    if (c.fromViewId === baseView.id && c.toViewId === sectionView.id) {
+      baseGridId = c.fromGridId;
+      secGridId = c.toGridId;
+    } else if (c.fromViewId === sectionView.id && c.toViewId === baseView.id) {
+      baseGridId = c.toGridId;
+      secGridId = c.fromGridId;
+    }
+    if (!baseGridId || !secGridId) continue;
+    const baseGrid = baseGeo.gridLines.find((g) => g.id === baseGridId);
+    const sectionGrid = sectionGeo.gridLines.find((g) => g.id === secGridId);
+    if (!baseGrid || !sectionGrid) continue;
+    pairs.push({
+      baseGrid,
+      sectionGrid,
+      label: (baseGrid.label || sectionGrid.label || "").trim(),
+    });
+  }
+
+  if (pairs.length === 0) return null;
+
+  const yLabelCount = pairs.filter((p) => /^Y\d/i.test(p.label)).length;
+  const xLabelCount = pairs.filter((p) => /^X\d/i.test(p.label)).length;
+  const horizBaseCount = pairs.filter((p) => p.baseGrid.orientation === "horizontal").length;
+  const vertBaseCount = pairs.filter((p) => p.baseGrid.orientation === "vertical").length;
+
+  let orientationAxis: SectionOrientationAxis = "X";
+  if (yLabelCount > 0 && xLabelCount === 0) {
+    orientationAxis = "Y";
+  } else if (xLabelCount > 0 && yLabelCount === 0) {
+    orientationAxis = "X";
+  } else if (horizBaseCount > vertBaseCount) {
+    orientationAxis = "Y";
+  } else if (vertBaseCount > horizBaseCount) {
+    orientationAxis = "X";
+  } else if (pairs.length >= 2) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of pairs) {
+      minX = Math.min(minX, p.baseGrid.midX);
+      maxX = Math.max(maxX, p.baseGrid.midX);
+      minY = Math.min(minY, p.baseGrid.midY);
+      maxY = Math.max(maxY, p.baseGrid.midY);
+    }
+    orientationAxis = maxY - minY > maxX - minX ? "Y" : "X";
+  } else {
+    orientationAxis = pairs[0].baseGrid.orientation === "horizontal" ? "Y" : "X";
+  }
+
+  const uniqueLabels = Array.from(
+    new Set(pairs.map((p) => p.label).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b, "ja", { numeric: true, sensitivity: "base" }));
+  const gridLabel =
+    uniqueLabels.length >= 2
+      ? `${uniqueLabels[0]}-${uniqueLabels[uniqueLabels.length - 1]}`
+      : uniqueLabels[0] || sectionView.sectionAnchor?.gridLabel || "X1";
+
+  return { orientationAxis, gridLabel, pairs };
+}
+
 /**
  * 通り芯ペアから算出された推奨縮尺係数と基準点を対象ビューへ適用し、3Dモデル合成へ反映する。
  */
@@ -2186,6 +2427,8 @@ export function applyRecommendedAlignmentToViews(
   if (!alignment.recommendedCalibrationFactor || !alignment.recommendedScaleDenominator) {
     return views;
   }
+  const baseView = views.find((v) => v.id === alignment.baseViewId);
+  const baseGeo = geometryByViewId.get(alignment.baseViewId);
   const conn = connections.find(
     (c) =>
       (c.toViewId === targetViewId && c.fromViewId === alignment.baseViewId) ||
@@ -2205,6 +2448,10 @@ export function applyRecommendedAlignmentToViews(
     const minY = Math.min(v.cropBounds.y, v.cropBounds.y + v.cropBounds.height);
     const anchorX = targetGrid ? Math.round((minX + targetGrid.midX) * 10) / 10 : undefined;
     const anchorY = targetGrid ? Math.round((minY + targetGrid.midY) * 10) / 10 : undefined;
+    const resolvedAxis =
+      v.kind !== "plan" && baseView
+        ? resolveConnectedSectionAxisAndLabel(v, baseView, targetGeo, baseGeo, connections)
+        : null;
     return {
       ...v,
       scale: {
@@ -2239,6 +2486,12 @@ export function applyRecommendedAlignmentToViews(
                 }),
                 x: anchorX,
                 y: anchorY,
+                ...(resolvedAxis
+                  ? {
+                      orientationAxis: resolvedAxis.orientationAxis,
+                      gridLabel: resolvedAxis.gridLabel,
+                    }
+                  : {}),
               },
             }
         : {}),

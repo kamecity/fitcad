@@ -29,6 +29,8 @@ import {
   attachGridConnectionsToViews,
   autoArrangePartsOnCanvas,
   collectGridConnections,
+  computeGridConnectionAnchorPoints,
+  computeNonOverlappingPillPosition,
   computeSnapGuides,
   evaluatePreModelAlignment,
   extractPreModelViewGeometry,
@@ -36,8 +38,10 @@ import {
   PART_HEADER_H,
   PREMODEL_VB_H,
   PREMODEL_VB_W,
+  resolveGridBadgeAnchor,
   resolvePartCanvasPosition,
   type PreModelViewGeometry,
+  type RectObstacle,
   type SnapGuide,
   type ViewGridLine,
 } from "@/lib/cad/premodel-layout";
@@ -95,28 +99,6 @@ function pointToSegmentDist(
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
-function chooseFacingEndpoints(
-  a: ScreenGridEntry,
-  b: ScreenGridEntry
-): { sx: number; sy: number; ex: number; ey: number } {
-  const candidates = [
-    { sx: a.x1, sy: a.y1, ex: b.x1, ey: b.y1 },
-    { sx: a.x1, sy: a.y1, ex: b.x2, ey: b.y2 },
-    { sx: a.x2, sy: a.y2, ex: b.x1, ey: b.y1 },
-    { sx: a.x2, sy: a.y2, ex: b.x2, ey: b.y2 },
-  ];
-  let best = candidates[0];
-  let bestDist = Infinity;
-  for (const c of candidates) {
-    const d = Math.hypot(c.ex - c.sx, c.ey - c.sy);
-    if (d < bestDist) {
-      bestDist = d;
-      best = c;
-    }
-  }
-  return best;
-}
-
 function buildConnectorPath(sx: number, sy: number, ex: number, ey: number): string {
   const dx = ex - sx;
   const dy = ey - sy;
@@ -150,8 +132,8 @@ function PartThumbnailSvg({
   );
   const ox = (tw - geo.width * scale) / 2;
   const oy = (th - geo.height * scale) / 2;
-  const activeSegs = geo.designSegments.filter((s) => !s.excluded).slice(0, 80);
-  const activeCircles = geo.designCircles.filter((c) => !c.excluded).slice(0, 20);
+  const activeSegs = geo.designSegments.filter((s) => !s.excluded).slice(0, 200);
+  const activeCircles = geo.designCircles.filter((c) => !c.excluded).slice(0, 40);
 
   return (
     <svg
@@ -167,9 +149,9 @@ function PartThumbnailSvg({
           y1={oy + (geo.height - s.y1) * scale}
           x2={ox + s.x2 * scale}
           y2={oy + (geo.height - s.y2) * scale}
-          stroke={isPlan ? "#e2e8f0" : "#fdba74"}
-          strokeWidth={0.8}
-          strokeOpacity={0.9}
+          stroke={isPlan ? "#f8fafc" : "#fde68a"}
+          strokeWidth={0.95}
+          strokeOpacity={0.95}
         />
       ))}
       {activeCircles.map((c, idx) => (
@@ -179,8 +161,9 @@ function PartThumbnailSvg({
           cy={oy + (geo.height - c.cy) * scale}
           r={Math.max(0.8, c.radius * scale)}
           fill="none"
-          stroke={isPlan ? "#e2e8f0" : "#fdba74"}
-          strokeWidth={0.8}
+          stroke={isPlan ? "#f8fafc" : "#fde68a"}
+          strokeWidth={0.95}
+          strokeOpacity={0.95}
         />
       ))}
       {geo.gridLines.slice(0, 12).map((g) => (
@@ -243,6 +226,7 @@ export function PreModelLayoutCanvas({
     moved: boolean;
   } | null>(null);
   const [hoverTargetKey, setHoverTargetKey] = useState<string | null>(null);
+  const [hoverSvgPt, setHoverSvgPt] = useState<{ x: number; y: number } | null>(null);
   const [pickedSeg, setPickedSeg] = useState<{
     viewId: string;
     viewLabel: string;
@@ -490,11 +474,29 @@ export function PreModelLayoutCanvas({
   const toSvgPoint = useCallback((clientX: number, clientY: number) => {
     const svg = svgRef.current;
     if (!svg) return { x: 0, y: 0 };
+    // Use exact CTM inverse so preserveAspectRatio="xMidYMid meet" letterboxing never shifts endpoints
+    const ctm = typeof svg.getScreenCTM === "function" ? svg.getScreenCTM() : null;
+    if (ctm && typeof svg.createSVGPoint === "function") {
+      try {
+        const pt = svg.createSVGPoint();
+        pt.x = clientX;
+        pt.y = clientY;
+        const transformed = pt.matrixTransform(ctm.inverse());
+        if (Number.isFinite(transformed.x) && Number.isFinite(transformed.y)) {
+          return { x: transformed.x, y: transformed.y };
+        }
+      } catch {
+        // Fallback below
+      }
+    }
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
+    const scale = Math.min(rect.width / PREMODEL_VB_W, rect.height / PREMODEL_VB_H);
+    const padX = (rect.width - PREMODEL_VB_W * scale) / 2;
+    const padY = (rect.height - PREMODEL_VB_H * scale) / 2;
     return {
-      x: ((clientX - rect.left) / rect.width) * PREMODEL_VB_W,
-      y: ((clientY - rect.top) / rect.height) * PREMODEL_VB_H,
+      x: (clientX - rect.left - padX) / Math.max(0.0001, scale),
+      y: (clientY - rect.top - padY) / Math.max(0.0001, scale),
     };
   }, []);
 
@@ -695,6 +697,7 @@ export function PreModelLayoutCanvas({
         setPendingGrid(null);
         setDragConn(null);
         setHoverTargetKey(null);
+        setHoverSvgPt(null);
         setPickedSeg(null);
         setDragPart(null);
         setDropGhost(null);
@@ -736,15 +739,15 @@ export function PreModelLayoutCanvas({
   ) => {
     if (readOnly || e.button !== 0) return;
     e.stopPropagation();
-    const pt = toSvgPoint(e.clientX, e.clientY);
+    const anchor = resolveGridBadgeAnchor(entry);
     setDragConn({
       fromViewId: entry.viewId,
       fromGridId: entry.grid.id,
       fromLabel: entry.grid.label,
-      startX: pt.x,
-      startY: pt.y,
-      currX: pt.x,
-      currY: pt.y,
+      startX: anchor.badgeX,
+      startY: anchor.badgeY,
+      currX: anchor.badgeX,
+      currY: anchor.badgeY,
       moved: false,
     });
   };
@@ -779,14 +782,20 @@ export function PreModelLayoutCanvas({
       return;
     }
 
-    if (!dragConn) return;
-    const pt = toSvgPoint(e.clientX, e.clientY);
-    const moved =
-      dragConn.moved || Math.hypot(pt.x - dragConn.startX, pt.y - dragConn.startY) > 6;
-    setDragConn({ ...dragConn, currX: pt.x, currY: pt.y, moved });
-    if (moved) {
-      const target = findNearestOtherGrid(pt.x, pt.y, dragConn.fromViewId);
-      setHoverTargetKey(target ? `${target.viewId}::${target.grid.id}` : null);
+    if (dragConn) {
+      const pt = toSvgPoint(e.clientX, e.clientY);
+      const moved =
+        dragConn.moved || Math.hypot(pt.x - dragConn.startX, pt.y - dragConn.startY) > 6;
+      setDragConn({ ...dragConn, currX: pt.x, currY: pt.y, moved });
+      if (moved) {
+        const target = findNearestOtherGrid(pt.x, pt.y, dragConn.fromViewId);
+        setHoverTargetKey(target ? `${target.viewId}::${target.grid.id}` : null);
+      }
+      return;
+    }
+
+    if (pendingGrid) {
+      setHoverSvgPt(toSvgPoint(e.clientX, e.clientY));
     }
   };
 
@@ -832,15 +841,17 @@ export function PreModelLayoutCanvas({
 
     const clicked = screenGridByKey.get(`${dc.fromViewId}::${dc.fromGridId}`);
     if (!clicked) return;
+    const clickedAnchor = resolveGridBadgeAnchor(clicked);
 
     if (!pendingGrid) {
       setPendingGrid({
         viewId: clicked.viewId,
         gridId: clicked.grid.id,
         label: clicked.grid.label,
-        sx: clicked.midX,
-        sy: clicked.midY,
+        sx: clickedAnchor.badgeX,
+        sy: clickedAnchor.badgeY,
       });
+      setHoverSvgPt(pt);
       setNotice(
         `接続元の通り芯「${clicked.grid.label}」を選択しました。相手パーツの通り芯をクリックしてください。`
       );
@@ -849,6 +860,7 @@ export function PreModelLayoutCanvas({
       pendingGrid.gridId === clicked.grid.id
     ) {
       setPendingGrid(null);
+      setHoverSvgPt(null);
       setNotice(null);
     } else if (pendingGrid.viewId !== clicked.viewId) {
       createConnection(
@@ -860,14 +872,16 @@ export function PreModelLayoutCanvas({
         clicked.grid.label
       );
       setPendingGrid(null);
+      setHoverSvgPt(null);
     } else {
       setPendingGrid({
         viewId: clicked.viewId,
         gridId: clicked.grid.id,
         label: clicked.grid.label,
-        sx: clicked.midX,
-        sy: clicked.midY,
+        sx: clickedAnchor.badgeX,
+        sy: clickedAnchor.badgeY,
       });
+      setHoverSvgPt(pt);
     }
   };
 
@@ -1600,9 +1614,11 @@ export function PreModelLayoutCanvas({
                     )}
                   </g>
 
-                  {/* Clipped Part Geometry */}
+                  {/* Clipped Part Geometry (excluded rendered first underneath, active rendered high-contrast on top across ALL part types) */}
                   <g clipPath={`url(#${clipId})`}>
-                    {geo.designSegments.map((seg, i) => {
+                    {[...geo.designSegments]
+                      .sort((a, b) => Number(Boolean(b.excluded)) - Number(Boolean(a.excluded)))
+                      .map((seg, i) => {
                       const sx1 = tf.offsetX + seg.x1 * tf.scale;
                       const sy1 = tf.offsetY + (geo.height - seg.y1) * tf.scale;
                       const sx2 = tf.offsetX + seg.x2 * tf.scale;
@@ -1627,7 +1643,7 @@ export function PreModelLayoutCanvas({
                             ? "#475569"
                             : isBase
                               ? "#f8fafc"
-                              : "#fed7aa";
+                              : "#fde68a";
                       const canPick =
                         !readOnly && Boolean(seg.entityId && seg.color && seg.layerId);
                       const handlePick = (e: React.MouseEvent<SVGLineElement>) => {
@@ -1652,10 +1668,10 @@ export function PreModelLayoutCanvas({
                             y2={sy2}
                             stroke={stroke}
                             strokeWidth={
-                              isHoverMatched ? 2.6 : isPicked ? 2.4 : seg.excluded ? 0.75 : seg.dashed ? 0.85 : 1.15
+                              isHoverMatched ? 2.6 : isPicked ? 2.4 : seg.excluded ? 0.6 : seg.dashed ? 1.1 : 1.4
                             }
                             strokeOpacity={
-                              isHoverMatched || isPicked ? 1 : seg.excluded ? 0.22 : seg.dashed ? 0.65 : 0.9
+                              isHoverMatched || isPicked ? 1 : seg.excluded ? 0.15 : seg.dashed ? 0.78 : 0.96
                             }
                             strokeDasharray={
                               isHoverMatched ? undefined : seg.excluded ? "2 3" : seg.dashed ? "4 3" : undefined
@@ -1676,7 +1692,9 @@ export function PreModelLayoutCanvas({
                         </g>
                       );
                     })}
-                    {geo.designCircles.map((c, i) => {
+                    {[...geo.designCircles]
+                      .sort((a, b) => Number(Boolean(b.excluded)) - Number(Boolean(a.excluded)))
+                      .map((c, i) => {
                       const isPicked =
                         pickedSeg?.viewId === part.view.id &&
                         Boolean(c.entityId) &&
@@ -1707,10 +1725,10 @@ export function PreModelLayoutCanvas({
                                   ? "#475569"
                                   : isBase
                                     ? "#f8fafc"
-                                    : "#fed7aa"
+                                    : "#fde68a"
                           }
-                          strokeWidth={isHoverMatched ? 2.6 : isPicked ? 2.2 : c.excluded ? 0.75 : 1.1}
-                          strokeOpacity={isHoverMatched || isPicked ? 1 : c.excluded ? 0.22 : 0.9}
+                          strokeWidth={isHoverMatched ? 2.6 : isPicked ? 2.2 : c.excluded ? 0.6 : 1.35}
+                          strokeOpacity={isHoverMatched || isPicked ? 1 : c.excluded ? 0.15 : 0.95}
                           strokeDasharray={isHoverMatched ? undefined : c.excluded ? "2 3" : undefined}
                           className={canPick ? "cursor-pointer" : undefined}
                           onClick={(e) => {
@@ -1898,110 +1916,175 @@ export function PreModelLayoutCanvas({
               );
             })}
 
-            {/* Connection lines between paired grid axes */}
-            {connections.map((conn) => {
-              const a = screenGridByKey.get(`${conn.fromViewId}::${conn.fromGridId}`);
-              const b = screenGridByKey.get(`${conn.toViewId}::${conn.toGridId}`);
-              if (!a || !b) return null;
-              const check = connectionResults.get(conn.id);
-              const status = check?.status ?? "single";
-              const strokeCol =
-                status === "ok"
-                  ? "#22c55e"
-                  : status === "mismatch"
-                    ? "#ef4444"
-                    : "#38bdf8";
-              const { sx, sy, ex, ey } = chooseFacingEndpoints(a, b);
-              const d = buildConnectorPath(sx, sy, ex, ey);
-              const mx = (sx + ex) / 2;
-              const my = (sy + ey) / 2;
-              const pillText =
-                status === "mismatch" && check && check.diffMm !== null
-                  ? `${a.grid.label}↔${b.grid.label} ${check.diffMm > 0 ? "+" : ""}${check.diffMm}mm`
-                  : `${a.grid.label}↔${b.grid.label}`;
-              const pw = Math.max(46, pillText.length * 6.5 + 22);
+            {/* Connection lines between paired grid axes (unified badge anchors + non-overlapping pills) */}
+            {(() => {
+              const obstacles: RectObstacle[] = screenGrids.map((sg) => {
+                const ba = resolveGridBadgeAnchor(sg);
+                return { x: ba.badgeX - 14, y: ba.badgeY - 9, w: 28, h: 18 };
+              });
+              const pairTotals = new Map<string, number>();
+              const pairSeen = new Map<string, number>();
+              for (const c of connections) {
+                const pk = [c.fromViewId, c.toViewId].sort().join("::");
+                pairTotals.set(pk, (pairTotals.get(pk) || 0) + 1);
+              }
 
-              return (
-                <g
-                  key={conn.id}
-                  data-testid={`premodel-conn-${conn.id}`}
-                  className={readOnly ? "" : "cursor-pointer"}
-                  onClick={() => removeConnection(conn.id)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    removeConnection(conn.id);
-                  }}
-                >
-                  <title>
-                    {`${conn.fromLabel || a.grid.label} ↔ ${conn.toLabel || b.grid.label}: ${check?.message || ""}（クリックで接続解除）`}
-                  </title>
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke={strokeCol}
-                    strokeWidth={status === "mismatch" ? 2.6 : 2}
-                    strokeDasharray={status === "single" ? "6 4" : undefined}
-                    strokeOpacity="0.95"
-                  />
-                  <circle cx={sx} cy={sy} r={3.5} fill={strokeCol} />
-                  <circle cx={ex} cy={ey} r={3.5} fill={strokeCol} />
-                  <rect
-                    x={mx - pw / 2}
-                    y={my - 9}
-                    width={pw}
-                    height="18"
-                    rx="9"
-                    fill="#0f172a"
-                    stroke={strokeCol}
-                    strokeWidth="1.4"
-                  />
-                  <text
-                    x={mx - 4}
-                    y={my + 0.5}
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                    fill={
-                      status === "mismatch"
-                        ? "#fca5a5"
-                        : status === "ok"
-                          ? "#86efac"
-                          : "#bae6fd"
-                    }
-                    fontSize="9"
-                    fontWeight="700"
+              return connections.map((conn) => {
+                const a = screenGridByKey.get(`${conn.fromViewId}::${conn.fromGridId}`);
+                const b = screenGridByKey.get(`${conn.toViewId}::${conn.toGridId}`);
+                if (!a || !b) return null;
+                const check = connectionResults.get(conn.id);
+                const status = check?.status ?? "single";
+                const strokeCol =
+                  status === "ok"
+                    ? "#22c55e"
+                    : status === "mismatch"
+                      ? "#ef4444"
+                      : "#38bdf8";
+                const pk = [conn.fromViewId, conn.toViewId].sort().join("::");
+                const connIdx = pairSeen.get(pk) || 0;
+                pairSeen.set(pk, connIdx + 1);
+                const totalPair = pairTotals.get(pk) || 1;
+
+                const { sx, sy, ex, ey } = computeGridConnectionAnchorPoints(
+                  resolveGridBadgeAnchor(a),
+                  resolveGridBadgeAnchor(b),
+                  10
+                );
+                const d = buildConnectorPath(sx, sy, ex, ey);
+                const pillText =
+                  status === "mismatch" && check && check.diffMm !== null
+                    ? `${a.grid.label}↔${b.grid.label} ${check.diffMm > 0 ? "+" : ""}${check.diffMm}mm`
+                    : `${a.grid.label}↔${b.grid.label}`;
+                const pw = Math.max(46, pillText.length * 6.5 + 22);
+                const { mx, my } = computeNonOverlappingPillPosition(
+                  sx,
+                  sy,
+                  ex,
+                  ey,
+                  pw,
+                  18,
+                  connIdx,
+                  totalPair,
+                  obstacles
+                );
+                obstacles.push({ x: mx - pw / 2, y: my - 9, w: pw, h: 18 });
+
+                return (
+                  <g
+                    key={conn.id}
+                    data-testid={`premodel-conn-${conn.id}`}
+                    className={readOnly ? "" : "cursor-pointer"}
+                    onClick={() => removeConnection(conn.id)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      removeConnection(conn.id);
+                    }}
                   >
-                    {pillText}
-                  </text>
-                  {!readOnly && (
+                    <title>
+                      {`${conn.fromLabel || a.grid.label} ↔ ${conn.toLabel || b.grid.label}: ${check?.message || ""}（クリックで接続解除）`}
+                    </title>
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke={strokeCol}
+                      strokeWidth={status === "mismatch" ? 2.6 : 2}
+                      strokeDasharray={status === "single" ? "6 4" : undefined}
+                      strokeOpacity="0.95"
+                    />
+                    <circle cx={sx} cy={sy} r={3.5} fill={strokeCol} />
+                    <circle cx={ex} cy={ey} r={3.5} fill={strokeCol} />
+                    <rect
+                      x={mx - pw / 2}
+                      y={my - 9}
+                      width={pw}
+                      height="18"
+                      rx="9"
+                      fill="#0f172a"
+                      stroke={strokeCol}
+                      strokeWidth="1.4"
+                    />
                     <text
-                      x={mx + pw / 2 - 9}
+                      x={mx - 4}
                       y={my + 0.5}
                       textAnchor="middle"
                       dominantBaseline="middle"
-                      fill="#94a3b8"
-                      fontSize="10"
+                      fill={
+                        status === "mismatch"
+                          ? "#fca5a5"
+                          : status === "ok"
+                            ? "#86efac"
+                            : "#bae6fd"
+                      }
+                      fontSize="9"
                       fontWeight="700"
                     >
-                      ×
+                      {pillText}
                     </text>
-                  )}
-                </g>
-              );
-            })}
+                    {!readOnly && (
+                      <text
+                        x={mx + pw / 2 - 9}
+                        y={my + 0.5}
+                        textAnchor="middle"
+                        dominantBaseline="middle"
+                        fill="#94a3b8"
+                        fontSize="10"
+                        fontWeight="700"
+                      >
+                        ×
+                      </text>
+                    )}
+                  </g>
+                );
+              });
+            })()}
 
-            {/* Live grid D&D preview line */}
-            {dragConn?.moved && (
-              <line
-                x1={dragConn.startX}
-                y1={dragConn.startY}
-                x2={dragConn.currX}
-                y2={dragConn.currY}
-                stroke="#f472b6"
-                strokeWidth="2.4"
-                strokeDasharray="5 3"
-                pointerEvents="none"
-              />
-            )}
+            {/* Live pink dashed preview line (D&D or 2-click) anchored strictly to live badge coordinates */}
+            {(() => {
+              if (dragConn?.moved) {
+                const origin = screenGridByKey.get(
+                  `${dragConn.fromViewId}::${dragConn.fromGridId}`
+                );
+                if (!origin) return null;
+                const ba = resolveGridBadgeAnchor(origin);
+                return (
+                  <g pointerEvents="none">
+                    <circle cx={ba.badgeX} cy={ba.badgeY} r={4} fill="#f472b6" />
+                    <line
+                      x1={ba.badgeX}
+                      y1={ba.badgeY}
+                      x2={dragConn.currX}
+                      y2={dragConn.currY}
+                      stroke="#f472b6"
+                      strokeWidth="2.4"
+                      strokeDasharray="5 3"
+                    />
+                  </g>
+                );
+              }
+              if (pendingGrid && hoverSvgPt) {
+                const origin = screenGridByKey.get(
+                  `${pendingGrid.viewId}::${pendingGrid.gridId}`
+                );
+                if (!origin) return null;
+                const ba = resolveGridBadgeAnchor(origin);
+                return (
+                  <g pointerEvents="none">
+                    <circle cx={ba.badgeX} cy={ba.badgeY} r={4} fill="#f472b6" />
+                    <line
+                      x1={ba.badgeX}
+                      y1={ba.badgeY}
+                      x2={hoverSvgPt.x}
+                      y2={hoverSvgPt.y}
+                      stroke="#f472b6"
+                      strokeWidth="2.4"
+                      strokeDasharray="5 3"
+                    />
+                  </g>
+                );
+              }
+              return null;
+            })()}
           </svg>
 
           {/* Compact floating alignment summary card (top-left) */}

@@ -582,6 +582,23 @@ export function renderScene3D(
   }
   ctx.restore();
 
+  // 2b. Flat z=0 ground reference wireframes for plan-only parts without section/elevation height info
+  if (scene.groundLines && scene.groundLines.length > 0) {
+    ctx.save();
+    ctx.lineWidth = 1.25;
+    for (const gl of scene.groundLines) {
+      const p1 = projectPoint3D(gl.a, cam, width, height, basis);
+      const p2 = projectPoint3D(gl.b, cam, width, height, basis);
+      if (!p1.visible || !p2.visible) continue;
+      ctx.strokeStyle = hexToRgba(gl.color, opts.darkCanvas ? 0.65 : 0.75);
+      ctx.beginPath();
+      ctx.moveTo(p1.sx, p1.sy);
+      ctx.lineTo(p2.sx, p2.sy);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   // 3. Collect all solid faces + clash highlight faces for painter's algorithm depth sort
   type DrawFace = {
     depth: number;

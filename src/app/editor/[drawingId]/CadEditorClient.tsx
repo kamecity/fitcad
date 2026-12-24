@@ -3686,11 +3686,12 @@ export function CadEditorClient({
             type="button"
             data-testid="editor-share-qr-btn"
             onClick={() => void openEditorShareQrModal()}
-            className="inline-flex items-center gap-1 rounded-lg border border-emerald-400 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 px-2.5 py-1.5 font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition"
-            title="QR・リンク共有および印刷・PDF・DXF・JWW出力"
+            className="inline-flex items-center gap-1 rounded-lg border border-emerald-400 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 px-2 sm:px-2.5 py-1.5 font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition"
+            title="QR共有および印刷 PDF DXF JWW出力"
+            aria-label="共有"
           >
             <QrCode className="h-3.5 w-3.5" />
-            <span>共有</span>
+            <span className="hidden sm:inline">共有</span>
           </button>
           <button
             type="button"
@@ -3702,17 +3703,18 @@ export function CadEditorClient({
                 return next;
               });
             }}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition ${
+            className={`relative inline-flex items-center gap-1 rounded-lg border px-2 sm:px-2.5 py-1.5 font-bold transition ${
               commentsPanelOpen
                 ? "border-rose-600 bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300"
                 : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700"
             }`}
             title="ピン留めコメント一覧パネルを開閉（吹き出し表示ON/OFFもパネル内で切替）"
+            aria-label="コメント"
           >
             <MessageSquare className="h-3.5 w-3.5" />
-            <span>コメント</span>
+            <span className="hidden sm:inline">コメント</span>
             {openCommentsCount > 0 && (
-              <span className="rounded-full bg-rose-600 text-white px-1.5 py-0.2 text-[10px] font-extrabold">
+              <span className="absolute -top-1.5 -right-1.5 sm:static sm:top-auto sm:right-auto min-w-[16px] h-4 inline-flex items-center justify-center rounded-full bg-rose-600 text-white px-1 sm:px-1.5 text-[10px] font-extrabold leading-none">
                 {openCommentsCount}
               </span>
             )}
@@ -3736,29 +3738,31 @@ export function CadEditorClient({
             type="button"
             data-testid="editor-zoom-fit-btn"
             onClick={handleZoomFit}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-bold hover:bg-slate-100 dark:hover:bg-slate-700"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 sm:px-2.5 py-1.5 font-bold hover:bg-slate-100 dark:hover:bg-slate-700"
             title="図面全体の外接矩形がキャンバスに収まる倍率と中心へ戻す [F]"
+            aria-label="全体表示"
           >
             <Maximize2 className="h-3.5 w-3.5" />
-            <span>全体表示</span>
+            <span className="hidden sm:inline">全体表示</span>
           </button>
 
           <button
             type="button"
             onClick={handleToggleFullscreen}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 sm:px-2.5 py-1.5 font-bold transition ${
               isFullscreen
                 ? "border-indigo-600 bg-indigo-600 text-white"
                 : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700"
             }`}
             title="ブラウザの全画面表示を切り替え"
+            aria-label={isFullscreen ? "全画面解除" : "全画面"}
           >
             {isFullscreen ? (
               <Minimize className="h-3.5 w-3.5" />
             ) : (
               <Maximize className="h-3.5 w-3.5" />
             )}
-            <span>{isFullscreen ? "全画面解除" : "全画面"}</span>
+            <span className="hidden sm:inline">{isFullscreen ? "全画面解除" : "全画面"}</span>
           </button>
 
           {!isViewMode && (
@@ -3809,7 +3813,7 @@ export function CadEditorClient({
                 return next;
               });
             }}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition ${
+            className={`hidden sm:inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-bold transition ${
               rightPanelOpen
                 ? "border-blue-600 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300"
                 : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700"
@@ -3817,7 +3821,7 @@ export function CadEditorClient({
             title={
               isViewMode
                 ? "レイヤー表示切替パネルの開閉"
-                : "右パネル（レイヤー・座標配置・図面枠・干渉確認）の開閉"
+                : "右パネル（レイヤー 座標配置 図面枠 干渉確認）の開閉"
             }
           >
             {rightPanelOpen ? (
@@ -3830,7 +3834,7 @@ export function CadEditorClient({
 
           <Link
             href="/manual"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-semibold hover:bg-slate-100 dark:hover:bg-slate-700"
+            className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 font-semibold hover:bg-slate-100 dark:hover:bg-slate-700"
             title="操作マニュアルを開く"
           >
             <BookOpen className="h-3.5 w-3.5" />
