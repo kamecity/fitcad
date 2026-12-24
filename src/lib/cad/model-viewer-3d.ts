@@ -372,7 +372,19 @@ interface ScreenLabelCandidate {
   y: number;
   text: string;
   color: string;
+  textColor?: string;
   kind: "header" | "anchor";
+}
+
+function getDrawingSheetPalette(darkCanvas: boolean) {
+  return {
+    primary: darkCanvas ? "#22c55e" : "#15803d",
+    guide: darkCanvas ? "rgba(74, 222, 128, 0.36)" : "rgba(22, 163, 74, 0.34)",
+    anchor: darkCanvas ? "#4ade80" : "#15803d",
+    fill: darkCanvas ? "rgba(34, 197, 94, 0.08)" : "rgba(22, 163, 74, 0.09)",
+    border: darkCanvas ? "rgba(34, 197, 94, 0.75)" : "rgba(21, 128, 61, 0.72)",
+    line: darkCanvas ? "rgba(74, 222, 128, 0.92)" : "rgba(21, 128, 61, 0.9)",
+  };
 }
 
 function drawVerticalPlane(
@@ -389,11 +401,12 @@ function drawVerticalPlane(
   const planeX = vp.planeX ?? 0;
   const minY = vp.minY ?? vp.planeY;
   const maxY = vp.maxY ?? vp.planeY;
+  const palette = getDrawingSheetPalette(darkCanvas);
 
-  // Thin dashed guide lines linking the original model position to the offset sheet
+  // Thin dashed guide lines linking the original model position to the offset sheet (softer green)
   if (vp.guideLines && vp.guideLines.length > 0) {
     ctx.save();
-    ctx.strokeStyle = hexToRgba(vp.color, 0.42);
+    ctx.strokeStyle = palette.guide;
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
@@ -430,9 +443,9 @@ function drawVerticalPlane(
     ctx.lineTo(corners[2].sx, corners[2].sy);
     ctx.lineTo(corners[3].sx, corners[3].sy);
     ctx.closePath();
-    ctx.fillStyle = hexToRgba(vp.color, darkCanvas ? 0.08 : 0.1);
+    ctx.fillStyle = palette.fill;
     ctx.fill();
-    ctx.strokeStyle = hexToRgba(vp.color, 0.72);
+    ctx.strokeStyle = palette.border;
     ctx.lineWidth = 1.4;
     ctx.setLineDash([5, 4]);
     ctx.stroke();
@@ -440,9 +453,9 @@ function drawVerticalPlane(
     ctx.restore();
   }
 
-  // Projected vertical linework (separate drawing vs blue interpolated segments)
+  // Projected vertical linework (unified green; separate blue interpolated segments)
   ctx.save();
-  ctx.strokeStyle = hexToRgba(vp.color, 0.9);
+  ctx.strokeStyle = palette.line;
   ctx.lineWidth = 1.1;
   ctx.beginPath();
   for (const seg of vp.segments) {
@@ -474,11 +487,11 @@ function drawVerticalPlane(
     ctx.setLineDash([]);
   }
 
-  // Anchor crosshair marker (通り芯・レベル基準点)
+  // Anchor crosshair marker (通り芯・レベル基準点) in matching green
   if (vp.anchorPoint) {
     const ap = projectPoint3D(vp.anchorPoint, cam, width, height, basis);
     if (ap.visible) {
-      ctx.fillStyle = "#f97316";
+      ctx.fillStyle = palette.anchor;
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
@@ -490,7 +503,8 @@ function drawVerticalPlane(
           x: ap.sx,
           y: ap.sy - 14,
           text: vp.anchorLabel,
-          color: "#fb923c",
+          color: palette.primary,
+          textColor: palette.anchor,
           kind: "anchor",
         });
       }
@@ -512,7 +526,7 @@ function drawVerticalPlane(
       x: labelPt.sx,
       y: labelPt.sy,
       text: `${vp.drawingTitle} [${vp.floorLabel}]`,
-      color: vp.color,
+      color: palette.primary,
       kind: "header",
     });
   }
@@ -529,10 +543,12 @@ function drawPlanSheet3D(
   darkCanvas: boolean,
   labelCandidates: ScreenLabelCandidate[]
 ) {
-  // Thin dashed guide lines linking model footprint corners to floating plan sheet
+  const palette = getDrawingSheetPalette(darkCanvas);
+
+  // Thin dashed guide lines linking model footprint corners to floating plan sheet (softer green)
   if (sheet.guideLines.length > 0) {
     ctx.save();
-    ctx.strokeStyle = hexToRgba(sheet.color, 0.38);
+    ctx.strokeStyle = palette.guide;
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
@@ -548,7 +564,7 @@ function drawPlanSheet3D(
     ctx.restore();
   }
 
-  // Translucent horizontal sheet plane border
+  // Translucent horizontal sheet plane border (unified green)
   const corners = [
     projectPoint3D({ x: sheet.minX, y: sheet.minY, z: sheet.sheetZ }, cam, width, height, basis),
     projectPoint3D({ x: sheet.maxX, y: sheet.minY, z: sheet.sheetZ }, cam, width, height, basis),
@@ -563,9 +579,9 @@ function drawPlanSheet3D(
     ctx.lineTo(corners[2].sx, corners[2].sy);
     ctx.lineTo(corners[3].sx, corners[3].sy);
     ctx.closePath();
-    ctx.fillStyle = hexToRgba(sheet.color, darkCanvas ? 0.06 : 0.09);
+    ctx.fillStyle = palette.fill;
     ctx.fill();
-    ctx.strokeStyle = hexToRgba(sheet.color, 0.65);
+    ctx.strokeStyle = palette.border;
     ctx.lineWidth = 1.25;
     ctx.setLineDash([5, 4]);
     ctx.stroke();
@@ -573,9 +589,9 @@ function drawPlanSheet3D(
     ctx.restore();
   }
 
-  // 2D linework projected onto sheetZ
+  // 2D linework projected onto sheetZ (unified green)
   ctx.save();
-  ctx.strokeStyle = hexToRgba(sheet.color, 0.88);
+  ctx.strokeStyle = palette.line;
   ctx.lineWidth = 1.05;
   ctx.beginPath();
   for (const seg of sheet.segments) {
@@ -601,7 +617,7 @@ function drawPlanSheet3D(
       x: labelPt.sx,
       y: labelPt.sy,
       text: `${sheet.drawingTitle} [${placeLabel}]`,
-      color: sheet.color,
+      color: palette.primary,
       kind: "header",
     });
   }
@@ -1014,11 +1030,14 @@ export function renderScene3D(
       ctx.stroke();
 
       ctx.fillStyle =
-        lbl.kind === "anchor"
-          ? "#fb923c"
+        lbl.textColor ??
+        (lbl.kind === "anchor"
+          ? opts.darkCanvas
+            ? "#4ade80"
+            : "#15803d"
           : opts.darkCanvas
             ? "#f1f5f9"
-            : "#0f172a";
+            : "#0f172a");
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(lbl.text, clampedX + pw / 2, chosenY + ph / 2 + 0.5);

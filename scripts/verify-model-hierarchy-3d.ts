@@ -6,6 +6,7 @@ import {
   detectModelClashes,
   detectNonOrthogonalJunctions2D,
   DISCIPLINE_OPTIONS,
+  DRAWING_SHEET_2D_COLOR,
   generateInterpolatedSegments2D,
   INTERPOLATED_LINE_COLOR,
   isModelPartPlaced,
@@ -78,6 +79,8 @@ import {
   buildClashCheckHistoryUrl,
   parseClashCheckHistorySearch,
 } from "../src/lib/clash-history-url";
+import { hitTestEntity, pickEntityFromIndex } from "../src/lib/cad/geometry";
+import { CadSpatialIndex } from "../src/lib/cad/spatial-index";
 import type { CadDocument, CadEntity } from "../src/lib/cad/types";
 
 function makeDoc(entities: CadEntity[]): CadDocument {
@@ -2161,6 +2164,245 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     projectsClientSrc.includes("isExternalFileDrag"),
     "ProjectsClient must guard external file drags from internal drawing drags"
   );
+}
+
+// 19. 3D section anchor-driven offset sides, unified green 2D sheets, and edge-only DXF hit testing
+{
+  // 19A. Left/right/top/bottom offset strictly by 2D anchor (NEVER by drawing name) + stagger on same side
+  const plan19Doc = {
+    ...makeDoc([
+      { id: "p19-y1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 1000 }, p2: { x: 6000, y: 1000 } },
+      { id: "p19-y2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 4000 }, p2: { x: 6000, y: 4000 } },
+      { id: "p19-x1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1000, y: 0 }, p2: { x: 1000, y: 5000 } },
+      { id: "p19-x2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 5000, y: 0 }, p2: { x: 5000, y: 5000 } },
+      { id: "p19-w1", type: "line", layerId: "layer-1", color: "#ffffff", lineWidth: 1, lineStyle: "solid", p1: { x: 1000, y: 1000 }, p2: { x: 5000, y: 1000 } },
+      { id: "p19-w2", type: "line", layerId: "layer-1", color: "#ffffff", lineWidth: 1, lineStyle: "solid", p1: { x: 1000, y: 4000 }, p2: { x: 5000, y: 4000 } },
+    ] as CadEntity[]),
+    layers: [
+      { id: "layer-1", name: "設計", color: "#ffffff", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+      { id: "layer-grid", name: "通り芯", color: "#00ffff", visible: true, locked: false, lineWidth: 1, lineStyle: "center" },
+    ],
+  } as unknown as CadDocument;
+
+  const sec19YDoc = {
+    ...makeDoc([
+      { id: "sy19-g1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 0 }, p2: { x: 0, y: 2000 } },
+      { id: "sy19-g2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 3000, y: 0 }, p2: { x: 3000, y: 2000 } },
+      { id: "sy19-s1", type: "line", layerId: "layer-1", color: "#fde68a", lineWidth: 1, lineStyle: "solid", p1: { x: 0, y: 0 }, p2: { x: 3000, y: 0 } },
+      { id: "sy19-s2", type: "line", layerId: "layer-1", color: "#fde68a", lineWidth: 1, lineStyle: "solid", p1: { x: 0, y: 1000 }, p2: { x: 3000, y: 1000 } },
+    ] as CadEntity[]),
+    layers: plan19Doc.layers,
+  } as unknown as CadDocument;
+
+  const sec19XDoc = {
+    ...makeDoc([
+      { id: "sx19-g1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 0 }, p2: { x: 0, y: 2000 } },
+      { id: "sx19-g2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 4000, y: 0 }, p2: { x: 4000, y: 2000 } },
+      { id: "sx19-s1", type: "line", layerId: "layer-1", color: "#fde68a", lineWidth: 1, lineStyle: "solid", p1: { x: 0, y: 0 }, p2: { x: 4000, y: 0 } },
+      { id: "sx19-s2", type: "line", layerId: "layer-1", color: "#fde68a", lineWidth: 1, lineStyle: "solid", p1: { x: 0, y: 1000 }, p2: { x: 4000, y: 1000 } },
+    ] as CadEntity[]),
+    layers: plan19Doc.layers,
+  } as unknown as CadDocument;
+
+  const makeSecView19 = (
+    id: string,
+    label: string,
+    axis: "X" | "Y",
+    canvasX: number,
+    canvasY: number
+  ): DrawingViewDefinition => ({
+    id,
+    sourceDrawingId: axis === "X" ? "d19-sx" : "d19-sy",
+    label,
+    kind: "section",
+    discipline: "STRUCTURAL",
+    cropBounds: { x: 0, y: 0, width: axis === "X" ? 4000 : 3000, height: 2000 },
+    scale: { calibrationMode: "scale", calibrationFactor: 1, scaleDenominator: 100, sourceSheetScaleDenominator: 100 },
+    canvasPosition: { x: canvasX, y: canvasY, order: 1 },
+    sectionAnchor: {
+      x: 0,
+      y: 1000,
+      gridLabel: axis === "X" ? "X1" : "Y1",
+      levelLabel: "GL",
+      elevationMm: 0,
+      orientationAxis: axis,
+      planeOffsetMm: 0,
+    },
+  });
+
+  const plan19View: DrawingViewDefinition = {
+    id: "p19",
+    sourceDrawingId: "d19-p",
+    label: "基礎伏図",
+    kind: "plan",
+    discipline: "STRUCTURAL",
+    cropBounds: { x: 0, y: 0, width: 6000, height: 5000 },
+    scale: { calibrationMode: "scale", calibrationFactor: 1, scaleDenominator: 100, sourceSheetScaleDenominator: 100 },
+    canvasPosition: { x: 400, y: 300, order: 0 },
+    planAnchor: { x: 0, y: 0, gridLabelX: "X1", gridLabelY: "Y1", elevationMm: -500, extrusionHeightMm: 500 },
+    gridConnections: [
+      // Neutral names intentionally opposite to any name heuristic
+      { id: "c19-r1", fromViewId: "p19", fromGridId: "grid-h-0", fromAnchorSide: "right", toViewId: "sec-a", toGridId: "grid-v-0" },
+      { id: "c19-l1", fromViewId: "p19", fromGridId: "grid-h-0", fromAnchorSide: "left", toViewId: "sec-b", toGridId: "grid-v-0" },
+      { id: "c19-r2", fromViewId: "p19", fromGridId: "grid-h-1", fromAnchorSide: "right", toViewId: "sec-c", toGridId: "grid-v-1" },
+      // Legacy connection WITHOUT fromAnchorSide — card placed to the RIGHT of plan (x=820 > 400)
+      { id: "c19-legacy", fromViewId: "p19", fromGridId: "grid-h-0", toViewId: "sec-legacy", toGridId: "grid-v-0" },
+      // Top & bottom X-axis connections
+      { id: "c19-top", fromViewId: "p19", fromGridId: "grid-v-0", fromAnchorSide: "top", toViewId: "sec-top", toGridId: "grid-v-0" },
+      { id: "c19-bot", fromViewId: "p19", fromGridId: "grid-v-0", fromAnchorSide: "bottom", toViewId: "sec-bot", toGridId: "grid-v-0" },
+    ],
+  };
+
+  const upper19View: DrawingViewDefinition = {
+    id: "up19",
+    sourceDrawingId: "d19-p",
+    label: "1階平面図",
+    kind: "upper_plan",
+    discipline: "ARCHITECTURAL",
+    cropBounds: { x: 0, y: 0, width: 6000, height: 5000 },
+    scale: { calibrationMode: "scale", calibrationFactor: 1, scaleDenominator: 100, sourceSheetScaleDenominator: 100 },
+    canvasPosition: { x: 400, y: 40, order: 2 },
+    baseHeightMm: 0,
+    wallHeightMm: 2400,
+    planAnchor: { x: 0, y: 0, gridLabelX: "X1", gridLabelY: "Y1", elevationMm: 0, extrusionHeightMm: 2400 },
+  };
+
+  const inputs19: ModelDrawingInput[] = [
+    { ...makeDrawing("d19-p", "基礎", "STRUCTURAL", plan19Doc.entities, [plan19View, upper19View]), cadData: plan19Doc },
+    {
+      ...makeDrawing("d19-sy", "Y断面", "STRUCTURAL", sec19YDoc.entities, [
+        makeSecView19("sec-a", "断面A", "Y", 820, 300),
+        makeSecView19("sec-b", "断面B", "Y", 80, 300),
+        makeSecView19("sec-c", "断面C", "Y", 820, 500),
+        makeSecView19("sec-legacy", "断面レガシー右", "Y", 820, 120),
+      ]),
+      cadData: sec19YDoc,
+    },
+    {
+      ...makeDrawing("d19-sx", "X断面", "STRUCTURAL", sec19XDoc.entities, [
+        makeSecView19("sec-top", "断面上", "X", 400, 40),
+        makeSecView19("sec-bot", "断面下", "X", 400, 620),
+      ]),
+      cadData: sec19XDoc,
+    },
+  ];
+
+  const allDisc19 = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.value));
+  const scene19 = build25DScene(inputs19, allDisc19, new Set());
+  const byTitle = (label: string) =>
+    scene19.verticalPlanes.find((vp) => vp.drawingTitle === label)!;
+
+  const vpA = byTitle("断面A");
+  const vpB = byTitle("断面B");
+  const vpC = byTitle("断面C");
+  const vpLegacy = byTitle("断面レガシー右");
+  const vpTop = byTitle("断面上");
+  const vpBot = byTitle("断面下");
+
+  assert.ok((vpB.planeX ?? 0) < scene19.bounds.minX, "left anchor must sit on -X side");
+  assert.ok((vpA.planeX ?? 0) > scene19.bounds.maxX, "right anchor A must sit on +X side");
+  assert.ok((vpC.planeX ?? 0) > scene19.bounds.maxX, "right anchor C must sit on +X side");
+  assert.ok(
+    Math.abs((vpA.planeX ?? 0) - (vpC.planeX ?? 0)) >= 600,
+    "multiple sections on same side must stagger without overlap"
+  );
+  assert.ok(
+    (vpLegacy.planeX ?? 0) > scene19.bounds.maxX,
+    "legacy connection without explicit anchorSide must fallback to card side (+X)"
+  );
+  assert.ok((vpTop.planeY ?? 0) > scene19.bounds.maxY, "top anchor must sit on +Y side");
+  assert.ok((vpBot.planeY ?? 0) < scene19.bounds.minY, "bottom anchor must sit on -Y side");
+
+  // 19B. Unified green color on ALL 2D drawing sheets; 3D solid body colors remain unchanged
+  assert.equal(DRAWING_SHEET_2D_COLOR, "#22c55e");
+  for (const vp of scene19.verticalPlanes) {
+    assert.equal(vp.color, DRAWING_SHEET_2D_COLOR, `vertical sheet ${vp.drawingTitle} must be green`);
+  }
+  assert.ok((scene19.planSheets?.length ?? 0) >= 2);
+  for (const ps of scene19.planSheets || []) {
+    assert.equal(ps.color, DRAWING_SHEET_2D_COLOR, `plan sheet ${ps.drawingTitle} must be green`);
+  }
+  const structSolid = scene19.boxes.find((b) => !b.isUpperPlanWall && b.discipline === "STRUCTURAL");
+  const upperSolid = scene19.boxes.find((b) => b.isUpperPlanWall);
+  assert.ok(structSolid && structSolid.color === "#f59e0b", "target floor solid keeps orange/amber");
+  assert.ok(upperSolid && upperSolid.color === UPPER_PLAN_WALL_COLOR, "upper floor solid keeps sky-blue");
+
+  // 19C. Edge-only DXF hit testing (no BBox/fill interior hits; nearest candidate wins over array order)
+  const innerLine: CadEntity = {
+    id: "inner-line",
+    type: "line",
+    layerId: "layer-1",
+    color: "#ffffff",
+    lineWidth: 1,
+    lineStyle: "solid",
+    p1: { x: 200, y: 500 },
+    p2: { x: 800, y: 500 },
+  };
+  const outerRect: CadEntity = {
+    id: "outer-orange-rect",
+    type: "rect",
+    layerId: "layer-1",
+    color: "#f97316",
+    lineWidth: 1,
+    lineStyle: "solid",
+    x: 0,
+    y: 0,
+    width: 1000,
+    height: 1000,
+  };
+  const outerClosedPoly: CadEntity = {
+    id: "outer-poly",
+    type: "polyline",
+    layerId: "layer-1",
+    color: "#f97316",
+    lineWidth: 1,
+    lineStyle: "solid",
+    closed: true,
+    points: [
+      { x: 2000, y: 0 },
+      { x: 3000, y: 0 },
+      { x: 3000, y: 1000 },
+      { x: 2000, y: 1000 },
+    ],
+  };
+  const circleEnt: CadEntity = {
+    id: "circle-frame",
+    type: "circle",
+    layerId: "layer-1",
+    color: "#f97316",
+    lineWidth: 1,
+    lineStyle: "solid",
+    center: { x: 4500, y: 500 },
+    radius: 400,
+  };
+  const farLineHigherIdx: CadEntity = {
+    id: "far-line",
+    type: "line",
+    layerId: "layer-1",
+    color: "#ffffff",
+    lineWidth: 1,
+    lineStyle: "solid",
+    p1: { x: 200, y: 508 },
+    p2: { x: 800, y: 508 },
+  };
+
+  // outerRect placed AFTER innerLine (higher array index) to prove interior never steals click
+  const hitIndex = new CadSpatialIndex([
+    innerLine,
+    outerRect,
+    outerClosedPoly,
+    circleEnt,
+    farLineHigherIdx,
+  ]);
+
+  assert.equal(hitTestEntity(outerRect, { x: 500, y: 250 }, 15), false, "closed rect interior must not hit");
+  assert.equal(pickEntityFromIndex(hitIndex, { x: 500, y: 250 }, 15), undefined, "empty interior click returns undefined");
+  assert.equal(pickEntityFromIndex(hitIndex, { x: 500, y: 501 }, 15)?.id, "inner-line", "inner line beats higher-index outer rect & farther parallel line");
+  assert.equal(pickEntityFromIndex(hitIndex, { x: 500, y: 2 }, 15)?.id, "outer-orange-rect", "clicking outer rect edge hits outer rect");
+  assert.equal(hitTestEntity(outerClosedPoly, { x: 2500, y: 500 }, 15), false, "closed polyline interior must not hit");
+  assert.equal(pickEntityFromIndex(hitIndex, { x: 2500, y: 3 }, 15)?.id, "outer-poly", "closed polyline edge must hit");
+  assert.equal(hitTestEntity(circleEnt, { x: 4500, y: 500 }, 15), false, "circle center must not hit");
+  assert.equal(hitTestEntity(circleEnt, { x: 4900, y: 500 }, 15), true, "circle perimeter must hit");
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

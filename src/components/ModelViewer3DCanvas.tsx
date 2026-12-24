@@ -562,7 +562,7 @@ export function ModelViewer3DCanvas({
               }}
               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
                 showDrawingSheets
-                  ? "text-sky-700 dark:text-sky-300 bg-sky-50/80 dark:bg-sky-950/60"
+                  ? "text-emerald-700 dark:text-emerald-300 bg-emerald-50/80 dark:bg-emerald-950/60"
                   : "text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
               }`}
               title="浮かせた2D図面シートの一括表示切替"
@@ -603,7 +603,7 @@ export function ModelViewer3DCanvas({
                     onClick={() => setShowDrawingSheets((v) => !v)}
                     className={`rounded px-2 py-0.5 text-[10px] font-bold ${
                       showDrawingSheets
-                        ? "bg-sky-600 text-white"
+                        ? "bg-emerald-600 text-white"
                         : "bg-slate-200 dark:bg-slate-800 text-slate-500"
                     }`}
                   >
@@ -620,7 +620,7 @@ export function ModelViewer3DCanvas({
                     onClick={() => setShowSectionSheets((v) => !v)}
                     className={`rounded border px-2 py-1 text-[10px] font-bold transition disabled:opacity-40 ${
                       showSectionSheets
-                        ? "border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200"
+                        ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200"
                         : "border-slate-300 dark:border-slate-700 text-slate-500"
                     }`}
                   >
@@ -634,7 +634,7 @@ export function ModelViewer3DCanvas({
                     onClick={() => setShowPlanSheets((v) => !v)}
                     className={`rounded border px-2 py-1 text-[10px] font-bold transition disabled:opacity-40 ${
                       showPlanSheets
-                        ? "border-sky-500 bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-200"
+                        ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200"
                         : "border-slate-300 dark:border-slate-700 text-slate-500"
                     }`}
                   >
@@ -659,7 +659,7 @@ export function ModelViewer3DCanvas({
                           />
                           <span className="truncate">{vp.drawingTitle}</span>
                         </span>
-                        <span className="shrink-0 rounded bg-amber-100 dark:bg-amber-950 px-1.5 py-0.5 text-[9px] font-bold text-amber-800 dark:text-amber-300">
+                        <span className="shrink-0 rounded bg-emerald-100 dark:bg-emerald-950 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800 dark:text-emerald-300">
                           断面
                         </span>
                       </label>
@@ -681,13 +681,7 @@ export function ModelViewer3DCanvas({
                           />
                           <span className="truncate">{ps.drawingTitle}</span>
                         </span>
-                        <span
-                          className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${
-                            ps.placement === "sky"
-                              ? "bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-300"
-                              : "bg-sky-100 dark:bg-sky-950 text-sky-800 dark:text-sky-300"
-                          }`}
-                        >
+                        <span className="shrink-0 rounded bg-emerald-100 dark:bg-emerald-950 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800 dark:text-emerald-300">
                           {ps.placement === "sky" ? "上空" : "地中"}
                         </span>
                       </label>

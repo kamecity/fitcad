@@ -43,6 +43,7 @@ import {
   PART_HEADER_H,
   PREMODEL_VB_H,
   PREMODEL_VB_W,
+  resolveConnectedSectionAxisAndLabel,
   resolveGridBadgeAnchor,
   resolveGridBadgeAnchorsForEntry,
   resolvePartCanvasPosition,
@@ -642,6 +643,49 @@ export function PreModelLayoutCanvas({
             autoNotice = `通り芯スパン比から「${tv?.label || "パーツ"}」の縮尺を 1/${al.recommendedScaleDenominator} へ自動調整しました。`;
           }
         }
+      }
+      // Keep sectionAnchor.anchorSide & orientationAxis synchronized with the latest 2D grid connection
+      const basePlanViews = nextViews.filter((v) => v.kind === "plan");
+      if (basePlanViews.length > 0) {
+        nextViews = nextViews.map((v) => {
+          if (isPlanLikeViewKind(v.kind)) return v;
+          const secGeo = geometryByViewId.get(v.id);
+          for (const bv of basePlanViews) {
+            const baseGeo = geometryByViewId.get(bv.id);
+            const resolved = resolveConnectedSectionAxisAndLabel(
+              v,
+              bv,
+              secGeo,
+              baseGeo,
+              nextConns
+            );
+            if (!resolved) continue;
+            if (
+              resolved.anchorSide &&
+              (v.sectionAnchor?.anchorSide !== resolved.anchorSide ||
+                v.sectionAnchor?.orientationAxis !== resolved.orientationAxis)
+            ) {
+              return {
+                ...v,
+                sectionAnchor: {
+                  ...(v.sectionAnchor || {
+                    x: v.cropBounds.x,
+                    y: resolveSectionGlY(v),
+                    gridLabel: resolved.gridLabel,
+                    levelLabel: "GL",
+                    elevationMm: 0,
+                    orientationAxis: resolved.orientationAxis,
+                    planeOffsetMm: 0,
+                  }),
+                  orientationAxis: resolved.orientationAxis,
+                  anchorSide: resolved.anchorSide,
+                },
+              };
+            }
+            break;
+          }
+          return v;
+        });
       }
       commitAllViews(nextViews);
       setNotice(autoNotice);
@@ -1885,6 +1929,7 @@ export function PreModelLayoutCanvas({
                           cy={tf.offsetY + (geo.height - c.cy) * tf.scale}
                           r={Math.max(1.5, c.radius * tf.scale)}
                           fill="none"
+                          pointerEvents="stroke"
                           stroke={
                             isHoverMatched
                               ? "#ec4899"

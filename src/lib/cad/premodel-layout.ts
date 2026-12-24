@@ -2530,14 +2530,47 @@ export function resolveConnectedSectionAxisAndLabel(
     if (!p.baseAnchorSide) continue;
     sideCounts.set(p.baseAnchorSide, (sideCounts.get(p.baseAnchorSide) || 0) + 1);
   }
-  let anchorSide: GridAnchorSide | undefined;
-  let bestSideCnt = 0;
-  sideCounts.forEach((cnt, side) => {
-    if (cnt > bestSideCnt) {
-      bestSideCnt = cnt;
-      anchorSide = side;
+  const pickWinningSide = (candidates: GridAnchorSide[]): GridAnchorSide | undefined => {
+    let bestSide: GridAnchorSide | undefined;
+    let bestCnt = 0;
+    for (const side of candidates) {
+      const cnt = sideCounts.get(side) || 0;
+      if (cnt > bestCnt) {
+        bestCnt = cnt;
+        bestSide = side;
+      }
     }
-  });
+    return bestSide;
+  };
+
+  // Prioritize the anchor icon side on the base view along the perpendicular axis (NEVER inspect drawing names)
+  let anchorSide: GridAnchorSide | undefined =
+    orientationAxis === "Y"
+      ? pickWinningSide(["left", "right"])
+      : pickWinningSide(["top", "bottom"]);
+  if (!anchorSide) {
+    anchorSide = pickWinningSide(["left", "right", "top", "bottom"]);
+  }
+
+  // Fallback for legacy connections saved without explicit fromAnchorSide/toAnchorSide:
+  // infer from relative 2D PreModel card placement around the base plan view
+  if (!anchorSide) {
+    const basePos = resolvePartCanvasPosition(baseView);
+    const secPos = resolvePartCanvasPosition(sectionView);
+    if (basePos && secPos) {
+      const baseDim = getPartCardDimensions(baseView);
+      const secDim = getPartCardDimensions(sectionView);
+      const baseCx = basePos.x + baseDim.w / 2;
+      const baseCy = basePos.y + baseDim.h / 2;
+      const secCx = secPos.x + secDim.w / 2;
+      const secCy = secPos.y + secDim.h / 2;
+      if (orientationAxis === "Y") {
+        anchorSide = secCx >= baseCx ? "right" : "left";
+      } else {
+        anchorSide = secCy <= baseCy ? "top" : "bottom";
+      }
+    }
+  }
 
   return {
     orientationAxis,

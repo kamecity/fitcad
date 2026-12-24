@@ -566,7 +566,7 @@ export function findBestSnapPoint(
 }
 
 /**
- * 空間インデックスからカーソル直下の最前面エンティティを高速検索する
+ * 空間インデックスからカーソル直下で最も距離が近い（辺・線分基準）エンティティを検索する
  */
 export function pickEntityFromIndex(
   index: CadSpatialIndex,
@@ -575,15 +575,72 @@ export function pickEntityFromIndex(
 ): CadEntity | undefined {
   const nearby = index.queryPoint(pt, tolerance * 1.5);
   if (nearby.length === 0) return undefined;
-  let best: { entity: CadEntity; index: number } | undefined;
+  let best: { entity: CadEntity; index: number; dist: number } | undefined;
   for (let i = 0; i < nearby.length; i++) {
     const item = nearby[i];
-    if (best && item.index < best.index) continue;
-    if (hitTestEntity(item.entity, pt, tolerance)) {
-      best = item;
+    const dist = entityDistanceToPoint(item.entity, pt, tolerance);
+    if (dist > tolerance) continue;
+    if (
+      !best ||
+      dist < best.dist - 1e-4 ||
+      (Math.abs(dist - best.dist) <= 1e-4 && item.index > best.index)
+    ) {
+      best = { entity: item.entity, index: item.index, dist };
     }
   }
   return best?.entity;
+}
+
+/**
+ * エンティティの辺（ストローク）から指定点までの最短距離を返す。
+ * 閉じた矩形・ポリライン・多角形・円などの内側（fill / BBox 内部）はヒットさせず、
+ * 文字（text）のみ外接矩形で判定する。
+ */
+export function entityDistanceToPoint(
+  ent: CadEntity,
+  pt: Point2D,
+  tolerance: number
+): number {
+  const segs = extractEntitySegments(ent);
+  if (segs.length > 0) {
+    let minD = Infinity;
+    for (const s of segs) {
+      const d = projectPointToSegment(pt, s.a, s.b).distance;
+      if (d < minD) minD = d;
+    }
+    return minD;
+  }
+  if (ent.type === "circle") {
+    return Math.abs(dist2D(pt, ent.center) - ent.radius);
+  }
+  if (ent.type === "arc") {
+    const d = Math.abs(dist2D(pt, ent.center) - ent.radius);
+    if (d > tolerance * 1.3) return Infinity;
+    const ang = Math.atan2(pt.y - ent.center.y, pt.x - ent.center.x);
+    const angTol = ent.radius > 1e-3 ? (tolerance * 1.5) / ent.radius : 0.05;
+    return isAngleWithinArcSweep(ang, ent.startAngle, ent.endAngle, angTol)
+      ? d
+      : Infinity;
+  }
+  if (ent.type === "dimension") {
+    const a = { x: ent.p1.x, y: ent.p1.y + ent.offset };
+    const b = { x: ent.p2.x, y: ent.p2.y + ent.offset };
+    return Math.min(
+      projectPointToSegment(pt, a, b).distance,
+      projectPointToSegment(pt, ent.p1, a).distance,
+      projectPointToSegment(pt, ent.p2, b).distance
+    );
+  }
+  if (ent.type === "text") {
+    const bb = getEntityBoundingBox(ent);
+    const dx = Math.max(bb.minX - pt.x, 0, pt.x - bb.maxX);
+    const dy = Math.max(bb.minY - pt.y, 0, pt.y - bb.maxY);
+    const outsideDist = Math.hypot(dx, dy);
+    if (outsideDist > tolerance) return Infinity;
+    // Slight tie-break margin when strictly inside text box so overlapping sharp lines remain easy to pick
+    return outsideDist > 0 ? outsideDist : tolerance * 0.5;
+  }
+  return Infinity;
 }
 
 export function hitTestEntity(
@@ -591,35 +648,7 @@ export function hitTestEntity(
   pt: Point2D,
   tolerance: number
 ): boolean {
-  const segs = extractEntitySegments(ent);
-  for (const s of segs) {
-    if (projectPointToSegment(pt, s.a, s.b).distance <= tolerance) {
-      return true;
-    }
-  }
-  if (ent.type === "circle") {
-    const d = Math.abs(dist2D(pt, ent.center) - ent.radius);
-    return d <= tolerance;
-  }
-  if (ent.type === "arc") {
-    const d = Math.abs(dist2D(pt, ent.center) - ent.radius);
-    if (d > tolerance * 1.3) return false;
-    const ang = Math.atan2(pt.y - ent.center.y, pt.x - ent.center.x);
-    const angTol = ent.radius > 1e-3 ? (tolerance * 1.5) / ent.radius : 0.05;
-    return isAngleWithinArcSweep(ang, ent.startAngle, ent.endAngle, angTol);
-  }
-  if (ent.type === "dimension") {
-    const a = { x: ent.p1.x, y: ent.p1.y + ent.offset };
-    const b = { x: ent.p2.x, y: ent.p2.y + ent.offset };
-    return projectPointToSegment(pt, a, b).distance <= tolerance * 1.5;
-  }
-  const bb = getEntityBoundingBox(ent);
-  return (
-    pt.x >= bb.minX - tolerance &&
-    pt.x <= bb.maxX + tolerance &&
-    pt.y >= bb.minY - tolerance &&
-    pt.y <= bb.maxY + tolerance
-  );
+  return entityDistanceToPoint(ent, pt, tolerance) <= tolerance;
 }
 
 function pointInBox(pt: Point2D, box: BoundingBox2D): boolean {

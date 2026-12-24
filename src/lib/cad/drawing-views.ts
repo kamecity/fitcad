@@ -2099,6 +2099,20 @@ export function findNearestEntityAtPoint(
         const closeD = pointToSegDist2D(worldPt.x, worldPt.y, last.x, last.y, first.x, first.y);
         if (closeD < d) d = closeD;
       }
+    } else if (ent.type === "polygon" && ent.sides >= 3) {
+      for (let i = 0; i < ent.sides; i++) {
+        const a0 = (Math.PI * 2 * i) / ent.sides;
+        const a1 = (Math.PI * 2 * (i + 1)) / ent.sides;
+        const segD = pointToSegDist2D(
+          worldPt.x,
+          worldPt.y,
+          ent.center.x + Math.cos(a0) * ent.radius,
+          ent.center.y + Math.sin(a0) * ent.radius,
+          ent.center.x + Math.cos(a1) * ent.radius,
+          ent.center.y + Math.sin(a1) * ent.radius
+        );
+        if (segD < d) d = segD;
+      }
     } else if (ent.type === "circle") {
       d = Math.abs(Math.hypot(worldPt.x - ent.center.x, worldPt.y - ent.center.y) - ent.radius);
     } else if (ent.type === "arc") {
@@ -2108,10 +2122,12 @@ export function findNearestEntityAtPoint(
       if (radialD <= maxTol) {
         const ang = Math.atan2(worldPt.y - ent.center.y, worldPt.x - ent.center.x);
         const norm = (a: number) => ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-        const s = norm(ent.startAngle);
-        const e = norm(ent.endAngle);
+        const angTol = ent.radius > 1e-3 ? (maxTol * 1.2) / ent.radius : 0.05;
+        const s = norm(ent.startAngle - angTol);
+        const e = norm(ent.endAngle + angTol);
         const p = norm(ang);
-        const inSweep = s <= e ? p >= s && p <= e : p >= s || p <= e;
+        const fullSweep = Math.abs(ent.endAngle - ent.startAngle) + angTol * 2 >= Math.PI * 2;
+        const inSweep = fullSweep || (s <= e ? p >= s && p <= e : p >= s || p <= e);
         if (inSweep) d = radialD;
       }
     }
@@ -2127,7 +2143,7 @@ export function findNearestEntityAtPoint(
     } else if (candIsExcluded && !bestIsExcluded) {
       shouldTake = d + tieEps < bestDist;
     } else {
-      shouldTake = d <= bestDist + 1e-6;
+      shouldTake = d < bestDist - 1e-6;
     }
 
     if (shouldTake) {

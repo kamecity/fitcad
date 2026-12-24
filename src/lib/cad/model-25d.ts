@@ -159,6 +159,7 @@ export interface NonOrthoAnnotation3D {
 
 export const INTERPOLATED_LINE_COLOR = "#2563eb";
 export const UPPER_PLAN_WALL_COLOR = "#7dd3fc";
+export const DRAWING_SHEET_2D_COLOR = "#22c55e";
 export const DEFAULT_ORTHO_TOLERANCE_DEG = 0.75;
 
 export interface Box3DPrimitive {
@@ -903,6 +904,7 @@ export function build25DScene(
       view.scale.calibrationFactor > 0
         ? view.scale.calibrationFactor
         : 1;
+    void vDiscMeta;
     const cropped = extractCroppedSegmentsAndCircles(
       d.cadData,
       view.cropBounds,
@@ -1109,7 +1111,7 @@ export function build25DScene(
         drawingKind: view.kind === "detail" ? "OTHER" : "SECTION",
         discipline: view.discipline,
         floorLabel: `${resolvedGridLabel} ${levelLabel}=${elevZ}`,
-        color: view.kind === "detail" ? "#a855f7" : vDiscMeta.color,
+        color: DRAWING_SHEET_2D_COLOR,
         minX: pMinX,
         maxX: pMaxX,
         minY: pMinY,
@@ -1160,6 +1162,7 @@ export function build25DScene(
       view.scale.calibrationFactor > 0
         ? view.scale.calibrationFactor
         : 1;
+    void vDiscMeta;
     const cropped = extractCroppedSegmentsAndCircles(
       d.cadData,
       view.cropBounds,
@@ -1408,7 +1411,7 @@ export function build25DScene(
         placement: "underground",
         discipline: view.discipline,
         floorLabel: viewInput.floorLabel,
-        color: vDiscMeta.color,
+        color: DRAWING_SHEET_2D_COLOR,
         minX: sheetMinX,
         maxX: sheetMaxX,
         minY: sheetMinY,
@@ -1585,7 +1588,7 @@ export function build25DScene(
         placement: "sky",
         discipline: view.discipline,
         floorLabel: viewInput.floorLabel,
-        color: UPPER_PLAN_WALL_COLOR,
+        color: DRAWING_SHEET_2D_COLOR,
         minX: uSheetMinX,
         maxX: uSheetMaxX,
         minY: uSheetMinY,
@@ -1612,7 +1615,7 @@ export function build25DScene(
     const spanZ = Math.max(1500, coreMaxZ - coreMinZ);
     const gapXY = Math.max(800, Math.min(2500, Math.round(Math.max(spanX, spanY) * 0.18)));
     const gapZ = Math.max(700, Math.min(1800, Math.round(spanZ * 0.35)));
-    const slotStepXY = 450;
+    const slotStepXY = 700;
     const slotStepZ = 450;
 
     const sideCounts: Record<"left" | "right" | "top" | "bottom", number> = {
