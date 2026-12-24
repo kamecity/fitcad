@@ -3674,3 +3674,57 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+## 70. passive event listener エラー解消 / JWW操作モード保存修正 / 図面一覧D&Dアップロード / 3D図面シート配置確認（2026-12-24）
+
+### デプロイ情報
+- 実装コミット: `513dcff`（`main`）
+- Cloud Build: `39bb0547-fc55-4245-a72e-aeb9585b726c`（`asia-northeast1` / `SUCCESS` / `2026-12-24T07:55:36Z` → `08:01:36Z`）
+- Cloud Run リビジョン: `fitcad-00041-79v`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション: なし
+
+### 改修内容
+1. **`passive event listener` エラーの一括解消**
+   - `src/components/DrawingViewExtractorModal.tsx`: React合成イベントの `onWheel={handleWheel}` を廃止し、`useEffect` 内で `canvas.addEventListener("wheel", onWheel, { passive: false })` に置換（`e.cancelable` ガードおよび `removeEventListener` クリーンアップを実装）。
+   - `src/app/editor/[drawingId]/CadEditorClient.tsx` / `src/app/v/[token]/PublicQrViewerClient.tsx` / `src/components/ModelViewer3DCanvas.tsx`: 既存の非パッシブ `wheel` / `touchmove` / `gesture*` リスナーの `preventDefault()` に `cancelable` ガードを追加。
+   - `git grep -n -E "onWheel|onTouchStart|onTouchMove" src/` にて、React合成 `onWheel` が `src/` 全体で0件であることを確認。
+
+2. **端末設定 `CAD操作モード (JWWスタイル)` の保存不具合修正**
+   - 原因: `src/app/device-settings/DeviceSettingsClient.tsx` の `<select>` `onChange` 分岐で `row.key === "operationMode"` が欠落しており、選択変更がサイレントに無視されていた。
+   - 修正: `type CadOperationMode` をインポートし、`else if (row.key === "operationMode")` 分岐を追加。
+   - `src/components/AppPreferencesProvider.tsx`: `setDeviceSettings` 内でフォールバック state（`operationMode`）も現在端末プロファイル値へ即時同期するよう修正。
+
+3. **図面一覧エリアへのファイルドラッグ＆ドロップアップロード（`/projects`）**
+   - `src/app/projects/ProjectsClient.tsx`: `handleImportFile` のアップロード本体を `importDrawingFiles(selectedFiles: File[])` へ抽出し、ファイル選択ダイアログとD&Dで共通化（複数ファイル対応 / 拡張子検証 / 容量上限エラー表示を統一）。
+   - 図面一覧コンテナ（0件表示およびテーブル表示の両方を内包）へ `data-testid="drawing-list-dropzone"` を設定し、`fileDragCounterRef` と `window` `dragend`/`blur` リセットにより子要素上のチラつきやオーバーレイ残留を防止。
+   - `pointer-events-none` の破線半透明オーバーレイ（`data-testid="drawing-list-drop-overlay"`、`ここに図面ファイルをドロップしてアップロード` / `対応形式: DXF (.dxf) / JWW (.jww)（複数ファイル対応）`）を追加。
+   - `isExternalFileDrag` により内部の図面行ドラッグ移動（`application/x-fitcad-drawings`）とOSファイルD&D（`Files`）を分離し、既存機能との競合を防止。
+
+4. **3Dビューの2D図面シート外側オフセット配置と表示切替確認**
+   - 既存実装（`src/lib/cad/model-25d.ts` Pass 4 / `src/lib/cad/model-viewer-3d.ts` / `src/components/ModelViewer3DCanvas.tsx`）にて、断面図シートの外側オフセットと破線ガイド線、基礎平面図の地中配置と上階平面図の上空配置および4隅ガイド線、`2D図面シート` 一括切替と `図面切替` ポップオーバー（種別ごと / 個別シートごとON/OFF）が動作していることを確認。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 18 として `operationMode` の連動/個別切替およびJSON往復正規化、非パッシブ `wheel` / `DeviceSettingsClient` / `ProjectsClient` D&D の静的回帰チェックを追加）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 54キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS（JWW Ver.600 / Ver.803 / DXF / 参照15ファイル22,564要素）
+- `npm run build`: PASS（71/71ページ生成）
+- 差分コンプライアンスチェック（`git diff src/`）: 中黒（`・`）追加0件 / 他社登録商標0件
+- 本番疎通確認:
+  - `https://fitcad.app/` → HTTP `200`（`size=56473`）
+  - `https://fitcad.app/nonexistent-stealth-check-70` → HTTP `404`（`size=0`、`Content-Length: 0`、`cache-control: no-store`、`x-robots-tag: noindex, nofollow, noarchive`）
+
+### 変更ファイル
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `src/components/ModelViewer3DCanvas.tsx`
+- `src/app/device-settings/DeviceSettingsClient.tsx`
+- `src/components/AppPreferencesProvider.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
