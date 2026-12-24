@@ -8,8 +8,10 @@ import {
   Box,
   Building2,
   CheckSquare,
+  FolderOpen,
   MonitorSmartphone,
   Plus,
+  Settings,
   ShieldCheck,
   X,
 } from "lucide-react";
@@ -177,32 +179,28 @@ export function MemberHeader({
           </button>
         </div>
       )}
-      <div className="mx-auto max-w-[1440px] px-3 py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2">
+      <div className="w-full px-4 py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2">
         <div className="flex flex-wrap lg:flex-nowrap items-center gap-2.5 min-w-0">
           <Link href="/projects" className="flex items-center gap-2 shrink-0 whitespace-nowrap">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-blue-600 text-white font-bold text-xs">
               FC
             </span>
-            <div>
-              <div className="font-bold text-sm leading-tight text-slate-900 dark:text-white">
-                {t("app.title")}
-              </div>
-              <div className="text-[10px] leading-tight text-slate-500 dark:text-slate-400">
-                ID: {currentWs ? currentWs.tenantNumber : user.tenantCode}
-              </div>
+            <div className="font-bold text-sm leading-tight text-slate-900 dark:text-white">
+              {t("app.title")}
             </div>
           </Link>
 
           <nav className="flex flex-wrap lg:flex-nowrap items-center gap-0.5 text-xs whitespace-nowrap">
             <Link
               href="/projects"
-              className={`rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
                 activeRoute === "projects"
                   ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
                   : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               }`}
             >
-              {t("nav.projects")}
+              <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+              <span>{t("nav.projects")}</span>
             </Link>
             <Link
               href="/tasks"
@@ -246,13 +244,14 @@ export function MemberHeader({
             <Link
               href="/settings"
               data-testid="nav-settings"
-              className={`rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
                 activeRoute === "settings"
                   ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
                   : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               }`}
             >
-              {canManageContract ? t("nav.settings") : "個人設定"}
+              <Settings className="h-3.5 w-3.5 shrink-0" />
+              <span>{canManageContract ? t("nav.settings") : "個人設定"}</span>
             </Link>
             <Link
               href="/device-settings"
@@ -280,7 +279,7 @@ export function MemberHeader({
           </nav>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 ml-auto">
           <div className="flex items-center gap-1">
             {workspaces.length > 0 && (
               <>

@@ -5,13 +5,21 @@ import { ClashCheckClient } from "./ClashCheckClient";
 export default async function ClashCheckPage({
   searchParams,
 }: {
-  searchParams: Promise<{ projectId?: string; folderId?: string; modelId?: string }>;
+  searchParams: Promise<{
+    projectId?: string;
+    folderId?: string;
+    modelId?: string;
+    view?: string;
+    drawingId?: string;
+  }>;
 }) {
   const ctx = await getAuthenticatedContext();
   if (!ctx) {
     notFound();
   }
   const sp = await searchParams;
+  const initialView =
+    sp.view === "layout" || sp.view === "parts" ? sp.view : null;
 
   return (
     <ClashCheckClient
@@ -28,6 +36,8 @@ export default async function ClashCheckPage({
       initialProjectId={sp.projectId || null}
       initialFolderId={sp.folderId || null}
       initialModelId={sp.modelId || null}
+      initialView={initialView}
+      initialDrawingId={sp.drawingId || null}
     />
   );
 }

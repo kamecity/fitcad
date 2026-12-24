@@ -68,9 +68,11 @@ import { computeFitCamera3D, type Camera3D } from "@/lib/cad/model-viewer-3d";
 import { ModelViewer3DCanvas } from "@/components/ModelViewer3DCanvas";
 import type { CadLayer } from "@/lib/cad/types";
 
-type RightTab = "design" | "grid";
+type RightTab = "grid" | "design";
 type CanvasToolMode = "pan" | "crop_new" | "crop_edit" | "cleanup_select";
 type TextDisplayMode = "clear" | "dim" | "hide";
+type ExcludedDisplayMode = "show" | "dim" | "hide";
+type CropHandleKind = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "move";
 
 const TEXT_MODE_LABELS: Record<TextDisplayMode, string> = {
   clear: "はっきり",
@@ -79,6 +81,14 @@ const TEXT_MODE_LABELS: Record<TextDisplayMode, string> = {
 };
 
 const TEXT_MODE_ORDER: TextDisplayMode[] = ["dim", "hide", "clear"];
+
+const EXCLUDED_MODE_LABELS: Record<ExcludedDisplayMode, string> = {
+  show: "表示",
+  dim: "薄く表示",
+  hide: "消す",
+};
+
+const EXCLUDED_MODE_ORDER: ExcludedDisplayMode[] = ["show", "dim", "hide"];
 
 const CATEGORY_LABELS: Record<ExtractedEntityCategory, string> = {
   design: "設計実線",
@@ -150,6 +160,104 @@ function makeViewId(): string {
   return `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function getCropHandleScreenPoints(
+  bounds: DrawingViewCropBounds,
+  vp: ViewportTransform
+): {
+  rx: number;
+  ry: number;
+  rw: number;
+  rh: number;
+  handles: { kind: Exclude<CropHandleKind, "move">; x: number; y: number }[];
+} {
+  const minX = Math.min(bounds.x, bounds.x + bounds.width);
+  const maxX = Math.max(bounds.x, bounds.x + bounds.width);
+  const minY = Math.min(bounds.y, bounds.y + bounds.height);
+  const maxY = Math.max(bounds.y, bounds.y + bounds.height);
+  const tl = worldToScreen({ x: minX, y: maxY }, vp);
+  const br = worldToScreen({ x: maxX, y: minY }, vp);
+  const rx = Math.min(tl.x, br.x);
+  const ry = Math.min(tl.y, br.y);
+  const rw = Math.abs(br.x - tl.x);
+  const rh = Math.abs(br.y - tl.y);
+  return {
+    rx,
+    ry,
+    rw,
+    rh,
+    handles: [
+      { kind: "nw", x: rx, y: ry },
+      { kind: "n", x: rx + rw / 2, y: ry },
+      { kind: "ne", x: rx + rw, y: ry },
+      { kind: "e", x: rx + rw, y: ry + rh / 2 },
+      { kind: "se", x: rx + rw, y: ry + rh },
+      { kind: "s", x: rx + rw / 2, y: ry + rh },
+      { kind: "sw", x: rx, y: ry + rh },
+      { kind: "w", x: rx, y: ry + rh / 2 },
+    ],
+  };
+}
+
+function hitTestCropBoundsHandle(
+  sx: number,
+  sy: number,
+  bounds: DrawingViewCropBounds,
+  vp: ViewportTransform
+): CropHandleKind | null {
+  const { rx, ry, rw, rh, handles } = getCropHandleScreenPoints(bounds, vp);
+  for (const h of handles) {
+    if (Math.hypot(sx - h.x, sy - h.y) <= 10) {
+      return h.kind;
+    }
+  }
+  if (sx >= rx && sx <= rx + rw && sy >= ry && sy <= ry + rh) {
+    return "move";
+  }
+  return null;
+}
+
+function applyCropHandleDrag(
+  orig: DrawingViewCropBounds,
+  handle: CropHandleKind,
+  startWorld: { x: number; y: number },
+  currWorld: { x: number; y: number }
+): DrawingViewCropBounds {
+  let minX = Math.min(orig.x, orig.x + orig.width);
+  let maxX = Math.max(orig.x, orig.x + orig.width);
+  let minY = Math.min(orig.y, orig.y + orig.height);
+  let maxY = Math.max(orig.y, orig.y + orig.height);
+  const dx = currWorld.x - startWorld.x;
+  const dy = currWorld.y - startWorld.y;
+  const minSize = 20;
+
+  if (handle === "move") {
+    return {
+      x: Math.round(minX + dx),
+      y: Math.round(minY + dy),
+      width: Math.round(maxX - minX),
+      height: Math.round(maxY - minY),
+    };
+  }
+  if (handle === "nw" || handle === "w" || handle === "sw") {
+    minX = Math.min(maxX - minSize, minX + dx);
+  }
+  if (handle === "ne" || handle === "e" || handle === "se") {
+    maxX = Math.max(minX + minSize, maxX + dx);
+  }
+  if (handle === "nw" || handle === "n" || handle === "ne") {
+    maxY = Math.max(minY + minSize, maxY + dy);
+  }
+  if (handle === "sw" || handle === "s" || handle === "se") {
+    minY = Math.min(maxY - minSize, minY + dy);
+  }
+  return {
+    x: Math.round(minX),
+    y: Math.round(minY),
+    width: Math.round(Math.max(minSize, maxX - minX)),
+    height: Math.round(Math.max(minSize, maxY - minY)),
+  };
+}
+
 interface UndoSnapshot {
   excludedEntityIds: string[];
   gridExcludedIds: string[];
@@ -182,7 +290,7 @@ export function DrawingViewExtractorModal({
   );
 
   const [workspaceMode, setWorkspaceMode] = useState<"crop" | "premodel" | "3d">("crop");
-  const [rightTab, setRightTab] = useState<RightTab>("design");
+  const [rightTab, setRightTab] = useState<RightTab>("grid");
   const [views, setViews] = useState<DrawingViewDefinition[]>(
     () => drawing.drawingViews || []
   );
@@ -193,7 +301,7 @@ export function DrawingViewExtractorModal({
     ) {
       return initialSelectedViewId;
     }
-    return (drawing.drawingViews && drawing.drawingViews[0]?.id) || null;
+    return null;
   });
   const [cleanupMode, setCleanupMode] = useState<boolean>(() =>
     Boolean(
@@ -210,7 +318,7 @@ export function DrawingViewExtractorModal({
     ) {
       return "cleanup_select";
     }
-    return drawing.drawingViews && drawing.drawingViews.length > 0 ? "pan" : "crop_new";
+    return "pan";
   });
 
   const [cleanupSelectedIds, setCleanupSelectedIds] = useState<Set<string>>(new Set());
@@ -245,6 +353,12 @@ export function DrawingViewExtractorModal({
         moved: boolean;
       }
     | { kind: "rect"; startWorld: { x: number; y: number }; currWorld: { x: number; y: number } }
+    | {
+        kind: "crop_handle";
+        handle: CropHandleKind;
+        startWorld: { x: number; y: number };
+        origBounds: DrawingViewCropBounds;
+      }
     | null
   >(null);
   const [dragRectWorld, setDragRectWorld] = useState<{
@@ -253,12 +367,14 @@ export function DrawingViewExtractorModal({
     width: number;
     height: number;
   } | null>(null);
+  const [pendingCropBounds, setPendingCropBounds] = useState<DrawingViewCropBounds | null>(null);
+  const [hoverCropHandle, setHoverCropHandle] = useState<CropHandleKind | null>(null);
   const [pickedEntity, setPickedEntity] = useState<{
     info: PickedEntityInfo;
     sx: number;
     sy: number;
   } | null>(null);
-  const [showExcludedGhosted, setShowExcludedGhosted] = useState(false);
+  const [excludedDisplayMode, setExcludedDisplayMode] = useState<ExcludedDisplayMode>("show");
   const [textDisplayMode, setTextDisplayMode] = useState<TextDisplayMode>("dim");
   const [hoverPreviewTarget, setHoverPreviewTarget] = useState<{
     kind: "color" | "layer" | "style" | "single";
@@ -348,10 +464,10 @@ export function DrawingViewExtractorModal({
     });
   }, [drawing.cadData, selectedView]);
 
-  // Unified exclusion reason map for every non-annotation entity
+  // Unified exclusion reason map for every non-annotation entity (empty when no part is selected so initial view shows 100% of drawing)
   const exclusionReasonMap = useMemo(() => {
     const map = new Map<string, string>();
-    if (!drawing.cadData) return map;
+    if (!drawing.cadData || !selectedView) return map;
 
     const f = selectedViewFilter;
     const exLayerSet = new Set(f.excludedLayerIds);
@@ -362,25 +478,25 @@ export function DrawingViewExtractorModal({
       if (ent.type === "text" || ent.type === "leader" || ent.type === "cloud" || ent.type === "hatch") {
         continue;
       }
-      if (selectedView && manualExcludedSet.has(ent.id)) {
+      if (manualExcludedSet.has(ent.id)) {
         map.set(ent.id, "個別除外");
         continue;
       }
       const attrs = getEntityEffectiveAttributes(ent, layerMap);
-      if (selectedView && exLayerSet.has(ent.layerId)) {
+      if (exLayerSet.has(ent.layerId)) {
         map.set(ent.id, `レイヤー「${attrs.layerName}」が除外設定`);
         continue;
       }
-      if (selectedView && exColorSet.has(attrs.color)) {
+      if (exColorSet.has(attrs.color)) {
         map.set(ent.id, `色 ${attrs.color} が除外設定`);
         continue;
       }
-      if (selectedView && exStyleSet.has(attrs.lineStyle)) {
+      if (exStyleSet.has(attrs.lineStyle)) {
         map.set(ent.id, `線種「${LINE_STYLE_LABELS[attrs.lineStyle] || attrs.lineStyle}」が除外設定`);
         continue;
       }
       let cat = classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
-      if (selectedView && promotedGridSet.has(ent.id) && cat !== "hatching") {
+      if (promotedGridSet.has(ent.id) && cat !== "hatching") {
         cat = "gridAxis";
       }
       if (cat === "hatching" && !f.includeHatching) {
@@ -397,9 +513,9 @@ export function DrawingViewExtractorModal({
         map.set(ent.id, "破線 / 点線が除外設定");
       } else if (cat === "design" && !f.includeDesignLines) {
         map.set(ent.id, "設計実線が除外設定");
-      } else if (selectedView && rightTab === "design" && cat === "gridAxis" && !f.includeGridAxes) {
+      } else if (rightTab === "design" && cat === "gridAxis" && !f.includeGridAxes) {
         map.set(ent.id, "通り芯（通り芯タブ管理）");
-      } else if (selectedView && rightTab === "grid" && cat === "gridAxis" && gridExcludedSet.has(ent.id)) {
+      } else if (rightTab === "grid" && cat === "gridAxis" && gridExcludedSet.has(ent.id)) {
         map.set(ent.id, "通り芯から除外");
       }
     }
@@ -495,19 +611,23 @@ export function DrawingViewExtractorModal({
         if (isActiveGrid) {
           entities.push({ ...ent, color: "#22d3ee", lineWidth: 2.2 });
         } else if (isExcluded) {
-          if (showExcludedGhosted) {
+          if (excludedDisplayMode === "show") {
+            entities.push({ ...ent, lineWidth: Math.max(1.2, ent.lineWidth || 1.2) });
+          } else if (excludedDisplayMode === "dim") {
             entities.push({ ...ent, color: "rgba(148, 163, 184, 0.22)", lineWidth: 0.6 });
           }
         } else {
           // Non-grid active design lines stay subtly visible as reference in Grid tab
-          entities.push({ ...ent, color: "rgba(148, 163, 184, 0.28)", lineWidth: 0.7 });
+          entities.push({ ...ent, color: "rgba(148, 163, 184, 0.34)", lineWidth: 0.8 });
         }
         continue;
       }
 
-      // Design tab (or sheet overview)
+      // Design tab (or full sheet overview)
       if (isExcluded) {
-        if (showExcludedGhosted) {
+        if (excludedDisplayMode === "show") {
+          entities.push({ ...ent, lineWidth: Math.max(1.4, ent.lineWidth || 1.4) });
+        } else if (excludedDisplayMode === "dim") {
           entities.push({ ...ent, color: "rgba(148, 163, 184, 0.22)", lineWidth: 0.6 });
         }
         continue;
@@ -528,7 +648,7 @@ export function DrawingViewExtractorModal({
     promotedGridSet,
     gridExcludedSet,
     manualExcludedSet,
-    showExcludedGhosted,
+    excludedDisplayMode,
     textDisplayMode,
   ]);
 
@@ -638,13 +758,15 @@ export function DrawingViewExtractorModal({
     };
   }, []);
 
-  // Live 3D preview scene
+  // Live 3D preview scene (includes cropped parts in this modal for previewing)
   const previewScene = useMemo(() => {
     const synthDrawing: ModelDrawingInput = {
       ...drawing,
       drawingViews: views,
     };
-    return build25DScene([synthDrawing], ALL_DISCIPLINES, new Set());
+    return build25DScene([synthDrawing], ALL_DISCIPLINES, new Set(), {
+      includeUnplacedParts: true,
+    });
   }, [drawing, views]);
 
   const [previewCamOverride, setPreviewCamOverride] = useState<Camera3D | null>(null);
@@ -806,6 +928,35 @@ export function DrawingViewExtractorModal({
       }
     }
 
+    // Pending adjustable crop rectangle with 8 handles (4 corners + 4 sides)
+    if (pendingCropBounds && !cleanupMode) {
+      const { rx, ry, rw, rh, handles } = getCropHandleScreenPoints(pendingCropBounds, vp);
+      ctx.save();
+      ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2.4;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+
+      const tag = `切り出し範囲 ${Math.round(pendingCropBounds.width)} × ${Math.round(pendingCropBounds.height)} mm（ハンドルで微調整）`;
+      ctx.font = "bold 11px sans-serif";
+      const tw = ctx.measureText(tag).width + 12;
+      ctx.fillStyle = "#0284c7";
+      ctx.fillRect(rx, Math.max(0, ry - 22), tw, 19);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(tag, rx + 6, Math.max(13, ry - 8));
+
+      for (const h of handles) {
+        const sz = 9;
+        ctx.fillStyle = "#ffffff";
+        ctx.strokeStyle = "#0284c7";
+        ctx.lineWidth = 2;
+        ctx.fillRect(h.x - sz / 2, h.y - sz / 2, sz, sz);
+        ctx.strokeRect(h.x - sz / 2, h.y - sz / 2, sz, sz);
+      }
+      ctx.restore();
+    }
+
     // Drag rectangle preview
     if (dragRectWorld) {
       const p1 = worldToScreen({ x: dragRectWorld.x, y: dragRectWorld.y + dragRectWorld.height }, vp);
@@ -844,6 +995,7 @@ export function DrawingViewExtractorModal({
     views,
     selectedView,
     selectedViewId,
+    pendingCropBounds,
     dragRectWorld,
   ]);
 
@@ -1051,210 +1203,9 @@ export function DrawingViewExtractorModal({
 
   const currentUndoCount = selectedView ? undoStack[selectedView.id]?.length || 0 : 0;
 
-  // Keyboard shortcuts
-  useEffect(() => {
-    const isEditable = (el: Element | null) => {
-      if (!el) return false;
-      const tag = el.tagName;
-      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (editingMetaId) {
-          setEditingMetaId(null);
-          setMetaDraft(null);
-          return;
-        }
-        setCleanupSelectedIds(new Set());
-        setPickedEntity(null);
-        return;
-      }
-      if (workspaceMode !== "crop" || isEditable(document.activeElement)) return;
-      if (
-        (e.key === "Delete" || e.key === "Backspace") &&
-        cleanupSelectedIds.size > 0 &&
-        !readOnly
-      ) {
-        e.preventDefault();
-        excludeIdsFromSelected(cleanupSelectedIds);
-        return;
-      }
-      if (
-        (e.ctrlKey || e.metaKey) &&
-        e.key.toLowerCase() === "z" &&
-        !e.shiftKey &&
-        currentUndoCount > 0 &&
-        !readOnly
-      ) {
-        e.preventDefault();
-        handleUndoCleanup();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    workspaceMode,
-    editingMetaId,
-    cleanupSelectedIds,
-    currentUndoCount,
-    readOnly,
-    excludeIdsFromSelected,
-    handleUndoCleanup,
-  ]);
-
-  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    const worldPt = screenToWorld({ x: sx, y: sy }, vp);
-
-    if (e.button === 1 || e.button === 2 || toolMode === "pan" || spacePanRef.current) {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      setIsPanning(true);
-      dragStateRef.current = {
-        kind: "pan",
-        startX: e.clientX,
-        startY: e.clientY,
-        origPanX: vp.panX,
-        origPanY: vp.panY,
-        moved: false,
-      };
-      return;
-    }
-
-    setPickedEntity(null);
-    if (readOnly) return;
-
-    if (
-      toolMode === "crop_new" ||
-      (toolMode === "crop_edit" && selectedView) ||
-      (toolMode === "cleanup_select" && selectedView)
-    ) {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      dragStateRef.current = {
-        kind: "rect",
-        startWorld: worldPt,
-        currWorld: worldPt,
-      };
-      setDragRectWorld({ x: worldPt.x, y: worldPt.y, width: 1, height: 1 });
-    }
-  };
-
-  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const ds = dragStateRef.current;
-    if (!ds) return;
-    if (ds.kind === "pan") {
-      const dx = e.clientX - ds.startX;
-      const dy = e.clientY - ds.startY;
-      if (!ds.moved && Math.hypot(dx, dy) > 4) ds.moved = true;
-      if (ds.moved) {
-        setVp((prev) => ({ ...prev, panX: ds.origPanX + dx, panY: ds.origPanY + dy }));
-      }
-      return;
-    }
-    const rect = e.currentTarget.getBoundingClientRect();
-    const worldPt = screenToWorld({ x: e.clientX - rect.left, y: e.clientY - rect.top }, vp);
-    ds.currWorld = worldPt;
-    setDragRectWorld({
-      x: Math.min(ds.startWorld.x, worldPt.x),
-      y: Math.min(ds.startWorld.y, worldPt.y),
-      width: Math.abs(worldPt.x - ds.startWorld.x),
-      height: Math.abs(worldPt.y - ds.startWorld.y),
-    });
-  };
-
-  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const ds = dragStateRef.current;
-    dragStateRef.current = null;
-    setIsPanning(false);
-    if (!ds) return;
-
-    if (ds.kind === "pan") {
-      if (!ds.moved && e.button === 0) {
-        const rect = e.currentTarget.getBoundingClientRect();
-        const sx = e.clientX - rect.left;
-        const sy = e.clientY - rect.top;
-        const worldPt = screenToWorld({ x: sx, y: sy }, vp);
-        const hit = findNearestEntityAtPoint(
-          displayCadData,
-          worldPt,
-          Math.max(4, 10 / Math.max(0.0005, vp.zoom))
-        );
-        if (hit) {
-          setPickedEntity({ info: hit, sx, sy });
-        } else {
-          setPickedEntity(null);
-        }
-      }
-      return;
-    }
-
-    const rectStartScreen = worldToScreen(ds.startWorld, vp);
-    const rectEndScreen = worldToScreen(ds.currWorld, vp);
-    const screenDragDist = Math.hypot(
-      rectEndScreen.x - rectStartScreen.x,
-      rectEndScreen.y - rectStartScreen.y
-    );
-
-    const bounds = {
-      x: Math.round(Math.min(ds.startWorld.x, ds.currWorld.x)),
-      y: Math.round(Math.min(ds.startWorld.y, ds.currWorld.y)),
-      width: Math.round(Math.abs(ds.currWorld.x - ds.startWorld.x)),
-      height: Math.round(Math.abs(ds.currWorld.y - ds.startWorld.y)),
-    };
-    setDragRectWorld(null);
-
-    if (toolMode === "cleanup_select" && selectedView) {
-      if (screenDragDist < 6) {
-        const rect = e.currentTarget.getBoundingClientRect();
-        const sx = e.clientX - rect.left;
-        const sy = e.clientY - rect.top;
-        const worldPt = screenToWorld({ x: sx, y: sy }, vp);
-        const hit = findNearestEntityAtPoint(
-          displayCadData,
-          worldPt,
-          Math.max(4, 12 / Math.max(0.0005, vp.zoom))
-        );
-        if (hit && (showExcludedGhosted || !manualExcludedSet.has(hit.entityId))) {
-          setCleanupSelectedIds((prev) => {
-            const next = e.shiftKey ? new Set(prev) : new Set<string>();
-            if (e.shiftKey && next.has(hit.entityId)) next.delete(hit.entityId);
-            else next.add(hit.entityId);
-            return next;
-          });
-          setHoverPreviewTarget(null);
-          setPickedEntity({ info: hit, sx, sy });
-        } else {
-          if (!e.shiftKey) setCleanupSelectedIds(new Set());
-          setHoverPreviewTarget(null);
-          setPickedEntity(null);
-        }
-      } else {
-        const rawHits = findEntitiesInWorldRect(
-          drawing.cadData,
-          bounds,
-          selectedView.cropBounds
-        ).filter((id) => !manualExcludedSet.has(id));
-        if (rawHits.length === 0) {
-          if (!e.shiftKey) setCleanupSelectedIds(new Set());
-          setNotice("指定範囲内に選択可能な要素はありませんでした。");
-        } else {
-          setCleanupSelectedIds((prev) => {
-            const next = e.shiftKey ? new Set(prev) : new Set<string>();
-            for (const id of rawHits) next.add(id);
-            return next;
-          });
-          setPickedEntity(null);
-          setNotice(
-            rightTab === "grid"
-              ? `${rawHits.length}件を選択中。「除外」または Delete キーで通り芯から除外できます。`
-              : `${rawHits.length}件を選択中。「除外」または Delete キーで消去できます。`
-          );
-        }
-      }
-      return;
-    }
-
+  const confirmPendingCrop = useCallback(() => {
+    if (!pendingCropBounds || readOnly) return;
+    const bounds = pendingCropBounds;
     if (bounds.width < 10 || bounds.height < 10) return;
 
     if (toolMode === "crop_edit" && selectedView) {
@@ -1263,14 +1214,16 @@ export function DrawingViewExtractorModal({
         cropBounds: bounds,
         partStatus: v.partStatus === "done" ? "done" : "selecting",
       }));
+      setPendingCropBounds(null);
+      setHoverCropHandle(null);
       setCleanupMode(true);
+      setRightTab("grid");
       setToolMode("cleanup_select");
       setVp(computeFitCropVp(canvasSize.w, canvasSize.h, bounds));
-      setNotice(`「${selectedView.label}」の範囲を更新し、選別画面へ切り替えました。`);
+      setNotice(`「${selectedView.label}」の範囲を更新し、通り芯選別画面へ切り替えました。`);
       return;
     }
 
-    // Create new model part & auto-enter zoomed selection mode
     const nextIdx = views.length + 1;
     const isFirstPlan = !views.some((v) => v.kind === "plan");
     const kind: DrawingViewKind = isFirstPlan ? "plan" : "section";
@@ -1320,14 +1273,315 @@ export function DrawingViewExtractorModal({
     };
     setViews((prev) => [...prev, created]);
     setSelectedViewId(created.id);
+    setPendingCropBounds(null);
+    setHoverCropHandle(null);
     setCleanupSelectedIds(new Set());
     setPickedEntity(null);
     setCleanupMode(true);
-    setRightTab("design");
+    setRightTab("grid");
     setToolMode("cleanup_select");
     setVp(computeFitCropVp(canvasSize.w, canvasSize.h, bounds));
     setNotice(
-      `パーツ「${created.label}」を切り出しました。右ペインの「設計実線」「通り芯」タブで選別してください。`
+      `パーツ「${created.label}」を追加しました。右ペインの「通り芯」「設計実線」タブで選別してください。`
+    );
+  }, [
+    pendingCropBounds,
+    readOnly,
+    toolMode,
+    selectedView,
+    updateSelectedView,
+    computeFitCropVp,
+    canvasSize.w,
+    canvasSize.h,
+    views,
+    drawing.id,
+    defaultSheetDenom,
+    setNotice,
+  ]);
+
+  const cancelPendingCrop = useCallback(() => {
+    setPendingCropBounds(null);
+    setHoverCropHandle(null);
+    setDragRectWorld(null);
+    if (selectedView) {
+      setCleanupMode(true);
+      setToolMode("cleanup_select");
+      setVp(computeFitCropVp(canvasSize.w, canvasSize.h, selectedView.cropBounds));
+    } else {
+      setCleanupMode(false);
+      setToolMode("pan");
+    }
+  }, [selectedView, computeFitCropVp, canvasSize.w, canvasSize.h]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const isEditable = (el: Element | null) => {
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (editingMetaId) {
+          setEditingMetaId(null);
+          setMetaDraft(null);
+          return;
+        }
+        if (pendingCropBounds || toolMode === "crop_new" || toolMode === "crop_edit") {
+          cancelPendingCrop();
+          return;
+        }
+        setCleanupSelectedIds(new Set());
+        setPickedEntity(null);
+        return;
+      }
+      if (workspaceMode !== "crop" || isEditable(document.activeElement)) return;
+      if (e.key === "Enter" && pendingCropBounds && !readOnly) {
+        e.preventDefault();
+        confirmPendingCrop();
+        return;
+      }
+      if (
+        (e.key === "Delete" || e.key === "Backspace") &&
+        cleanupSelectedIds.size > 0 &&
+        !readOnly
+      ) {
+        e.preventDefault();
+        excludeIdsFromSelected(cleanupSelectedIds);
+        return;
+      }
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "z" &&
+        !e.shiftKey &&
+        currentUndoCount > 0 &&
+        !readOnly
+      ) {
+        e.preventDefault();
+        handleUndoCleanup();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    workspaceMode,
+    editingMetaId,
+    pendingCropBounds,
+    toolMode,
+    cancelPendingCrop,
+    confirmPendingCrop,
+    cleanupSelectedIds,
+    currentUndoCount,
+    readOnly,
+    excludeIdsFromSelected,
+    handleUndoCleanup,
+  ]);
+
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const worldPt = screenToWorld({ x: sx, y: sy }, vp);
+
+    if (e.button === 1 || e.button === 2 || toolMode === "pan" || spacePanRef.current) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setIsPanning(true);
+      dragStateRef.current = {
+        kind: "pan",
+        startX: e.clientX,
+        startY: e.clientY,
+        origPanX: vp.panX,
+        origPanY: vp.panY,
+        moved: false,
+      };
+      return;
+    }
+
+    setPickedEntity(null);
+    if (readOnly) return;
+
+    if (
+      (toolMode === "crop_new" || (toolMode === "crop_edit" && selectedView)) &&
+      pendingCropBounds
+    ) {
+      const hitHandle = hitTestCropBoundsHandle(sx, sy, pendingCropBounds, vp);
+      if (hitHandle) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragStateRef.current = {
+          kind: "crop_handle",
+          handle: hitHandle,
+          startWorld: worldPt,
+          origBounds: { ...pendingCropBounds },
+        };
+        return;
+      }
+    }
+
+    if (
+      toolMode === "crop_new" ||
+      (toolMode === "crop_edit" && selectedView) ||
+      (toolMode === "cleanup_select" && selectedView)
+    ) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragStateRef.current = {
+        kind: "rect",
+        startWorld: worldPt,
+        currWorld: worldPt,
+      };
+      setDragRectWorld({ x: worldPt.x, y: worldPt.y, width: 1, height: 1 });
+    }
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const ds = dragStateRef.current;
+
+    if (!ds) {
+      if (
+        (toolMode === "crop_new" || toolMode === "crop_edit") &&
+        pendingCropBounds &&
+        !spacePanRef.current
+      ) {
+        const hitH = hitTestCropBoundsHandle(sx, sy, pendingCropBounds, vp);
+        setHoverCropHandle((prev) => (prev === hitH ? prev : hitH));
+      } else if (hoverCropHandle !== null) {
+        setHoverCropHandle(null);
+      }
+      return;
+    }
+
+    if (ds.kind === "pan") {
+      const dx = e.clientX - ds.startX;
+      const dy = e.clientY - ds.startY;
+      if (!ds.moved && Math.hypot(dx, dy) > 4) ds.moved = true;
+      if (ds.moved) {
+        setVp((prev) => ({ ...prev, panX: ds.origPanX + dx, panY: ds.origPanY + dy }));
+      }
+      return;
+    }
+
+    const worldPt = screenToWorld({ x: sx, y: sy }, vp);
+    if (ds.kind === "crop_handle") {
+      setPendingCropBounds(
+        applyCropHandleDrag(ds.origBounds, ds.handle, ds.startWorld, worldPt)
+      );
+      return;
+    }
+
+    ds.currWorld = worldPt;
+    setDragRectWorld({
+      x: Math.min(ds.startWorld.x, worldPt.x),
+      y: Math.min(ds.startWorld.y, worldPt.y),
+      width: Math.abs(worldPt.x - ds.startWorld.x),
+      height: Math.abs(worldPt.y - ds.startWorld.y),
+    });
+  };
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const ds = dragStateRef.current;
+    dragStateRef.current = null;
+    setIsPanning(false);
+    if (!ds) return;
+
+    if (ds.kind === "crop_handle") {
+      return;
+    }
+
+    if (ds.kind === "pan") {
+      // Only allow clicking individual entities when a part is selected (initial unselected view is strictly pan/zoom only)
+      if (!ds.moved && e.button === 0 && selectedView) {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        const worldPt = screenToWorld({ x: sx, y: sy }, vp);
+        const hit = findNearestEntityAtPoint(
+          displayCadData,
+          worldPt,
+          Math.max(4, 10 / Math.max(0.0005, vp.zoom))
+        );
+        if (hit) {
+          setPickedEntity({ info: hit, sx, sy });
+        } else {
+          setPickedEntity(null);
+        }
+      }
+      return;
+    }
+
+    const rectStartScreen = worldToScreen(ds.startWorld, vp);
+    const rectEndScreen = worldToScreen(ds.currWorld, vp);
+    const screenDragDist = Math.hypot(
+      rectEndScreen.x - rectStartScreen.x,
+      rectEndScreen.y - rectStartScreen.y
+    );
+
+    const bounds = {
+      x: Math.round(Math.min(ds.startWorld.x, ds.currWorld.x)),
+      y: Math.round(Math.min(ds.startWorld.y, ds.currWorld.y)),
+      width: Math.round(Math.abs(ds.currWorld.x - ds.startWorld.x)),
+      height: Math.round(Math.abs(ds.currWorld.y - ds.startWorld.y)),
+    };
+    setDragRectWorld(null);
+
+    if (toolMode === "cleanup_select" && selectedView) {
+      if (screenDragDist < 6) {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+        const worldPt = screenToWorld({ x: sx, y: sy }, vp);
+        const hit = findNearestEntityAtPoint(
+          displayCadData,
+          worldPt,
+          Math.max(4, 12 / Math.max(0.0005, vp.zoom))
+        );
+        if (hit && (excludedDisplayMode !== "hide" || !manualExcludedSet.has(hit.entityId))) {
+          setCleanupSelectedIds((prev) => {
+            const next = e.shiftKey ? new Set(prev) : new Set<string>();
+            if (e.shiftKey && next.has(hit.entityId)) next.delete(hit.entityId);
+            else next.add(hit.entityId);
+            return next;
+          });
+          setHoverPreviewTarget(null);
+          setPickedEntity({ info: hit, sx, sy });
+        } else {
+          if (!e.shiftKey) setCleanupSelectedIds(new Set());
+          setHoverPreviewTarget(null);
+          setPickedEntity(null);
+        }
+      } else {
+        const rawHits = findEntitiesInWorldRect(
+          drawing.cadData,
+          bounds,
+          selectedView.cropBounds
+        ).filter((id) => !manualExcludedSet.has(id));
+        if (rawHits.length === 0) {
+          if (!e.shiftKey) setCleanupSelectedIds(new Set());
+          setNotice("指定範囲内に選択可能な要素はありませんでした。");
+        } else {
+          setCleanupSelectedIds((prev) => {
+            const next = e.shiftKey ? new Set(prev) : new Set<string>();
+            for (const id of rawHits) next.add(id);
+            return next;
+          });
+          setPickedEntity(null);
+          setNotice(
+            rightTab === "grid"
+              ? `${rawHits.length}件を選択中。「除外」または Delete キーで通り芯から除外できます。`
+              : `${rawHits.length}件を選択中。「除外」または Delete キーで消去できます。`
+          );
+        }
+      }
+      return;
+    }
+
+    if (bounds.width < 10 || bounds.height < 10) return;
+
+    // Stage crop rectangle with 8 handles so user can fine-tune before confirming
+    setPendingCropBounds(bounds);
+    setNotice(
+      "四辺または四隅のハンドルをドラッグして範囲を微調整し、「切り出しを確定」（Enter）で追加してください。"
     );
   };
 
@@ -1407,30 +1661,46 @@ export function DrawingViewExtractorModal({
   };
 
   const startAddPart = () => {
+    setSelectedViewId(null);
     setCleanupMode(false);
     setCleanupSelectedIds(new Set());
     setPickedEntity(null);
+    setPendingCropBounds(null);
+    setHoverCropHandle(null);
     setToolMode("crop_new");
     setVp(computeFitBoundsVp(canvasSize.w, canvasSize.h, computeDocBounds(drawing)));
-    setNotice("元図面上でドラッグして新しいモデルパーツの範囲を切り出してください。");
+    setNotice("モデルパーツ切り出しモード：元図面をドラッグして範囲を指定し、ハンドルで微調整して確定してください。");
+  };
+
+  const handleCursorForCrop = (h: CropHandleKind | null): string | null => {
+    if (!h) return null;
+    if (h === "nw" || h === "se") return "cursor-nwse-resize";
+    if (h === "ne" || h === "sw") return "cursor-nesw-resize";
+    if (h === "n" || h === "s") return "cursor-ns-resize";
+    if (h === "e" || h === "w") return "cursor-ew-resize";
+    return "cursor-move";
   };
 
   const cursorClass = isPanning
     ? "cursor-grabbing"
     : toolMode === "pan" || spacePressed
       ? "cursor-grab"
-      : "cursor-cell";
+      : handleCursorForCrop(hoverCropHandle) || "cursor-cell";
 
   const guideText =
     toolMode === "crop_new"
-      ? "範囲指定中: 元図面を左ドラッグして新しいモデルパーツを切り出します"
+      ? pendingCropBounds
+        ? "モデルパーツ切り出し: 四辺と四隅のハンドルで範囲を微調整し、「切り出しを確定」(Enter) を押してください"
+        : "モデルパーツ切り出し: 元図面を左ドラッグして新しいパーツの矩形範囲を指定します"
       : toolMode === "crop_edit"
-        ? "範囲再指定: 左ドラッグで選択中パーツの範囲を更新します"
+        ? "範囲微調整: ハンドルをドラッグして範囲を調整し、「範囲を更新」(Enter) で確定します"
         : toolMode === "cleanup_select"
           ? rightTab === "grid"
             ? `通り芯選別: 1クリックで通り芯の採用/除外、範囲選択で一括除外 | 選択中 ${cleanupSelectedIds.size}件`
             : `設計実線選別: 1クリックまたは範囲囲みで不要線を選択し Delete/除外 | 選択中 ${cleanupSelectedIds.size}件`
-          : "移動モード: 左ドラッグで移動 | ホイール拡大縮小 | 1クリックで同属性切替";
+          : selectedView
+            ? "移動モード: 左ドラッグで移動 | ホイール拡大縮小 | 1クリックで同属性切替"
+            : "閲覧と移動モード: 左ドラッグで移動 | ホイール拡大縮小 | 左ペインの「+ パーツを追加」から切り出し開始";
 
   return (
     <div
@@ -1443,7 +1713,7 @@ export function DrawingViewExtractorModal({
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 font-bold text-sm text-white">
               <Crop className="h-4 w-4 text-sky-400" />
-              <span>モデルパーツ編集</span>
+              <span>モデルパーツ管理</span>
             </span>
             {allDrawings && allDrawings.length > 1 && onSelectDrawing ? (
               <select
@@ -1560,8 +1830,10 @@ export function DrawingViewExtractorModal({
             onEditPart={(_dId, vId) => {
               const target = views.find((item) => item.id === vId);
               setSelectedViewId(vId);
+              setPendingCropBounds(null);
               setWorkspaceMode("crop");
               setCleanupMode(true);
+              setRightTab("grid");
               setToolMode("cleanup_select");
               if (target) setVp(computeFitCropVp(canvasSize.w, canvasSize.h, target.cropBounds));
             }}
@@ -1659,7 +1931,7 @@ export function DrawingViewExtractorModal({
                   <div className="rounded-lg border border-dashed border-slate-700 p-3 text-[11px] text-slate-400 space-y-2">
                     <p>まだモデルパーツがありません。</p>
                     <p className="text-[10px] text-slate-500">
-                      中央の元図面をドラッグして必要な範囲を切り出してください。
+                      右上の「+ パーツを追加」を押して、必要な範囲を切り出してください。
                     </p>
                   </div>
                 ) : (
@@ -1682,9 +1954,12 @@ export function DrawingViewExtractorModal({
                         data-testid={`extractor-part-card-${v.id}`}
                         onClick={() => {
                           setSelectedViewId(v.id);
+                          setPendingCropBounds(null);
+                          setHoverCropHandle(null);
                           setCleanupSelectedIds(new Set());
                           setPickedEntity(null);
                           setCleanupMode(true);
+                          setRightTab("grid");
                           setToolMode("cleanup_select");
                           setVp(computeFitCropVp(canvasSize.w, canvasSize.h, v.cropBounds));
                         }}
@@ -1807,6 +2082,8 @@ export function DrawingViewExtractorModal({
                     disabled={!selectedView}
                     onClick={() => {
                       if (!selectedView) return;
+                      setPendingCropBounds(null);
+                      setHoverCropHandle(null);
                       setCleanupMode(true);
                       setToolMode("cleanup_select");
                       setVp(computeFitCropVp(canvasSize.w, canvasSize.h, selectedView.cropBounds));
@@ -1826,7 +2103,11 @@ export function DrawingViewExtractorModal({
                     type="button"
                     data-testid="extractor-tool-pan"
                     aria-pressed={toolMode === "pan"}
-                    onClick={() => setToolMode("pan")}
+                    onClick={() => {
+                      setPendingCropBounds(null);
+                      setHoverCropHandle(null);
+                      setToolMode("pan");
+                    }}
                     className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold transition ${
                       toolMode === "pan"
                         ? "bg-blue-600 text-white ring-1 ring-white/70"
@@ -1845,6 +2126,8 @@ export function DrawingViewExtractorModal({
                       if (!selectedView) return;
                       setCleanupMode(false);
                       setCleanupSelectedIds(new Set());
+                      setPickedEntity(null);
+                      setPendingCropBounds({ ...selectedView.cropBounds });
                       setToolMode("crop_edit");
                       setVp(computeFitBoundsVp(canvasSize.w, canvasSize.h, computeDocBounds(drawing)));
                     }}
@@ -1857,6 +2140,36 @@ export function DrawingViewExtractorModal({
                     <Crop className="h-3 w-3" />
                     <span>範囲指定</span>
                   </button>
+
+                  {(toolMode === "crop_new" || toolMode === "crop_edit") && !readOnly && (
+                    <div
+                      data-testid="crop-confirm-bar"
+                      className="inline-flex items-center gap-1 ml-1 rounded-md border border-sky-600/80 bg-sky-950/70 px-2 py-0.5"
+                    >
+                      <span className="font-bold text-sky-300 text-[10px]">
+                        {toolMode === "crop_new" ? "モデルパーツ切り出し" : "範囲微調整"}
+                      </span>
+                      {pendingCropBounds && (
+                        <button
+                          type="button"
+                          data-testid="confirm-crop-part-btn"
+                          onClick={confirmPendingCrop}
+                          className="inline-flex items-center gap-0.5 rounded bg-emerald-600 hover:bg-emerald-500 px-2 py-0.5 text-[10px] font-bold text-white"
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>{toolMode === "crop_new" ? "切り出しを確定" : "範囲を更新"}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="cancel-crop-part-btn"
+                        onClick={cancelPendingCrop}
+                        className="rounded bg-slate-800 hover:bg-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300"
+                      >
+                        キャンセル
+                      </button>
+                    </div>
+                  )}
 
                   {selectedView && !readOnly && (
                     <>
@@ -1903,21 +2216,27 @@ export function DrawingViewExtractorModal({
                   <button
                     type="button"
                     data-testid="toggle-show-excluded"
-                    aria-pressed={showExcludedGhosted}
-                    onClick={() => setShowExcludedGhosted((v) => !v)}
+                    onClick={() =>
+                      setExcludedDisplayMode((prev) => {
+                        const idx = EXCLUDED_MODE_ORDER.indexOf(prev);
+                        return EXCLUDED_MODE_ORDER[(idx + 1) % EXCLUDED_MODE_ORDER.length];
+                      })
+                    }
                     className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold transition ${
-                      showExcludedGhosted
-                        ? "bg-amber-600/90 text-white"
-                        : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                      excludedDisplayMode === "show"
+                        ? "bg-sky-700 text-white"
+                        : excludedDisplayMode === "dim"
+                          ? "bg-amber-600/90 text-white"
+                          : "bg-slate-900 border border-slate-700 text-slate-400"
                     }`}
-                    title="除外済みの線分を薄いグレーで一時表示して確認や復元ができます"
+                    title="除外済み要素の表示切替（表示 / 薄く表示 / 消す）"
                   >
-                    {showExcludedGhosted ? (
-                      <Eye className="h-3 w-3" />
-                    ) : (
+                    {excludedDisplayMode === "hide" ? (
                       <EyeOff className="h-3 w-3" />
+                    ) : (
+                      <Eye className="h-3 w-3" />
                     )}
-                    <span>除外済みを薄く表示</span>
+                    <span>除外済み：{EXCLUDED_MODE_LABELS[excludedDisplayMode]}</span>
                   </button>
                   <button
                     type="button"
@@ -2315,29 +2634,12 @@ export function DrawingViewExtractorModal({
               </div>
             </div>
 
-            {/* RIGHT PANE: Slim 2-Tab Operations Panel (設計実線 / 通り芯) */}
+            {/* RIGHT PANE: Slim 2-Tab Operations Panel (通り芯 [左] / 設計実線 [右]) */}
             <aside
               data-testid="extractor-right-ops-pane"
               className="w-[264px] shrink-0 border-l border-slate-800 bg-slate-900 flex flex-col min-h-0 text-xs"
             >
               <div className="shrink-0 grid grid-cols-2 border-b border-slate-800 font-bold text-[11px]">
-                <button
-                  type="button"
-                  data-testid="extractor-tab-design"
-                  aria-pressed={rightTab === "design"}
-                  onClick={() => {
-                    setRightTab("design");
-                    setCleanupSelectedIds(new Set());
-                    setPickedEntity(null);
-                  }}
-                  className={`py-2.5 border-b-2 transition ${
-                    rightTab === "design"
-                      ? "border-sky-500 text-sky-300 bg-sky-950/25"
-                      : "border-transparent text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  設計実線
-                </button>
                 <button
                   type="button"
                   data-testid="extractor-tab-grid"
@@ -2355,12 +2657,29 @@ export function DrawingViewExtractorModal({
                 >
                   通り芯
                 </button>
+                <button
+                  type="button"
+                  data-testid="extractor-tab-design"
+                  aria-pressed={rightTab === "design"}
+                  onClick={() => {
+                    setRightTab("design");
+                    setCleanupSelectedIds(new Set());
+                    setPickedEntity(null);
+                  }}
+                  className={`py-2.5 border-b-2 transition ${
+                    rightTab === "design"
+                      ? "border-sky-500 text-sky-300 bg-sky-950/25"
+                      : "border-transparent text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  設計実線
+                </button>
               </div>
 
               <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
                 {!selectedView ? (
                   <p className="text-[11px] text-slate-400 leading-relaxed">
-                    左ペインでモデルパーツを選択するか、中央の元図面をドラッグしてパーツを切り出してください。
+                    左ペインでモデルパーツを選択するか、「+ パーツを追加」から必要な範囲を切り出してください。
                   </p>
                 ) : rightTab === "design" ? (
                   /* TAB 1: 設計実線 */
@@ -2602,19 +2921,21 @@ export function DrawingViewExtractorModal({
                       );
                     })()}
 
-                    <div className="pt-2 border-t border-slate-800">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRightTab("grid");
-                          setCleanupSelectedIds(new Set());
-                          setPickedEntity(null);
-                        }}
-                        className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-cyan-700 hover:bg-cyan-600 px-3 py-1.5 text-[11px] font-bold text-white"
-                      >
-                        <span>設計実線を確定して通り芯へ</span>
-                      </button>
-                    </div>
+                    {!readOnly && (
+                      <div className="pt-2 border-t border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateSelectedView((v) => ({ ...v, partStatus: "done" }));
+                            setNotice(`パーツ「${selectedView.label}」を完了にしました。`);
+                          }}
+                          className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-white"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>選別を完了（パーツ完了）</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   /* TAB 2: 通り芯 */
@@ -2742,7 +3063,18 @@ export function DrawingViewExtractorModal({
                     )}
 
                     {!readOnly && (
-                      <div className="pt-2 border-t border-slate-800">
+                      <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRightTab("design");
+                            setCleanupSelectedIds(new Set());
+                            setPickedEntity(null);
+                          }}
+                          className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-[11px] font-bold text-white"
+                        >
+                          <span>通り芯を確定して設計実線へ</span>
+                        </button>
                         <button
                           type="button"
                           data-testid="extractor-confirm-part-btn"

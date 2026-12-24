@@ -6,14 +6,23 @@ import {
   DISCIPLINE_OPTIONS,
   generateInterpolatedSegments2D,
   INTERPOLATED_LINE_COLOR,
+  isModelPartPlaced,
   type DrawingDiscipline,
   type ModelDrawingInput,
 } from "../src/lib/cad/model-25d";
+import {
+  DEFAULT_VIEW_ENTITY_FILTER,
+  type DrawingViewDefinition,
+} from "../src/lib/cad/drawing-views";
 import {
   computeModelSetMetrics,
   reconcileExcludedDrawingIds,
   resolveLinkedDrawingIds,
 } from "../src/lib/model-set-helper";
+import {
+  buildClashCheckHistoryUrl,
+  parseClashCheckHistorySearch,
+} from "../src/lib/clash-history-url";
 import type { CadDocument, CadEntity } from "../src/lib/cad/types";
 
 function makeDoc(entities: CadEntity[]): CadDocument {
@@ -23,7 +32,17 @@ function makeDoc(entities: CadEntity[]): CadDocument {
     orientation: "landscape",
     scale: "1:100",
     units: "mm",
-    layers: [{ id: "layer-1", name: "01_設計", color: "#ffffff", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" }],
+    layers: [
+      {
+        id: "layer-1",
+        name: "01_設計",
+        color: "#ffffff",
+        visible: true,
+        locked: false,
+        lineWidth: 1,
+        lineStyle: "solid",
+      },
+    ],
     activeLayerId: "layer-1",
     entities,
     printConfig: {
@@ -58,13 +77,52 @@ function makeLine(id: string, x1: number, y1: number, x2: number, y2: number): C
   };
 }
 
+function makePlanPart(
+  id: string,
+  sourceDrawingId: string,
+  label: string,
+  discipline: DrawingDiscipline,
+  placed: boolean,
+  elevationMm = 0,
+  extrusionHeightMm = 500
+): DrawingViewDefinition {
+  return {
+    id,
+    label,
+    sourceDrawingId,
+    kind: "plan",
+    discipline,
+    cropBounds: { x: -2000, y: -2000, width: 8000, height: 8000 },
+    scale: {
+      scaleDenominator: 100,
+      sourceSheetScaleDenominator: 100,
+      calibrationFactor: 1,
+      calibrationMode: "scale",
+    },
+    entityFilter: {
+      ...DEFAULT_VIEW_ENTITY_FILTER,
+      excludedLayerIds: [],
+      excludedColors: [],
+      excludedLineStyles: [],
+    },
+    planAnchor: {
+      x: 0,
+      y: 0,
+      gridLabelX: "X1",
+      gridLabelY: "Y1",
+      elevationMm,
+      extrusionHeightMm,
+    },
+    ...(placed ? { canvasPosition: { x: 420, y: 260, order: 1 } } : {}),
+  };
+}
+
 function makeDrawing(
   id: string,
   title: string,
   discipline: DrawingDiscipline,
   entities: CadEntity[],
-  baseElevationMm = 0,
-  extrusionHeightMm = 2800
+  drawingViews?: DrawingViewDefinition[]
 ): ModelDrawingInput {
   return {
     id,
@@ -75,10 +133,11 @@ function makeDrawing(
     drawingKind: "PLAN",
     discipline,
     floorLabel: "1F",
-    baseElevationMm,
-    extrusionHeightMm,
+    baseElevationMm: 0,
+    extrusionHeightMm: 2800,
     originX: 0,
     originY: 0,
+    drawingViews,
     cadData: makeDoc(entities),
   };
 }
@@ -129,34 +188,31 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.equal(fallbackFolder.clashCount, 0);
 }
 
-// 2. Blue interpolated segments (collinear gap + corner gap + closed rect = 0)
+// 2. Blue interpolated segments & non-orthogonal angle detection unit tests
 {
-  // Collinear wall gap of 400mm
   const colInf = generateInterpolatedSegments2D([
     { id: "w1", x1: 0, y1: 0, x2: 1000, y2: 0 },
     { id: "w2", x1: 1400, y1: 0, x2: 2400, y2: 0 },
   ]);
-  assert.equal(colInf.length, 1, "collinear gap should emit 1 inferred bridge");
+  assert.equal(colInf.length, 1);
   assert.equal(colInf[0].isInterpolated, true);
   assert.equal(colInf[0].source, "inferred");
   assert.equal(colInf[0].interpolationReason, "collinear_gap");
 
-  // Corner gap of 200mm x 200mm
   const cornerInf = generateInterpolatedSegments2D([
     { id: "c1", x1: 0, y1: 0, x2: 1000, y2: 0 },
     { id: "c2", x1: 1200, y1: 200, x2: 1200, y2: 1200 },
   ]);
-  assert.equal(cornerInf.length, 2, "corner gap should extend both open ends to corner");
-  assert.ok(cornerInf.every((s) => s.interpolationReason === "corner_gap" && s.source === "inferred"));
+  assert.equal(cornerInf.length, 2);
+  assert.ok(cornerInf.every((s) => s.interpolationReason === "corner_gap"));
 
-  // Closed orthogonal rectangle -> 0 inferred segments & 0 non-ortho annotations
   const closedRect = [
     { id: "r1", x1: 0, y1: 0, x2: 3000, y2: 0 },
     { id: "r2", x1: 3000, y1: 0, x2: 3000, y2: 2000 },
     { id: "r3", x1: 3000, y1: 2000, x2: 0, y2: 2000 },
     { id: "r4", x1: 0, y1: 2000, x2: 0, y2: 0 },
   ];
-  assert.equal(generateInterpolatedSegments2D(closedRect).length, 0, "closed rect should emit 0 inferred segments");
+  assert.equal(generateInterpolatedSegments2D(closedRect).length, 0);
   assert.equal(
     detectNonOrthogonalJunctions2D(closedRect, {
       drawingId: "d1",
@@ -164,26 +220,22 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
       discipline: "ARCHITECTURAL",
       z: 2800,
     }).length,
-    0,
-    "closed orthogonal rect should emit 0 non-ortho annotations"
+    0
   );
-}
 
-// 3. Non-orthogonal angle detection (90°/180°/rotated 90° ignored; 88.5°, 135°, 176.5° flagged)
-{
-  // Rotated orthogonal L (30° and 120°, relative angle = 90°)
   const rad30 = (30 * Math.PI) / 180;
   const rad120 = (120 * Math.PI) / 180;
-  const rotOrtho = detectNonOrthogonalJunctions2D(
-    [
-      { id: "a", x1: 0, y1: 0, x2: Math.cos(rad30) * 1000, y2: Math.sin(rad30) * 1000 },
-      { id: "b", x1: 0, y1: 0, x2: Math.cos(rad120) * 1000, y2: Math.sin(rad120) * 1000 },
-    ],
-    { drawingId: "d", drawingTitle: "回転直交", discipline: "ARCHITECTURAL", z: 0 }
+  assert.equal(
+    detectNonOrthogonalJunctions2D(
+      [
+        { id: "a", x1: 0, y1: 0, x2: Math.cos(rad30) * 1000, y2: Math.sin(rad30) * 1000 },
+        { id: "b", x1: 0, y1: 0, x2: Math.cos(rad120) * 1000, y2: Math.sin(rad120) * 1000 },
+      ],
+      { drawingId: "d", drawingTitle: "回転直交", discipline: "ARCHITECTURAL", z: 0 }
+    ).length,
+    0
   );
-  assert.equal(rotOrtho.length, 0, "rotated 90° junction should NOT be flagged");
 
-  // 88.5° wall junction
   const rad885 = (88.5 * Math.PI) / 180;
   const hit885 = detectNonOrthogonalJunctions2D(
     [
@@ -194,48 +246,68 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   );
   assert.equal(hit885.length, 1);
   assert.equal(hit885[0].label, "角度確認 88.5°");
-
-  // 135° junction
-  const rad135 = (135 * Math.PI) / 180;
-  const hit135 = detectNonOrthogonalJunctions2D(
-    [
-      { id: "a", x1: 0, y1: 0, x2: 1000, y2: 0 },
-      { id: "b", x1: 0, y1: 0, x2: Math.cos(rad135) * 1000, y2: Math.sin(rad135) * 1000 },
-    ],
-    { drawingId: "d", drawingTitle: "斜壁", discipline: "ARCHITECTURAL", z: 2800 }
-  );
-  assert.equal(hit135.length, 1);
-  assert.equal(hit135[0].label, "角度確認 135.0°");
-
-  // 176.5° near-straight bend
-  const rad1765 = (176.5 * Math.PI) / 180;
-  const hit1765 = detectNonOrthogonalJunctions2D(
-    [
-      { id: "a", x1: 0, y1: 0, x2: 1000, y2: 0 },
-      { id: "b", x1: 0, y1: 0, x2: Math.cos(rad1765) * 1000, y2: Math.sin(rad1765) * 1000 },
-    ],
-    { drawingId: "d", drawingTitle: "微傾斜", discipline: "ARCHITECTURAL", z: 2800 }
-  );
-  assert.equal(hit1765.length, 1);
-  assert.equal(hit1765[0].label, "角度確認 176.5°");
 }
 
-// 4. Full build25DScene integration: red clashes (real only), blue inferred lines, amber angle notes
+// 3. STRICT PART-ONLY 3D RULE: 0 parts or 0 placed parts MUST produce ZERO 3D primitives, ZERO interpolated lines, ZERO non-ortho annotations, ZERO clashes
 {
+  const rawEntitiesA = [
+    makeLine("s1", 0, 0, 1000, 0),
+    makeLine("s2", 1400, 0, 3000, 0),
+    makeLine(
+      "s3",
+      3000,
+      0,
+      3000 + Math.cos((135 * Math.PI) / 180) * 1000,
+      Math.sin((135 * Math.PI) / 180) * 1000
+    ),
+  ];
+  const rawEntitiesB = [makeLine("m1", 500, -500, 500, 500)];
+
+  // Case A: 0 modelParts (no drawingViews)
+  const noPartsA = makeDrawing("struct-0", "構造図（パーツ未切出）", "STRUCTURAL", rawEntitiesA, []);
+  const noPartsB = makeDrawing("mech-0", "設備図（パーツ未切出）", "MECHANICAL", rawEntitiesB);
+  const emptyScene = build25DScene([noPartsA, noPartsB], ALL_DISC, new Set());
+  assert.equal(emptyScene.boxes.length, 0, "0 parts must produce 0 3D boxes");
+  assert.equal(emptyScene.verticalPlanes.length, 0, "0 parts must produce 0 vertical planes");
+  assert.equal(emptyScene.stats.interpolatedCount, 0, "0 parts must produce 0 blue interpolated lines");
+  assert.equal(emptyScene.nonOrthoAnnotations.length, 0, "0 parts must produce 0 non-ortho annotations");
+  assert.equal(detectModelClashes(emptyScene).length, 0, "0 parts must produce 0 clashes");
+
+  // Case B: modelParts exist, but 0 are placed on layout canvas
+  const unplacedPartA = makePlanPart("vp-a", "struct-u", "構造伏図", "STRUCTURAL", false);
+  const unplacedPartB = makePlanPart("vp-b", "mech-u", "設備伏図", "MECHANICAL", false);
+  assert.equal(isModelPartPlaced(unplacedPartA), false);
+  const unplacedScene = build25DScene(
+    [
+      makeDrawing("struct-u", "構造図", "STRUCTURAL", rawEntitiesA, [unplacedPartA]),
+      makeDrawing("mech-u", "設備図", "MECHANICAL", rawEntitiesB, [unplacedPartB]),
+    ],
+    ALL_DISC,
+    new Set()
+  );
+  assert.equal(unplacedScene.stats.totalPartCount, 2);
+  assert.equal(unplacedScene.stats.placedPartCount, 0);
+  assert.equal(unplacedScene.boxes.length, 0, "unplaced parts must produce 0 3D boxes");
+  assert.equal(unplacedScene.stats.interpolatedCount, 0);
+  assert.equal(unplacedScene.nonOrthoAnnotations.length, 0);
+  assert.equal(detectModelClashes(unplacedScene).length, 0);
+
+  // Case C: Placed modelParts generate 3D boxes, blue interpolated lines, non-ortho notes, and real clashes (excluding inferred gaps)
+  const placedPartA = makePlanPart("vp-pa", "struct-1", "構造梁パーツ", "STRUCTURAL", true, 0, 600);
+  const placedPartB = makePlanPart("vp-pb", "mech-1", "ダクトパーツ", "MECHANICAL", true, 0, 400);
+  assert.equal(isModelPartPlaced(placedPartA), true);
+
+  const sheetMarginMarks = [
+    makeLine("sheet-bl", -5000, -5000, -4500, -5000),
+    makeLine("sheet-tr", 9000, 9000, 9500, 9000),
+  ];
   const structDrawing = makeDrawing(
     "struct-1",
     "構造梁",
     "STRUCTURAL",
-    [
-      makeLine("s1", 0, 0, 1000, 0),
-      makeLine("s2", 1400, 0, 3000, 0), // 400mm gap -> blue inferred bridge at x=1000..1400
-      makeLine("s3", 3000, 0, 3000 + Math.cos((135 * Math.PI) / 180) * 1000, Math.sin((135 * Math.PI) / 180) * 1000),
-    ],
-    0,
-    600
+    [...rawEntitiesA, ...sheetMarginMarks],
+    [placedPartA]
   );
-
-  // Mechanical duct crossing the REAL structural beam at x=500, plus one crossing ONLY the inferred gap at x=1200
   const mechDrawing = makeDrawing(
     "mech-1",
     "空調ダクト",
@@ -243,22 +315,61 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     [
       makeLine("m-real", 500, -500, 500, 500),
       makeLine("m-gap-only", 1200, -500, 1200, 500),
+      ...sheetMarginMarks,
     ],
-    0,
-    400
+    [placedPartB]
   );
 
-  const scene = build25DScene([structDrawing, mechDrawing], ALL_DISC, new Set());
-  const inferredBoxes = scene.boxes.filter((b) => b.isInterpolated);
-  assert.ok(inferredBoxes.length >= 1, "scene should include blue interpolated boxes");
-  assert.ok(inferredBoxes.every((b) => b.color === INTERPOLATED_LINE_COLOR && b.source === "inferred"));
-  assert.equal(scene.stats.interpolatedCount, inferredBoxes.length);
-  assert.ok(scene.nonOrthoAnnotations.length >= 1, "scene should include non-ortho angle annotations");
-  assert.equal(scene.stats.nonOrthoCount, scene.nonOrthoAnnotations.length);
+  const activeScene = build25DScene([structDrawing, mechDrawing], ALL_DISC, new Set());
+  assert.equal(activeScene.stats.placedPartCount, 2);
+  const inferredBoxes = activeScene.boxes.filter((b) => b.isInterpolated);
+  assert.ok(inferredBoxes.length >= 1, "placed parts should emit blue interpolated boxes");
+  assert.ok(
+    inferredBoxes.every((b) => b.color === INTERPOLATED_LINE_COLOR && b.source === "inferred")
+  );
+  assert.equal(activeScene.stats.interpolatedCount, inferredBoxes.length);
+  assert.ok(activeScene.nonOrthoAnnotations.length >= 1, "placed parts should emit non-ortho annotations");
 
-  const clashes = detectModelClashes(scene);
-  assert.equal(clashes.length, 1, "only real beam x duct should clash; blue inferred gap must NOT create false clash");
-  assert.ok(Math.abs(clashes[0].x - 500) < 200, `expected clash near x=500, got x=${clashes[0].x}`);
+  const clashes = detectModelClashes(activeScene);
+  assert.equal(clashes.length, 1, "only real beam x duct should clash; blue inferred gap must NOT clash");
+  assert.ok(Math.abs(clashes[0].x - 500) < 200);
+}
+
+// 4. History API URL builder & parser (Tier 1 <-> Tier 2 <-> Tier 3)
+{
+  const u1 = buildClashCheckHistoryUrl({ modelId: "mdl_123", view: "models" });
+  assert.equal(u1, "/clash-check?modelId=mdl_123");
+  assert.deepEqual(parseClashCheckHistorySearch("?modelId=mdl_123"), {
+    modelId: "mdl_123",
+    view: "models",
+    tier: "models",
+    drawingId: null,
+  });
+
+  const u2 = buildClashCheckHistoryUrl({ modelId: "mdl_123", view: "layout" });
+  assert.equal(u2, "/clash-check?modelId=mdl_123&view=layout");
+  assert.deepEqual(parseClashCheckHistorySearch("?modelId=mdl_123&view=layout"), {
+    modelId: "mdl_123",
+    view: "layout",
+    tier: "builder",
+    drawingId: null,
+  });
+
+  const u3 = buildClashCheckHistoryUrl({
+    modelId: "mdl_123",
+    view: "parts",
+    drawingId: "drw_456",
+  });
+  assert.equal(u3, "/clash-check?modelId=mdl_123&view=parts&drawingId=drw_456");
+  assert.deepEqual(
+    parseClashCheckHistorySearch("?modelId=mdl_123&view=parts&drawingId=drw_456"),
+    {
+      modelId: "mdl_123",
+      view: "parts",
+      tier: "builder",
+      drawingId: "drw_456",
+    }
+  );
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

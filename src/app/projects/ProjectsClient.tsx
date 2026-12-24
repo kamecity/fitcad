@@ -5,8 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowUpDown,
-  BookOpen,
-  Box,
   Briefcase,
   ChevronRight,
   Copy,
@@ -1492,28 +1490,6 @@ export function ProjectsClient({
             data-testid="right-top-actions"
             className="flex flex-wrap items-center gap-1.5"
           >
-            <Link
-              href={
-                selectedFolderId
-                  ? `/clash-check?folderId=${encodeURIComponent(selectedFolderId)}`
-                  : selectedProjectId && selectedProjectId !== SHARED_VIRTUAL_PROJECT_ID
-                    ? `/clash-check?projectId=${encodeURIComponent(selectedProjectId)}`
-                    : "/clash-check"
-              }
-              data-testid="projects-clash-check-link"
-              className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-3 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60"
-            >
-              <Box className="h-3.5 w-3.5" />
-              <span>干渉チェック</span>
-            </Link>
-            <Link
-              href="/manual"
-              data-testid="projects-manual-link"
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              <span>マニュアル</span>
-            </Link>
             {hasCadAccess ? (
               <>
                 <input

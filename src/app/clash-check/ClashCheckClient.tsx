@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -36,6 +36,7 @@ import {
   DISCIPLINE_OPTIONS,
   DRAWING_KIND_OPTIONS,
   getDisciplineMeta,
+  isModelPartPlaced,
   type DrawingDiscipline,
   type DrawingKind,
   type ModelClashItem,
@@ -43,6 +44,11 @@ import {
   type NonOrthoAnnotation3D,
   type Vec3,
 } from "@/lib/cad/model-25d";
+import {
+  buildClashCheckHistoryUrl,
+  parseClashCheckHistorySearch,
+  type ClashCheckHistoryView,
+} from "@/lib/clash-history-url";
 import { runClashCheckInWorker } from "@/lib/cad/clash-worker-client";
 import {
   computeFitCamera3D,
@@ -142,12 +148,16 @@ export function ClashCheckClient({
   initialProjectId,
   initialFolderId,
   initialModelId,
+  initialView = null,
+  initialDrawingId = null,
 }: {
   user: NavUserSummary;
   currentUserId: string;
   initialProjectId: string | null;
   initialFolderId: string | null;
   initialModelId: string | null;
+  initialView?: "layout" | "parts" | null;
+  initialDrawingId?: string | null;
 }) {
   const [projects, setProjects] = useState<{ id: string; name: string; isDefaultWork: boolean }[]>([]);
   const [folders, setFolders] = useState<{ id: string; name: string; projectId: string | null }[]>([]);
@@ -166,7 +176,9 @@ export function ClashCheckClient({
   );
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
   // 3-tier navigation: "models" = Tier 1 (model list + 3D clash check), "builder" = Tier 2 (free-placement canvas), Tier 3 = DrawingViewExtractorModal
-  const [activeTier, setActiveTier] = useState<"models" | "builder">("models");
+  const [activeTier, setActiveTier] = useState<"models" | "builder">(() =>
+    initialView === "layout" || initialView === "parts" ? "builder" : "models"
+  );
   const [modelListViewMode, setModelListViewMode] = useState<"card" | "list">("card");
   const [savingPreModel, setSavingPreModel] = useState(false);
   const [expandedDrawingId, setExpandedDrawingId] = useState<string | null>(null);
@@ -238,9 +250,51 @@ export function ClashCheckClient({
 
   // Share QR Modal
   const [showShareModal, setShowShareModal] = useState(false);
-  const [extractorDrawingId, setExtractorDrawingId] = useState<string | null>(null);
+  const [extractorDrawingId, setExtractorDrawingId] = useState<string | null>(() =>
+    initialView === "parts" && initialDrawingId ? initialDrawingId : null
+  );
   const [extractorInitViewId, setExtractorInitViewId] = useState<string | null>(null);
   const [extractorInitCleanup, setExtractorInitCleanup] = useState(false);
+
+  // Browser / mouse Back & Forward history integration refs
+  const selectedModelIdRef = useRef<string | null>(initialModelId);
+  const loadedDrawingsRef = useRef<ModelDrawingInput[]>([]);
+  const tier2PushedRef = useRef(false);
+  const tier3PushedRef = useRef(false);
+  const pendingInitialPartsRef = useRef<string | null>(
+    initialView === "parts" ? initialDrawingId || "__FIRST__" : null
+  );
+  const initialUrlSyncedRef = useRef(false);
+
+  useEffect(() => {
+    selectedModelIdRef.current = selectedModelId;
+  }, [selectedModelId]);
+
+  useEffect(() => {
+    loadedDrawingsRef.current = loadedDrawings;
+  }, [loadedDrawings]);
+
+  const syncHistoryUrl = useCallback(
+    (
+      next: {
+        modelId: string | null;
+        view: ClashCheckHistoryView;
+        drawingId?: string | null;
+      },
+      mode: "push" | "replace"
+    ) => {
+      if (typeof window === "undefined") return;
+      const targetUrl = buildClashCheckHistoryUrl(next);
+      const currentUrl = window.location.pathname + window.location.search;
+      if (currentUrl === targetUrl) return;
+      if (mode === "push") {
+        window.history.pushState({ fitcadClashNav: true, ...next }, "", targetUrl);
+      } else {
+        window.history.replaceState({ fitcadClashNav: true, ...next }, "", targetUrl);
+      }
+    },
+    []
+  );
   const [shareState, setShareState] = useState<{
     shareActive: boolean;
     allowComments: boolean;
@@ -274,46 +328,195 @@ export function ClashCheckClient({
     setCatalogDrawings(json.drawings || []);
     setModelSets(json.modelSets || []);
     setSelectedModelId((prev) => {
-      if (prev && json.modelSets.some((m) => m.id === prev)) return prev;
-      return json.modelSets[0]?.id || null;
+      const resolved =
+        prev && json.modelSets.some((m) => m.id === prev)
+          ? prev
+          : json.modelSets[0]?.id || null;
+      if (!initialUrlSyncedRef.current) {
+        initialUrlSyncedRef.current = true;
+        if (typeof window !== "undefined") {
+          const parsed = parseClashCheckHistorySearch(window.location.search);
+          syncHistoryUrl(
+            {
+              modelId: resolved,
+              view: parsed.view,
+              drawingId: parsed.drawingId,
+            },
+            "replace"
+          );
+        }
+      }
+      return resolved;
     });
     setLoading(false);
-  }, []);
+  }, [syncHistoryUrl]);
 
-  const loadModelDetail = useCallback(async (modelId: string) => {
-    const res = await fetch(`/api/models/${modelId}`);
-    if (!res.ok) return;
-    const json = (await res.json()) as {
-      modelSet: ModelSetSummary;
-      drawings: ModelDrawingInput[];
-      comments: SpatialCommentItem[];
-    };
-    setActiveModel(json.modelSet);
-    setLoadedDrawings(json.drawings || []);
-    setComments(json.comments || []);
-    setExcludedIds(new Set(json.modelSet.excludedDrawingIds || []));
-
-    const drafts: typeof metaDrafts = {};
-    for (const d of json.drawings || []) {
-      drafts[d.id] = {
-        drawingKind: d.drawingKind,
-        discipline: d.discipline,
-        floorLabel: d.floorLabel,
-        baseElevationMm: String(d.baseElevationMm),
-        extrusionHeightMm: String(d.extrusionHeightMm),
-        originX: String(d.originX),
-        originY: String(d.originY),
+  const loadModelDetail = useCallback(
+    async (modelId: string) => {
+      const res = await fetch(`/api/models/${modelId}`);
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        modelSet: ModelSetSummary;
+        drawings: ModelDrawingInput[];
+        comments: SpatialCommentItem[];
       };
-    }
-    setMetaDrafts(drafts);
+      const nextDrawings = json.drawings || [];
+      setActiveModel(json.modelSet);
+      setLoadedDrawings(nextDrawings);
+      setComments(json.comments || []);
+      setExcludedIds(new Set(json.modelSet.excludedDrawingIds || []));
 
-    const sc = build25DScene(
-      json.drawings || [],
-      new Set(DISCIPLINE_OPTIONS.map((o) => o.value)),
-      new Set(json.modelSet.excludedDrawingIds || [])
-    );
-    setCamera(computeFitCamera3D(sc.bounds));
+      if (pendingInitialPartsRef.current) {
+        const wanted = pendingInitialPartsRef.current;
+        pendingInitialPartsRef.current = null;
+        const resolvedDrawing =
+          (wanted !== "__FIRST__"
+            ? nextDrawings.find((d) => d.id === wanted)?.id
+            : null) ||
+          nextDrawings[0]?.id ||
+          null;
+        if (resolvedDrawing) {
+          setActiveTier("builder");
+          setExtractorDrawingId(resolvedDrawing);
+          syncHistoryUrl(
+            {
+              modelId: json.modelSet.id,
+              view: "parts",
+              drawingId: resolvedDrawing,
+            },
+            "replace"
+          );
+        }
+      }
+
+      const drafts: typeof metaDrafts = {};
+      for (const d of nextDrawings) {
+        drafts[d.id] = {
+          drawingKind: d.drawingKind,
+          discipline: d.discipline,
+          floorLabel: d.floorLabel,
+          baseElevationMm: String(d.baseElevationMm),
+          extrusionHeightMm: String(d.extrusionHeightMm),
+          originX: String(d.originX),
+          originY: String(d.originY),
+        };
+      }
+      setMetaDrafts(drafts);
+
+      const sc = build25DScene(
+        nextDrawings,
+        new Set(DISCIPLINE_OPTIONS.map((o) => o.value)),
+        new Set(json.modelSet.excludedDrawingIds || [])
+      );
+      setCamera(computeFitCamera3D(sc.bounds));
+    },
+    [syncHistoryUrl]
+  );
+
+  // Listen to browser / mouse Back & Forward (popstate) for Tier 3 -> Tier 2 -> Tier 1 navigation
+  useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseClashCheckHistorySearch(window.location.search);
+      if (parsed.modelId && parsed.modelId !== selectedModelIdRef.current) {
+        setSelectedModelId(parsed.modelId);
+      }
+      if (parsed.view === "models") {
+        tier2PushedRef.current = false;
+        tier3PushedRef.current = false;
+        setExtractorDrawingId(null);
+        setExtractorInitViewId(null);
+        setExtractorInitCleanup(false);
+        setActiveTier("models");
+      } else if (parsed.view === "layout") {
+        tier3PushedRef.current = false;
+        setExtractorDrawingId(null);
+        setExtractorInitViewId(null);
+        setExtractorInitCleanup(false);
+        setActiveTier("builder");
+      } else if (parsed.view === "parts") {
+        setActiveTier("builder");
+        const resolvedId =
+          (parsed.drawingId &&
+          loadedDrawingsRef.current.some((d) => d.id === parsed.drawingId)
+            ? parsed.drawingId
+            : loadedDrawingsRef.current[0]?.id) || parsed.drawingId;
+        setExtractorDrawingId(resolvedId || null);
+        setExtractorInitViewId(null);
+        setExtractorInitCleanup(false);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  const selectModelFromList = useCallback(
+    (modelId: string) => {
+      setSelectedModelId(modelId);
+      setActiveClashId(null);
+      setActiveNonOrthoId(null);
+      tier2PushedRef.current = false;
+      tier3PushedRef.current = false;
+      syncHistoryUrl({ modelId, view: "models" }, "replace");
+    },
+    [syncHistoryUrl]
+  );
+
+  const navigateToBuilder = useCallback(() => {
+    const mid = selectedModelIdRef.current;
+    setExtractorDrawingId(null);
+    setExtractorInitViewId(null);
+    setExtractorInitCleanup(false);
+    setActiveTier("builder");
+    tier2PushedRef.current = true;
+    tier3PushedRef.current = false;
+    syncHistoryUrl({ modelId: mid, view: "layout" }, "push");
+  }, [syncHistoryUrl]);
+
+  const returnToModelsList = useCallback(() => {
+    void loadCatalog();
+    if (tier2PushedRef.current && typeof window !== "undefined") {
+      tier2PushedRef.current = false;
+      tier3PushedRef.current = false;
+      window.history.back();
+      return;
+    }
+    tier2PushedRef.current = false;
+    tier3PushedRef.current = false;
+    setExtractorDrawingId(null);
+    setActiveTier("models");
+    syncHistoryUrl({ modelId: selectedModelIdRef.current, view: "models" }, "push");
+  }, [loadCatalog, syncHistoryUrl]);
+
+  const openPartsManager = useCallback(
+    (drawingId: string | null, viewId: string | null = null, cleanup = false) => {
+      const targetId = drawingId || loadedDrawingsRef.current[0]?.id || null;
+      if (!targetId) return;
+      setActiveTier("builder");
+      setExtractorDrawingId(targetId);
+      setExtractorInitViewId(viewId);
+      setExtractorInitCleanup(cleanup);
+      tier3PushedRef.current = true;
+      syncHistoryUrl(
+        { modelId: selectedModelIdRef.current, view: "parts", drawingId: targetId },
+        "push"
+      );
+    },
+    [syncHistoryUrl]
+  );
+
+  const closePartsManager = useCallback(() => {
+    if (tier3PushedRef.current && typeof window !== "undefined") {
+      tier3PushedRef.current = false;
+      window.history.back();
+      return;
+    }
+    tier3PushedRef.current = false;
+    setExtractorDrawingId(null);
+    setExtractorInitViewId(null);
+    setExtractorInitCleanup(false);
+    setActiveTier("builder");
+    syncHistoryUrl({ modelId: selectedModelIdRef.current, view: "layout" }, "push");
+  }, [syncHistoryUrl]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -504,6 +707,9 @@ export function ClashCheckClient({
     await loadCatalog();
     setSelectedModelId(out.modelSet.id);
     setActiveTier("models");
+    tier2PushedRef.current = false;
+    tier3PushedRef.current = false;
+    syncHistoryUrl({ modelId: out.modelSet.id, view: "models" }, "replace");
     setStatusNotice(`モデル「${out.modelSet.name}」を作成しました。`);
   };
 
@@ -568,6 +774,16 @@ export function ClashCheckClient({
 
   const totalPartsCount = useMemo(
     () => loadedDrawings.reduce((acc, d) => acc + (d.drawingViews?.length || 0), 0),
+    [loadedDrawings]
+  );
+
+  const placedPartsCount = useMemo(
+    () =>
+      loadedDrawings.reduce(
+        (acc, d) =>
+          acc + (d.drawingViews || []).filter((v) => isModelPartPlaced(v)).length,
+        0
+      ),
     [loadedDrawings]
   );
 
@@ -841,14 +1057,16 @@ export function ClashCheckClient({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <MemberHeader user={user} activeRoute="clash-check" />
+    <div className="h-screen w-full max-w-full overflow-hidden flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <div className="shrink-0 w-full">
+        <MemberHeader user={user} activeRoute="clash-check" />
+      </div>
 
       {/* Tier-specific Header Toolbar */}
       {activeTier === "models" ? (
-        <div className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1.5 font-bold text-sm text-slate-900 dark:text-white">
+        <div className="shrink-0 w-full border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="inline-flex items-center gap-1.5 font-bold text-sm text-slate-900 dark:text-white shrink-0">
               <Box className="h-4 w-4 text-amber-600" />
               <span>干渉チェック</span>
             </div>
@@ -865,7 +1083,7 @@ export function ClashCheckClient({
               <button
                 type="button"
                 data-testid="btn-enter-model-builder"
-                onClick={() => setActiveTier("builder")}
+                onClick={navigateToBuilder}
                 className="inline-flex items-center gap-1 rounded-md bg-cyan-600 hover:bg-cyan-700 text-white px-2.5 py-1 font-bold"
                 title="モデルパーツの配置や通り芯接続を行います"
               >
@@ -971,34 +1189,31 @@ export function ClashCheckClient({
       ) : (
         <div
           data-testid="model-builder-header"
-          className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+          className="shrink-0 w-full border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
         >
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <button
               type="button"
               data-testid="btn-back-to-model-list"
-              onClick={() => {
-                setActiveTier("models");
-                void loadCatalog();
-              }}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-2.5 py-1 font-bold"
+              onClick={returnToModelsList}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-2.5 py-1 font-bold shrink-0"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>モデル一覧へ戻る</span>
             </button>
-            <div className="inline-flex items-center gap-1.5 font-bold text-sm text-slate-900 dark:text-white">
-              <LayoutGrid className="h-4 w-4 text-cyan-600" />
+            <div className="inline-flex items-center gap-1.5 font-bold text-sm text-slate-900 dark:text-white min-w-0">
+              <LayoutGrid className="h-4 w-4 text-cyan-600 shrink-0" />
               <span className="max-w-[260px] truncate">{activeModel?.name || "モデル作成"}</span>
             </div>
-            <span className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            <span className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 shrink-0">
               図面 {loadedDrawings.length}件
             </span>
-            <span className="rounded bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-800 px-2 py-0.5 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300">
+            <span className="rounded bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-800 px-2 py-0.5 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300 shrink-0">
               パーツ {totalPartsCount}件
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
               data-testid="builder-btn-edit-drawings"
@@ -1013,13 +1228,9 @@ export function ClashCheckClient({
               type="button"
               data-testid="builder-btn-open-extractor"
               disabled={loadedDrawings.length === 0}
-              onClick={() => {
-                setExtractorDrawingId(loadedDrawings[0]?.id || null);
-                setExtractorInitViewId(null);
-                setExtractorInitCleanup(false);
-              }}
+              onClick={() => openPartsManager(loadedDrawings[0]?.id || null, null, false)}
               className="inline-flex items-center gap-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white px-2.5 py-1 font-bold disabled:opacity-40"
-              title="紐づけ図面からモデルパーツを切り出して設計実線と通り芯を選別します"
+              title="紐づけ図面からモデルパーツを切り出して通り芯と設計実線を選別します"
             >
               <Crop className="h-3.5 w-3.5" />
               <span>パーツを作成 / 編集</span>
@@ -1029,7 +1240,7 @@ export function ClashCheckClient({
       )}
 
       {statusNotice && (
-        <div className="bg-emerald-50 dark:bg-emerald-950/60 border-b border-emerald-200 dark:border-emerald-800 px-4 py-1 text-xs text-emerald-800 dark:text-emerald-200 flex items-center justify-between">
+        <div className="shrink-0 w-full bg-emerald-50 dark:bg-emerald-950/60 border-b border-emerald-200 dark:border-emerald-800 px-4 py-1 text-xs text-emerald-800 dark:text-emerald-200 flex items-center justify-between">
           <span>{statusNotice}</span>
           <button type="button" onClick={() => setStatusNotice(null)} className="text-emerald-600">
             <X className="h-3.5 w-3.5" />
@@ -1040,7 +1251,7 @@ export function ClashCheckClient({
       {/* Main Layout: Tier 2 (Free-Placement Model Builder) OR Tier 1 (Model List + 3D Clash Check) */}
       {activeTier === "builder" && activeModel && !loading ? (
         loadedDrawings.length === 0 ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 text-center min-h-[540px] bg-slate-950 text-slate-300">
+          <div className="flex-1 min-h-0 min-w-0 w-full overflow-hidden flex flex-col items-center justify-center gap-3 p-8 text-center bg-slate-950 text-slate-300">
             <FilePlus2 className="h-10 w-10 text-sky-400" />
             <div className="font-bold text-base text-white">
               紐づけ図面がまだありません
@@ -1058,7 +1269,7 @@ export function ClashCheckClient({
             </button>
           </div>
         ) : (
-          <div className="flex-1 flex flex-col h-[calc(100vh-116px)] min-h-[540px]">
+          <div className="flex-1 min-h-0 min-w-0 w-full max-w-full overflow-hidden flex flex-col">
             <PreModelLayoutCanvas
               sources={loadedDrawings.map((d) => ({
                 drawingId: d.id,
@@ -1077,14 +1288,10 @@ export function ClashCheckClient({
                 );
               }}
               onEditPart={(drawingId, viewId) => {
-                setExtractorDrawingId(drawingId);
-                setExtractorInitViewId(viewId);
-                setExtractorInitCleanup(true);
+                openPartsManager(drawingId, viewId, true);
               }}
               onCreatePart={(drawingId) => {
-                setExtractorDrawingId(drawingId || loadedDrawings[0]?.id || null);
-                setExtractorInitViewId(null);
-                setExtractorInitCleanup(false);
+                openPartsManager(drawingId || loadedDrawings[0]?.id || null, null, false);
               }}
               onSaveAll={() => {
                 void (async () => {
@@ -1116,19 +1323,16 @@ export function ClashCheckClient({
               }}
               saving={savingPreModel}
               readOnly={Boolean(activeModel.isProtected)}
-              onSwitchTo3D={() => {
-                setActiveTier("models");
-                void loadCatalog();
-              }}
+              onSwitchTo3D={returnToModelsList}
             />
           </div>
         )
       ) : (
-        <div className="flex-1 grid lg:grid-cols-12 min-h-[calc(100vh-116px)]">
+        <div className="flex-1 min-h-0 min-w-0 w-full overflow-hidden grid lg:grid-cols-12">
           {/* Left: Persistent Model List (Card / List Toggle) */}
           <aside
             data-testid="model-list-pane"
-            className="lg:col-span-3 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col max-h-[calc(100vh-116px)] text-xs"
+            className="lg:col-span-3 min-h-0 min-w-0 overflow-hidden border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col text-xs"
           >
             <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -1202,11 +1406,7 @@ export function ClashCheckClient({
                     <div
                       key={m.id}
                       data-testid={`model-item-${m.id}`}
-                      onClick={() => {
-                        setSelectedModelId(m.id);
-                        setActiveClashId(null);
-                        setActiveNonOrthoId(null);
-                      }}
+                      onClick={() => selectModelFromList(m.id)}
                       className={`rounded-lg border p-2.5 cursor-pointer transition space-y-2 ${
                         isSelected
                           ? "border-blue-500 bg-blue-50/70 dark:bg-blue-950/40"
@@ -1245,7 +1445,7 @@ export function ClashCheckClient({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setActiveTier("builder");
+                              navigateToBuilder();
                             }}
                             className="inline-flex items-center gap-1 rounded bg-cyan-600 hover:bg-cyan-700 text-white px-2 py-0.5 text-[10px] font-bold"
                           >
@@ -1281,11 +1481,7 @@ export function ClashCheckClient({
                         key={m.id}
                         type="button"
                         data-testid={`model-item-${m.id}`}
-                        onClick={() => {
-                          setSelectedModelId(m.id);
-                          setActiveClashId(null);
-                          setActiveNonOrthoId(null);
-                        }}
+                        onClick={() => selectModelFromList(m.id)}
                         className={`w-full text-left px-2.5 py-2 flex items-center justify-between gap-2 transition ${
                           isSelected
                             ? "bg-blue-50 dark:bg-blue-950/50 text-blue-900 dark:text-blue-100"
@@ -1308,8 +1504,8 @@ export function ClashCheckClient({
           </aside>
 
           {/* Center: Compact Visual Legend + Discipline Strip + Interactive 3D Viewport */}
-          <main className="lg:col-span-6 flex flex-col min-h-[460px] bg-slate-900">
-            {activeModel && (
+          <main className="lg:col-span-6 min-h-0 min-w-0 overflow-hidden flex flex-col bg-slate-900">
+            {activeModel && placedPartsCount > 0 && (
               <div className="shrink-0 border-b border-slate-800 bg-slate-950/95 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]">
                 <div className="flex flex-wrap items-center gap-1">
                   {DISCIPLINE_OPTIONS.map((opt) => {
@@ -1352,7 +1548,7 @@ export function ClashCheckClient({
                 </div>
               </div>
             )}
-            <div className="relative flex-1 min-h-[420px]">
+            <div className="relative flex-1 min-h-0 overflow-hidden">
               {loading ? (
                 <div className="flex h-full items-center justify-center text-sm text-slate-300">
                   読み込み中...
@@ -1380,6 +1576,34 @@ export function ClashCheckClient({
                   >
                     + 新規モデル作成
                   </button>
+                </div>
+              ) : placedPartsCount === 0 ? (
+                <div
+                  data-testid="empty-model-parts-guidance"
+                  className="flex flex-col h-full items-center justify-center p-6 text-center"
+                >
+                  <div className="max-w-md rounded-2xl border border-slate-700 bg-slate-950/90 p-6 shadow-2xl space-y-4">
+                    <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-xl bg-cyan-950 border border-cyan-700/70 text-cyan-300">
+                      <Crop className="h-6 w-6" />
+                    </div>
+                    <p className="text-sm font-bold text-white leading-relaxed">
+                      「モデル編集」機能で、モデルパーツを図面から切り出してください。
+                    </p>
+                    {totalPartsCount > 0 && (
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        切り出し済みのモデルパーツ（{totalPartsCount}件）が未配置です。モデル編集画面で自由配置キャンバスへ配置すると3Dモデルが生成されます。
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="empty-guidance-enter-builder-btn"
+                      onClick={navigateToBuilder}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 px-4 py-2 text-xs font-bold text-white shadow"
+                    >
+                      <LayoutGrid className="h-4 w-4" />
+                      <span>モデル編集（配置と組立）</span>
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <ModelViewer3DCanvas
@@ -1421,7 +1645,7 @@ export function ClashCheckClient({
           </main>
 
           {/* Right: Clash List (+ Angle Check List) & Spatial Comments Drawer */}
-          <aside className="lg:col-span-3 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col max-h-[calc(100vh-116px)] text-xs">
+          <aside className="lg:col-span-3 min-h-0 min-w-0 overflow-hidden border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col text-xs">
             <div className="grid grid-cols-2 border-b border-slate-200 dark:border-slate-800 font-bold">
               <button
                 type="button"
@@ -2325,6 +2549,10 @@ export function ClashCheckClient({
               setExtractorDrawingId(id);
               setExtractorInitViewId(null);
               setExtractorInitCleanup(false);
+              syncHistoryUrl(
+                { modelId: selectedModelId, view: "parts", drawingId: id },
+                "replace"
+              );
             }}
             readOnly={Boolean(activeModel?.isProtected)}
             onSaved={(drawingId, savedViews: DrawingViewDefinition[]) => {
@@ -2350,11 +2578,7 @@ export function ClashCheckClient({
                 `モデルパーツ（${savedViews.length}件）を保存し、モデルへ反映しました。`
               );
             }}
-            onClose={() => {
-              setExtractorDrawingId(null);
-              setExtractorInitViewId(null);
-              setExtractorInitCleanup(false);
-            }}
+            onClose={closePartsManager}
           />
         );
       })()}

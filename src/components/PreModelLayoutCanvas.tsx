@@ -964,10 +964,10 @@ export function PreModelLayoutCanvas({
   return (
     <div
       data-testid="premodel-layout-canvas"
-      className="flex-1 min-h-0 flex flex-col bg-slate-950 text-slate-100"
+      className="flex-1 min-h-0 min-w-0 w-full max-w-full overflow-hidden flex flex-col bg-slate-950 text-slate-100"
     >
       {/* Top Legend & Action Strip */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-1.5 text-[11px]">
+      <div className="shrink-0 w-full flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-4 py-1.5 text-[11px]">
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1 font-bold text-sky-300">
             <LayoutGrid className="h-3.5 w-3.5" />
@@ -1205,13 +1205,13 @@ export function PreModelLayoutCanvas({
       })()}
 
       {/* Main Split: Left Model Parts Sidebar + Center Free-Placement Canvas */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      <div className="flex-1 min-h-0 min-w-0 w-full flex overflow-hidden">
         {/* Left Sidebar: Cross-Drawing Model Parts List */}
         <aside
           data-testid="premodel-parts-sidebar"
-          className="w-[252px] shrink-0 border-r border-slate-800 bg-slate-900 flex flex-col min-h-0"
+          className="w-[256px] shrink-0 min-w-0 border-r border-slate-800 bg-slate-900 flex flex-col min-h-0 overflow-hidden"
         >
-          <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
+          <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 px-3.5 py-2">
             <span className="font-bold text-xs text-slate-100">
               モデルパーツ ({allParts.length})
             </span>
@@ -1220,7 +1220,7 @@ export function PreModelLayoutCanvas({
                 type="button"
                 data-testid="premodel-create-part-btn"
                 onClick={() => onCreatePart()}
-                className="inline-flex items-center gap-1 rounded bg-sky-600 hover:bg-sky-500 px-2 py-1 text-[10px] font-bold text-white"
+                className="inline-flex items-center gap-1 rounded bg-sky-600 hover:bg-sky-500 px-2 py-1 text-[10px] font-bold text-white shrink-0"
               >
                 <Plus className="h-3 w-3" />
                 <span>パーツを切り出す</span>
@@ -1228,7 +1228,7 @@ export function PreModelLayoutCanvas({
             )}
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5">
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 space-y-1.5">
             {allParts.length === 0 ? (
               <div className="rounded-lg border border-dashed border-slate-700 p-3 text-[11px] text-slate-400 space-y-2">
                 <p>まだモデルパーツがありません。</p>
