@@ -3249,3 +3249,57 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+---
+
+## 63. 3D軸回転・高さ確定押し出し・接合線端点統一・設計実線コントラスト・スマホ上部ツールバー整理（2026-12-24）
+
+### 実装内容
+1. **接合通り芯の軸方向に応じた 3D 回転とラベル同期**（`src/lib/cad/premodel-layout.ts`, `src/lib/cad/model-25d.ts`）
+   - `resolveConnectedSectionAxisAndLabel` を追加し、接合された通り芯の方向・ラベルから `orientationAxis`（`Y1-Y2` 等は **`"Y"`＝90° 回転**、`X1-X2` 等は **`"X"`＝0°**）および同期ラベル（`Y1-Y2` 等）を算出。`applyRecommendedAlignmentToViews` でも `sectionAnchor` へ書き戻し。
+   - `build25DScene` を 2 パス化（Pass 1: 断面・立面 → Pass 2: 平面）し、`Y1-Y2` 接合断面を基準平面図の `Y1..Y2` 実座標に沿って 90° 回転配置・`floorLabel` / `anchorLabel` を `Y1-Y2 GL=0` / `Y1-Y2 / GL=0` へ同期。
+2. **断面/立面未接合領域の勝手な立ち上がり禁止と `角度確認` 警告抑制**（`src/lib/cad/model-25d.ts`, `src/lib/cad/model-viewer-3d.ts`）
+   - `Scene25D` に `groundLines?: GroundReferenceLine3D[]` を追加し、`renderScene3D` で `z=0` 平面上にフラット描画。
+   - 断面/立面と接合して高さ情報が確定している領域（スパン±300mm）のみ 3D 押し出し（`Box3DPrimitive` / 円柱）を生成し、未確定の平面領域は `z=0` の基準線として維持。
+   - 補完青線（`generateInterpolatedSegments2D`）および `角度確認` 警告（`detectNonOrthogonalJunctions2D`）を高さ確定済みの実図面線分（長さ `>= 250mm`）のみに限定し、平面のみ領域での誤警告大量発生を解消。
+3. **通り芯接合キャンバスの端点ズレ解消・重なり防止**（`src/lib/cad/premodel-layout.ts`, `src/components/PreModelLayoutCanvas.tsx`）
+   - `toSvgPoint` を `svg.getScreenCTM()?.inverse()`（フォールバックも `xMidYMid meet` レターボックス補正付き）へ修正し、リサイズ・アスペクト比変化時のポインター/ピンク破線ズレを解消。
+   - `resolveGridBadgeAnchor` / `computeGridConnectionAnchorPoints` / `computeNonOverlappingPillPosition` を実装し、ピンク破線（D&D・2クリック双方）および緑接続線の両端を常に対象ラベルバッジ中心（`x1, y1`）基準＋外周オフセット（10px）へ統一。
+   - 同一カードペアの複数接続ピル（`Y1↔Y1`, `Y2↔Y2`）および全通り芯ラベルバッジを障害物矩形として重なり回避配置。
+4. **接合カード全種別での設計実線コントラスト統一**（`src/lib/cad/premodel-layout.ts`, `src/components/PreModelLayoutCanvas.tsx`）
+   - `extractPreModelViewGeometry` で有効/除外の要素上限予算を分離（`active: 2400 / excluded: 240`、円 `active: 300 / excluded: 80`）し、`基礎伏図` で大量の除外要素により有効設計実線が打ち切られる不具合を解消。
+   - `PreModelLayoutCanvas.tsx` で除外線を最背面・薄表示（`0.6px / 0.15`）、有効線を最前面・高コントラスト（`#f8fafc` / `#fde68a`、`1.4px / 0.96`）で全カード共通描画。サムネイルも有効 200 本へ拡張。
+5. **スマホ表示での図面ビューア上部ツールバー整理**（`src/app/editor/[drawingId]/CadEditorClient.tsx`）
+   - モバイル幅（`< 640px`）のみ、`マニュアル` リンクと重複する `レイヤー` / `パネル` ボタンを `hidden sm:inline-flex` で非表示化。
+   - `共有`・`コメント`（件数バッジは右上重ね維持）・`全体表示`・`全画面` / `全画面解除` をモバイル幅でアイコン化（`aria-label`・`title` 補助付き、PC・タブレット幅は維持）。
+
+### DBスキーマ・環境変数変更
+- なし（DBマイグレーション不要・環境変数追加なし）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`scripts/verify-model-hierarchy-3d.ts`）：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（セクション 3 更新＋新規セクション 12：`Y1-Y2` 90° 回転＆`Y1-Y2 GL=0` 同期、`X1-X2` 0° 同期、未確定領域の非押し出し＆`z=0` 基準線化＆`角度確認` 0 件、端点アンカー統一＆ピル非重複、700 除外線後の有効 50 本全件維持を含む全 12 セクション PASS）。
+- クリーンルーム商標・中黒チェック（変更 6 ファイル）：他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win`）**0件**、差分新規コード行の中黒（`・`）**0件**。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（公式サンプル15件 22,564図形同期 OK、拒否0件、巨大円0件）
+  - `npm run build`：PASS（全67ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- ビルド成果物 JS チャンク確認（`.next/static/chunks/*.js`）：`groundLines` / `getScreenCTM` / `QR共有および印刷 PDF DXF JWW出力` 含有確認 PASS。
+- GitHub `origin/main` プッシュ（コミット `41a6739`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `32d648d8-16bb-4004-8984-82add7ab2229`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00034-vff`**（100% トラフィック、`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`)・`/faq` (`200`)・`/pricing` (`200`)・`/login` (`200`)
+  - 未認証 0バイト HTTP 404：`/projects`・`/clash-check`・`/nonexistent-check-t63` すべて `status=404`, `bytes=0`, `cl=0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`
+
+### 変更ファイル一覧
+- `src/lib/cad/premodel-layout.ts`
+- `src/lib/cad/model-25d.ts`
+- `src/lib/cad/model-viewer-3d.ts`
+- `src/components/PreModelLayoutCanvas.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
