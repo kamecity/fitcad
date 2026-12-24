@@ -6,6 +6,11 @@ import {
   isCadOperationMode,
   type CadOperationMode,
 } from "@/lib/editor-layout";
+import {
+  DEFAULT_FONT_SIZE_PERCENT,
+  normalizeFontSizePercent,
+  type UiFontSizePercent,
+} from "@/lib/font-size";
 
 export type DeviceKind = "pc" | "tablet" | "mobile";
 export type DeviceThemeMode = "system" | "light" | "dark";
@@ -26,6 +31,7 @@ export type DeviceSettingKey = keyof SingleDeviceSettings;
 
 export interface UserDeviceSettingsMatrix {
   version: 1;
+  fontSizePercent?: UiFontSizePercent;
   linked: Record<DeviceSettingKey, boolean>;
   profiles: Record<DeviceKind, SingleDeviceSettings>;
 }
@@ -74,6 +80,7 @@ export function createDefaultDeviceSettings(legacy?: {
 
   return {
     version: 1,
+    fontSizePercent: DEFAULT_FONT_SIZE_PERCENT,
     linked: {
       theme: true,
       lineWidthMode: false,
@@ -165,6 +172,7 @@ export function normalizeUserDeviceSettings(
 
   return {
     version: 1,
+    fontSizePercent: normalizeFontSizePercent(obj.fontSizePercent),
     linked: {
       theme:
         typeof rawLinked.theme === "boolean"

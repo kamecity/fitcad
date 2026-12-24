@@ -7,15 +7,18 @@ import {
   BookOpen,
   Box,
   Building2,
+  Check,
   CheckSquare,
   FolderOpen,
   MonitorSmartphone,
   Plus,
   Settings,
   ShieldCheck,
+  User,
   X,
 } from "lucide-react";
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
+import { FONT_SIZE_OPTIONS, type UiFontSizePercent } from "@/lib/font-size";
 
 export interface NavUserSummary {
   displayName: string;
@@ -52,7 +55,7 @@ export function MemberHeader({
     | "device-settings"
     | "manual";
 }) {
-  const { t } = useAppPreferences();
+  const { t, fontSizePercent, setFontSizePercent } = useAppPreferences();
   const router = useRouter();
   const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
   const [currentRole, setCurrentRole] = useState<"OWNER" | "ADMIN" | "MEMBER">(
@@ -63,6 +66,27 @@ export function MemberHeader({
   const [newWsName, setNewWsName] = useState("");
   const [creatingWs, setCreatingWs] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [personalSettingsOpen, setPersonalSettingsOpen] = useState(false);
+  const [fontSizeSavedNotice, setFontSizeSavedNotice] = useState(false);
+
+  useEffect(() => {
+    if (!personalSettingsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPersonalSettingsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [personalSettingsOpen]);
+
+  const handleSelectFontSize = (percent: UiFontSizePercent) => {
+    setFontSizePercent(percent);
+    setFontSizeSavedNotice(true);
+    window.setTimeout(() => {
+      setFontSizeSavedNotice(false);
+    }, 1800);
+  };
 
   useEffect(() => {
     let active = true;
@@ -179,8 +203,8 @@ export function MemberHeader({
           </button>
         </div>
       )}
-      <div className="w-full px-4 py-2 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2">
-        <div className="flex flex-wrap lg:flex-nowrap items-center gap-2.5 min-w-0">
+      <div className="w-full px-4 py-2 flex flex-wrap 2xl:flex-nowrap items-center justify-between gap-2">
+        <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 min-w-0">
           <Link href="/projects" className="flex items-center gap-2 shrink-0 whitespace-nowrap">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-blue-600 text-white font-bold text-xs">
               FC
@@ -190,7 +214,7 @@ export function MemberHeader({
             </div>
           </Link>
 
-          <nav className="flex flex-wrap lg:flex-nowrap items-center gap-0.5 text-xs whitespace-nowrap">
+          <nav className="flex flex-wrap xl:flex-nowrap items-center gap-0.5 text-xs whitespace-nowrap">
             <Link
               href="/projects"
               className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
@@ -290,7 +314,7 @@ export function MemberHeader({
                   disabled={switching}
                   value={currentWs?.tenantId || ""}
                   onChange={(e) => void handleSwitchWorkspace(e.target.value)}
-                  className="max-w-[150px] xl:max-w-[190px] truncate rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                  className="max-w-[10.5rem] xl:max-w-[12rem] min-w-0 truncate rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-xs font-semibold text-slate-800 dark:text-slate-100"
                 >
                   {workspaces.map((ws) => (
                     <option key={ws.tenantId} value={ws.tenantId}>
@@ -319,9 +343,20 @@ export function MemberHeader({
             </button>
           </div>
 
-          <div className="hidden sm:block text-right text-xs max-w-[110px] truncate font-semibold text-slate-800 dark:text-slate-100">
-            {user.displayName}
-          </div>
+          <button
+            type="button"
+            data-testid="account-personal-settings-btn"
+            title="個人設定を開く"
+            aria-label="個人設定を開く"
+            onClick={() => {
+              setFontSizeSavedNotice(false);
+              setPersonalSettingsOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 max-w-[9.5rem] shrink-0 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-blue-50 hover:border-blue-300 dark:hover:bg-slate-800 px-2 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 transition whitespace-nowrap"
+          >
+            <User className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+            <span className="truncate hidden sm:inline">{user.displayName}</span>
+          </button>
           <button
             type="button"
             onClick={handleLogout}
@@ -419,6 +454,147 @@ export function MemberHeader({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {personalSettingsOpen && (
+        <div
+          data-testid="personal-settings-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="personal-settings-modal-title"
+          onClick={() => setPersonalSettingsOpen(false)}
+        >
+          <div
+            className="w-full max-w-xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2
+                  id="personal-settings-modal-title"
+                  className="text-base font-bold text-slate-900 dark:text-slate-100"
+                >
+                  個人設定
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                  {user.displayName} ({user.email})
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="閉じる"
+                onClick={() => setPersonalSettingsOpen(false)}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    文字サイズ
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    画面全体の文字サイズを5段階で変更できます（標準が最小基準です）。
+                  </p>
+                </div>
+                {fontSizeSavedNotice && (
+                  <span
+                    data-testid="font-size-saved-notice"
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 shrink-0"
+                  >
+                    <Check className="h-3 w-3" />
+                    <span>保存済み</span>
+                  </span>
+                )}
+              </div>
+
+              <div
+                className="grid grid-cols-2 sm:grid-cols-5 gap-1.5"
+                role="group"
+                aria-label="文字サイズ選択"
+              >
+                {FONT_SIZE_OPTIONS.map((opt) => {
+                  const selected = fontSizePercent === opt.percent;
+                  return (
+                    <button
+                      key={opt.percent}
+                      type="button"
+                      data-testid={`font-size-option-${opt.percent}`}
+                      aria-pressed={selected}
+                      onClick={() => handleSelectFontSize(opt.percent)}
+                      className={`rounded-xl border px-2 py-2.5 text-center transition ${
+                        selected
+                          ? "border-blue-600 bg-blue-600 text-white shadow-sm"
+                          : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200 hover:border-blue-400 hover:bg-blue-50/70 dark:hover:bg-slate-800"
+                      }`}
+                    >
+                      <div className="text-xs font-bold leading-tight whitespace-nowrap">
+                        {opt.label}
+                      </div>
+                      <div
+                        className={`text-[11px] font-mono mt-0.5 ${
+                          selected ? "text-blue-100" : "text-slate-500 dark:text-slate-400"
+                        }`}
+                      >
+                        {opt.percent}%
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                data-testid="font-size-preview"
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 p-4 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    プレビュー
+                  </span>
+                  <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                    現在：{fontSizePercent}%
+                  </span>
+                </div>
+                <div className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  図面管理ダッシュボード
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  建築現場の施工図や干渉チェックの表示文字を読みやすいサイズに調整できます。
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span className="inline-flex items-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    図面取込
+                  </span>
+                  <span className="inline-flex items-center rounded-md bg-blue-600 px-3 py-1 text-xs font-bold text-white">
+                    モデル編集
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <Link
+                href="/device-settings"
+                onClick={() => setPersonalSettingsOpen(false)}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                <MonitorSmartphone className="h-3.5 w-3.5" />
+                <span>端末設定へ</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => setPersonalSettingsOpen(false)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                閉じる
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -31,8 +31,7 @@ import {
   type ModelDrawingInput,
 } from "@/lib/cad/model-25d";
 import {
-  analyzeNonStructuralEntities,
-  classifyEntityWithContext,
+  classifyEntityForExtraction,
   computeScaleCalibrationFactor,
   DEFAULT_VIEW_ENTITY_FILTER,
   DRAWING_VIEW_KIND_OPTIONS,
@@ -88,7 +87,7 @@ const EXCLUDED_MODE_LABELS: Record<ExcludedDisplayMode, string> = {
   hide: "消す",
 };
 
-const EXCLUDED_MODE_ORDER: ExcludedDisplayMode[] = ["show", "dim", "hide"];
+const EXCLUDED_MODE_ORDER: ExcludedDisplayMode[] = ["dim", "hide", "show"];
 
 const CATEGORY_LABELS: Record<ExtractedEntityCategory, string> = {
   design: "設計実線",
@@ -374,7 +373,7 @@ export function DrawingViewExtractorModal({
     sx: number;
     sy: number;
   } | null>(null);
-  const [excludedDisplayMode, setExcludedDisplayMode] = useState<ExcludedDisplayMode>("show");
+  const [excludedDisplayMode, setExcludedDisplayMode] = useState<ExcludedDisplayMode>("dim");
   const [textDisplayMode, setTextDisplayMode] = useState<TextDisplayMode>("dim");
   const [hoverPreviewTarget, setHoverPreviewTarget] = useState<{
     kind: "color" | "layer" | "style" | "single";
@@ -390,11 +389,6 @@ export function DrawingViewExtractorModal({
     for (const l of drawing.cadData?.layers || []) map.set(l.id, l);
     return map;
   }, [drawing.cadData]);
-
-  const nonStructAnalysis = useMemo(
-    () => analyzeNonStructuralEntities(drawing.cadData),
-    [drawing.cadData]
-  );
 
   const selectedView = useMemo(
     () => views.find((v) => v.id === selectedViewId) || null,
@@ -464,7 +458,7 @@ export function DrawingViewExtractorModal({
     });
   }, [drawing.cadData, selectedView]);
 
-  // Unified exclusion reason map for every non-annotation entity (empty when no part is selected so initial view shows 100% of drawing)
+  // Unified exclusion reason map (manual exclusions only; auto-exclusion rules retired)
   const exclusionReasonMap = useMemo(() => {
     const map = new Map<string, string>();
     if (!drawing.cadData || !selectedView) return map;
@@ -495,27 +489,11 @@ export function DrawingViewExtractorModal({
         map.set(ent.id, `線種「${LINE_STYLE_LABELS[attrs.lineStyle] || attrs.lineStyle}」が除外設定`);
         continue;
       }
-      let cat = classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
+      let cat = classifyEntityForExtraction(ent, layerMap);
       if (promotedGridSet.has(ent.id) && cat !== "hatching") {
         cat = "gridAxis";
       }
-      if (cat === "hatching" && !f.includeHatching) {
-        map.set(ent.id, "ハッチングが自動除外");
-      } else if (cat === "dimension" && !f.includeDimensions) {
-        map.set(ent.id, "寸法線が自動除外");
-      } else if (cat === "sheetFrame" && !f.includeSheetFrame) {
-        map.set(ent.id, "図面枠 / 欄外が除外設定");
-      } else if (cat === "symbolBox" && !f.includeSymbolBoxes) {
-        map.set(ent.id, "符号枠 / 記号が除外設定");
-      } else if (cat === "crossDiag" && !f.includeCrossDiags) {
-        map.set(ent.id, "対角線（×）が除外設定");
-      } else if (cat === "dashed" && !f.includeDashedLines) {
-        map.set(ent.id, "破線 / 点線が除外設定");
-      } else if (cat === "design" && !f.includeDesignLines) {
-        map.set(ent.id, "設計実線が除外設定");
-      } else if (rightTab === "design" && cat === "gridAxis" && !f.includeGridAxes) {
-        map.set(ent.id, "通り芯（通り芯タブ管理）");
-      } else if (rightTab === "grid" && cat === "gridAxis" && gridExcludedSet.has(ent.id)) {
+      if (rightTab === "grid" && cat === "gridAxis" && gridExcludedSet.has(ent.id)) {
         map.set(ent.id, "通り芯から除外");
       }
     }
@@ -529,7 +507,6 @@ export function DrawingViewExtractorModal({
     promotedGridSet,
     rightTab,
     layerMap,
-    nonStructAnalysis,
   ]);
 
   const cropEntityIdSet = useMemo(() => {
@@ -603,7 +580,7 @@ export function DrawingViewExtractorModal({
       const isExcluded = exclusionReasonMap.has(ent.id);
 
       if (selectedView && rightTab === "grid") {
-        let cat = classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
+        let cat = classifyEntityForExtraction(ent, layerMap);
         if (promotedGridSet.has(ent.id) && cat !== "hatching") cat = "gridAxis";
         const isActiveGrid =
           cat === "gridAxis" && !gridExcludedSet.has(ent.id) && !manualExcludedSet.has(ent.id);
@@ -644,7 +621,6 @@ export function DrawingViewExtractorModal({
     exclusionReasonMap,
     rightTab,
     layerMap,
-    nonStructAnalysis,
     promotedGridSet,
     gridExcludedSet,
     manualExcludedSet,
@@ -1082,7 +1058,7 @@ export function DrawingViewExtractorModal({
       const promoted = new Set(selectedView.promotedGridEntityIds || []);
       const excluded = new Set(selectedView.gridExcludedIds || []);
       const ent = drawing.cadData?.entities.find((e) => e.id === entityId);
-      const baseCat = ent ? classifyEntityWithContext(ent, layerMap, nonStructAnalysis) : "design";
+      const baseCat = ent ? classifyEntityForExtraction(ent, layerMap) : "design";
       const currentlyGrid =
         (baseCat === "gridAxis" || promoted.has(entityId)) && !excluded.has(entityId);
 
@@ -1107,7 +1083,6 @@ export function DrawingViewExtractorModal({
       pushUndoSnapshot,
       drawing.cadData,
       layerMap,
-      nonStructAnalysis,
       updateSelectedView,
       setNotice,
     ]
@@ -1903,7 +1878,7 @@ export function DrawingViewExtractorModal({
             {/* LEFT PANE: Rich Model Part Cards */}
             <aside
               data-testid="extractor-left-parts-pane"
-              className="w-[268px] shrink-0 border-r border-slate-800 bg-slate-900 flex flex-col min-h-0"
+              className="w-[17rem] min-w-[240px] max-w-[320px] shrink-0 border-r border-slate-800 bg-slate-900 flex flex-col min-h-0"
             >
               <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
                 <span className="font-bold text-xs text-slate-100">
@@ -2637,7 +2612,7 @@ export function DrawingViewExtractorModal({
             {/* RIGHT PANE: Slim 2-Tab Operations Panel (通り芯 [左] / 設計実線 [右]) */}
             <aside
               data-testid="extractor-right-ops-pane"
-              className="w-[264px] shrink-0 border-l border-slate-800 bg-slate-900 flex flex-col min-h-0 text-xs"
+              className="w-[17rem] min-w-[240px] max-w-[320px] shrink-0 border-l border-slate-800 bg-slate-900 flex flex-col min-h-0 text-xs"
             >
               <div className="shrink-0 grid grid-cols-2 border-b border-slate-800 font-bold text-[11px]">
                 <button
@@ -2691,98 +2666,118 @@ export function DrawingViewExtractorModal({
                       </span>
                     </div>
 
-                    {/* Category Filters (NO 寸法線 filter UI!) */}
-                    <div className="space-y-1.5">
-                      <div className="text-[10px] font-bold text-slate-400">
-                        種別フィルタ（寸法と注記は常時自動除外）
-                      </div>
-                      <div className="space-y-1 text-[11px]">
-                        {([
-                          {
-                            key: "includeDesignLines",
-                            testId: "filter-toggle-design",
-                            label: "設計実線",
-                            count: selectedViewStats?.counts.design ?? 0,
-                            badge: null,
-                          },
-                          {
-                            key: "includeDashedLines",
-                            testId: "filter-toggle-dashed",
-                            label: "破線 / 点線",
-                            count: selectedViewStats?.counts.dashed ?? 0,
-                            badge: null,
-                          },
-                          {
-                            key: "includeHatching",
-                            testId: "filter-toggle-hatching",
-                            label: "ハッチング",
-                            count: selectedViewStats?.counts.hatching ?? 0,
-                            badge: "既定除外",
-                          },
-                          {
-                            key: "includeSheetFrame",
-                            testId: "filter-toggle-sheetFrame",
-                            label: "図面枠 / 欄外",
-                            count: selectedViewStats?.counts.sheetFrame ?? 0,
-                            badge: "既定除外",
-                          },
-                          {
-                            key: "includeSymbolBoxes",
-                            testId: "filter-toggle-symbolBox",
-                            label: "符号枠 / 記号",
-                            count: selectedViewStats?.counts.symbolBox ?? 0,
-                            badge: "既定除外",
-                          },
-                          {
-                            key: "includeCrossDiags",
-                            testId: "filter-toggle-crossDiag",
-                            label: "対角線（×）",
-                            count: selectedViewStats?.counts.crossDiag ?? 0,
-                            badge: "既定除外",
-                          },
-                        ] as const).map((item) => {
-                          const checked = selectedViewFilter[item.key];
-                          return (
-                            <label
-                              key={item.key}
-                              className={`flex items-center justify-between gap-1.5 rounded border px-2 py-1 cursor-pointer transition ${
-                                checked
-                                  ? "border-sky-700/80 bg-sky-950/30 text-slate-100"
-                                  : "border-slate-800 bg-slate-950/40 text-slate-400"
-                              }`}
-                            >
-                              <span className="inline-flex items-center gap-1.5 min-w-0">
-                                <input
-                                  type="checkbox"
-                                  data-testid={item.testId}
-                                  checked={checked}
-                                  disabled={readOnly}
-                                  onChange={(e) => {
-                                    pushUndoSnapshot(selectedView);
-                                    updateSelectedView((v) => ({
-                                      ...v,
-                                      entityFilter: {
-                                        ...normalizeEntityFilter(v.entityFilter),
-                                        [item.key]: e.target.checked,
-                                      },
-                                    }));
-                                  }}
-                                />
-                                <span className="truncate">{item.label}</span>
-                                {item.badge && !checked && (
-                                  <span className="rounded bg-slate-800 px-1 text-[9px] text-slate-400 shrink-0">
-                                    {item.badge}
-                                  </span>
-                                )}
-                              </span>
-                              <span className="font-mono text-[10px] text-slate-400 shrink-0">
-                                {item.count}
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
+                    {/* Layer Toggle List (primary manual selection workflow; auto-exclusion retired) */}
+                    {selectedViewStats && (() => {
+                      const activeLayers = (drawing.cadData?.layers || []).filter(
+                        (l) => (selectedViewStats.layerCounts[l.id] || 0) > 0
+                      );
+                      const excludedSet = new Set(selectedViewFilter.excludedLayerIds);
+                      const hasExcludedLayer = activeLayers.some((l) => excludedSet.has(l.id));
+                      return (
+                        <div
+                          data-testid="extractor-layer-toggle-list"
+                          className="space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-bold text-slate-300">
+                              レイヤー切替 ({activeLayers.length})
+                            </span>
+                            {!readOnly && hasExcludedLayer && (
+                              <button
+                                type="button"
+                                data-testid="extractor-enable-all-layers-btn"
+                                onClick={() => {
+                                  pushUndoSnapshot(selectedView);
+                                  updateSelectedView((v) => ({
+                                    ...v,
+                                    entityFilter: {
+                                      ...normalizeEntityFilter(v.entityFilter),
+                                      excludedLayerIds: [],
+                                    },
+                                  }));
+                                }}
+                                className="text-[10px] font-semibold text-sky-300 hover:text-sky-200 underline whitespace-nowrap"
+                              >
+                                すべて有効
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-[10px] text-slate-400 leading-relaxed">
+                            レイヤー切替やキャンバス上のクリック（個別除外 / 同レイヤー除外）で不要な要素を除外してください。
+                          </p>
+                          {activeLayers.length === 0 ? (
+                            <div className="rounded-lg border border-dashed border-slate-700 px-2.5 py-2 text-[10px] text-slate-400">
+                              切り出し範囲内にレイヤー要素がありません。
+                            </div>
+                          ) : (
+                            <div className="space-y-1 text-[11px]">
+                              {activeLayers.map((layer) => {
+                                const included = !excludedSet.has(layer.id);
+                                const cnt = selectedViewStats.layerCounts[layer.id] || 0;
+                                return (
+                                  <button
+                                    key={layer.id}
+                                    type="button"
+                                    data-testid={`extractor-layer-toggle-${layer.id}`}
+                                    aria-pressed={included}
+                                    disabled={readOnly}
+                                    onClick={() =>
+                                      toggleSelectedAttrFilter(
+                                        "excludedLayerIds",
+                                        layer.id,
+                                        `レイヤー「${layer.name}」`
+                                      )
+                                    }
+                                    className={`w-full flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-left transition ${
+                                      included
+                                        ? "border-sky-700/80 bg-sky-950/30 text-slate-100 hover:bg-sky-950/50"
+                                        : "border-slate-800 bg-slate-950/50 text-slate-500 hover:border-slate-700"
+                                    }`}
+                                  >
+                                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                                      <span
+                                        className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[9px] ${
+                                          included
+                                            ? "border-sky-400 bg-sky-600 text-white"
+                                            : "border-slate-600 bg-slate-900 text-transparent"
+                                        }`}
+                                      >
+                                        <Check className="h-2.5 w-2.5" />
+                                      </span>
+                                      <span
+                                        className="inline-block h-2.5 w-2.5 rounded-full shrink-0 border border-slate-500/60"
+                                        style={{ backgroundColor: layer.color || "#94a3b8" }}
+                                      />
+                                      <span
+                                        className={`truncate ${
+                                          included ? "font-semibold" : "line-through"
+                                        }`}
+                                      >
+                                        {layer.name}
+                                      </span>
+                                    </span>
+                                    <span className="inline-flex items-center gap-1.5 shrink-0">
+                                      <span className="font-mono text-[10px] opacity-80">
+                                        {cnt}
+                                      </span>
+                                      <span
+                                        className={`rounded px-1 py-0.5 text-[9px] font-bold ${
+                                          included
+                                            ? "bg-emerald-950 text-emerald-300 border border-emerald-800/70"
+                                            : "bg-slate-900 text-slate-500 border border-slate-800"
+                                        }`}
+                                      >
+                                        {included ? "有効" : "除外中"}
+                                      </span>
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Active Attribute Exclusions */}
                     {(selectedViewFilter.excludedColors.length > 0 ||
@@ -2872,54 +2867,6 @@ export function DrawingViewExtractorModal({
                         </div>
                       </div>
                     )}
-
-                    {/* Layer quick toggle chips */}
-                    {selectedViewStats && (() => {
-                      const activeLayers = (drawing.cadData?.layers || []).filter(
-                        (l) => (selectedViewStats.layerCounts[l.id] || 0) > 0
-                      );
-                      if (activeLayers.length < 2) return null;
-                      const excludedSet = new Set(selectedViewFilter.excludedLayerIds);
-                      return (
-                        <div className="space-y-1.5 pt-2 border-t border-slate-800">
-                          <div className="text-[10px] font-bold text-slate-400">
-                            レイヤー切替
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {activeLayers.map((layer) => {
-                              const included = !excludedSet.has(layer.id);
-                              const cnt = selectedViewStats.layerCounts[layer.id] || 0;
-                              return (
-                                <button
-                                  key={layer.id}
-                                  type="button"
-                                  disabled={readOnly}
-                                  onClick={() =>
-                                    toggleSelectedAttrFilter(
-                                      "excludedLayerIds",
-                                      layer.id,
-                                      `レイヤー「${layer.name}」`
-                                    )
-                                  }
-                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
-                                    included
-                                      ? "border-slate-600 bg-slate-800 text-slate-100"
-                                      : "border-slate-800 bg-slate-950 text-slate-500 line-through"
-                                  }`}
-                                >
-                                  <span
-                                    className="inline-block h-2 w-2 rounded-full shrink-0"
-                                    style={{ backgroundColor: layer.color || "#94a3b8" }}
-                                  />
-                                  <span className="max-w-[96px] truncate">{layer.name}</span>
-                                  <span className="font-mono text-[9px] opacity-75">{cnt}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })()}
 
                     {!readOnly && (
                       <div className="pt-2 border-t border-slate-800">

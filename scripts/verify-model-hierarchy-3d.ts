@@ -12,8 +12,15 @@ import {
 } from "../src/lib/cad/model-25d";
 import {
   DEFAULT_VIEW_ENTITY_FILTER,
+  extractCroppedSegmentsAndCircles,
   type DrawingViewDefinition,
 } from "../src/lib/cad/drawing-views";
+import { extractPreModelViewGeometry } from "../src/lib/cad/premodel-layout";
+import {
+  FONT_SIZE_OPTIONS,
+  normalizeFontSizePercent,
+} from "../src/lib/font-size";
+import { normalizeUserDeviceSettings } from "../src/lib/device-settings";
 import {
   computeModelSetMetrics,
   reconcileExcludedDrawingIds,
@@ -370,6 +377,132 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
       drawingId: "drw_456",
     }
   );
+}
+
+// 5. Auto-exclusion retired (manual layer toggle only) & 5-step font size persistence
+{
+  const mixedDoc = {
+    ...makeDoc([
+      // Normal design line
+      makeLine("ent-design", 100, 100, 2000, 100),
+      // Cyan line (previously auto-classified as dimension and dropped)
+      {
+        id: "ent-cyan",
+        type: "line",
+        layerId: "layer-1",
+        color: "#00ffff",
+        lineWidth: 1,
+        lineStyle: "solid",
+        p1: { x: 100, y: 300 },
+        p2: { x: 2000, y: 300 },
+      },
+      // Dimension entity (previously auto-dropped)
+      {
+        id: "ent-dim",
+        type: "dimension",
+        layerId: "layer-1",
+        color: "#ffffff",
+        lineWidth: 1,
+        lineStyle: "solid",
+        p1: { x: 100, y: 500 },
+        p2: { x: 1500, y: 500 },
+        text: "1400",
+        offset: 100,
+      },
+      // Hatch-named layer line (must stay INCLUDED until manually excluded)
+      {
+        id: "ent-hatch-layer",
+        type: "line",
+        layerId: "layer-hatch",
+        color: "#ffffff",
+        lineWidth: 1,
+        lineStyle: "solid",
+        p1: { x: 200, y: 200 },
+        p2: { x: 800, y: 800 },
+      },
+    ] as CadEntity[]),
+    layers: [
+      {
+        id: "layer-1",
+        name: "01_設計",
+        color: "#ffffff",
+        visible: true,
+        locked: false,
+        lineWidth: 1,
+        lineStyle: "solid",
+      },
+      {
+        id: "layer-hatch",
+        name: "02_ハッチング",
+        color: "#94a3b8",
+        visible: true,
+        locked: false,
+        lineWidth: 1,
+        lineStyle: "solid",
+      },
+    ],
+  } as unknown as CadDocument;
+
+  // Even when a legacy saved filter has include* = false, auto-exclusion must NOT drop elements
+  const legacyFalseFilter = {
+    ...DEFAULT_VIEW_ENTITY_FILTER,
+    includeDimensions: false,
+    includeHatching: false,
+    includeSheetFrame: false,
+    includeSymbolBoxes: false,
+    includeCrossDiags: false,
+    excludedLayerIds: [],
+    excludedColors: [],
+    excludedLineStyles: [],
+  };
+
+  const bounds = { x: 0, y: 0, width: 4000, height: 4000 };
+  const extractedAll = extractCroppedSegmentsAndCircles(mixedDoc, bounds, {
+    filter: legacyFalseFilter,
+  });
+  const extractedIds = new Set(extractedAll.segments.map((s) => s.id));
+  assert.ok(extractedIds.has("ent-design"));
+  assert.ok(extractedIds.has("ent-cyan"), "cyan line must NOT be auto-excluded");
+  assert.ok(extractedIds.has("ent-dim"), "dimension entity must NOT be auto-excluded");
+  assert.ok(extractedIds.has("ent-hatch-layer"), "hatch layer must NOT be auto-excluded");
+
+  // Manual layer exclusion DOES exclude only that layer
+  const extractedNoHatch = extractCroppedSegmentsAndCircles(mixedDoc, bounds, {
+    filter: { ...legacyFalseFilter, excludedLayerIds: ["layer-hatch"] },
+  });
+  const noHatchIds = new Set(extractedNoHatch.segments.map((s) => s.id));
+  assert.ok(noHatchIds.has("ent-design"));
+  assert.ok(noHatchIds.has("ent-cyan"));
+  assert.ok(noHatchIds.has("ent-dim"));
+  assert.ok(!noHatchIds.has("ent-hatch-layer"), "manually excluded layer must be excluded");
+
+  const partView: DrawingViewDefinition = {
+    ...makePlanPart("vp-auto-off", "d-auto-off", "テストパーツ", "STRUCTURAL", true),
+    cropBounds: bounds,
+    entityFilter: legacyFalseFilter,
+  };
+  const preGeo = extractPreModelViewGeometry(mixedDoc, partView);
+  const preAllIds = new Set(preGeo.designSegments.map((s) => s.entityId));
+  assert.ok(preAllIds.has("ent-cyan"));
+  assert.ok(preAllIds.has("ent-dim"));
+  assert.ok(preAllIds.has("ent-hatch-layer"));
+  assert.ok(
+    preGeo.designSegments.every((s) => !s.excluded),
+    "premodel segments must NOT be auto-excluded"
+  );
+
+  // 5-step font size helper & DB settings round-trip
+  assert.deepEqual(
+    FONT_SIZE_OPTIONS.map((o) => o.percent),
+    [100, 108, 116, 125, 135]
+  );
+  assert.equal(FONT_SIZE_OPTIONS[0].percent, 100);
+  assert.equal(normalizeFontSizePercent("116"), 116);
+  assert.equal(normalizeFontSizePercent(135), 135);
+  assert.equal(normalizeFontSizePercent(999), 100);
+  assert.equal(normalizeFontSizePercent(undefined), 100);
+  const normalizedSettings = normalizeUserDeviceSettings({ fontSizePercent: 125 });
+  assert.equal(normalizedSettings.fontSizePercent, 125);
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

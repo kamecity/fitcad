@@ -385,8 +385,7 @@ export function extractPreModelViewGeometry(
   for (const ent of cadData?.entities || []) {
     if (manualExcludedSet.has(ent.id)) continue;
     const cat = classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
-    // モデル前配置では寸法線、テキスト、注記を常に除外する
-    if (cat === "dimension" || cat === "annotation") continue;
+    if (cat === "annotation") continue;
 
     const isPromotedGrid = promotedGridSet.has(ent.id);
     if ((cat === "gridAxis" || isPromotedGrid) && cat !== "hatching") {
@@ -428,13 +427,7 @@ export function extractPreModelViewGeometry(
     const isExcluded =
       excludedLayerSet.has(ent.layerId) ||
       excludedColorSet.has(attrs.color) ||
-      excludedStyleSet.has(attrs.lineStyle) ||
-      (cat === "design" && !f.includeDesignLines) ||
-      (cat === "dashed" && !f.includeDashedLines) ||
-      (cat === "hatching" && !f.includeHatching) ||
-      (cat === "sheetFrame" && !f.includeSheetFrame) ||
-      (cat === "symbolBox" && !f.includeSymbolBoxes) ||
-      (cat === "crossDiag" && !f.includeCrossDiags);
+      excludedStyleSet.has(attrs.lineStyle);
 
     const meta = {
       entityId: ent.id,
@@ -447,7 +440,7 @@ export function extractPreModelViewGeometry(
     };
 
     const isDashed = cat === "dashed";
-    if (ent.type === "line") {
+    if (ent.type === "line" || ent.type === "dimension") {
       pushDesign(ent.p1.x, ent.p1.y, ent.p2.x, ent.p2.y, isDashed, meta);
     } else if (ent.type === "rect") {
       const x0 = ent.x;

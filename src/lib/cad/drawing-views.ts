@@ -102,13 +102,13 @@ export interface DrawingViewEntityFilter {
 
 export const DEFAULT_VIEW_ENTITY_FILTER: DrawingViewEntityFilter = {
   includeDesignLines: true,
-  includeDimensions: false,
+  includeDimensions: true,
   includeGridAxes: false,
   includeDashedLines: true,
-  includeHatching: false,
-  includeSheetFrame: false,
-  includeSymbolBoxes: false,
-  includeCrossDiags: false,
+  includeHatching: true,
+  includeSheetFrame: true,
+  includeSymbolBoxes: true,
+  includeCrossDiags: true,
   excludedLayerIds: [],
   excludedColors: [],
   excludedLineStyles: [],
@@ -1880,16 +1880,7 @@ export function extractCroppedSegmentsAndCircles(
       continue;
     }
 
-    if (
-      (category === "dimension" && !f.includeDimensions) ||
-      (category === "gridAxis" && !f.includeGridAxes) ||
-      (category === "dashed" && !f.includeDashedLines) ||
-      (category === "design" && !f.includeDesignLines) ||
-      (category === "hatching" && !f.includeHatching) ||
-      (category === "sheetFrame" && !f.includeSheetFrame) ||
-      (category === "symbolBox" && !f.includeSymbolBoxes) ||
-      (category === "crossDiag" && !f.includeCrossDiags)
-    ) {
+    if (category === "gridAxis" && !f.includeGridAxes) {
       excludedEntityIds.add(ent.id);
       continue;
     }

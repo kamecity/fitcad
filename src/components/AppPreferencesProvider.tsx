@@ -39,6 +39,15 @@ import {
   type CadOperationMode,
   type EditorLayoutPreferences,
 } from "@/lib/editor-layout";
+import {
+  applyFontSizeToDocument,
+  DEFAULT_FONT_SIZE_PERCENT,
+  FONT_SIZE_STORAGE_KEY,
+  normalizeFontSizePercent,
+  readFontSizeFromStorage,
+  saveFontSizeToStorage,
+  type UiFontSizePercent,
+} from "@/lib/font-size";
 
 export type {
   LineWidthDisplayMode,
@@ -46,6 +55,7 @@ export type {
   UserDeviceSettingsMatrix,
   EditorLayoutPreferences,
   CadOperationMode,
+  UiFontSizePercent,
 };
 export type ThemePreference = "light" | "dark" | "system";
 export type InputModePreference = "auto" | "pc" | "tablet";
@@ -76,6 +86,8 @@ interface PreferencesContextValue {
   ) => void;
   operationMode: CadOperationMode;
   setOperationMode: (mode: CadOperationMode) => void;
+  fontSizePercent: UiFontSizePercent;
+  setFontSizePercent: (percent: UiFontSizePercent) => void;
   currentDeviceKind: DeviceKind;
   deviceSettings: UserDeviceSettingsMatrix | null;
   setDeviceSettings: (next: UserDeviceSettingsMatrix) => void;
@@ -103,6 +115,8 @@ const PreferencesContext = createContext<PreferencesContextValue>({
   setEditorLayout: () => {},
   operationMode: "standard",
   setOperationMode: () => {},
+  fontSizePercent: DEFAULT_FONT_SIZE_PERCENT,
+  setFontSizePercent: () => {},
   currentDeviceKind: "pc",
   deviceSettings: null,
   setDeviceSettings: () => {},
@@ -134,6 +148,8 @@ export function AppPreferencesProvider({
   );
   const [operationMode, setOperationModeState] =
     useState<CadOperationMode>("standard");
+  const [fontSizePercent, setFontSizePercentState] =
+    useState<UiFontSizePercent>(DEFAULT_FONT_SIZE_PERCENT);
   const [deviceSettings, setDeviceSettingsState] =
     useState<UserDeviceSettingsMatrix | null>(null);
   const [systemDark, setSystemDark] = useState(false);
@@ -158,6 +174,7 @@ export function AppPreferencesProvider({
       window.localStorage.setItem(INPUT_MODE_STORAGE_KEY, active.inputMode);
       saveLineWidthModeOverride(active.lineWidthMode);
       saveOperationModeToStorage(active.operationMode);
+      saveFontSizeToStorage(normalizeFontSizePercent(next.fontSizePercent));
     } catch {
       // ignore storage errors
     }
@@ -223,6 +240,7 @@ export function AppPreferencesProvider({
       setCurrentDeviceKind(detectCurrentDeviceKind());
       setEditorLayoutState(readEditorLayoutFromStorage());
       setOperationModeState(readOperationModeFromStorage());
+      setFontSizePercentState(readFontSizeFromStorage());
     };
 
     queueMicrotask(() => {
@@ -254,6 +272,12 @@ export function AppPreferencesProvider({
         );
         setDeviceSettingsState(normalized);
         persistDeviceCache(normalized);
+        if (normalized.fontSizePercent) {
+          const nextFontSize = normalizeFontSizePercent(normalized.fontSizePercent);
+          setFontSizePercentState(nextFontSize);
+          saveFontSizeToStorage(nextFontSize);
+          applyFontSizeToDocument(nextFontSize);
+        }
       })
       .catch(() => {
         // ignore network errors on offline/public view
@@ -263,6 +287,9 @@ export function AppPreferencesProvider({
     const onStorage = (e: StorageEvent) => {
       if (!e.key || e.key === LINE_WIDTH_MODE_STORAGE_KEY) {
         setLineWidthOverrideState(readLineWidthModeOverride());
+      }
+      if (!e.key || e.key === FONT_SIZE_STORAGE_KEY) {
+        setFontSizePercentState(readFontSizeFromStorage());
       }
       syncFromStorage();
     };
@@ -320,6 +347,10 @@ export function AppPreferencesProvider({
       root.dataset.theme = "light";
     }
   }, [resolvedDark]);
+
+  useEffect(() => {
+    applyFontSizeToDocument(fontSizePercent);
+  }, [fontSizePercent]);
 
   const setLanguage = useCallback((lang: SupportedLanguage) => {
     setLanguageState(lang);
@@ -445,6 +476,34 @@ export function AppPreferencesProvider({
     [persistDeviceCache]
   );
 
+  const setFontSizePercent = useCallback((nextPercent: UiFontSizePercent) => {
+    const normalized = normalizeFontSizePercent(nextPercent);
+    setFontSizePercentState(normalized);
+    applyFontSizeToDocument(normalized);
+    saveFontSizeToStorage(normalized);
+    setDeviceSettingsState((prev) => {
+      if (!prev) return prev;
+      const updated: UserDeviceSettingsMatrix = {
+        ...prev,
+        fontSizePercent: normalized,
+      };
+      try {
+        window.localStorage.setItem(
+          DEVICE_SETTINGS_STORAGE_KEY,
+          JSON.stringify(updated)
+        );
+      } catch {
+        // ignore storage errors
+      }
+      return updated;
+    });
+    void fetch("/api/settings/device", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fontSizePercent: normalized }),
+    }).catch(() => {});
+  }, []);
+
   const t = useCallback(
     (key: TranslationKey) => translate(language, key),
     [language]
@@ -473,6 +532,8 @@ export function AppPreferencesProvider({
       setEditorLayout,
       operationMode: effectiveOperationMode,
       setOperationMode,
+      fontSizePercent,
+      setFontSizePercent,
       currentDeviceKind,
       deviceSettings,
       setDeviceSettings,
@@ -499,6 +560,8 @@ export function AppPreferencesProvider({
       setEditorLayout,
       effectiveOperationMode,
       setOperationMode,
+      fontSizePercent,
+      setFontSizePercent,
       currentDeviceKind,
       deviceSettings,
       setDeviceSettings,

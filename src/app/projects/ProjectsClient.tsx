@@ -1450,7 +1450,7 @@ export function ProjectsClient({
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <MemberHeader user={navUser} activeRoute="projects" />
 
-      <main className="mx-auto max-w-7xl px-4 py-5 space-y-4">
+      <main className="w-full px-4 py-5 space-y-4">
         {/* Top Bar & Quota Meter (Project / Folder creation buttons consolidated into Left Tree!) */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -1570,11 +1570,11 @@ export function ProjectsClient({
         )}
 
         {/* Main 2-Column 3-Tier Explorer (Project > Folder > Drawing) */}
-        <div className="grid lg:grid-cols-12 gap-4">
+        <div className="flex flex-col lg:flex-row items-start gap-4">
           {/* Left Pane: 3-Tier Project -> Folder Tree with Distinct Icons, Inline Actions & D&D Dropzones */}
           <aside
             data-testid="left-project-tree"
-            className="lg:col-span-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2"
+            className="w-full lg:w-[18rem] xl:w-[19.5rem] lg:shrink-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2"
           >
             <div className="flex items-center justify-between gap-1.5">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -1895,7 +1895,7 @@ export function ProjectsClient({
           </aside>
 
           {/* Right Pane: Breadcrumb Location Bar + External Sync Notice + High-Density Drawing Table */}
-          <section className="lg:col-span-9 space-y-2.5">
+          <section className="flex-1 min-w-0 w-full space-y-2.5">
             {/* Current Location Breadcrumb Bar */}
             <div
               data-testid="location-breadcrumb"

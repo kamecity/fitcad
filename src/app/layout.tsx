@@ -15,6 +15,13 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="ja" suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var v=localStorage.getItem("fitcad_font_size_percent");if(v==="100"||v==="108"||v==="116"||v==="125"||v==="135"){document.documentElement.style.setProperty("--fitcad-font-scale",v+"%");document.documentElement.dataset.fontScale=v;}}catch(e){}})();`,
+          }}
+        />
+      </head>
       <body className="min-h-screen antialiased">
         <AppPreferencesProvider>{children}</AppPreferencesProvider>
       </body>
