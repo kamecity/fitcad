@@ -13,16 +13,21 @@ import {
 import {
   DEFAULT_VIEW_ENTITY_FILTER,
   extractCroppedSegmentsAndCircles,
+  normalizeDrawingViews,
   type DrawingViewDefinition,
 } from "../src/lib/cad/drawing-views";
 import {
   excludeGridLinesFromView,
+  excludeNonStarredGridLinesFromView,
   extractPreModelViewGeometry,
   isGridLineExcluded,
+  reopenPartForReediting,
   resolveGridTabEntitySets,
   restoreAllGridLinesInView,
   restoreGridLineInView,
+  sortGridLinesWithStarredFirst,
   toggleGridEntityInView,
+  toggleStarredGridInView,
 } from "../src/lib/cad/premodel-layout";
 import {
   FONT_SIZE_OPTIONS,
@@ -598,6 +603,67 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   const cleared = restoreAllGridLinesInView(exMulti, gLegacy.allGridLines);
   assert.equal(cleared.gridExcludedIds, undefined);
   assert.equal(extractPreModelViewGeometry(gridDoc, cleared).gridLines.length, 4);
+}
+
+// 7. Starred grid persistence, top-pinned sorting, bulk exclude non-starred, and card re-edit reopen
+{
+  const gridDoc = {
+    ...makeDoc([
+      { id: "g-x1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1000, y: 0 }, p2: { x: 1000, y: 5000 } },
+      { id: "g-x2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 3000, y: 0 }, p2: { x: 3000, y: 5000 } },
+      { id: "g-y1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 1000 }, p2: { x: 5000, y: 1000 } },
+      { id: "g-y2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 3000 }, p2: { x: 5000, y: 3000 } },
+    ] as CadEntity[]),
+    layers: [
+      { id: "layer-grid", name: "通り芯", color: "#00ffff", visible: true, locked: false, lineWidth: 1, lineStyle: "center" },
+    ],
+  } as unknown as CadDocument;
+
+  const baseView: DrawingViewDefinition = {
+    ...makePlanPart("vp-star", "d-star", "★検証", "GROUND", true),
+    cropBounds: { x: -500, y: -500, width: 6000, height: 6000 },
+    partStatus: "done",
+  };
+
+  // No stars yet: bulk exclude must be a no-op
+  const initialGeo = extractPreModelViewGeometry(gridDoc, baseView);
+  const noopRes = excludeNonStarredGridLinesFromView(baseView, initialGeo.gridLines);
+  assert.equal(noopRes.excludedCount, 0);
+
+  // Star X2 (grid-v-1) and Y2 (grid-h-1) and persist via normalizeDrawingViews
+  let starredView = toggleStarredGridInView(baseView, "grid-v-1");
+  starredView = toggleStarredGridInView(starredView, "grid-h-1");
+  const persisted = normalizeDrawingViews([starredView], "d-star", "1:100")[0];
+  assert.deepEqual(persisted.starredGridIds, ["grid-v-1", "grid-h-1"]);
+
+  // Verify starred flag & top-pinned natural sort
+  const geoStarred = extractPreModelViewGeometry(gridDoc, persisted);
+  const sorted = sortGridLinesWithStarredFirst(geoStarred.gridLines);
+  assert.deepEqual(
+    sorted.map((g) => g.label),
+    ["X2", "Y2", "X1", "Y1"]
+  );
+  assert.equal(sorted[0].starred, true);
+  assert.equal(sorted[1].starred, true);
+  assert.equal(sorted[2].starred, false);
+  assert.equal(sorted[3].starred, false);
+
+  // Bulk exclude non-starred leaves only X2 & Y2
+  const bulk = excludeNonStarredGridLinesFromView(persisted, geoStarred.gridLines);
+  assert.equal(bulk.excludedCount, 2);
+  const geoAfterBulk = extractPreModelViewGeometry(gridDoc, bulk.nextView);
+  assert.deepEqual(
+    geoAfterBulk.gridLines.map((g) => g.label),
+    ["X2", "Y2"]
+  );
+
+  // Restore all restores all 4 lines
+  const restoredAll = restoreAllGridLinesInView(bulk.nextView, geoAfterBulk.allGridLines);
+  assert.equal(extractPreModelViewGeometry(gridDoc, restoredAll).gridLines.length, 4);
+
+  // Left card "編集" re-opens done part back to selecting status
+  const reopened = reopenPartForReediting(persisted);
+  assert.equal(reopened.partStatus, "selecting");
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

@@ -169,6 +169,7 @@ export interface DrawingViewDefinition {
   excludedEntityIds?: string[];
   gridLabels?: Record<string, string>;
   gridExcludedIds?: string[];
+  starredGridIds?: string[];
   promotedGridEntityIds?: string[];
   partStatus?: ModelPartStatus;
   canvasPosition?: CanvasPosition | null;
@@ -601,6 +602,17 @@ export function normalizeDrawingViews(
         )
       : [];
 
+    const starredGridIds = Array.isArray(obj.starredGridIds)
+      ? Array.from(
+          new Set(
+            obj.starredGridIds
+              .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+              .map((id) => id.trim().slice(0, 120))
+              .slice(0, 256)
+          )
+        )
+      : [];
+
     const promotedGridEntityIds = Array.isArray(obj.promotedGridEntityIds)
       ? Array.from(
           new Set(
@@ -639,6 +651,7 @@ export function normalizeDrawingViews(
       ...(excludedEntityIds.length > 0 ? { excludedEntityIds } : {}),
       ...(gridLabels ? { gridLabels } : {}),
       ...(gridExcludedIds.length > 0 ? { gridExcludedIds } : {}),
+      ...(starredGridIds.length > 0 ? { starredGridIds } : {}),
       ...(promotedGridEntityIds.length > 0 ? { promotedGridEntityIds } : {}),
       ...(partStatus ? { partStatus } : {}),
       ...(canvasPosition !== undefined ? { canvasPosition } : {}),

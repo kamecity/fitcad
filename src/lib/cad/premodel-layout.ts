@@ -113,6 +113,7 @@ export interface ViewGridLine {
   isFallback?: boolean;
   sourceEntityIds?: string[];
   excluded?: boolean;
+  starred?: boolean;
 }
 
 export interface PreModelViewGeometry {
@@ -199,6 +200,68 @@ export function isGridLineExcluded(
     return true;
   }
   return false;
+}
+
+const GRID_ORIENT_RANK: Record<ViewGridLine["orientation"], number> = {
+  vertical: 0,
+  horizontal: 1,
+  oblique: 2,
+};
+
+export function sortGridLinesWithStarredFirst(lines: ViewGridLine[]): ViewGridLine[] {
+  return [...lines].sort((a, b) => {
+    const starDiff = (b.starred ? 1 : 0) - (a.starred ? 1 : 0);
+    if (starDiff !== 0) return starDiff;
+    const orientDiff = GRID_ORIENT_RANK[a.orientation] - GRID_ORIENT_RANK[b.orientation];
+    if (orientDiff !== 0) return orientDiff;
+    return a.label.localeCompare(b.label, "ja", {
+      numeric: true,
+      sensitivity: "base",
+    });
+  });
+}
+
+export function toggleStarredGridInView(
+  view: DrawingViewDefinition,
+  gridId: string
+): DrawingViewDefinition {
+  const nextSet = new Set(view.starredGridIds || []);
+  if (nextSet.has(gridId)) {
+    nextSet.delete(gridId);
+  } else {
+    nextSet.add(gridId);
+  }
+  const rest: DrawingViewDefinition = { ...view };
+  if (nextSet.size > 0) rest.starredGridIds = Array.from(nextSet);
+  else delete rest.starredGridIds;
+  return rest;
+}
+
+export function excludeNonStarredGridLinesFromView(
+  view: DrawingViewDefinition,
+  activeGridLines: ViewGridLine[]
+): { nextView: DrawingViewDefinition; excludedCount: number } {
+  const hasStarred = activeGridLines.some((g) => Boolean(g.starred));
+  if (!hasStarred) {
+    return { nextView: view, excludedCount: 0 };
+  }
+  const nonStarred = activeGridLines.filter((g) => !g.starred);
+  if (nonStarred.length === 0) {
+    return { nextView: view, excludedCount: 0 };
+  }
+  return {
+    nextView: excludeGridLinesFromView(view, nonStarred),
+    excludedCount: nonStarred.length,
+  };
+}
+
+export function reopenPartForReediting(
+  view: DrawingViewDefinition
+): DrawingViewDefinition {
+  return {
+    ...view,
+    partStatus: "selecting",
+  };
 }
 
 export function excludeGridLinesFromView(
@@ -839,13 +902,16 @@ export function extractPreModelViewGeometry(
       : mergeOrthogonalFrags(view.id, fallbackRefFrags, width, height, true);
 
   const labelOverrides = view.gridLabels || {};
+  const starredSet = new Set(view.starredGridIds || []);
   const allGridLines = rawGridLines.map((g) => {
     const override = labelOverrides[g.id]?.trim();
     const excluded = isGridLineExcluded(g, gridExcludedSet);
+    const starred = starredSet.has(g.id);
     return {
       ...g,
       ...(override ? { label: override } : {}),
       excluded,
+      starred,
     };
   });
   const gridLines = allGridLines.filter((g) => !g.excluded);

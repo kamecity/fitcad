@@ -54,12 +54,16 @@ import {
 } from "@/lib/cad/drawing-views";
 import {
   excludeGridLinesFromView,
+  excludeNonStarredGridLinesFromView,
   extractPreModelViewGeometry,
+  reopenPartForReediting,
   resolveGridTabEntitySets,
   resolvePartCanvasPosition,
   restoreAllGridLinesInView,
   restoreGridLineInView,
+  sortGridLinesWithStarredFirst,
   toggleGridEntityInView,
+  toggleStarredGridInView,
 } from "@/lib/cad/premodel-layout";
 import { PreModelLayoutCanvas } from "@/components/PreModelLayoutCanvas";
 import {
@@ -265,6 +269,7 @@ function applyCropHandleDrag(
 interface UndoSnapshot {
   excludedEntityIds: string[];
   gridExcludedIds: string[];
+  starredGridIds: string[];
   promotedGridEntityIds: string[];
   entityFilter: DrawingViewEntityFilter;
 }
@@ -436,6 +441,10 @@ export function DrawingViewExtractorModal({
     value: string;
   } | null>(null);
 
+  const [hoveredGridId, setHoveredGridId] = useState<string | null>(null);
+  const [focusedGridId, setFocusedGridId] = useState<string | null>(null);
+  const gridRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const autoFittedRef = useRef(false);
@@ -501,6 +510,18 @@ export function DrawingViewExtractorModal({
     () => selectedSummary?.gridLines || [],
     [selectedSummary]
   );
+
+  const sortedActiveGridLines = useMemo(
+    () => sortGridLinesWithStarredFirst(activeGridLinesForSelected),
+    [activeGridLinesForSelected]
+  );
+
+  const starredGridCount = useMemo(
+    () => sortedActiveGridLines.filter((g) => g.starred).length,
+    [sortedActiveGridLines]
+  );
+
+  const nonStarredGridCount = sortedActiveGridLines.length - starredGridCount;
 
   const allGridLinesForSelected = useMemo(
     () => selectedSummary?.allGridLines || [],
@@ -954,7 +975,7 @@ export function DrawingViewExtractorModal({
       }
     }
 
-    // Grid axis labels overlay when rightTab === "grid" (unified single source with right/left panes)
+    // Grid axis labels overlay when rightTab === "grid" (unified single source + starred & bidirectional highlight)
     if (rightTab === "grid" && selectedView) {
       const summary = partSummaries.get(selectedView.id);
       if (summary) {
@@ -966,17 +987,52 @@ export function DrawingViewExtractorModal({
           selectedView.cropBounds.y,
           selectedView.cropBounds.y + selectedView.cropBounds.height
         );
+        const activeHighlightId = hoveredGridId || focusedGridId;
+        const orderedGrids = [...summary.allGridLines].sort((a, b) => {
+          const rank = (g: (typeof summary.allGridLines)[number]) => {
+            if (g.id === activeHighlightId) return 3;
+            if (g.starred && !g.excluded) return 2;
+            if (!g.excluded) return 1;
+            return 0;
+          };
+          return rank(a) - rank(b);
+        });
+
         ctx.save();
-        for (const g of summary.allGridLines) {
+        for (const g of orderedGrids) {
           const isExcludedGrid = Boolean(g.excluded);
           if (isExcludedGrid && excludedDisplayMode === "hide") continue;
 
           const sp1 = worldToScreen({ x: minX + g.x1, y: minY + g.y1 }, vp);
           const sp2 = worldToScreen({ x: minX + g.x2, y: minY + g.y2 }, vp);
-          const dimmed = isExcludedGrid && excludedDisplayMode === "dim";
+          const isHighlighted = g.id === activeHighlightId;
+          const isStarred = Boolean(g.starred) && !isExcludedGrid;
+          const dimmed = isExcludedGrid && excludedDisplayMode === "dim" && !isHighlighted;
 
-          ctx.strokeStyle = dimmed ? "rgba(148, 163, 184, 0.22)" : "#22d3ee";
-          ctx.lineWidth = dimmed ? 1.1 : 2;
+          if (isHighlighted) {
+            ctx.save();
+            ctx.setLineDash([]);
+            ctx.strokeStyle = isStarred
+              ? "rgba(250, 204, 21, 0.34)"
+              : "rgba(34, 211, 238, 0.36)";
+            ctx.lineWidth = 8;
+            ctx.beginPath();
+            ctx.moveTo(sp1.x, sp1.y);
+            ctx.lineTo(sp2.x, sp2.y);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.strokeStyle = isHighlighted
+            ? isStarred
+              ? "#fde047"
+              : "#67e8f9"
+            : dimmed
+              ? "rgba(148, 163, 184, 0.22)"
+              : isStarred
+                ? "#facc15"
+                : "#22d3ee";
+          ctx.lineWidth = isHighlighted ? 3.4 : dimmed ? 1.1 : isStarred ? 2.6 : 2;
           ctx.setLineDash([8, 3, 2, 3]);
           ctx.beginPath();
           ctx.moveTo(sp1.x, sp1.y);
@@ -985,17 +1041,41 @@ export function DrawingViewExtractorModal({
 
           ctx.save();
           ctx.setLineDash([]);
-          ctx.font = "bold 11px sans-serif";
-          const tw = Math.max(24, ctx.measureText(g.label).width + 10);
-          ctx.fillStyle = dimmed ? "rgba(15, 23, 42, 0.35)" : "#083344";
-          ctx.strokeStyle = dimmed ? "rgba(148, 163, 184, 0.28)" : "#22d3ee";
-          ctx.lineWidth = dimmed ? 1 : 1.4;
-          ctx.fillRect(sp1.x - tw / 2, sp1.y - 9, tw, 18);
-          ctx.strokeRect(sp1.x - tw / 2, sp1.y - 9, tw, 18);
-          ctx.fillStyle = dimmed ? "rgba(148, 163, 184, 0.45)" : "#a5f3fc";
+          ctx.font = isHighlighted ? "bold 12px sans-serif" : "bold 11px sans-serif";
+          const displayLabel = isStarred ? `★ ${g.label}` : g.label;
+          const tw = Math.max(24, ctx.measureText(displayLabel).width + (isHighlighted ? 14 : 10));
+          const th = isHighlighted ? 20 : 18;
+          ctx.fillStyle = isHighlighted
+            ? isStarred
+              ? "#fef08a"
+              : "#cffafe"
+            : dimmed
+              ? "rgba(15, 23, 42, 0.35)"
+              : isStarred
+                ? "#451a03"
+                : "#083344";
+          ctx.strokeStyle = isHighlighted
+            ? isStarred
+              ? "#f59e0b"
+              : "#06b6d4"
+            : dimmed
+              ? "rgba(148, 163, 184, 0.28)"
+              : isStarred
+                ? "#facc15"
+                : "#22d3ee";
+          ctx.lineWidth = isHighlighted ? 2.4 : dimmed ? 1 : isStarred ? 2 : 1.4;
+          ctx.fillRect(sp1.x - tw / 2, sp1.y - th / 2, tw, th);
+          ctx.strokeRect(sp1.x - tw / 2, sp1.y - th / 2, tw, th);
+          ctx.fillStyle = isHighlighted
+            ? "#0f172a"
+            : dimmed
+              ? "rgba(148, 163, 184, 0.45)"
+              : isStarred
+                ? "#fde047"
+                : "#a5f3fc";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText(g.label, sp1.x, sp1.y);
+          ctx.fillText(displayLabel, sp1.x, sp1.y);
           ctx.restore();
         }
         ctx.restore();
@@ -1064,6 +1144,8 @@ export function DrawingViewExtractorModal({
     rightTab,
     partSummaries,
     excludedDisplayMode,
+    hoveredGridId,
+    focusedGridId,
     toolMode,
     vp,
     canvasSize,
@@ -1088,6 +1170,7 @@ export function DrawingViewExtractorModal({
     const snap: UndoSnapshot = {
       excludedEntityIds: [...(view.excludedEntityIds || [])],
       gridExcludedIds: [...(view.gridExcludedIds || [])],
+      starredGridIds: [...(view.starredGridIds || [])],
       promotedGridEntityIds: [...(view.promotedGridEntityIds || [])],
       entityFilter: normalizeEntityFilter(view.entityFilter),
     };
@@ -1191,6 +1274,7 @@ export function DrawingViewExtractorModal({
       entityFilter: last.entityFilter,
       excludedEntityIds: last.excludedEntityIds.length > 0 ? last.excludedEntityIds : undefined,
       gridExcludedIds: last.gridExcludedIds.length > 0 ? last.gridExcludedIds : undefined,
+      starredGridIds: last.starredGridIds.length > 0 ? last.starredGridIds : undefined,
       promotedGridEntityIds:
         last.promotedGridEntityIds.length > 0 ? last.promotedGridEntityIds : undefined,
     }));
@@ -1544,6 +1628,48 @@ export function DrawingViewExtractorModal({
     });
   };
 
+  const findNearestGridOnCanvas = useCallback(
+    (sx: number, sy: number) => {
+      if (!selectedView) return null;
+      const minX = Math.min(
+        selectedView.cropBounds.x,
+        selectedView.cropBounds.x + selectedView.cropBounds.width
+      );
+      const minY = Math.min(
+        selectedView.cropBounds.y,
+        selectedView.cropBounds.y + selectedView.cropBounds.height
+      );
+      let best: (typeof allGridLinesForSelected)[number] | null = null;
+      let bestDist = 14;
+      for (const g of allGridLinesForSelected) {
+        if (g.excluded && excludedDisplayMode === "hide") continue;
+        const sp1 = worldToScreen({ x: minX + g.x1, y: minY + g.y1 }, vp);
+        const sp2 = worldToScreen({ x: minX + g.x2, y: minY + g.y2 }, vp);
+        const dx = sp2.x - sp1.x;
+        const dy = sp2.y - sp1.y;
+        const lenSq = dx * dx + dy * dy;
+        const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((sx - sp1.x) * dx + (sy - sp1.y) * dy) / lenSq)) : 0;
+        const dLine = Math.hypot(sx - (sp1.x + dx * t), sy - (sp1.y + dy * t));
+        const dBadge = Math.hypot(sx - sp1.x, sy - sp1.y) <= 22 ? 0 : dLine;
+        const d = Math.min(dLine, dBadge);
+        if (d < bestDist) {
+          bestDist = d;
+          best = g;
+        }
+      }
+      return best;
+    },
+    [selectedView, allGridLinesForSelected, excludedDisplayMode, vp]
+  );
+
+  const focusGridRowInRightPane = useCallback((gridId: string) => {
+    setFocusedGridId(gridId);
+    const el = gridRowRefs.current.get(gridId);
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, []);
+
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const ds = dragStateRef.current;
     dragStateRef.current = null;
@@ -1568,8 +1694,20 @@ export function DrawingViewExtractorModal({
         );
         if (hit) {
           setPickedEntity({ info: hit, sx, sy });
+          if (rightTab === "grid") {
+            const byEnt = allGridLinesForSelected.find((g) =>
+              (g.sourceEntityIds || []).includes(hit.entityId)
+            );
+            const matched = byEnt || findNearestGridOnCanvas(sx, sy);
+            if (matched) focusGridRowInRightPane(matched.id);
+          }
         } else {
           setPickedEntity(null);
+          if (rightTab === "grid") {
+            const matched = findNearestGridOnCanvas(sx, sy);
+            if (matched) focusGridRowInRightPane(matched.id);
+            else setFocusedGridId(null);
+          }
         }
       }
       return;
@@ -1610,10 +1748,22 @@ export function DrawingViewExtractorModal({
           });
           setHoverPreviewTarget(null);
           setPickedEntity({ info: hit, sx, sy });
+          if (rightTab === "grid") {
+            const byEnt = allGridLinesForSelected.find((g) =>
+              (g.sourceEntityIds || []).includes(hit.entityId)
+            );
+            const matched = byEnt || findNearestGridOnCanvas(sx, sy);
+            if (matched) focusGridRowInRightPane(matched.id);
+          }
         } else {
           if (!e.shiftKey) setCleanupSelectedIds(new Set());
           setHoverPreviewTarget(null);
           setPickedEntity(null);
+          if (rightTab === "grid") {
+            const matched = findNearestGridOnCanvas(sx, sy);
+            if (matched) focusGridRowInRightPane(matched.id);
+            else setFocusedGridId(null);
+          }
         }
       } else {
         const rawHits = findEntitiesInWorldRect(
@@ -1748,6 +1898,38 @@ export function DrawingViewExtractorModal({
     setEditingMetaId(null);
     setMetaDraft(null);
     setNotice("パーツ属性を確定しました。");
+  };
+
+  const reeditPartCard = (ownerDrawing: ModelDrawingInput, v: DrawingViewDefinition) => {
+    setEditingMetaId(null);
+    setMetaDraft(null);
+    if (v.partStatus === "done" || v.partStatus === "cropping") {
+      const currentViews = viewsByDrawing[ownerDrawing.id] ?? ownerDrawing.drawingViews ?? [];
+      setViewsForDrawing(
+        ownerDrawing.id,
+        currentViews.map((item) => (item.id === v.id ? reopenPartForReediting(item) : item))
+      );
+    }
+    setSelectedViewId(v.id);
+    setPendingCropBounds(null);
+    setHoverCropHandle(null);
+    setCleanupSelectedIds(new Set());
+    setPickedEntity(null);
+    setHoveredGridId(null);
+    setFocusedGridId(null);
+    setCleanupMode(true);
+    setRightTab("grid");
+    setToolMode("cleanup_select");
+    if (ownerDrawing.id !== drawing.id && onSelectDrawing) {
+      setPendingFitTarget({
+        drawingId: ownerDrawing.id,
+        bounds: v.cropBounds,
+      });
+      onSelectDrawing(ownerDrawing.id);
+    } else {
+      setVp(computeFitCropVp(canvasSize.w, canvasSize.h, v.cropBounds));
+    }
+    setNotice(`パーツ「${v.label}」の通り芯と設計実線の再編集を開始しました。`);
   };
 
   const deletePartFromDrawing = (targetDrawingId: string, viewId: string) => {
@@ -2090,12 +2272,11 @@ export function DrawingViewExtractorModal({
                       setHoverCropHandle(null);
                       setCleanupSelectedIds(new Set());
                       setPickedEntity(null);
+                      setHoveredGridId(null);
+                      setFocusedGridId(null);
                       setCleanupMode(true);
                       setRightTab("grid");
                       setToolMode("cleanup_select");
-                      if (!readOnly && editingMetaId !== v.id) {
-                        openInlineMetaEdit(v);
-                      }
                       if (ownerDrawing.id !== drawing.id && onSelectDrawing) {
                         setPendingFitTarget({
                           drawingId: ownerDrawing.id,
@@ -2242,9 +2423,21 @@ export function DrawingViewExtractorModal({
                           <>
                             <div className="flex items-start justify-between gap-1.5">
                               <div className="min-w-0">
-                                <div className="font-bold text-xs text-slate-100 truncate">
+                                <button
+                                  type="button"
+                                  disabled={readOnly}
+                                  title={readOnly ? undefined : "クリックして属性を編集"}
+                                  onClick={(e) => {
+                                    if (readOnly) return;
+                                    e.stopPropagation();
+                                    openInlineMetaEdit(v);
+                                  }}
+                                  className={`block max-w-full text-left font-bold text-xs text-slate-100 truncate ${
+                                    readOnly ? "" : "hover:text-sky-300"
+                                  }`}
+                                >
                                   {v.label}
-                                </div>
+                                </button>
                                 <div className="text-[10px] text-slate-500 truncate">
                                   {ownerDrawing.title}
                                 </div>
@@ -2303,20 +2496,23 @@ export function DrawingViewExtractorModal({
                                     data-testid={`extractor-edit-part-meta-${v.id}`}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      if (ownerDrawing.id !== drawing.id && onSelectDrawing) {
-                                        setPendingFitTarget({
-                                          drawingId: ownerDrawing.id,
-                                          bounds: v.cropBounds,
-                                        });
-                                        onSelectDrawing(ownerDrawing.id);
-                                      }
-                                      setSelectedViewId(v.id);
-                                      setCleanupMode(true);
-                                      setRightTab("grid");
-                                      setToolMode("cleanup_select");
                                       openInlineMetaEdit(v);
                                     }}
-                                    className="inline-flex items-center gap-1 rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[10px] font-semibold text-slate-200"
+                                    className="inline-flex items-center gap-1 rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[10px] font-semibold text-slate-300"
+                                    title="パーツ名や種別や区分を編集"
+                                  >
+                                    <Tag className="h-2.5 w-2.5" />
+                                    <span>属性編集</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`extractor-reedit-part-${v.id}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      reeditPartCard(ownerDrawing, v);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded bg-sky-700/80 hover:bg-sky-600 px-2 py-0.5 text-[10px] font-bold text-white"
+                                    title="通り芯と設計実線を再編集"
                                   >
                                     <Pencil className="h-2.5 w-2.5" />
                                     <span>編集</span>
@@ -3199,19 +3395,47 @@ export function DrawingViewExtractorModal({
                       data-testid="extractor-grid-list"
                       className="space-y-1.5"
                     >
-                      <div className="flex items-center justify-between text-[10px] font-bold text-slate-400">
-                        <span>通り芯一覧</span>
-                        <span className="font-mono text-cyan-300">
-                          {activeGridLinesForSelected.length}本
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold text-slate-400">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>通り芯一覧</span>
+                          <span className="font-mono text-cyan-300">
+                            {sortedActiveGridLines.length}本
+                          </span>
                         </span>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            data-testid="grid-exclude-non-starred-btn"
+                            disabled={starredGridCount === 0 || nonStarredGridCount === 0}
+                            onClick={() => {
+                              pushUndoSnapshot(selectedView);
+                              const { nextView, excludedCount } =
+                                excludeNonStarredGridLinesFromView(
+                                  selectedView,
+                                  activeGridLinesForSelected
+                                );
+                              if (excludedCount === 0) return;
+                              updateSelectedView(() => nextView);
+                              setHoveredGridId(null);
+                              setFocusedGridId(null);
+                              setNotice(
+                                `★ 以外の通り芯 ${excludedCount}本 を一括除外しました（元に戻すで復元できます）。`
+                              );
+                            }}
+                            className="rounded border border-amber-600/70 bg-amber-950/40 hover:bg-amber-900/60 disabled:opacity-35 disabled:cursor-not-allowed px-1.5 py-0.5 text-[10px] font-bold text-amber-300 whitespace-nowrap transition"
+                            title="★ を付けた通り芯を残し、それ以外を一括で除外します"
+                          >
+                            ★ 以外を一括除外
+                          </button>
+                        )}
                       </div>
 
-                      {activeGridLinesForSelected.length === 0 ? (
+                      {sortedActiveGridLines.length === 0 ? (
                         <div className="rounded-lg border border-dashed border-slate-700 p-2.5 text-[10px] text-slate-400">
                           有効な通り芯がありません。キャンバス上の線分をクリックして採用してください。
                         </div>
                       ) : (
-                        activeGridLinesForSelected.map((g) => {
+                        sortedActiveGridLines.map((g) => {
                             const orientLabel =
                               g.orientation === "vertical"
                                 ? "縦"
@@ -3220,12 +3444,62 @@ export function DrawingViewExtractorModal({
                                   : "斜";
                             const currentLabel =
                               selectedView.gridLabels?.[g.id] ?? g.label;
+                            const isStarred = Boolean(g.starred);
+                            const isHighlighted =
+                              hoveredGridId === g.id || focusedGridId === g.id;
                             return (
                               <div
                                 key={g.id}
-                                className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-2 py-1.5"
+                                ref={(el) => {
+                                  if (el) gridRowRefs.current.set(g.id, el);
+                                  else gridRowRefs.current.delete(g.id);
+                                }}
+                                data-testid={`grid-row-${g.id}`}
+                                onMouseEnter={() => setHoveredGridId(g.id)}
+                                onMouseLeave={() =>
+                                  setHoveredGridId((prev) => (prev === g.id ? null : prev))
+                                }
+                                onClick={() => setFocusedGridId(g.id)}
+                                className={`flex items-center gap-1 rounded-lg border px-1.5 py-1.5 transition cursor-pointer ${
+                                  isHighlighted
+                                    ? "border-cyan-400 bg-cyan-950/55 ring-1 ring-cyan-400/70"
+                                    : isStarred
+                                      ? "border-amber-500/70 bg-amber-950/30"
+                                      : "border-slate-800 bg-slate-950/70 hover:border-slate-700"
+                                }`}
                               >
-                                <span className="shrink-0 rounded bg-cyan-950 border border-cyan-700/70 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300">
+                                <button
+                                  type="button"
+                                  data-testid={`grid-star-btn-${g.id}`}
+                                  aria-pressed={isStarred}
+                                  disabled={readOnly}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    pushUndoSnapshot(selectedView);
+                                    updateSelectedView((v) =>
+                                      toggleStarredGridInView(v, g.id)
+                                    );
+                                  }}
+                                  className={`shrink-0 rounded px-1 py-0.5 text-sm leading-none transition disabled:opacity-50 ${
+                                    isStarred
+                                      ? "text-amber-400 hover:text-amber-300"
+                                      : "text-slate-500 hover:text-amber-300"
+                                  }`}
+                                  title={
+                                    isStarred
+                                      ? "確認済み（★）を解除"
+                                      : "確認済み（★）として上部へ固定"
+                                  }
+                                >
+                                  {isStarred ? "★" : "☆"}
+                                </button>
+                                <span
+                                  className={`shrink-0 rounded border px-1 py-0.5 text-[9px] font-bold ${
+                                    isStarred
+                                      ? "bg-amber-950 border-amber-500/70 text-amber-300"
+                                      : "bg-cyan-950 border-cyan-700/70 text-cyan-300"
+                                  }`}
+                                >
                                   {orientLabel}
                                 </span>
                                 <input
@@ -3233,6 +3507,10 @@ export function DrawingViewExtractorModal({
                                   data-testid={`grid-label-input-${g.id}`}
                                   disabled={readOnly}
                                   value={currentLabel}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setFocusedGridId(g.id);
+                                  }}
                                   onChange={(e) => {
                                     const val = e.target.value;
                                     updateSelectedView((v) => ({
@@ -3248,9 +3526,12 @@ export function DrawingViewExtractorModal({
                                 {!readOnly && (
                                   <button
                                     type="button"
-                                    onClick={() => {
+                                    onClick={(e) => {
+                                      e.stopPropagation();
                                       pushUndoSnapshot(selectedView);
                                       updateSelectedView((v) => excludeGridLinesFromView(v, [g]));
+                                      if (focusedGridId === g.id) setFocusedGridId(null);
+                                      if (hoveredGridId === g.id) setHoveredGridId(null);
                                       setNotice(`通り芯「${currentLabel}」を除外しました。`);
                                     }}
                                     className="rounded p-0.5 text-slate-400 hover:text-rose-400 hover:bg-rose-950/50"
