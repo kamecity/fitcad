@@ -20,6 +20,7 @@ import {
   excludeGridLinesFromView,
   excludeNonStarredGridLinesFromView,
   extractPreModelViewGeometry,
+  findGridLineForEntity,
   isGridLineExcluded,
   reopenPartForReediting,
   resolveGridTabEntitySets,
@@ -664,6 +665,83 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   // Left card "編集" re-opens done part back to selecting status
   const reopened = reopenPartForReediting(persisted);
   assert.equal(reopened.partStatus, "selecting");
+}
+
+// 8. Reverse lookup by sourceEntityIds -> gridId matches sorted rows & star toggle (no index drift)
+{
+  const manyGridDoc = {
+    ...makeDoc([
+      { id: "ent-x1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1000, y: 0 }, p2: { x: 1000, y: 5000 } },
+      { id: "ent-x2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 2000, y: 0 }, p2: { x: 2000, y: 5000 } },
+      { id: "ent-x3", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 3000, y: 0 }, p2: { x: 3000, y: 5000 } },
+      { id: "ent-x4", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 4000, y: 0 }, p2: { x: 4000, y: 5000 } },
+      { id: "ent-x5", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 5000, y: 0 }, p2: { x: 5000, y: 5000 } },
+      { id: "ent-y1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 1000 }, p2: { x: 6000, y: 1000 } },
+      { id: "ent-y2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 2500 }, p2: { x: 6000, y: 2500 } },
+      { id: "ent-y3", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 4000 }, p2: { x: 6000, y: 4000 } },
+      // Shared polyline covering both X1 (x=1000) and Y1 (y=1000)
+      {
+        id: "poly-shared",
+        type: "polyline",
+        layerId: "layer-grid",
+        color: "#00ffff",
+        lineWidth: 1,
+        lineStyle: "center",
+        closed: false,
+        points: [
+          { x: 1000, y: 4000 },
+          { x: 1000, y: 1000 },
+          { x: 4000, y: 1000 },
+        ],
+      },
+      // Non-grid wall near X5
+      { id: "ent-wall", type: "line", layerId: "layer-1", color: "#ffffff", lineWidth: 2, lineStyle: "solid", p1: { x: 4950, y: 500 }, p2: { x: 4950, y: 4500 } },
+    ] as CadEntity[]),
+    layers: [
+      { id: "layer-1", name: "設計", color: "#ffffff", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+      { id: "layer-grid", name: "通り芯", color: "#00ffff", visible: true, locked: false, lineWidth: 1, lineStyle: "center" },
+    ],
+  } as unknown as CadDocument;
+
+  const bounds = { x: -500, y: -500, width: 7000, height: 6000 };
+  const view0: DrawingViewDefinition = {
+    ...makePlanPart("vp-id-match", "d-id", "ID一致検証", "GROUND", true),
+    cropBounds: bounds,
+    starredGridIds: ["grid-v-2", "grid-h-1"], // X3 and Y2 starred
+  };
+
+  const geo0 = extractPreModelViewGeometry(manyGridDoc, view0);
+  const sorted0 = sortGridLinesWithStarredFirst(geo0.gridLines);
+  assert.deepEqual(
+    sorted0.map((g) => g.label),
+    ["X3", "Y2", "X1", "X2", "X4", "X5", "Y1", "Y3"]
+  );
+
+  // Clicking ent-x2 must resolve EXACTLY to grid-v-1 (X2), never X5 or another row
+  const matchedX2 = findGridLineForEntity(sorted0, "ent-x2");
+  assert.ok(matchedX2);
+  assert.equal(matchedX2.id, "grid-v-1");
+  assert.equal(matchedX2.label, "X2");
+
+  // Toggling star via reverse-looked-up gridId stars ONLY X2 and moves it into the starred top group
+  const viewAfterStarX2 = toggleStarredGridInView(view0, matchedX2.id);
+  const geo1 = extractPreModelViewGeometry(manyGridDoc, viewAfterStarX2);
+  const sorted1 = sortGridLinesWithStarredFirst(geo1.gridLines);
+  assert.deepEqual(
+    sorted1.map((g) => g.label),
+    ["X2", "X3", "Y2", "X1", "X4", "X5", "Y1", "Y3"]
+  );
+  assert.equal(sorted1.find((g) => g.id === "grid-v-1")?.starred, true);
+  assert.equal(sorted1.find((g) => g.id === "grid-v-4")?.starred, false);
+
+  // Non-grid wall near X5 must return null (no accidental highlight on X5)
+  assert.equal(findGridLineForEntity(sorted1, "ent-wall"), null);
+
+  // Shared polyline resolves to Y1 or X1 based on click local point
+  const pickY1 = findGridLineForEntity(sorted1, "poly-shared", { x: 3500 - bounds.x, y: 1000 - bounds.y });
+  const pickX1 = findGridLineForEntity(sorted1, "poly-shared", { x: 1000 - bounds.x, y: 3500 - bounds.y });
+  assert.equal(pickY1?.label, "Y1");
+  assert.equal(pickX1?.label, "X1");
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

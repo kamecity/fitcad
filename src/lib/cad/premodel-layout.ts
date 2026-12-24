@@ -335,15 +335,46 @@ export function restoreAllGridLinesInView(
   return rest;
 }
 
+export function findGridLineForEntity(
+  allGridLines: ViewGridLine[],
+  entityId: string,
+  clickLocalPt?: { x: number; y: number }
+): ViewGridLine | null {
+  const matches = allGridLines.filter(
+    (g) => g.id === entityId || (g.sourceEntityIds || []).includes(entityId)
+  );
+  if (matches.length === 0) return null;
+  if (matches.length === 1 || !clickLocalPt) return matches[0];
+  let best = matches[0];
+  let bestDist = Infinity;
+  for (const g of matches) {
+    const d = pointToSegDistLocal(
+      clickLocalPt.x,
+      clickLocalPt.y,
+      g.x1,
+      g.y1,
+      g.x2,
+      g.y2
+    );
+    if (d < bestDist) {
+      bestDist = d;
+      best = g;
+    }
+  }
+  return best;
+}
+
 export function toggleGridEntityInView(
   view: DrawingViewDefinition,
   entityId: string,
   baseCategory: ExtractedEntityCategory,
-  allGridLines: ViewGridLine[]
+  allGridLines: ViewGridLine[],
+  preferredGridId?: string
 ): { nextView: DrawingViewDefinition; action: "excluded" | "restored" | "promoted" } {
-  const matched = allGridLines.find(
-    (g) => g.id === entityId || (g.sourceEntityIds || []).includes(entityId)
-  );
+  const matched =
+    (preferredGridId
+      ? allGridLines.find((g) => g.id === preferredGridId) || null
+      : null) || findGridLineForEntity(allGridLines, entityId);
   if (matched) {
     if (!matched.excluded) {
       return {
@@ -618,7 +649,7 @@ function mergeOrthogonalFrags(
 
   const out: ViewGridLine[] = [];
 
-  verts.slice(0, isFallback ? 6 : 24).forEach((c, idx) => {
+  verts.slice(0, isFallback ? 6 : 120).forEach((c, idx) => {
     const x = c.posSum / c.count;
     out.push({
       id: `grid-v-${idx}`,
@@ -637,7 +668,7 @@ function mergeOrthogonalFrags(
     });
   });
 
-  horizs.slice(0, isFallback ? 6 : 24).forEach((c, idx) => {
+  horizs.slice(0, isFallback ? 6 : 120).forEach((c, idx) => {
     const y = c.posSum / c.count;
     out.push({
       id: `grid-h-${idx}`,
@@ -657,7 +688,7 @@ function mergeOrthogonalFrags(
   });
 
   if (!isFallback) {
-    obliques.slice(0, 8).forEach((f, idx) => {
+    obliques.slice(0, 32).forEach((f, idx) => {
       out.push({
         id: `grid-o-${idx}`,
         viewId,
