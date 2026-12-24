@@ -59,7 +59,10 @@ import {
   toggleStarredGridInView,
 } from "../src/lib/cad/premodel-layout";
 import { computeClampedCursorOverlayPosition } from "../src/lib/cad/cursor-overlay";
-import { getMaxNonWorkProjectsForPlan } from "../src/lib/plans";
+import {
+  getMaxNonWorkProjectsForPlan,
+  PUBLIC_SHOWCASE_PLANS,
+} from "../src/lib/plans";
 import {
   FONT_SIZE_OPTIONS,
   normalizeFontSizePercent,
@@ -2460,6 +2463,15 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
 
   const cloudBuildSrc = fs.readFileSync(path.join(process.cwd(), "cloudbuild-fitcad.yaml"), "utf8");
   assert.ok(cloudBuildSrc.includes("--memory=1Gi"), "Cloud Run memory must be upgraded to 1Gi");
+}
+
+// 21. Public showcase plan drawing/storage labels show 準備中 for paid plans
+{
+  const byId = new Map(PUBLIC_SHOWCASE_PLANS.map((p) => [p.id, p]));
+  assert.equal(byId.get("trial")?.drawingsAndStorageLabel, "10図面 / 10MB");
+  assert.equal(byId.get("mini")?.drawingsAndStorageLabel, "準備中");
+  assert.equal(byId.get("basic")?.drawingsAndStorageLabel, "準備中");
+  assert.equal(byId.get("pro")?.drawingsAndStorageLabel, "準備中");
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");
