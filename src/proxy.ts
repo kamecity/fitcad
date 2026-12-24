@@ -35,6 +35,8 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/faq",
   "/contact",
   "/login",
+  "/favicon.ico",
+  "/icon.svg",
 ]);
 const PUBLIC_API_PATTERNS = [
   /^\/api\/auth\/(google|logout|me)$/,
@@ -563,7 +565,7 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 6. その他の未定義パス（/robots.txt, /sitemap.xml, /favicon.ico, 未知のURLすべて）は 0バイト HTTP 404
+  // 6. その他の未定義パス（/robots.txt, /sitemap.xml, 未知のURLすべて）は 0バイト HTTP 404
   return createStealth404Response();
 }
 

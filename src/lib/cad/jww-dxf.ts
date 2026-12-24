@@ -47,6 +47,46 @@ export function normalizeUnicodeToDxfText(text: string): string {
     .replace(/°/g, "%%D");
 }
 
+function isValidUtf8Buffer(buffer: Buffer): boolean {
+  let i = 0;
+  const len = buffer.length;
+  while (i < len) {
+    const b0 = buffer[i];
+    if (b0 < 0x80) {
+      i += 1;
+      continue;
+    }
+    if (b0 >= 0xc2 && b0 <= 0xdf) {
+      if (i + 1 >= len || (buffer[i + 1] & 0xc0) !== 0x80) return false;
+      i += 2;
+      continue;
+    }
+    if (b0 >= 0xe0 && b0 <= 0xef) {
+      if (i + 2 >= len) return false;
+      const b1 = buffer[i + 1];
+      const b2 = buffer[i + 2];
+      if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80) return false;
+      if (b0 === 0xe0 && b1 < 0xa0) return false;
+      if (b0 === 0xed && b1 >= 0xa0) return false;
+      i += 3;
+      continue;
+    }
+    if (b0 >= 0xf0 && b0 <= 0xf4) {
+      if (i + 3 >= len) return false;
+      const b1 = buffer[i + 1];
+      const b2 = buffer[i + 2];
+      const b3 = buffer[i + 3];
+      if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80) return false;
+      if (b0 === 0xf0 && b1 < 0x90) return false;
+      if (b0 === 0xf4 && b1 >= 0x90) return false;
+      i += 4;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
 function decodeAutoCp932OrUtf8(buffer: Buffer): string {
   if (
     buffer.length >= 3 &&
@@ -56,9 +96,8 @@ function decodeAutoCp932OrUtf8(buffer: Buffer): string {
   ) {
     return buffer.subarray(3).toString("utf8");
   }
-  const utf8Str = buffer.toString("utf8");
-  if (!utf8Str.includes("\ufffd")) {
-    return utf8Str;
+  if (isValidUtf8Buffer(buffer)) {
+    return buffer.toString("utf8");
   }
   return iconv.decode(buffer, "cp932");
 }
@@ -3737,24 +3776,83 @@ export function parseImportedCadBuffer(
     initialState: "blank",
   });
 
-  // Standard DXF group-code parser (CP932 / UTF-8 auto-detection)
+  // Streaming single-pass DXF group-code parser (CP932 / UTF-8 auto-detection, low memory)
   const text = decodeAutoCp932OrUtf8(buffer);
-  const rawLines = text.split(/\r?\n/);
-  // Skip leading blank lines if any so group code/value pairs stay aligned
-  let startLine = 0;
-  while (startLine < rawLines.length && rawLines[startLine].trim() === "") {
-    startLine++;
-  }
-  const pairs: Array<{ code: number; val: string }> = [];
-  for (let i = startLine; i + 1 < rawLines.length; i += 2) {
-    const code = Number.parseInt(rawLines[i].trim(), 10);
-    if (!Number.isNaN(code)) {
-      const rawVal = rawLines[i + 1].replace(/\r$/, "");
-      // Preserve intentional spaces in text payloads (codes 1, 3)
-      const val = code === 1 || code === 3 ? rawVal : rawVal.trim();
-      pairs.push({ code, val });
+  const textLen = text.length;
+  let cursor = 0;
+
+  const readNextLine = (): string | null => {
+    if (cursor >= textLen) return null;
+    const nl = text.indexOf("\n", cursor);
+    let line: string;
+    if (nl === -1) {
+      line = text.slice(cursor);
+      cursor = textLen;
+    } else {
+      line = text.slice(cursor, nl);
+      cursor = nl + 1;
     }
+    if (line.length > 0 && line.charCodeAt(line.length - 1) === 13) {
+      line = line.slice(0, -1);
+    }
+    return line;
+  };
+
+  // Skip leading blank lines so group code/value pairs stay aligned
+  let lookaheadCodeLine: string | null = readNextLine();
+  while (lookaheadCodeLine !== null && lookaheadCodeLine.trim() === "") {
+    lookaheadCodeLine = readNextLine();
   }
+
+  let peekedPair: { code: number; val: string } | null = null;
+  let peekLoaded = false;
+
+  const readRawPair = (): { code: number; val: string } | null => {
+    while (true) {
+      const codeLine = lookaheadCodeLine !== null ? lookaheadCodeLine : readNextLine();
+      lookaheadCodeLine = null;
+      if (codeLine === null) return null;
+      const valLine = readNextLine();
+      if (valLine === null) return null;
+      const code = Number.parseInt(codeLine.trim(), 10);
+      if (!Number.isNaN(code)) {
+        // Preserve intentional spaces in text payloads (codes 1, 3)
+        const val = code === 1 || code === 3 ? valLine : valLine.trim();
+        return { code, val };
+      }
+    }
+  };
+
+  const peekPair = (): { code: number; val: string } | null => {
+    if (!peekLoaded) {
+      peekedPair = readRawPair();
+      peekLoaded = true;
+    }
+    return peekedPair;
+  };
+
+  const consumePair = (): { code: number; val: string } | null => {
+    const p = peekPair();
+    peekLoaded = false;
+    peekedPair = null;
+    return p;
+  };
+
+  const USED_DXF_CODES = new Set([
+    1, 2, 3, 6, 8, 10, 11, 20, 21, 40, 41, 42, 49, 50, 51, 62, 70, 370, 420,
+  ]);
+  const SUPPORTED_DXF_ENTITY_KINDS = new Set([
+    "LINE",
+    "CIRCLE",
+    "ARC",
+    "TEXT",
+    "MTEXT",
+    "LWPOLYLINE",
+    "POLYLINE",
+    "VERTEX",
+    "SEQEND",
+    "INSERT",
+  ]);
 
   const ltypeTable = new Map<string, LineStyle>();
   const importedLayers: CadLayer[] = [];
@@ -3784,17 +3882,19 @@ export function parseImportedCadBuffer(
   const blockDefs = new Map<string, RawDxfBlockDef>();
   const topEntities: RawDxfEntityRecord[] = [];
 
-  const readRecordProps = (startIdx: number): { props: Map<number, string[]>; nextIdx: number } => {
+  const readRecordProps = (keepProps: boolean): Map<number, string[]> => {
     const props = new Map<number, string[]>();
-    let k = startIdx;
-    while (k < pairs.length && pairs[k].code !== 0) {
-      const item = pairs[k];
-      const arr = props.get(item.code) || [];
-      arr.push(item.val);
-      props.set(item.code, arr);
-      k++;
+    while (true) {
+      const next = peekPair();
+      if (!next || next.code === 0) break;
+      consumePair();
+      if (keepProps && USED_DXF_CODES.has(next.code)) {
+        const arr = props.get(next.code);
+        if (arr) arr.push(next.val);
+        else props.set(next.code, [next.val]);
+      }
     }
-    return { props, nextIdx: k };
+    return props;
   };
 
   const resolveColorFromProps = (props: Map<number, string[]>, defaultColor: string): string => {
@@ -3811,27 +3911,23 @@ export function parseImportedCadBuffer(
     return defaultColor;
   };
 
-  // Parse all sections: TABLES (LTYPE, LAYER), BLOCKS, ENTITIES
-  let section: "" | "HEADER" | "CLASSES" | "TABLES" | "BLOCKS" | "ENTITIES" | "OBJECTS" = "";
+  // Parse relevant sections only: TABLES (LTYPE, LAYER), BLOCKS, ENTITIES
+  let section: "" | "TABLES" | "BLOCKS" | "ENTITIES" = "";
   let activeTable = "";
   let activeBlock: RawDxfBlockDef | null = null;
   let activePolylineRec: { list: RawDxfEntityRecord[]; rec: RawDxfEntityRecord } | null = null;
 
-  let idx = 0;
-  while (idx < pairs.length) {
-    const p = pairs[idx];
-    if (p.code === 0 && p.val === "SECTION") {
-      const next = pairs[idx + 1];
+  while (true) {
+    const p = consumePair();
+    if (!p) break;
+    if (p.code !== 0) continue;
+
+    if (p.val === "SECTION") {
+      const next = peekPair();
       if (next && next.code === 2) {
+        consumePair();
         const sName = next.val.toUpperCase();
-        if (
-          sName === "HEADER" ||
-          sName === "CLASSES" ||
-          sName === "TABLES" ||
-          sName === "BLOCKS" ||
-          sName === "ENTITIES" ||
-          sName === "OBJECTS"
-        ) {
+        if (sName === "TABLES" || sName === "BLOCKS" || sName === "ENTITIES") {
           section = sName;
         } else {
           section = "";
@@ -3839,33 +3935,25 @@ export function parseImportedCadBuffer(
         activeTable = "";
         activeBlock = null;
         activePolylineRec = null;
-        idx += 2;
-        continue;
       }
+      continue;
     }
-    if (p.code === 0 && p.val === "ENDSEC") {
+    if (p.val === "ENDSEC") {
       section = "";
       activeTable = "";
       activeBlock = null;
       activePolylineRec = null;
-      idx++;
       continue;
     }
 
     if (section === "TABLES") {
-      if (p.code === 0 && p.val === "TABLE") {
-        const { props, nextIdx } = readRecordProps(idx + 1);
+      if (p.val === "TABLE") {
+        const props = readRecordProps(true);
         activeTable = (props.get(2)?.[0] ?? "").toUpperCase();
-        idx = nextIdx;
-        continue;
-      }
-      if (p.code === 0 && p.val === "ENDTAB") {
+      } else if (p.val === "ENDTAB") {
         activeTable = "";
-        idx++;
-        continue;
-      }
-      if (p.code === 0 && activeTable === "LTYPE" && p.val === "LTYPE") {
-        const { props, nextIdx } = readRecordProps(idx + 1);
+      } else if (activeTable === "LTYPE" && p.val === "LTYPE") {
+        const props = readRecordProps(true);
         const rawName = (props.get(2)?.[0] ?? "").trim().toUpperCase();
         if (rawName) {
           const dashes = (props.get(49) || [])
@@ -3876,11 +3964,8 @@ export function parseImportedCadBuffer(
             : mapDxfLtypeToLineStyle(rawName);
           ltypeTable.set(rawName, style);
         }
-        idx = nextIdx;
-        continue;
-      }
-      if (p.code === 0 && activeTable === "LAYER" && p.val === "LAYER") {
-        const { props, nextIdx } = readRecordProps(idx + 1);
+      } else if (activeTable === "LAYER" && p.val === "LAYER") {
+        const props = readRecordProps(true);
         const rawName = normalizeArchitecturalSymbolsToUnicode(props.get(2)?.[0] ?? "").trim();
         if (rawName) {
           const flags = Number.parseInt(props.get(70)?.[0] ?? "0", 10) || 0;
@@ -3907,16 +3992,15 @@ export function parseImportedCadBuffer(
             locked: isLocked,
           });
         }
-        idx = nextIdx;
-        continue;
+      } else {
+        readRecordProps(false);
       }
-      idx++;
       continue;
     }
 
     if (section === "BLOCKS") {
-      if (p.code === 0 && p.val === "BLOCK") {
-        const { props, nextIdx } = readRecordProps(idx + 1);
+      if (p.val === "BLOCK") {
+        const props = readRecordProps(true);
         const name = (props.get(2)?.[0] ?? "").trim();
         activeBlock = {
           name,
@@ -3925,21 +4009,20 @@ export function parseImportedCadBuffer(
           records: [],
         };
         activePolylineRec = null;
-        idx = nextIdx;
-        continue;
-      }
-      if (p.code === 0 && p.val === "ENDBLK") {
+      } else if (p.val === "ENDBLK") {
         if (activeBlock && activeBlock.name) {
           blockDefs.set(activeBlock.name, activeBlock);
         }
         activeBlock = null;
         activePolylineRec = null;
-        idx++;
-        continue;
-      }
-      if (p.code === 0 && activeBlock) {
+        readRecordProps(false);
+      } else if (activeBlock) {
         const kind = p.val.toUpperCase();
-        const { props, nextIdx } = readRecordProps(idx + 1);
+        if (!SUPPORTED_DXF_ENTITY_KINDS.has(kind)) {
+          readRecordProps(false);
+          continue;
+        }
+        const props = readRecordProps(true);
         if (kind === "VERTEX" && activePolylineRec) {
           const vx = Number(props.get(10)?.[0]) || 0;
           const vy = Number(props.get(20)?.[0]) || 0;
@@ -3950,43 +4033,42 @@ export function parseImportedCadBuffer(
           const rec: RawDxfEntityRecord = { kind, props, vertices: [] };
           activeBlock.records.push(rec);
           activePolylineRec = { list: activeBlock.records, rec };
-        } else {
+        } else if (kind !== "VERTEX") {
           activePolylineRec = null;
           activeBlock.records.push({ kind, props });
         }
-        idx = nextIdx;
-        continue;
+      } else {
+        readRecordProps(false);
       }
-      idx++;
       continue;
     }
 
     if (section === "ENTITIES") {
-      if (p.code === 0) {
-        const kind = p.val.toUpperCase();
-        const { props, nextIdx } = readRecordProps(idx + 1);
-        if (kind === "VERTEX" && activePolylineRec) {
-          const vx = Number(props.get(10)?.[0]) || 0;
-          const vy = Number(props.get(20)?.[0]) || 0;
-          activePolylineRec.rec.vertices?.push({ x: vx, y: vy });
-        } else if (kind === "SEQEND") {
-          activePolylineRec = null;
-        } else if (kind === "POLYLINE") {
-          const rec: RawDxfEntityRecord = { kind, props, vertices: [] };
-          topEntities.push(rec);
-          activePolylineRec = { list: topEntities, rec };
-        } else {
-          activePolylineRec = null;
-          topEntities.push({ kind, props });
-        }
-        idx = nextIdx;
+      const kind = p.val.toUpperCase();
+      if (!SUPPORTED_DXF_ENTITY_KINDS.has(kind)) {
+        readRecordProps(false);
         continue;
       }
-      idx++;
+      const props = readRecordProps(true);
+      if (kind === "VERTEX" && activePolylineRec) {
+        const vx = Number(props.get(10)?.[0]) || 0;
+        const vy = Number(props.get(20)?.[0]) || 0;
+        activePolylineRec.rec.vertices?.push({ x: vx, y: vy });
+      } else if (kind === "SEQEND") {
+        activePolylineRec = null;
+      } else if (kind === "POLYLINE") {
+        const rec: RawDxfEntityRecord = { kind, props, vertices: [] };
+        topEntities.push(rec);
+        activePolylineRec = { list: topEntities, rec };
+      } else if (kind !== "VERTEX") {
+        activePolylineRec = null;
+        topEntities.push({ kind, props });
+      }
       continue;
     }
 
-    idx++;
+    // Unsupported section (HEADER, CLASSES, OBJECTS, etc.) — skip without allocating
+    readRecordProps(false);
   }
 
   // Re-evaluate imported layer lineStyles with complete LTYPE table (handles LAYER appearing before LTYPE)
@@ -4207,6 +4289,8 @@ export function parseImportedCadBuffer(
   for (const rec of topEntities) {
     emitRecord(rec, identityXf, 0);
   }
+  blockDefs.clear();
+  topEntities.length = 0;
 
   if (doc.layers.length === 0) {
     ensureLayerId("0");

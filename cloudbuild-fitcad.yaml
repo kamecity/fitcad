@@ -51,7 +51,7 @@ steps:
       - "--set-env-vars=NODE_ENV=production,NEXT_PUBLIC_APP_NAME=FitCAD,NEXT_PUBLIC_APP_DOMAIN=fitcad.app,NEXT_PUBLIC_PUBLIC_ORIGIN=https://fitcad.app,FITCAD_APP_CODE=24,NEXT_PUBLIC_ENABLE_DEV_LOGIN=false,NEXT_PUBLIC_ENABLE_ADS=false,ADMIN_ALLOWED_IPS=43.244.58.126,ALLOW_LOCALHOST_SYSADMIN=false,INITIAL_SYSADMIN_EMAIL=ryosuke.kamei@gmail.com,NEXT_PUBLIC_FIREBASE_PROJECT_ID=fitcad,NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=fitcad.firebaseapp.com"
       - "--port=8080"
       - "--cpu=1"
-      - "--memory=512Mi"
+      - "--memory=1Gi"
       - "--min-instances=0"
       - "--max-instances=3"
       - "--quiet"

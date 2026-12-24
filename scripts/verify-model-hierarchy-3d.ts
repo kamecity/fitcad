@@ -81,6 +81,7 @@ import {
 } from "../src/lib/clash-history-url";
 import { hitTestEntity, pickEntityFromIndex } from "../src/lib/cad/geometry";
 import { CadSpatialIndex } from "../src/lib/cad/spatial-index";
+import { parseImportedCadBuffer } from "../src/lib/cad/jww-dxf";
 import type { CadDocument, CadEntity } from "../src/lib/cad/types";
 
 function makeDoc(entities: CadEntity[]): CadDocument {
@@ -2403,6 +2404,62 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.equal(pickEntityFromIndex(hitIndex, { x: 2500, y: 3 }, 15)?.id, "outer-poly", "closed polyline edge must hit");
   assert.equal(hitTestEntity(circleEnt, { x: 4500, y: 500 }, 15), false, "circle center must not hit");
   assert.equal(hitTestEntity(circleEnt, { x: 4900, y: 500 }, 15), true, "circle perimeter must hit");
+}
+
+// 20. Streaming low-memory DXF parser, Cloud Run 1Gi config, and FC favicon regressions
+{
+  const syntheticDxf = [
+    "0", "SECTION", "2", "HEADER", "9", "$ACADVER", "1", "AC1015", "0", "ENDSEC",
+    "0", "SECTION", "2", "CLASSES", "0", "CLASS", "1", "DUMMY", "0", "ENDSEC",
+    "0", "SECTION", "2", "TABLES",
+    "0", "TABLE", "2", "LAYER",
+    "0", "LAYER", "2", "WALL", "70", "0", "62", "1", "6", "DASHED",
+    "0", "ENDTAB",
+    "0", "TABLE", "2", "LTYPE",
+    "0", "LTYPE", "2", "DASHED", "49", "2.0", "49", "-1.0",
+    "0", "ENDTAB",
+    "0", "ENDSEC",
+    "0", "SECTION", "2", "BLOCKS",
+    "0", "BLOCK", "2", "SYM", "10", "0", "20", "0",
+    "0", "LINE", "8", "0", "10", "0", "20", "0", "11", "100", "21", "0",
+    "0", "ENDBLK",
+    "0", "ENDSEC",
+    "0", "SECTION", "2", "ENTITIES",
+    // Unsupported HATCH entity with heavy dummy vertex pairs (must be skipped cleanly)
+    "0", "HATCH", "8", "WALL", "10", "0", "20", "0", "91", "1", "93", "200",
+    ...Array.from({ length: 200 }, (_, i) => ["10", String(i), "20", String(i)]).flat(),
+    "0", "LINE", "8", "WALL", "10", "0", "20", "0", "11", "500", "21", "0",
+    "0", "LWPOLYLINE", "8", "WALL", "70", "1", "10", "0", "20", "0", "10", "200", "20", "0", "10", "200", "20", "100",
+    "0", "INSERT", "2", "SYM", "8", "WALL", "10", "1000", "20", "500",
+    "0", "TEXT", "8", "WALL", "10", "10", "20", "20", "40", "150", "1", "  KEEP SPACES",
+    "0", "ENDSEC",
+    "0", "SECTION", "2", "OBJECTS", "0", "DICTIONARY", "3", "ROOT", "0", "ENDSEC",
+    "0", "EOF",
+  ].join("\n");
+
+  const parsed = parseImportedCadBuffer("stream-test.dxf", Buffer.from(syntheticDxf, "utf8"));
+  assert.equal(parsed.layers.length, 1);
+  assert.equal(parsed.layers[0].name, "WALL");
+  assert.equal(parsed.layers[0].lineStyle, "dashed");
+  assert.equal(parsed.entities.length, 4, "must emit LINE + LWPOLYLINE + expanded INSERT + TEXT and skip HATCH");
+  const textEnt = parsed.entities.find((e) => e.type === "text");
+  assert.ok(textEnt && textEnt.type === "text" && textEnt.text === "  KEEP SPACES", "DXF code 1 leading spaces preserved");
+
+  // Favicon & proxy allowlist & Cloud Run memory check
+  const svgPath = path.join(process.cwd(), "src/app/icon.svg");
+  const icoPath = path.join(process.cwd(), "src/app/favicon.ico");
+  assert.ok(fs.existsSync(svgPath), "src/app/icon.svg must exist");
+  assert.ok(fs.existsSync(icoPath), "src/app/favicon.ico must exist");
+  const icoBuf = fs.readFileSync(icoPath);
+  assert.ok(icoBuf.length > 100, "favicon.ico must be non-empty");
+  assert.equal(icoBuf.subarray(0, 4).toString("hex"), "00000100", "favicon.ico must have valid ICO magic header");
+
+  const proxySrc = fs.readFileSync(path.join(process.cwd(), "src/proxy.ts"), "utf8");
+  assert.ok(proxySrc.includes('"/favicon.ico"'), "proxy must allow /favicon.ico");
+  assert.ok(proxySrc.includes('"/icon.svg"'), "proxy must allow /icon.svg");
+
+  const cloudBuildSrc = fs.readFileSync(path.join(process.cwd(), "cloudbuild-fitcad.yaml"), "utf8");
+  assert.ok(cloudBuildSrc.includes("--memory=1Gi"), "Cloud Run memory must be upgraded to 1Gi");
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");
