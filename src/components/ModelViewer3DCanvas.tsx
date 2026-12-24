@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Compass, RotateCcw } from "lucide-react";
+import { Compass, Layers, RotateCcw } from "lucide-react";
 import type {
   ModelClashItem,
   NonOrthoAnnotation3D,
@@ -31,6 +31,8 @@ export function ModelViewer3DCanvas({
   showClashes = true,
   showViewLabels = true,
   showNonOrthoAnnotations = true,
+  showUpperPlanWalls,
+  onToggleUpperPlanWalls,
   activeClashId = null,
   activeNonOrthoId = null,
   commentDisplayMode = "pins",
@@ -52,6 +54,8 @@ export function ModelViewer3DCanvas({
   showClashes?: boolean;
   showViewLabels?: boolean;
   showNonOrthoAnnotations?: boolean;
+  showUpperPlanWalls?: boolean;
+  onToggleUpperPlanWalls?: (next: boolean) => void;
   activeClashId?: string | null;
   activeNonOrthoId?: string | null;
   commentDisplayMode?: CommentDisplayMode;
@@ -69,6 +73,9 @@ export function ModelViewer3DCanvas({
   const sizeRef = useRef({ w: 800, h: 520, dpr: 1 });
   const hoveredCommentIdRef = useRef<string | null>(null);
   const [resizeTick, setResizeTick] = useState(0);
+  const [internalShowUpperWalls, setInternalShowUpperWalls] = useState(true);
+  const effectiveShowUpperWalls = showUpperPlanWalls ?? internalShowUpperWalls;
+  const hasUpperPlanWalls = (scene.stats.upperPlanPrimitiveCount ?? 0) > 0;
 
   const dragRef = useRef<
     | {
@@ -141,6 +148,7 @@ export function ModelViewer3DCanvas({
       showClashes,
       showViewLabels,
       showNonOrthoAnnotations,
+      showUpperPlanWalls: effectiveShowUpperWalls,
       activeClashId,
       activeNonOrthoId,
       commentDisplayMode,
@@ -164,6 +172,7 @@ export function ModelViewer3DCanvas({
     showClashes,
     showViewLabels,
     showNonOrthoAnnotations,
+    effectiveShowUpperWalls,
     activeClashId,
     activeNonOrthoId,
     commentDisplayMode,
@@ -493,6 +502,28 @@ export function ModelViewer3DCanvas({
           <RotateCcw className="h-3 w-3" />
           <span>全体</span>
         </button>
+        {hasUpperPlanWalls && (
+          <button
+            type="button"
+            data-testid="toggle-upper-plan-walls-btn"
+            aria-pressed={effectiveShowUpperWalls}
+            onClick={(e) => {
+              e.stopPropagation();
+              const next = !effectiveShowUpperWalls;
+              if (onToggleUpperPlanWalls) onToggleUpperPlanWalls(next);
+              else setInternalShowUpperWalls(next);
+            }}
+            className={`inline-flex items-center gap-1 rounded border-l border-slate-200 dark:border-slate-700 pl-2 pr-2 py-0.5 transition ${
+              effectiveShowUpperWalls
+                ? "text-teal-700 dark:text-teal-300 bg-teal-50/80 dark:bg-teal-950/60"
+                : "text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+            }`}
+            title="平面図(上階)由来の半透明壁の表示を切替"
+          >
+            <Layers className="h-3 w-3" />
+            <span>上階壁を表示</span>
+          </button>
+        )}
       </div>
 
       {/* Subtle bottom control guide */}

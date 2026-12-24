@@ -34,6 +34,8 @@ import {
   buildExtractorDisplayDocument,
   classifyEntityForExtraction,
   computeScaleCalibrationFactor,
+  DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM,
+  DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM,
   DEFAULT_VIEW_ENTITY_FILTER,
   DRAWING_VIEW_KIND_OPTIONS,
   extractCroppedSegmentsAndCircles,
@@ -41,6 +43,7 @@ import {
   findNearestEntityAtPoint,
   getDrawingViewKindMeta,
   getEntityEffectiveAttributes,
+  isPlanLikeViewKind,
   LINE_STYLE_LABELS,
   normalizeColorKey,
   normalizeEntityFilter,
@@ -408,6 +411,8 @@ export function DrawingViewExtractorModal({
     kind: DrawingViewKind;
     discipline: DrawingDiscipline;
     partStatus: ModelPartStatus;
+    baseHeightMm: number;
+    wallHeightMm: number;
   } | null>(null);
 
   // 2D canvas state
@@ -2003,6 +2008,8 @@ export function DrawingViewExtractorModal({
       kind: v.kind,
       discipline: v.discipline,
       partStatus: v.partStatus || "selecting",
+      baseHeightMm: v.baseHeightMm ?? DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM,
+      wallHeightMm: v.wallHeightMm ?? DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM,
     });
   };
 
@@ -2010,17 +2017,40 @@ export function DrawingViewExtractorModal({
     e.preventDefault();
     if (!editingMetaId || !metaDraft) return;
     const currentViews = viewsByDrawing[targetDrawingId] ?? [];
-    const nextViews = currentViews.map((item) =>
-      item.id === editingMetaId
-        ? {
-            ...item,
-            label: metaDraft.label.trim() || item.label,
-            kind: metaDraft.kind,
-            discipline: metaDraft.discipline,
-            partStatus: metaDraft.partStatus,
-          }
-        : item
-    );
+    const nextViews = currentViews.map((item) => {
+      if (item.id !== editingMetaId) return item;
+      const nextBaseH = Number.isFinite(metaDraft.baseHeightMm)
+        ? Math.max(-20000, Math.min(50000, Math.round(metaDraft.baseHeightMm)))
+        : DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM;
+      const nextWallH = Number.isFinite(metaDraft.wallHeightMm)
+        ? Math.max(50, Math.min(30000, Math.round(metaDraft.wallHeightMm)))
+        : DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM;
+      const updated: DrawingViewDefinition = {
+        ...item,
+        label: metaDraft.label.trim() || item.label,
+        kind: metaDraft.kind,
+        discipline: metaDraft.discipline,
+        partStatus: metaDraft.partStatus,
+      };
+      if (metaDraft.kind === "upper_plan") {
+        updated.baseHeightMm = nextBaseH;
+        updated.wallHeightMm = nextWallH;
+      } else {
+        delete updated.baseHeightMm;
+        delete updated.wallHeightMm;
+      }
+      if (isPlanLikeViewKind(metaDraft.kind) && !updated.planAnchor) {
+        updated.planAnchor = {
+          x: item.cropBounds.x,
+          y: item.cropBounds.y,
+          gridLabelX: "X1",
+          gridLabelY: "Y1",
+          elevationMm: metaDraft.kind === "upper_plan" ? nextBaseH : -500,
+          extrusionHeightMm: metaDraft.kind === "upper_plan" ? nextWallH : 500,
+        };
+      }
+      return updated;
+    });
     setViewsForDrawing(targetDrawingId, nextViews);
     setEditingMetaId(null);
     setMetaDraft(null);
@@ -2503,6 +2533,44 @@ export function DrawingViewExtractorModal({
                               </label>
                             </div>
 
+                            {metaDraft.kind === "upper_plan" && (
+                              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-teal-800/70 bg-teal-950/30 p-1.5">
+                                <label className="block space-y-0.5">
+                                  <span className="text-[9px] text-teal-200">開始高さ (mm)</span>
+                                  <input
+                                    type="number"
+                                    step={50}
+                                    data-testid="part-inline-base-height-input"
+                                    value={metaDraft.baseHeightMm}
+                                    onChange={(e) =>
+                                      setMetaDraft({
+                                        ...metaDraft,
+                                        baseHeightMm: Number(e.target.value),
+                                      })
+                                    }
+                                    className="w-full rounded border border-teal-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-white focus:outline-none focus:border-teal-400"
+                                  />
+                                </label>
+                                <label className="block space-y-0.5">
+                                  <span className="text-[9px] text-teal-200">立ち上がり高さ (mm)</span>
+                                  <input
+                                    type="number"
+                                    min={50}
+                                    step={50}
+                                    data-testid="part-inline-wall-height-input"
+                                    value={metaDraft.wallHeightMm}
+                                    onChange={(e) =>
+                                      setMetaDraft({
+                                        ...metaDraft,
+                                        wallHeightMm: Number(e.target.value),
+                                      })
+                                    }
+                                    className="w-full rounded border border-teal-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-white focus:outline-none focus:border-teal-400"
+                                  />
+                                </label>
+                              </div>
+                            )}
+
                             <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-2 py-1 flex items-center justify-between text-[10px]">
                               <span className="text-slate-300">
                                 設計実線 <b className="font-mono text-slate-100">{summary?.designCount ?? 0}</b>
@@ -2596,6 +2664,17 @@ export function DrawingViewExtractorModal({
                               >
                                 {isPlaced ? "配置済み" : "未配置"}
                               </span>
+                              {v.kind === "upper_plan" && (
+                                <span
+                                  data-testid={`part-upper-height-badge-${v.id}`}
+                                  className="rounded bg-teal-950/90 border border-teal-700/70 px-1.5 py-0.5 font-mono text-teal-200"
+                                >
+                                  GL+{v.baseHeightMm ?? DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM}〜
+                                  {(v.baseHeightMm ?? DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM) +
+                                    (v.wallHeightMm ?? DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM)}
+                                  mm
+                                </span>
+                              )}
                             </div>
 
                             <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-2 py-1.5 space-y-0.5 text-[10px]">

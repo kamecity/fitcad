@@ -262,6 +262,7 @@ export interface Render3DOptions {
   showClashes: boolean;
   showViewLabels?: boolean;
   showNonOrthoAnnotations?: boolean;
+  showUpperPlanWalls?: boolean;
   activeClashId: string | null;
   activeNonOrthoId?: string | null;
   commentDisplayMode: CommentDisplayMode;
@@ -610,12 +611,24 @@ export function renderScene3D(
   const faces: DrawFace[] = [];
 
   for (const box of scene.boxes) {
+    if (box.isUpperPlanWall && opts.showUpperPlanWalls === false) continue;
     const corners3D = getBoxCorners3D(box);
     const projected = corners3D.map((c) => projectPoint3D(c, cam, width, height, basis));
     if (projected.some((p) => !p.visible)) continue;
     const isUnderground = box.zMin < -10;
     const isInferred = Boolean(box.isInterpolated);
-    const alpha = isInferred ? 0.36 : box.isCylinder ? 0.85 : isUnderground ? 0.68 : 0.78;
+    const isUpperWall = Boolean(box.isUpperPlanWall);
+    const alpha = isUpperWall
+      ? opts.darkCanvas
+        ? 0.22
+        : 0.28
+      : isInferred
+        ? 0.36
+        : box.isCylinder
+          ? 0.85
+          : isUnderground
+            ? 0.68
+            : 0.78;
     for (const f of BOX_FACES) {
       const p0 = projected[f.indices[0]];
       const p1 = projected[f.indices[1]];
@@ -628,8 +641,14 @@ export function renderScene3D(
         fill: isInferred
           ? "rgba(37, 99, 235, 0.36)"
           : shadeHex(box.color, f.shade, alpha),
-        stroke: isInferred ? "#3b82f6" : shadeHex(box.color, 0.45, 0.85),
-        lineWidth: isInferred ? 1.8 : 0.9,
+        stroke: isUpperWall
+          ? opts.darkCanvas
+            ? "rgba(125, 211, 252, 0.85)"
+            : "rgba(2, 132, 199, 0.82)"
+          : isInferred
+            ? "#3b82f6"
+            : shadeHex(box.color, 0.45, 0.85),
+        lineWidth: isUpperWall ? 1.25 : isInferred ? 1.8 : 0.9,
       });
     }
   }
@@ -734,6 +753,45 @@ export function renderScene3D(
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
+  }
+
+  // 3c. Crisp outline edge emphasis for translucent upper-floor walls (平面図(上階))
+  if (opts.showUpperPlanWalls !== false) {
+    const upperBoxes = scene.boxes.filter((bx) => bx.isUpperPlanWall);
+    if (upperBoxes.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = opts.darkCanvas
+        ? "rgba(186, 230, 253, 0.68)"
+        : "rgba(3, 105, 161, 0.62)";
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      const edges: [number, number][] = [
+        [4, 5],
+        [5, 6],
+        [6, 7],
+        [7, 4],
+        [0, 1],
+        [1, 2],
+        [2, 3],
+        [3, 0],
+        [0, 4],
+        [1, 5],
+        [2, 6],
+        [3, 7],
+      ];
+      for (const bx of upperBoxes) {
+        const c = getBoxCorners3D(bx).map((pt) =>
+          projectPoint3D(pt, cam, width, height, basis)
+        );
+        if (c.some((p) => !p.visible)) continue;
+        for (const [e0, e1] of edges) {
+          ctx.moveTo(c[e0].sx, c[e0].sy);
+          ctx.lineTo(c[e1].sx, c[e1].sy);
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   // 4. Upright vertical reference planes (Elevations, Sections, Boring logs)

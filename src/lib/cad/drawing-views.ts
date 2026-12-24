@@ -1,7 +1,14 @@
 import type { CadDocument, CadEntity, CadLayer } from "./types";
 
-export type DrawingViewKind = "plan" | "section" | "detail";
+export type DrawingViewKind = "plan" | "upper_plan" | "section" | "detail";
 export type SectionOrientationAxis = "X" | "Y";
+
+export const DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM = 400;
+export const DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM = 2400;
+
+export function isPlanLikeViewKind(kind: DrawingViewKind): boolean {
+  return kind === "plan" || kind === "upper_plan";
+}
 
 export type PreModelSlotId =
   | "center"
@@ -204,6 +211,10 @@ export interface DrawingViewDefinition {
   gridConnections?: PreModelGridConnection[];
   planAnchor?: PlanViewAnchor;
   sectionAnchor?: SectionViewAnchor;
+  /** 平面図(上階) 用の開始高さ (mm)（既定: 400） */
+  baseHeightMm?: number;
+  /** 平面図(上階) 用の立ち上がり高さ (mm)（既定: 2400） */
+  wallHeightMm?: number;
 }
 
 export const DRAWING_VIEW_KIND_OPTIONS: {
@@ -212,13 +223,19 @@ export const DRAWING_VIEW_KIND_OPTIONS: {
   color: string;
 }[] = [
   { value: "plan", label: "伏図 平面", color: "#38bdf8" },
+  { value: "upper_plan", label: "平面図(上階)", color: "#2dd4bf" },
   { value: "section", label: "断面図", color: "#f59e0b" },
   { value: "detail", label: "詳細図", color: "#a855f7" },
 ];
 
 export const VIEW_SCALE_PRESETS = [20, 30, 50, 100, 200] as const;
 
-const VALID_VIEW_KINDS = new Set<DrawingViewKind>(["plan", "section", "detail"]);
+const VALID_VIEW_KINDS = new Set<DrawingViewKind>([
+  "plan",
+  "upper_plan",
+  "section",
+  "detail",
+]);
 const VALID_PREMODEL_SLOTS = new Set<PreModelSlotId>([
   "center",
   "top",
@@ -477,14 +494,18 @@ export function normalizeDrawingViews(
         ? obj.label.trim().slice(0, 80)
         : kind === "plan"
           ? `伏図 ${i + 1}`
-          : kind === "section"
-            ? `断面図 ${i + 1}`
-            : `詳細図 ${i + 1}`;
+          : kind === "upper_plan"
+            ? `平面図(上階) ${i + 1}`
+            : kind === "section"
+              ? `断面図 ${i + 1}`
+              : `詳細図 ${i + 1}`;
 
     let planAnchor: PlanViewAnchor | undefined;
     let sectionAnchor: SectionViewAnchor | undefined;
+    let baseHeightMm: number | undefined;
+    let wallHeightMm: number | undefined;
 
-    if (kind === "plan") {
+    if (isPlanLikeViewKind(kind)) {
       const pa = (obj.planAnchor || {}) as Record<string, unknown>;
       planAnchor = {
         x: finiteOr(pa.x, x),
@@ -500,6 +521,18 @@ export function normalizeDrawingViews(
         elevationMm: finiteOr(pa.elevationMm, -500),
         extrusionHeightMm: finiteOr(pa.extrusionHeightMm, 500),
       };
+      if (kind === "upper_plan") {
+        baseHeightMm = clamp(
+          finiteOr(obj.baseHeightMm, DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM),
+          -20000,
+          50000
+        );
+        wallHeightMm = clamp(
+          finiteOr(obj.wallHeightMm, DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM),
+          50,
+          30000
+        );
+      }
     } else {
       const sa = (obj.sectionAnchor || {}) as Record<string, unknown>;
       const axis: SectionOrientationAxis =
@@ -769,6 +802,8 @@ export function normalizeDrawingViews(
       ...(gridConnections.length > 0 ? { gridConnections } : {}),
       ...(planAnchor ? { planAnchor } : {}),
       ...(sectionAnchor ? { sectionAnchor } : {}),
+      ...(baseHeightMm !== undefined ? { baseHeightMm } : {}),
+      ...(wallHeightMm !== undefined ? { wallHeightMm } : {}),
     });
   }
 

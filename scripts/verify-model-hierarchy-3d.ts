@@ -7,15 +7,19 @@ import {
   generateInterpolatedSegments2D,
   INTERPOLATED_LINE_COLOR,
   isModelPartPlaced,
+  UPPER_PLAN_WALL_COLOR,
   type DrawingDiscipline,
   type ModelDrawingInput,
 } from "../src/lib/cad/model-25d";
 import {
   buildExtractorDisplayDocument,
+  DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM,
+  DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM,
   DEFAULT_VIEW_ENTITY_FILTER,
   EXTRACTOR_DIM_COLOR,
   extractCroppedSegmentsAndCircles,
   findNearestEntityAtPoint,
+  getDrawingViewKindMeta,
   normalizeDrawingViews,
   resolveDesignPopoverActions,
   type DrawingViewDefinition,
@@ -1722,6 +1726,130 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.equal(edgePos.flippedY, true);
   assert.ok(edgePos.left + 250 <= 992 && edgePos.left >= 8);
   assert.ok(edgePos.top + 34 <= 692 && edgePos.top >= 8);
+}
+
+// 15. 平面図(上階) (upper_plan): classification metadata, height parameter persistence, X/Y alignment, and 3D translucent wall extrusion
+{
+  // 15a. Metadata label without middle dot
+  const upperMeta = getDrawingViewKindMeta("upper_plan");
+  assert.equal(upperMeta.label, "平面図(上階)");
+  assert.equal(upperMeta.label.includes("・"), false);
+
+  // 15b. Default and custom baseHeightMm / wallHeightMm survive normalizeDrawingViews round-trip
+  const rawUpperDefault = {
+    ...makePlanPart("up-def", "d-up", "", "STRUCTURAL", true),
+    kind: "upper_plan",
+    label: "",
+    cropBounds: { x: 0, y: 0, width: 6000, height: 6000 },
+  };
+  const normDefault = normalizeDrawingViews([rawUpperDefault], "d-up", "1:100")[0];
+  assert.equal(normDefault.kind, "upper_plan");
+  assert.equal(normDefault.baseHeightMm, DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM);
+  assert.equal(normDefault.wallHeightMm, DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM);
+  assert.equal(normDefault.label, "平面図(上階) 1");
+
+  const rawUpperCustom: DrawingViewDefinition = {
+    ...makePlanPart("up-cus", "d-up", "1階平面図", "ARCHITECTURAL", true),
+    kind: "upper_plan",
+    cropBounds: { x: 10000, y: 2000, width: 6000, height: 6000 },
+    baseHeightMm: 500,
+    wallHeightMm: 2600,
+  };
+  const normCustom = normalizeDrawingViews([rawUpperCustom], "d-up", "1:100")[0];
+  assert.equal(normCustom.kind, "upper_plan");
+  assert.equal(normCustom.baseHeightMm, 500);
+  assert.equal(normCustom.wallHeightMm, 2600);
+
+  // 15c. Plan-like dual-end badges work identically for upper_plan
+  const xBadges = resolveGridBadgeAnchorsForEntry(
+    {
+      viewId: "up-cus",
+      grid: {
+        id: "ug-x1",
+        viewId: "up-cus",
+        orientation: "vertical",
+        posOnAxis: 1000,
+        x1: 1000,
+        y1: 0,
+        x2: 1000,
+        y2: 4000,
+        midX: 1000,
+        midY: 2000,
+        label: "X1",
+      },
+      x1: 100,
+      y1: 80,
+      x2: 100,
+      y2: 260,
+      isPlan: true,
+    },
+    true
+  );
+  assert.deepEqual(xBadges.map((b) => b.side), ["top", "bottom"]);
+
+  // 15d. Connecting X1/X2 and Y1/Y2 aligns offset upper_plan walls onto base foundation plan coordinates with z=[500..3100]
+  const basePlanDoc = {
+    ...makeDoc([
+      { id: "bp-x1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1000, y: 0 }, p2: { x: 1000, y: 5000 } },
+      { id: "bp-x2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 5000, y: 0 }, p2: { x: 5000, y: 5000 } },
+      { id: "bp-y1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 1000 }, p2: { x: 6000, y: 1000 } },
+      { id: "bp-y2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 4000 }, p2: { x: 6000, y: 4000 } },
+      { id: "bp-wall", type: "line", layerId: "layer-1", color: "#ffffff", lineWidth: 1, lineStyle: "solid", p1: { x: 1000, y: 1000 }, p2: { x: 5000, y: 1000 } },
+    ] as CadEntity[]),
+    layers: [
+      { id: "layer-1", name: "設計", color: "#ffffff", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+      { id: "layer-grid", name: "通り芯", color: "#00ffff", visible: true, locked: false, lineWidth: 1, lineStyle: "center" },
+    ],
+  } as unknown as CadDocument;
+
+  // Upper plan drawn at an offset (+10000, +2000) on the sheet
+  const upperPlanDoc = {
+    ...makeDoc([
+      { id: "up-x1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 11000, y: 2000 }, p2: { x: 11000, y: 7000 } },
+      { id: "up-x2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 15000, y: 2000 }, p2: { x: 15000, y: 7000 } },
+      { id: "up-y1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 10000, y: 3000 }, p2: { x: 16000, y: 3000 } },
+      { id: "up-y2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 10000, y: 6000 }, p2: { x: 16000, y: 6000 } },
+      { id: "up-wall-1", type: "line", layerId: "layer-1", color: "#ffffff", lineWidth: 1, lineStyle: "solid", p1: { x: 11000, y: 3000 }, p2: { x: 15000, y: 3000 } },
+    ] as CadEntity[]),
+    layers: basePlanDoc.layers,
+  } as unknown as CadDocument;
+
+  const basePlanView: DrawingViewDefinition = {
+    ...makePlanPart("bp-v", "d-bp", "基礎伏図", "GROUND", true),
+    cropBounds: { x: 0, y: 0, width: 6000, height: 5000 },
+    planAnchor: { x: 0, y: 0, gridLabelX: "X1", gridLabelY: "Y1", elevationMm: -500, extrusionHeightMm: 500 },
+    gridConnections: [
+      { id: "pu-x1", fromViewId: "bp-v", fromGridId: "grid-v-0", toViewId: "up-cus", toGridId: "grid-v-0" },
+      { id: "pu-x2", fromViewId: "bp-v", fromGridId: "grid-v-1", toViewId: "up-cus", toGridId: "grid-v-1" },
+      { id: "pu-y1", fromViewId: "bp-v", fromGridId: "grid-h-0", toViewId: "up-cus", toGridId: "grid-h-0" },
+      { id: "pu-y2", fromViewId: "bp-v", fromGridId: "grid-h-1", toViewId: "up-cus", toGridId: "grid-h-1" },
+    ],
+  };
+
+  const upperPlanView: DrawingViewDefinition = {
+    ...normCustom,
+    planAnchor: { x: 10000, y: 2000, gridLabelX: "X1", gridLabelY: "Y1", elevationMm: 500, extrusionHeightMm: 2600 },
+  };
+
+  const allDisc15 = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.value));
+  const scene15 = build25DScene(
+    [
+      { ...makeDrawing("d-bp", "基礎伏図", "GROUND", basePlanDoc.entities, [basePlanView]), cadData: basePlanDoc },
+      { ...makeDrawing("d-up", "1階平面図", "ARCHITECTURAL", upperPlanDoc.entities, [upperPlanView]), cadData: upperPlanDoc },
+    ],
+    allDisc15,
+    new Set()
+  );
+
+  const upperWalls = scene15.boxes.filter((b) => b.isUpperPlanWall);
+  assert.equal(upperWalls.length, 1);
+  assert.equal(scene15.stats.upperPlanPrimitiveCount, 1);
+  assert.equal(upperWalls[0].zMin, 500);
+  assert.equal(upperWalls[0].zMax, 3100);
+  assert.equal(upperWalls[0].color, UPPER_PLAN_WALL_COLOR);
+  // Must align precisely with base plan line (1000,1000)-(5000,1000) => midpoint (3000, 1000)
+  assert.ok(Math.abs(upperWalls[0].cx - 3000) < 1, `expected cx=3000, got ${upperWalls[0].cx}`);
+  assert.ok(Math.abs(upperWalls[0].cy - 1000) < 1, `expected cy=1000, got ${upperWalls[0].cy}`);
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

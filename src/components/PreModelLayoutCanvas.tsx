@@ -16,7 +16,10 @@ import {
 } from "lucide-react";
 import type { CadDocument } from "@/lib/cad/types";
 import {
+  DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM,
+  DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM,
   getDrawingViewKindMeta,
+  isPlanLikeViewKind,
   LINE_STYLE_LABELS,
   normalizeColorKey,
   normalizeEntityFilter,
@@ -116,9 +119,11 @@ function buildConnectorPath(sx: number, sy: number, ex: number, ey: number): str
 function PartThumbnailSvg({
   geo,
   isPlan,
+  isUpperPlan = false,
 }: {
   geo: PreModelViewGeometry | undefined;
   isPlan: boolean;
+  isUpperPlan?: boolean;
 }) {
   const tw = 64;
   const th = 44;
@@ -137,6 +142,7 @@ function PartThumbnailSvg({
   const oy = (th - geo.height * scale) / 2;
   const activeSegs = geo.designSegments.filter((s) => !s.excluded).slice(0, 200);
   const activeCircles = geo.designCircles.filter((c) => !c.excluded).slice(0, 40);
+  const strokeCol = isUpperPlan ? "#99f6e4" : isPlan ? "#f8fafc" : "#fde68a";
 
   return (
     <svg
@@ -152,7 +158,7 @@ function PartThumbnailSvg({
           y1={oy + (geo.height - s.y1) * scale}
           x2={ox + s.x2 * scale}
           y2={oy + (geo.height - s.y2) * scale}
-          stroke={isPlan ? "#f8fafc" : "#fde68a"}
+          stroke={strokeCol}
           strokeWidth={0.95}
           strokeOpacity={0.95}
         />
@@ -164,7 +170,7 @@ function PartThumbnailSvg({
           cy={oy + (geo.height - c.cy) * scale}
           r={Math.max(0.8, c.radius * scale)}
           fill="none"
-          stroke={isPlan ? "#f8fafc" : "#fde68a"}
+          stroke={strokeCol}
           strokeWidth={0.95}
           strokeOpacity={0.95}
         />
@@ -461,7 +467,7 @@ export function PreModelLayoutCanvas({
         const entry: ScreenGridEntry = {
           viewId: part.view.id,
           grid: g,
-          isPlan: part.view.kind === "plan",
+          isPlan: isPlanLikeViewKind(part.view.kind),
           x1: p1.x,
           y1: p1.y,
           x2: p2.x,
@@ -1344,7 +1350,11 @@ export function PreModelLayoutCanvas({
                     title="ドラッグしてキャンバスへ配置（クリックで拡大クリーンアップを編集）"
                   >
                     <div className="flex items-start gap-2">
-                      <PartThumbnailSvg geo={geo} isPlan={part.view.kind === "plan"} />
+                      <PartThumbnailSvg
+                        geo={geo}
+                        isPlan={part.view.kind === "plan"}
+                        isUpperPlan={part.view.kind === "upper_plan"}
+                      />
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex items-center justify-between gap-1">
                           <span className="font-bold text-[11px] text-slate-100 truncate">
@@ -1368,6 +1378,13 @@ export function PreModelLayoutCanvas({
                             {kindMeta.label}
                           </span>
                           <span>1/{part.view.scale.scaleDenominator}</span>
+                          {part.view.kind === "upper_plan" && (
+                            <span className="text-teal-300 font-mono">
+                              H:{part.view.baseHeightMm ?? DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM}〜
+                              {(part.view.baseHeightMm ?? DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM) +
+                                (part.view.wallHeightMm ?? DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM)}
+                            </span>
+                          )}
                           {manualCount > 0 && (
                             <span className="text-rose-300">除外{manualCount}</span>
                           )}
@@ -1599,7 +1616,10 @@ export function PreModelLayoutCanvas({
                       fontSize="10.5"
                       fontWeight="700"
                     >
-                      {part.view.label} (1/{part.view.scale.scaleDenominator})
+                      {part.view.label}
+                      {part.view.kind === "upper_plan"
+                        ? ` [上階 H:${part.view.baseHeightMm ?? DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM}〜${(part.view.baseHeightMm ?? DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM) + (part.view.wallHeightMm ?? DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM)}]`
+                        : ` (1/${part.view.scale.scaleDenominator})`}
                       {isBase ? " ★基準" : ""}
                     </text>
 

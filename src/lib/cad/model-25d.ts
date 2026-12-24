@@ -1,6 +1,9 @@
 import type { CadDocument } from "./types";
 import {
+  DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM,
+  DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM,
   extractCroppedSegmentsAndCircles,
+  isPlanLikeViewKind,
   type DrawingViewDefinition,
   type GridAnchorSide,
   type SectionOrientationAxis,
@@ -9,6 +12,7 @@ import {
   collectGridConnections,
   extractPreModelViewGeometry,
   resolveConnectedSectionAxisAndLabel,
+  resolvePlanToPlanAlignment,
   type PreModelViewGeometry,
 } from "./premodel-layout";
 
@@ -153,6 +157,7 @@ export interface NonOrthoAnnotation3D {
 }
 
 export const INTERPOLATED_LINE_COLOR = "#2563eb";
+export const UPPER_PLAN_WALL_COLOR = "#7dd3fc";
 export const DEFAULT_ORTHO_TOLERANCE_DEG = 0.75;
 
 export interface Box3DPrimitive {
@@ -172,6 +177,7 @@ export interface Box3DPrimitive {
   zMax: number;
   isCylinder?: boolean;
   radius?: number;
+  isUpperPlanWall?: boolean;
   isInterpolated?: boolean;
   source?: PrimitiveGeometrySource;
   interpolationReason?: "collinear_gap" | "corner_gap";
@@ -237,6 +243,7 @@ export interface Scene25D {
     hasUnderground: boolean;
     interpolatedCount: number;
     nonOrthoCount: number;
+    upperPlanPrimitiveCount?: number;
   };
 }
 
@@ -817,6 +824,8 @@ export function build25DScene(
   const allViews = activeEntries.map((e) => e.view);
   const allConnections = collectGridConnections(allViews);
   const activePlans = activeEntries.filter((e) => e.view.kind === "plan");
+  const activeUpperPlans = activeEntries.filter((e) => e.view.kind === "upper_plan");
+  let upperPlanPrimitiveCount = 0;
 
   type HeightRegion = {
     axis: SectionOrientationAxis;
@@ -829,7 +838,7 @@ export function build25DScene(
 
   // Pass 1: Build section / detail vertical planes FIRST so axis rotation & confirmed height regions are ready for plans
   for (const { drawing: d, view } of activeEntries) {
-    if (view.kind === "plan") continue;
+    if (isPlanLikeViewKind(view.kind)) continue;
 
     const vDiscMeta = getDisciplineMeta(view.discipline);
     const factor =
@@ -1303,6 +1312,134 @@ export function build25DScene(
     }
   }
 
+  // Pass 3: Build upper-floor plan views (平面図(上階)) with fixed baseHeightMm -> baseHeightMm + wallHeightMm extrusion
+  for (const { drawing: d, view } of activeUpperPlans) {
+    const factor =
+      Number.isFinite(view.scale?.calibrationFactor) &&
+      view.scale.calibrationFactor > 0
+        ? view.scale.calibrationFactor
+        : 1;
+    const cropped = extractCroppedSegmentsAndCircles(
+      d.cadData,
+      view.cropBounds,
+      {
+        maxSegments: MAX_PRIMITIVES_PER_DRAWING,
+        maxCircles: 80,
+        filter: view.entityFilter,
+        excludedEntityIds: view.excludedEntityIds,
+        promotedGridEntityIds: view.promotedGridEntityIds,
+      }
+    );
+    if (cropped.segments.length === 0 && cropped.circles.length === 0) {
+      continue;
+    }
+    activeDrawingIds.add(d.id);
+
+    const zMin = Number.isFinite(view.baseHeightMm)
+      ? view.baseHeightMm!
+      : DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM;
+    const wallH =
+      Number.isFinite(view.wallHeightMm) && view.wallHeightMm! > 0
+        ? view.wallHeightMm!
+        : DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM;
+    const zMax = zMin + wallH;
+
+    const upperGeo = geometryByViewId.get(view.id);
+    const ax = view.planAnchor?.x ?? view.cropBounds.x;
+    const ay = view.planAnchor?.y ?? view.cropBounds.y;
+    let mapX = (rawX: number) => (rawX - ax) * factor;
+    let mapY = (rawY: number) => (rawY - ay) * factor;
+    let scaleAvg = factor;
+
+    for (const planEntry of activePlans) {
+      const baseGeo = geometryByViewId.get(planEntry.view.id);
+      const align = resolvePlanToPlanAlignment(
+        view,
+        planEntry.view,
+        upperGeo,
+        baseGeo,
+        allConnections
+      );
+      if (align) {
+        mapX = align.mapX;
+        mapY = align.mapY;
+        scaleAvg = (align.scaleX + align.scaleY) / 2;
+        break;
+      }
+    }
+
+    const partOwnerId = `${d.id}:${view.id}`;
+    const viewInput: ModelDrawingInput = {
+      ...d,
+      id: partOwnerId,
+      title: `${d.title} / ${view.label}`,
+      drawingKind: "PLAN",
+      discipline: view.discipline,
+      floorLabel: `GL+${zMin}〜${zMax}`,
+    };
+    const wallThick = 130;
+
+    for (const seg of cropped.segments) {
+      const wx1 = mapX(seg.x1);
+      const wy1 = mapY(seg.y1);
+      const wx2 = mapX(seg.x2);
+      const wy2 = mapY(seg.y2);
+      const box = makeSegmentBox(
+        `${d.id}:${view.id}:${seg.id}`,
+        viewInput,
+        UPPER_PLAN_WALL_COLOR,
+        wx1,
+        wy1,
+        wx2,
+        wy2,
+        wallThick,
+        zMin,
+        zMax,
+        { source: "drawing", isInterpolated: false }
+      );
+      if (box) {
+        box.isUpperPlanWall = true;
+        boxes.push(box);
+        upperPlanPrimitiveCount += 1;
+        expandBounds(
+          box.aabb2D.minX,
+          box.aabb2D.maxX,
+          box.aabb2D.minY,
+          box.aabb2D.maxY,
+          zMin,
+          zMax
+        );
+      }
+    }
+
+    for (const c of cropped.circles) {
+      const cx = mapX(c.cx);
+      const cy = mapY(c.cy);
+      const r = Math.max(20, c.radius * scaleAvg);
+      const cyl = makeCylinderBox(
+        `${d.id}:${view.id}:${c.id}`,
+        viewInput,
+        UPPER_PLAN_WALL_COLOR,
+        cx,
+        cy,
+        r,
+        zMin,
+        zMax
+      );
+      cyl.isUpperPlanWall = true;
+      boxes.push(cyl);
+      upperPlanPrimitiveCount += 1;
+      expandBounds(
+        cyl.aabb2D.minX,
+        cyl.aabb2D.maxX,
+        cyl.aabb2D.minY,
+        cyl.aabb2D.maxY,
+        zMin,
+        zMax
+      );
+    }
+  }
+
   const activeDrawings = activeDrawingIds.size;
 
   if (!Number.isFinite(minX)) {
@@ -1320,6 +1457,7 @@ export function build25DScene(
         hasUnderground: false,
         interpolatedCount: 0,
         nonOrthoCount: 0,
+        upperPlanPrimitiveCount: 0,
       },
     };
   }
@@ -1338,6 +1476,7 @@ export function build25DScene(
       hasUnderground: minZ < -10,
       interpolatedCount,
       nonOrthoCount: nonOrthoAnnotations.length,
+      upperPlanPrimitiveCount,
     },
   };
 }

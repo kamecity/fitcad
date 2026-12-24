@@ -2545,6 +2545,152 @@ export function resolveConnectedSectionAxisAndLabel(
   };
 }
 
+export interface PlanToPlanAlignmentResult {
+  basePlanId: string;
+  mapX: (rawX: number) => number;
+  mapY: (rawY: number) => number;
+  scaleX: number;
+  scaleY: number;
+  matchedXCount: number;
+  matchedYCount: number;
+}
+
+/**
+ * 平面図(上階) を基準平面図(基礎伏図)へ X / Y 通り芯接続ペアから水平位置合わせする写像関数を算出する。
+ * - 縦通り芯（X）が2本以上接続されている場合はスパン比から scaleX と線形写像を算出
+ * - 1本のみの場合は平行移動
+ * - 横通り芯（Y）も同様。片軸が0本の場合はもう片軸のスケールまたは view.scale.calibrationFactor を使用
+ */
+export function resolvePlanToPlanAlignment(
+  upperView: DrawingViewDefinition,
+  basePlanView: DrawingViewDefinition,
+  upperGeo: PreModelViewGeometry | undefined,
+  baseGeo: PreModelViewGeometry | undefined,
+  connections: PreModelGridConnection[]
+): PlanToPlanAlignmentResult | null {
+  if (!upperGeo || !baseGeo) return null;
+
+  const baseAx = basePlanView.planAnchor?.x ?? basePlanView.cropBounds.x;
+  const baseAy = basePlanView.planAnchor?.y ?? basePlanView.cropBounds.y;
+  const baseFactor =
+    Number.isFinite(basePlanView.scale?.calibrationFactor) &&
+    basePlanView.scale.calibrationFactor > 0
+      ? basePlanView.scale.calibrationFactor
+      : 1;
+  const baseMinX = Math.min(
+    basePlanView.cropBounds.x,
+    basePlanView.cropBounds.x + basePlanView.cropBounds.width
+  );
+  const baseMinY = Math.min(
+    basePlanView.cropBounds.y,
+    basePlanView.cropBounds.y + basePlanView.cropBounds.height
+  );
+
+  const upperAx = upperView.planAnchor?.x ?? upperView.cropBounds.x;
+  const upperAy = upperView.planAnchor?.y ?? upperView.cropBounds.y;
+  const upperFactor =
+    Number.isFinite(upperView.scale?.calibrationFactor) &&
+    upperView.scale.calibrationFactor > 0
+      ? upperView.scale.calibrationFactor
+      : 1;
+  const upperMinX = Math.min(
+    upperView.cropBounds.x,
+    upperView.cropBounds.x + upperView.cropBounds.width
+  );
+  const upperMinY = Math.min(
+    upperView.cropBounds.y,
+    upperView.cropBounds.y + upperView.cropBounds.height
+  );
+
+  const xPairs: { basePos: number; upperRaw: number }[] = [];
+  const yPairs: { basePos: number; upperRaw: number }[] = [];
+
+  for (const c of connections) {
+    let baseGridId: string | null = null;
+    let upperGridId: string | null = null;
+    if (c.fromViewId === basePlanView.id && c.toViewId === upperView.id) {
+      baseGridId = c.fromGridId;
+      upperGridId = c.toGridId;
+    } else if (c.fromViewId === upperView.id && c.toViewId === basePlanView.id) {
+      baseGridId = c.toGridId;
+      upperGridId = c.fromGridId;
+    }
+    if (!baseGridId || !upperGridId) continue;
+    const bg = baseGeo.gridLines.find((g) => g.id === baseGridId);
+    const ug = upperGeo.gridLines.find((g) => g.id === upperGridId);
+    if (!bg || !ug) continue;
+
+    if (bg.orientation === "vertical" && ug.orientation === "vertical") {
+      xPairs.push({
+        basePos: (baseMinX + bg.posOnAxis - baseAx) * baseFactor,
+        upperRaw: upperMinX + ug.posOnAxis,
+      });
+    } else if (bg.orientation === "horizontal" && ug.orientation === "horizontal") {
+      yPairs.push({
+        basePos: (baseMinY + bg.posOnAxis - baseAy) * baseFactor,
+        upperRaw: upperMinY + ug.posOnAxis,
+      });
+    }
+  }
+
+  if (xPairs.length === 0 && yPairs.length === 0) return null;
+
+  const fitAxis = (pairs: { basePos: number; upperRaw: number }[]) => {
+    if (pairs.length < 2) return null;
+    let best: [{ basePos: number; upperRaw: number }, { basePos: number; upperRaw: number }] | null = null;
+    let bestSpan = 0;
+    for (let i = 0; i < pairs.length; i++) {
+      for (let j = i + 1; j < pairs.length; j++) {
+        const dU = Math.abs(pairs[j].upperRaw - pairs[i].upperRaw);
+        const dB = Math.abs(pairs[j].basePos - pairs[i].basePos);
+        if (dU >= 1 && dB >= 1 && dB > bestSpan) {
+          bestSpan = dB;
+          best = [pairs[i], pairs[j]];
+        }
+      }
+    }
+    if (!best) return null;
+    const [p0, p1] = best;
+    const slope = (p1.basePos - p0.basePos) / (p1.upperRaw - p0.upperRaw);
+    if (!Number.isFinite(slope) || Math.abs(slope) < 0.01) return null;
+    return {
+      slope,
+      scale: Math.abs(slope),
+      anchorBase: p0.basePos,
+      anchorUpper: p0.upperRaw,
+    };
+  };
+
+  const fitX = fitAxis(xPairs);
+  const fitY = fitAxis(yPairs);
+  const fallbackScale = fitX?.scale ?? fitY?.scale ?? upperFactor;
+
+  const scaleX = fitX?.scale ?? fallbackScale;
+  const scaleY = fitY?.scale ?? fallbackScale;
+
+  const mapX = fitX
+    ? (rawX: number) => fitX.anchorBase + (rawX - fitX.anchorUpper) * fitX.slope
+    : xPairs.length > 0
+      ? (rawX: number) => xPairs[0].basePos + (rawX - xPairs[0].upperRaw) * scaleX
+      : (rawX: number) => (rawX - upperAx) * scaleX;
+
+  const mapY = fitY
+    ? (rawY: number) => fitY.anchorBase + (rawY - fitY.anchorUpper) * fitY.slope
+    : yPairs.length > 0
+      ? (rawY: number) => yPairs[0].basePos + (rawY - yPairs[0].upperRaw) * scaleY
+      : (rawY: number) => (rawY - upperAy) * scaleY;
+
+  return {
+    basePlanId: basePlanView.id,
+    mapX,
+    mapY,
+    scaleX,
+    scaleY,
+    matchedXCount: xPairs.length,
+    matchedYCount: yPairs.length,
+  };
+}
+
 /**
  * 通り芯ペアから算出された推奨縮尺係数と基準点を対象ビューへ適用し、3Dモデル合成へ反映する。
  */
