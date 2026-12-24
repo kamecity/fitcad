@@ -23,6 +23,8 @@ import {
   LINE_STYLE_LABELS,
   normalizeColorKey,
   normalizeEntityFilter,
+  resolveSectionGlY,
+  setSectionGlDatumY,
   type CanvasPosition,
   type DrawingViewDefinition,
   type GridAnchorSide,
@@ -265,6 +267,19 @@ export function PreModelLayoutCanvas({
     w: number;
     h: number;
     order: number;
+    moved: boolean;
+  } | null>(null);
+
+  // Section GL=0 horizontal datum drag state
+  const [dragGl, setDragGl] = useState<{
+    viewId: string;
+    viewLabel: string;
+    startSvgY: number;
+    origGlY: number;
+    currGlY: number;
+    scale: number;
+    minY: number;
+    height: number;
     moved: boolean;
   } | null>(null);
 
@@ -748,6 +763,7 @@ export function PreModelLayoutCanvas({
         setHoverSvgPt(null);
         setPickedSeg(null);
         setDragPart(null);
+        setDragGl(null);
         setDropGhost(null);
         setSnapGuides([]);
       }
@@ -780,6 +796,32 @@ export function PreModelLayoutCanvas({
     });
   };
 
+  // Section GL=0 horizontal datum line vertical drag
+  const handleGlHandlePointerDown = (
+    e: React.PointerEvent<SVGElement>,
+    part: FlattenedPart,
+    scale: number,
+    cbMinY: number,
+    cbH: number
+  ) => {
+    if (readOnly || e.button !== 0) return;
+    e.stopPropagation();
+    const pt = toSvgPoint(e.clientX, e.clientY);
+    const origY = resolveSectionGlY(part.view);
+    svgRef.current?.setPointerCapture(e.pointerId);
+    setDragGl({
+      viewId: part.view.id,
+      viewLabel: part.view.label,
+      startSvgY: pt.y,
+      origGlY: origY,
+      currGlY: origY,
+      scale,
+      minY: cbMinY,
+      height: cbH,
+      moved: false,
+    });
+  };
+
   // Grid line D&D / 2-click (remembers which end badge side was grabbed or closest)
   const handleGridPointerDown = (
     e: React.PointerEvent<SVGElement>,
@@ -805,6 +847,18 @@ export function PreModelLayoutCanvas({
   };
 
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (dragGl) {
+      const pt = toSvgPoint(e.clientX, e.clientY);
+      const dySvg = pt.y - dragGl.startSvgY;
+      const minBound = dragGl.minY - dragGl.height * 0.25;
+      const maxBound = dragGl.minY + dragGl.height * 1.25;
+      const rawNext = dragGl.origGlY - dySvg / Math.max(0.0001, dragGl.scale);
+      const nextY = Math.round(Math.max(minBound, Math.min(maxBound, rawNext)) * 10) / 10;
+      const moved = dragGl.moved || Math.abs(dySvg) > 2;
+      setDragGl({ ...dragGl, currGlY: nextY, moved });
+      return;
+    }
+
     if (dragPart) {
       const pt = toSvgPoint(e.clientX, e.clientY);
       const dx = pt.x - dragPart.startSvgX;
@@ -854,6 +908,16 @@ export function PreModelLayoutCanvas({
   };
 
   const handleSvgPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (dragGl) {
+      const dg = dragGl;
+      setDragGl(null);
+      if (dg.moved && !readOnly) {
+        updateSingleView(dg.viewId, (v) => setSectionGlDatumY(v, dg.currGlY));
+        setNotice(`「${dg.viewLabel}」の GL=0 基準線を更新しました。`);
+      }
+      return;
+    }
+
     if (dragPart) {
       const dp = dragPart;
       setDragPart(null);
@@ -1458,6 +1522,7 @@ export function PreModelLayoutCanvas({
             onPointerCancel={() => {
               setDragConn(null);
               setDragPart(null);
+              setDragGl(null);
               setSnapGuides([]);
               setHoverTargetKey(null);
             }}
@@ -1554,6 +1619,35 @@ export function PreModelLayoutCanvas({
               const kindMeta = getDrawingViewKindMeta(part.view.kind);
               const clipId = `part-clip-${part.view.id}`;
               const isDraggingThis = dragPart?.viewId === part.view.id;
+              let sectionGlOverlay: {
+                cbMinY: number;
+                cbH: number;
+                clampedY: number;
+                isDraggingGl: boolean;
+              } | null = null;
+              if (!isPlanLikeViewKind(part.view.kind)) {
+                const cbMinY = Math.min(
+                  part.view.cropBounds.y,
+                  part.view.cropBounds.y + part.view.cropBounds.height
+                );
+                const cbH = Math.max(1, Math.abs(part.view.cropBounds.height));
+                const glWorldY =
+                  dragGl?.viewId === part.view.id
+                    ? dragGl.currGlY
+                    : resolveSectionGlY(part.view);
+                const glLocalY = glWorldY - cbMinY;
+                const rawScreenY = tf.offsetY + (geo.height - glLocalY) * tf.scale;
+                const clampedY = Math.max(
+                  tf.y + PART_HEADER_H + 8,
+                  Math.min(tf.y + tf.h - 8, rawScreenY)
+                );
+                sectionGlOverlay = {
+                  cbMinY,
+                  cbH,
+                  clampedY,
+                  isDraggingGl: dragGl?.viewId === part.view.id,
+                };
+              }
 
               return (
                 <g
@@ -1866,6 +1960,57 @@ export function PreModelLayoutCanvas({
                       </text>
                     )}
                   </g>
+
+                  {/* Section GL=0 datum line & vertical drag handle (never shown on plan / upper_plan) */}
+                  {sectionGlOverlay && (
+                    <g data-testid={`premodel-gl-line-${part.view.id}`}>
+                      <line
+                        x1={tf.x + 2}
+                        y1={sectionGlOverlay.clampedY}
+                        x2={tf.x + tf.w - 2}
+                        y2={sectionGlOverlay.clampedY}
+                        stroke="#f97316"
+                        strokeWidth={sectionGlOverlay.isDraggingGl ? 2.4 : 1.5}
+                        strokeDasharray="6 3"
+                        pointerEvents="none"
+                      />
+                      <g
+                        data-testid={`premodel-gl-handle-${part.view.id}`}
+                        className={readOnly ? "" : "cursor-ns-resize"}
+                        onPointerDown={(e) =>
+                          handleGlHandlePointerDown(
+                            e,
+                            part,
+                            tf.scale,
+                            sectionGlOverlay.cbMinY,
+                            sectionGlOverlay.cbH
+                          )
+                        }
+                      >
+                        <rect
+                          x={tf.x - 16}
+                          y={sectionGlOverlay.clampedY - 8}
+                          width="34"
+                          height="16"
+                          rx="4"
+                          fill={sectionGlOverlay.isDraggingGl ? "#ea580c" : "#c2410c"}
+                          stroke="#fed7aa"
+                          strokeWidth="1"
+                        />
+                        <text
+                          x={tf.x + 1}
+                          y={sectionGlOverlay.clampedY + 0.5}
+                          textAnchor="middle"
+                          dominantBaseline="middle"
+                          fill="#ffffff"
+                          fontSize="8"
+                          fontWeight="700"
+                        >
+                          {readOnly ? "GL=0" : "↕GL=0"}
+                        </text>
+                      </g>
+                    </g>
+                  )}
                 </g>
               );
             })}

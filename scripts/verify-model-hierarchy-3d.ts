@@ -13,6 +13,7 @@ import {
 } from "../src/lib/cad/model-25d";
 import {
   buildExtractorDisplayDocument,
+  computeDefaultSectionGlY,
   DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM,
   DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM,
   DEFAULT_VIEW_ENTITY_FILTER,
@@ -22,9 +23,12 @@ import {
   getDrawingViewKindMeta,
   normalizeDrawingViews,
   resolveDesignPopoverActions,
+  resolveSectionGlY,
+  setSectionGlDatumY,
   type DrawingViewDefinition,
 } from "../src/lib/cad/drawing-views";
 import {
+  applyRecommendedAlignmentToViews,
   buildPromotedGridLineFromEntity,
   buildSavedGridLinesSnapshot,
   computeGridConnectionAnchorPoints,
@@ -1850,6 +1854,193 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   // Must align precisely with base plan line (1000,1000)-(5000,1000) => midpoint (3000, 1000)
   assert.ok(Math.abs(upperWalls[0].cx - 3000) < 1, `expected cx=3000, got ${upperWalls[0].cx}`);
   assert.ok(Math.abs(upperWalls[0].cy - 1000) < 1, `expected cy=1000, got ${upperWalls[0].cy}`);
+}
+
+// 16. Section GL=0 datum line default (75%), preservation across alignment, and negative-Z foundation + upper_plan stacking
+{
+  // 16a. computeDefaultSectionGlY & normalizeDrawingViews default omitted sectionAnchor.y to 75% of crop height
+  const secCrop = { x: 0, y: 0, width: 6000, height: 2000 };
+  assert.equal(computeDefaultSectionGlY(secCrop), 1500);
+  const [normSecDefault] = normalizeDrawingViews(
+    [
+      {
+        id: "sec-def",
+        label: "基礎断面",
+        sourceDrawingId: "d-sec16",
+        kind: "section",
+        discipline: "STRUCTURAL",
+        cropBounds: secCrop,
+        scale: { scaleDenominator: 50, sourceSheetScaleDenominator: 50, calibrationFactor: 1, calibrationMode: "scale" },
+      },
+    ],
+    "d-sec16"
+  );
+  assert.equal(normSecDefault.sectionAnchor?.y, 1500, "omitted sectionAnchor.y must default to 75% (1500)");
+  assert.equal(resolveSectionGlY(normSecDefault), 1500);
+
+  // 16b. setSectionGlDatumY updates section GL=0 near top (y=1800) and leaves plan / upper_plan untouched
+  const secGl1800 = setSectionGlDatumY(normSecDefault, 1800);
+  assert.equal(secGl1800.sectionAnchor?.y, 1800);
+  assert.equal(secGl1800.sectionAnchor?.elevationMm, 0);
+
+  const [normPlanUntouched] = normalizeDrawingViews(
+    [
+      {
+        id: "pl-16",
+        label: "基礎伏図",
+        sourceDrawingId: "d-pl16",
+        kind: "plan",
+        discipline: "GROUND",
+        cropBounds: { x: 0, y: 0, width: 6000, height: 5000 },
+        scale: { scaleDenominator: 50, sourceSheetScaleDenominator: 50, calibrationFactor: 1, calibrationMode: "scale" },
+      },
+    ],
+    "d-pl16"
+  );
+  assert.equal(setSectionGlDatumY(normPlanUntouched, 999), normPlanUntouched);
+
+  const [normUpper16] = normalizeDrawingViews(
+    [
+      {
+        id: "up-16",
+        label: "1階平面図",
+        sourceDrawingId: "d-up16",
+        kind: "upper_plan",
+        discipline: "ARCHITECTURAL",
+        cropBounds: { x: 0, y: 0, width: 6000, height: 5000 },
+        scale: { scaleDenominator: 50, sourceSheetScaleDenominator: 50, calibrationFactor: 1, calibrationMode: "scale" },
+        baseHeightMm: 400,
+        wallHeightMm: 2400,
+      },
+    ],
+    "d-up16"
+  );
+  assert.equal(setSectionGlDatumY(normUpper16, 999), normUpper16);
+
+  // 16c. applyRecommendedAlignmentToViews MUST preserve sectionAnchor.y (never overwrite with vertical grid midY)
+  const basePlanDoc16 = {
+    ...makeDoc([
+      { id: "p16-x1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1000, y: 0 }, p2: { x: 1000, y: 5000 } },
+      { id: "p16-x2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 5000, y: 0 }, p2: { x: 5000, y: 5000 } },
+      { id: "p16-foot", type: "line", layerId: "layer-1", color: "#ffffff", lineWidth: 1, lineStyle: "solid", p1: { x: 1000, y: 1000 }, p2: { x: 5000, y: 1000 } },
+    ] as CadEntity[]),
+    layers: [
+      { id: "layer-1", name: "設計", color: "#ffffff", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+      { id: "layer-grid", name: "通り芯", color: "#00ffff", visible: true, locked: false, lineWidth: 1, lineStyle: "center" },
+    ],
+  } as unknown as CadDocument;
+
+  // Section drawing has footing extending from y=400 up to GL=1800
+  const secDoc16 = {
+    ...makeDoc([
+      { id: "s16-x1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1000, y: 0 }, p2: { x: 1000, y: 2000 } },
+      { id: "s16-x2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 5000, y: 0 }, p2: { x: 5000, y: 2000 } },
+      { id: "s16-gl", type: "line", layerId: "layer-1", color: "#ffffff", lineWidth: 1, lineStyle: "solid", p1: { x: 1000, y: 1800 }, p2: { x: 5000, y: 1800 } },
+      { id: "s16-bot", type: "line", layerId: "layer-1", color: "#ffffff", lineWidth: 1, lineStyle: "solid", p1: { x: 1000, y: 400 }, p2: { x: 5000, y: 400 } },
+      { id: "s16-l", type: "line", layerId: "layer-1", color: "#ffffff", lineWidth: 1, lineStyle: "solid", p1: { x: 1000, y: 400 }, p2: { x: 1000, y: 1800 } },
+      { id: "s16-r", type: "line", layerId: "layer-1", color: "#ffffff", lineWidth: 1, lineStyle: "solid", p1: { x: 5000, y: 400 }, p2: { x: 5000, y: 1800 } },
+    ] as CadEntity[]),
+    layers: basePlanDoc16.layers,
+  } as unknown as CadDocument;
+
+  const planGeo16 = extractPreModelViewGeometry(basePlanDoc16, normPlanUntouched);
+  const secGeo16 = extractPreModelViewGeometry(secDoc16, secGl1800);
+  const conns16 = [
+    { id: "c16-1", fromViewId: "pl-16", fromGridId: "grid-v-0", toViewId: "sec-def", toGridId: "grid-v-0" },
+    { id: "c16-2", fromViewId: "pl-16", fromGridId: "grid-v-1", toViewId: "sec-def", toGridId: "grid-v-1" },
+  ];
+  const aligned16 = applyRecommendedAlignmentToViews(
+    [normPlanUntouched, secGl1800],
+    "sec-def",
+    {
+      targetViewId: "sec-def",
+      baseViewId: "pl-16",
+      connectionCount: 2,
+      autoDisplayScaleRatio: 1,
+      recommendedCalibrationFactor: 1,
+      recommendedScaleDenominator: 50,
+      status: "ok",
+      inconsistentDrawing: false,
+      maxDiffMm: 0,
+      summary: "ok",
+      anchorOffsetLocal: null,
+    },
+    new Map([
+      ["pl-16", planGeo16],
+      ["sec-def", secGeo16],
+    ]),
+    conns16
+  );
+  const alignedSec = aligned16.find((v) => v.id === "sec-def")!;
+  assert.equal(alignedSec.sectionAnchor?.y, 1800, "alignment MUST preserve sectionAnchor.y instead of grid midY=1000");
+
+  // 16d. build25DScene: foundation below GL=0 maps to negative Z [-1400..0], upper_plan sits above at [400..2800]
+  const upperDoc16 = {
+    ...makeDoc([
+      { id: "u16-w", type: "line", layerId: "layer-1", color: "#ffffff", lineWidth: 1, lineStyle: "solid", p1: { x: 1000, y: 1000 }, p2: { x: 5000, y: 1000 } },
+    ] as CadEntity[]),
+    layers: basePlanDoc16.layers,
+  } as unknown as CadDocument;
+
+  const planView16: DrawingViewDefinition = {
+    ...normPlanUntouched,
+    canvasPosition: { x: 400, y: 260, order: 0 },
+    planAnchor: { x: 0, y: 0, gridLabelX: "X1", gridLabelY: "Y1", elevationMm: -500, extrusionHeightMm: 500 },
+    gridConnections: conns16,
+  };
+  const secView16: DrawingViewDefinition = {
+    ...secGl1800,
+    canvasPosition: { x: 400, y: 520, order: 1 },
+  };
+  const upperView16: DrawingViewDefinition = {
+    ...normUpper16,
+    canvasPosition: { x: 400, y: 40, order: 2 },
+    planAnchor: { x: 0, y: 0, gridLabelX: "X1", gridLabelY: "Y1", elevationMm: 400, extrusionHeightMm: 2400 },
+  };
+
+  const allDisc16 = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.value));
+  const scene16 = build25DScene(
+    [
+      { ...makeDrawing("d-pl16", "基礎伏図", "GROUND", basePlanDoc16.entities, [planView16]), cadData: basePlanDoc16 },
+      { ...makeDrawing("d-sec16", "基礎断面", "STRUCTURAL", secDoc16.entities, [secView16]), cadData: secDoc16 },
+      { ...makeDrawing("d-up16", "1階平面図", "ARCHITECTURAL", upperDoc16.entities, [upperView16]), cadData: upperDoc16 },
+    ],
+    allDisc16,
+    new Set()
+  );
+
+  assert.equal(scene16.verticalPlanes.length, 1);
+  assert.equal(scene16.verticalPlanes[0].minZ, -1400);
+  assert.equal(scene16.verticalPlanes[0].maxZ, 0);
+  assert.equal(scene16.verticalPlanes[0].anchorPoint?.z, 0);
+  const footBoxes = scene16.boxes.filter((b) => !b.isUpperPlanWall && !b.isInterpolated);
+  assert.equal(footBoxes.length, 1);
+  assert.equal(footBoxes[0].zMin, -1400);
+  assert.equal(footBoxes[0].zMax, 0);
+  const upperBoxes16 = scene16.boxes.filter((b) => b.isUpperPlanWall);
+  assert.equal(upperBoxes16.length, 1);
+  assert.equal(upperBoxes16[0].zMin, 400);
+  assert.equal(upperBoxes16[0].zMax, 2800);
+  assert.equal(scene16.stats.hasUnderground, true);
+  assert.equal(scene16.bounds.minZ, -1400);
+  assert.equal(scene16.bounds.maxZ, 2800);
+
+  // Shifting GL=0 to y=1900 moves foundation down by 100mm to [-1500..-100], leaving upper_plan fixed at [400..2800]
+  const secView16Shifted = setSectionGlDatumY(secView16, 1900);
+  const scene16Shifted = build25DScene(
+    [
+      { ...makeDrawing("d-pl16", "基礎伏図", "GROUND", basePlanDoc16.entities, [planView16]), cadData: basePlanDoc16 },
+      { ...makeDrawing("d-sec16", "基礎断面", "STRUCTURAL", secDoc16.entities, [secView16Shifted]), cadData: secDoc16 },
+      { ...makeDrawing("d-up16", "1階平面図", "ARCHITECTURAL", upperDoc16.entities, [upperView16]), cadData: upperDoc16 },
+    ],
+    allDisc16,
+    new Set()
+  );
+  assert.equal(scene16Shifted.verticalPlanes[0].minZ, -1500);
+  assert.equal(scene16Shifted.verticalPlanes[0].maxZ, -100);
+  const upperBoxes16Shifted = scene16Shifted.boxes.filter((b) => b.isUpperPlanWall);
+  assert.equal(upperBoxes16Shifted[0].zMin, 400);
+  assert.equal(upperBoxes16Shifted[0].zMax, 2800);
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

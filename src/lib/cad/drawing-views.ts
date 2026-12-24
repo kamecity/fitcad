@@ -5,9 +5,74 @@ export type SectionOrientationAxis = "X" | "Y";
 
 export const DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM = 400;
 export const DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM = 2400;
+export const DEFAULT_SECTION_GL_Y_RATIO = 0.75;
 
 export function isPlanLikeViewKind(kind: DrawingViewKind): boolean {
   return kind === "plan" || kind === "upper_plan";
+}
+
+export function computeDefaultSectionGlY(cropBounds: DrawingViewCropBounds): number {
+  const minY = Math.min(cropBounds.y, cropBounds.y + cropBounds.height);
+  const height = Math.max(1, Math.abs(cropBounds.height));
+  return Math.round((minY + height * DEFAULT_SECTION_GL_Y_RATIO) * 10) / 10;
+}
+
+export function resolveSectionGlY(view: DrawingViewDefinition): number {
+  if (
+    view.sectionAnchor &&
+    typeof view.sectionAnchor.y === "number" &&
+    Number.isFinite(view.sectionAnchor.y)
+  ) {
+    return view.sectionAnchor.y;
+  }
+  return computeDefaultSectionGlY(view.cropBounds);
+}
+
+export function computeSectionGlRatioFromBottom(view: DrawingViewDefinition): number {
+  const minY = Math.min(view.cropBounds.y, view.cropBounds.y + view.cropBounds.height);
+  const height = Math.max(1, Math.abs(view.cropBounds.height));
+  return (resolveSectionGlY(view) - minY) / height;
+}
+
+export function setSectionGlDatumY(
+  view: DrawingViewDefinition,
+  worldY: number
+): DrawingViewDefinition {
+  if (isPlanLikeViewKind(view.kind)) return view;
+  const roundedY = Math.round(worldY * 10) / 10;
+  const minX = Math.min(view.cropBounds.x, view.cropBounds.x + view.cropBounds.width);
+  return {
+    ...view,
+    sectionAnchor: {
+      x: view.sectionAnchor?.x ?? minX,
+      gridLabel: view.sectionAnchor?.gridLabel || "X1",
+      levelLabel: view.sectionAnchor?.levelLabel || "GL",
+      elevationMm: 0,
+      orientationAxis: view.sectionAnchor?.orientationAxis || "X",
+      planeOffsetMm: view.sectionAnchor?.planeOffsetMm ?? 0,
+      ...(view.sectionAnchor?.anchorSide
+        ? { anchorSide: view.sectionAnchor.anchorSide }
+        : {}),
+      y: roundedY,
+    },
+  };
+}
+
+export function extractHorizontalEntityY(
+  cadData: CadDocument | undefined,
+  entityId: string
+): number | null {
+  if (!cadData || !entityId) return null;
+  const ent = cadData.entities.find((e) => e.id === entityId);
+  if (!ent) return null;
+  if (ent.type === "line" || ent.type === "gridAxis" || ent.type === "dimension") {
+    const dx = Math.abs(ent.p2.x - ent.p1.x);
+    const dy = Math.abs(ent.p2.y - ent.p1.y);
+    if (dx >= 1 && dy <= Math.max(2, dx * 0.02)) {
+      return Math.round(((ent.p1.y + ent.p2.y) / 2) * 10) / 10;
+    }
+  }
+  return null;
 }
 
 export type PreModelSlotId =
@@ -211,9 +276,9 @@ export interface DrawingViewDefinition {
   gridConnections?: PreModelGridConnection[];
   planAnchor?: PlanViewAnchor;
   sectionAnchor?: SectionViewAnchor;
-  /** 平面図(上階) 用の開始高さ (mm)（既定: 400） */
+  /** 平面図(上階) 用の下端高さ GL基準 (mm)（既定: 400） */
   baseHeightMm?: number;
-  /** 平面図(上階) 用の立ち上がり高さ (mm)（既定: 2400） */
+  /** 平面図(上階) 用の壁高さ (mm)（既定: 2400） */
   wallHeightMm?: number;
 }
 
@@ -542,7 +607,7 @@ export function normalizeDrawingViews(
         : undefined;
       sectionAnchor = {
         x: finiteOr(sa.x, x),
-        y: finiteOr(sa.y, y),
+        y: finiteOr(sa.y, computeDefaultSectionGlY({ x, y, width, height })),
         gridLabel:
           typeof sa.gridLabel === "string"
             ? sa.gridLabel.trim().slice(0, 24)

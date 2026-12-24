@@ -5,6 +5,7 @@ import {
   Box,
   Check,
   Crop,
+  Crosshair,
   Eraser,
   Eye,
   EyeOff,
@@ -33,12 +34,15 @@ import {
 import {
   buildExtractorDisplayDocument,
   classifyEntityForExtraction,
+  computeDefaultSectionGlY,
   computeScaleCalibrationFactor,
+  computeSectionGlRatioFromBottom,
   DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM,
   DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM,
   DEFAULT_VIEW_ENTITY_FILTER,
   DRAWING_VIEW_KIND_OPTIONS,
   extractCroppedSegmentsAndCircles,
+  extractHorizontalEntityY,
   findEntitiesInWorldRect,
   findNearestEntityAtPoint,
   getDrawingViewKindMeta,
@@ -49,6 +53,8 @@ import {
   normalizeEntityFilter,
   parseScaleDenominator,
   resolveDesignPopoverActions,
+  resolveSectionGlY,
+  setSectionGlDatumY,
   type DrawingViewCropBounds,
   type DrawingViewDefinition,
   type DrawingViewEntityFilter,
@@ -57,6 +63,7 @@ import {
   type ModelPartStatus,
   type PickedEntityInfo,
   type SavedGridLineSnapshot,
+  type SectionViewAnchor,
 } from "@/lib/cad/drawing-views";
 import {
   buildSavedGridLinesSnapshot,
@@ -91,7 +98,7 @@ import { ModelViewer3DCanvas } from "@/components/ModelViewer3DCanvas";
 import type { CadLayer } from "@/lib/cad/types";
 
 type RightTab = "grid" | "design";
-type CanvasToolMode = "pan" | "crop_new" | "crop_edit" | "cleanup_select";
+type CanvasToolMode = "pan" | "crop_new" | "crop_edit" | "cleanup_select" | "set_gl";
 type TextDisplayMode = "clear" | "dim" | "hide";
 type ExcludedDisplayMode = "show" | "dim" | "hide";
 type CropHandleKind = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "move";
@@ -286,6 +293,7 @@ interface UndoSnapshot {
   starredGridIds: string[];
   promotedGridEntityIds: string[];
   savedGridLines?: SavedGridLineSnapshot[];
+  sectionAnchor?: SectionViewAnchor;
   entityFilter: DrawingViewEntityFilter;
 }
 
@@ -436,6 +444,7 @@ export function DrawingViewExtractorModal({
         startWorld: { x: number; y: number };
         origBounds: DrawingViewCropBounds;
       }
+    | { kind: "gl_line"; origGlY: number; pushedUndo: boolean }
     | null
   >(null);
   const [dragRectWorld, setDragRectWorld] = useState<{
@@ -446,6 +455,7 @@ export function DrawingViewExtractorModal({
   } | null>(null);
   const [pendingCropBounds, setPendingCropBounds] = useState<DrawingViewCropBounds | null>(null);
   const [hoverCropHandle, setHoverCropHandle] = useState<CropHandleKind | null>(null);
+  const [hoverGlLine, setHoverGlLine] = useState(false);
   const [pickedEntity, setPickedEntity] = useState<{
     info: PickedEntityInfo;
     sx: number;
@@ -1145,6 +1155,76 @@ export function DrawingViewExtractorModal({
       ctx.strokeRect(rx, ry, rw, rh);
       ctx.restore();
     }
+
+    // Section GL=0 datum line overlay (sections & details only; never on plan / upper_plan)
+    if (selectedView && !isPlanLikeViewKind(selectedView.kind)) {
+      const cMinX = Math.min(
+        selectedView.cropBounds.x,
+        selectedView.cropBounds.x + selectedView.cropBounds.width
+      );
+      const cMaxX = Math.max(
+        selectedView.cropBounds.x,
+        selectedView.cropBounds.x + selectedView.cropBounds.width
+      );
+      const glY = resolveSectionGlY(selectedView);
+      const spLeft = worldToScreen({ x: cMinX, y: glY }, vp);
+      const spRight = worldToScreen({ x: cMaxX, y: glY }, vp);
+      const lineY = spLeft.y;
+      const lineX0 = Math.min(spLeft.x, spRight.x);
+      const lineX1 = Math.max(spLeft.x, spRight.x);
+
+      ctx.save();
+      if (hoverGlLine) {
+        ctx.strokeStyle = "rgba(249, 115, 22, 0.35)";
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(lineX0, lineY);
+        ctx.lineTo(lineX1, lineY);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "#f97316";
+      ctx.lineWidth = hoverGlLine ? 3 : 2.2;
+      ctx.setLineDash([10, 4, 2, 4]);
+      ctx.beginPath();
+      ctx.moveTo(lineX0, lineY);
+      ctx.lineTo(lineX1, lineY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const leftText = cleanupMode && !readOnly ? "↕ GL=0" : "GL=0";
+      ctx.font = "bold 11px sans-serif";
+      const lTw = ctx.measureText(leftText).width + 12;
+      const th = 19;
+      ctx.fillStyle = hoverGlLine ? "#ea580c" : "#c2410c";
+      ctx.strokeStyle = "#ffedd5";
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(lineX0 - lTw / 2, lineY - th / 2, lTw, th);
+      ctx.strokeRect(lineX0 - lTw / 2, lineY - th / 2, lTw, th);
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(leftText, lineX0, lineY + 0.5);
+
+      // Tiny + above and - below the left badge to clarify 3D Z sign
+      ctx.font = "bold 10px sans-serif";
+      ctx.fillStyle = "#7dd3fc";
+      ctx.fillText("+", lineX0, lineY - th / 2 - 7);
+      ctx.fillStyle = "#fdba74";
+      ctx.fillText("-", lineX0, lineY + th / 2 + 8);
+
+      const rightText = "GL=0";
+      ctx.font = "bold 10px sans-serif";
+      const rTw = ctx.measureText(rightText).width + 10;
+      const rTh = 17;
+      ctx.fillStyle = "#c2410c";
+      ctx.strokeStyle = "#fed7aa";
+      ctx.lineWidth = 1;
+      ctx.fillRect(lineX1 - rTw / 2, lineY - rTh / 2, rTw, rTh);
+      ctx.strokeRect(lineX1 - rTw / 2, lineY - rTh / 2, rTw, rTh);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(rightText, lineX1, lineY + 0.5);
+      ctx.restore();
+    }
   }, [
     displayCadData,
     drawing.cadData,
@@ -1152,11 +1232,13 @@ export function DrawingViewExtractorModal({
     pickedEntity,
     cleanupSelectedIds,
     cleanupMode,
+    readOnly,
     rightTab,
     partSummaries,
     excludedDisplayMode,
     hoveredGridId,
     focusedGridId,
+    hoverGlLine,
     toolMode,
     vp,
     canvasSize,
@@ -1191,6 +1273,7 @@ export function DrawingViewExtractorModal({
             })),
           }
         : {}),
+      ...(view.sectionAnchor ? { sectionAnchor: { ...view.sectionAnchor } } : {}),
       entityFilter: normalizeEntityFilter(view.entityFilter),
     };
     setUndoStack((prev) => {
@@ -1311,6 +1394,7 @@ export function DrawingViewExtractorModal({
       promotedGridEntityIds:
         last.promotedGridEntityIds.length > 0 ? last.promotedGridEntityIds : undefined,
       savedGridLines: last.savedGridLines,
+      ...(last.sectionAnchor ? { sectionAnchor: { ...last.sectionAnchor } } : {}),
     }));
     setCleanupSelectedIds(new Set());
     setPickedEntity(null);
@@ -1392,20 +1476,46 @@ export function DrawingViewExtractorModal({
     if (bounds.width < 10 || bounds.height < 10) return;
 
     if (toolMode === "crop_edit" && selectedView) {
-      updateSelectedView((v) => ({
-        ...v,
-        cropBounds: bounds,
-        partStatus: v.partStatus === "done" ? "done" : "selecting",
-        ...(Array.isArray(v.savedGridLines)
-          ? {
-              savedGridLines: shiftSavedGridLinesForCropChange(
-                v.savedGridLines,
-                v.cropBounds,
-                bounds
-              ),
-            }
-          : {}),
-      }));
+      updateSelectedView((v) => {
+        let nextSectionAnchor = v.sectionAnchor;
+        if (!isPlanLikeViewKind(v.kind)) {
+          const bMinY = Math.min(bounds.y, bounds.y + bounds.height);
+          const bH = Math.max(1, Math.abs(bounds.height));
+          const bMaxY = bMinY + bH;
+          const prevY = v.sectionAnchor?.y;
+          const keepPrevY =
+            typeof prevY === "number" &&
+            Number.isFinite(prevY) &&
+            prevY >= bMinY - bH * 0.25 &&
+            prevY <= bMaxY + bH * 0.25;
+          const glY = keepPrevY ? prevY : computeDefaultSectionGlY(bounds);
+          nextSectionAnchor = {
+            x: v.sectionAnchor?.x ?? bounds.x,
+            y: glY,
+            gridLabel: v.sectionAnchor?.gridLabel || "X1",
+            levelLabel: v.sectionAnchor?.levelLabel || "GL",
+            elevationMm: v.sectionAnchor?.elevationMm ?? 0,
+            orientationAxis: v.sectionAnchor?.orientationAxis || "X",
+            planeOffsetMm: v.sectionAnchor?.planeOffsetMm ?? 0,
+            ...(v.sectionAnchor?.anchorSide ? { anchorSide: v.sectionAnchor.anchorSide } : {}),
+          };
+        }
+        return {
+          ...v,
+          cropBounds: bounds,
+          partStatus: v.partStatus === "done" ? "done" : "selecting",
+          ...(nextSectionAnchor ? { sectionAnchor: nextSectionAnchor } : {}),
+          ...(Array.isArray(v.savedGridLines)
+            ? {
+                savedGridLines: shiftSavedGridLinesForCropChange(
+                  v.savedGridLines,
+                  v.cropBounds,
+                  bounds
+                ),
+              }
+            : {}),
+        };
+      });
       setPendingCropBounds(null);
       setHoverCropHandle(null);
       setCleanupMode(true);
@@ -1454,7 +1564,7 @@ export function DrawingViewExtractorModal({
         : {
             sectionAnchor: {
               x: bounds.x,
-              y: Math.round(bounds.y + bounds.height * 0.65),
+              y: computeDefaultSectionGlY(bounds),
               gridLabel: "X1",
               levelLabel: "GL",
               elevationMm: 0,
@@ -1529,6 +1639,11 @@ export function DrawingViewExtractorModal({
           setMetaDraft(null);
           return;
         }
+        if (toolMode === "set_gl") {
+          setToolMode("cleanup_select");
+          setNotice("GL=0 基準線の指定をキャンセルしました。");
+          return;
+        }
         if (pendingCropBounds || toolMode === "crop_new" || toolMode === "crop_edit") {
           cancelPendingCrop();
           return;
@@ -1585,6 +1700,40 @@ export function DrawingViewExtractorModal({
     const sy = e.clientY - rect.top;
     const worldPt = screenToWorld({ x: sx, y: sy }, vp);
 
+    if (
+      !readOnly &&
+      cleanupMode &&
+      selectedView &&
+      !isPlanLikeViewKind(selectedView.kind) &&
+      e.button === 0 &&
+      !spacePanRef.current &&
+      (toolMode === "cleanup_select" || toolMode === "pan")
+    ) {
+      const cMinX = Math.min(
+        selectedView.cropBounds.x,
+        selectedView.cropBounds.x + selectedView.cropBounds.width
+      );
+      const cMaxX = Math.max(
+        selectedView.cropBounds.x,
+        selectedView.cropBounds.x + selectedView.cropBounds.width
+      );
+      const glY = resolveSectionGlY(selectedView);
+      const spLeft = worldToScreen({ x: cMinX, y: glY }, vp);
+      const spRight = worldToScreen({ x: cMaxX, y: glY }, vp);
+      const x0 = Math.min(spLeft.x, spRight.x) - 56;
+      const x1 = Math.max(spLeft.x, spRight.x) + 56;
+      if (Math.abs(sy - spLeft.y) <= 9 && sx >= x0 && sx <= x1) {
+        setPickedEntity(null);
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragStateRef.current = {
+          kind: "gl_line",
+          origGlY: glY,
+          pushedUndo: false,
+        };
+        return;
+      }
+    }
+
     if (e.button === 1 || e.button === 2 || toolMode === "pan" || spacePanRef.current) {
       e.currentTarget.setPointerCapture(e.pointerId);
       setIsPanning(true);
@@ -1601,6 +1750,29 @@ export function DrawingViewExtractorModal({
 
     setPickedEntity(null);
     if (readOnly) return;
+
+    if (toolMode === "set_gl" && selectedView && !isPlanLikeViewKind(selectedView.kind)) {
+      const hit = findNearestEntityAtPoint(
+        displayCadData,
+        worldPt,
+        Math.max(4, 14 / Math.max(0.0005, vp.zoom)),
+        {
+          sourceCadData: drawing.cadData,
+          excludedEntityIds: excludedEntityIdSet,
+        }
+      );
+      const snappedY = hit ? extractHorizontalEntityY(drawing.cadData, hit.entityId) : null;
+      const targetY = snappedY !== null ? snappedY : Math.round(worldPt.y * 10) / 10;
+      pushUndoSnapshot(selectedView);
+      updateSelectedView((v) => setSectionGlDatumY(v, targetY));
+      setToolMode("cleanup_select");
+      setNotice(
+        snappedY !== null
+          ? `水平線に合わせて GL=0 基準線を Y=${targetY} に設定しました。`
+          : `GL=0 基準線を Y=${targetY} に設定しました。`
+      );
+      return;
+    }
 
     if (
       (toolMode === "crop_new" || (toolMode === "crop_edit" && selectedView)) &&
@@ -1642,6 +1814,31 @@ export function DrawingViewExtractorModal({
 
     if (!ds) {
       if (
+        cleanupMode &&
+        selectedView &&
+        !isPlanLikeViewKind(selectedView.kind) &&
+        !readOnly &&
+        !spacePanRef.current &&
+        (toolMode === "cleanup_select" || toolMode === "pan")
+      ) {
+        const cMinX = Math.min(
+          selectedView.cropBounds.x,
+          selectedView.cropBounds.x + selectedView.cropBounds.width
+        );
+        const cMaxX = Math.max(
+          selectedView.cropBounds.x,
+          selectedView.cropBounds.x + selectedView.cropBounds.width
+        );
+        const spLeft = worldToScreen({ x: cMinX, y: resolveSectionGlY(selectedView) }, vp);
+        const spRight = worldToScreen({ x: cMaxX, y: resolveSectionGlY(selectedView) }, vp);
+        const x0 = Math.min(spLeft.x, spRight.x) - 56;
+        const x1 = Math.max(spLeft.x, spRight.x) + 56;
+        const isHit = Math.abs(sy - spLeft.y) <= 9 && sx >= x0 && sx <= x1;
+        setHoverGlLine((prev) => (prev === isHit ? prev : isHit));
+      } else if (hoverGlLine) {
+        setHoverGlLine(false);
+      }
+      if (
         (toolMode === "crop_new" || toolMode === "crop_edit") &&
         pendingCropBounds &&
         !spacePanRef.current
@@ -1665,6 +1862,22 @@ export function DrawingViewExtractorModal({
     }
 
     const worldPt = screenToWorld({ x: sx, y: sy }, vp);
+    if (ds.kind === "gl_line") {
+      if (selectedView && !isPlanLikeViewKind(selectedView.kind)) {
+        if (!ds.pushedUndo) {
+          pushUndoSnapshot(selectedView);
+          ds.pushedUndo = true;
+        }
+        const cMinY = Math.min(
+          selectedView.cropBounds.y,
+          selectedView.cropBounds.y + selectedView.cropBounds.height
+        );
+        const cH = Math.max(1, Math.abs(selectedView.cropBounds.height));
+        const clampedY = Math.max(cMinY - cH * 0.25, Math.min(cMinY + cH * 1.25, worldPt.y));
+        updateSelectedView((v) => setSectionGlDatumY(v, clampedY));
+      }
+      return;
+    }
     if (ds.kind === "crop_handle") {
       setPendingCropBounds(
         applyCropHandleDrag(ds.origBounds, ds.handle, ds.startWorld, worldPt)
@@ -1736,6 +1949,13 @@ export function DrawingViewExtractorModal({
     dragStateRef.current = null;
     setIsPanning(false);
     if (!ds) return;
+
+    if (ds.kind === "gl_line") {
+      if (ds.pushedUndo) {
+        setNotice("GL=0 基準線を更新しました。");
+      }
+      return;
+    }
 
     if (ds.kind === "crop_handle") {
       return;
@@ -2039,15 +2259,31 @@ export function DrawingViewExtractorModal({
         delete updated.baseHeightMm;
         delete updated.wallHeightMm;
       }
-      if (isPlanLikeViewKind(metaDraft.kind) && !updated.planAnchor) {
-        updated.planAnchor = {
-          x: item.cropBounds.x,
-          y: item.cropBounds.y,
-          gridLabelX: "X1",
-          gridLabelY: "Y1",
-          elevationMm: metaDraft.kind === "upper_plan" ? nextBaseH : -500,
-          extrusionHeightMm: metaDraft.kind === "upper_plan" ? nextWallH : 500,
-        };
+      if (isPlanLikeViewKind(metaDraft.kind)) {
+        delete updated.sectionAnchor;
+        if (!updated.planAnchor) {
+          updated.planAnchor = {
+            x: item.cropBounds.x,
+            y: item.cropBounds.y,
+            gridLabelX: "X1",
+            gridLabelY: "Y1",
+            elevationMm: metaDraft.kind === "upper_plan" ? nextBaseH : -500,
+            extrusionHeightMm: metaDraft.kind === "upper_plan" ? nextWallH : 500,
+          };
+        }
+      } else {
+        delete updated.planAnchor;
+        if (!updated.sectionAnchor) {
+          updated.sectionAnchor = {
+            x: item.cropBounds.x,
+            y: computeDefaultSectionGlY(item.cropBounds),
+            gridLabel: "X1",
+            levelLabel: "GL",
+            elevationMm: 0,
+            orientationAxis: "X",
+            planeOffsetMm: 0,
+          };
+        }
       }
       return updated;
     });
@@ -2130,12 +2366,18 @@ export function DrawingViewExtractorModal({
 
   const cursorClass = isPanning
     ? "cursor-grabbing"
-    : toolMode === "pan" || spacePressed
-      ? "cursor-grab"
-      : handleCursorForCrop(hoverCropHandle) || "cursor-cell";
+    : toolMode === "set_gl"
+      ? "cursor-crosshair"
+      : hoverGlLine
+        ? "cursor-ns-resize"
+        : toolMode === "pan" || spacePressed
+          ? "cursor-grab"
+          : handleCursorForCrop(hoverCropHandle) || "cursor-cell";
 
   const guideText =
-    toolMode === "crop_new"
+    toolMode === "set_gl"
+      ? "GL=0 基準線指定: 断面図上の水平線または任意の位置を左クリックして GL=0 を設定します（Esc で戻る）"
+      : toolMode === "crop_new"
       ? pendingCropBounds
         ? "モデルパーツ切り出し: 四辺と四隅のハンドルで範囲を微調整し、「切り出しを確定」(Enter) を押してください"
         : "モデルパーツ切り出し: 元図面を左ドラッグして新しいパーツの矩形範囲を指定します"
@@ -2536,7 +2778,7 @@ export function DrawingViewExtractorModal({
                             {metaDraft.kind === "upper_plan" && (
                               <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-teal-800/70 bg-teal-950/30 p-1.5">
                                 <label className="block space-y-0.5">
-                                  <span className="text-[9px] text-teal-200">開始高さ (mm)</span>
+                                  <span className="text-[9px] text-teal-200">下端高さ GL基準 (mm)</span>
                                   <input
                                     type="number"
                                     step={50}
@@ -2552,7 +2794,7 @@ export function DrawingViewExtractorModal({
                                   />
                                 </label>
                                 <label className="block space-y-0.5">
-                                  <span className="text-[9px] text-teal-200">立ち上がり高さ (mm)</span>
+                                  <span className="text-[9px] text-teal-200">壁高さ (mm)</span>
                                   <input
                                     type="number"
                                     min={50}
@@ -2675,6 +2917,28 @@ export function DrawingViewExtractorModal({
                                   mm
                                 </span>
                               )}
+                              {!isPlanLikeViewKind(v.kind) && (() => {
+                                const ratio = computeSectionGlRatioFromBottom(v);
+                                const pctFromTop = Math.round((1 - ratio) * 100);
+                                const labelText =
+                                  ratio >= 0.98
+                                    ? "GL=0 上端"
+                                    : ratio <= 0.02
+                                      ? "GL=0 下端"
+                                      : pctFromTop < 0
+                                        ? "GL=0 上端外"
+                                        : pctFromTop > 100
+                                          ? "GL=0 下端外"
+                                          : `GL=0 上端から ${pctFromTop}%`;
+                                return (
+                                  <span
+                                    data-testid={`part-section-gl-badge-${v.id}`}
+                                    className="rounded bg-orange-950/90 border border-orange-700/70 px-1.5 py-0.5 font-mono text-orange-200"
+                                  >
+                                    {labelText}
+                                  </span>
+                                );
+                              })()}
                             </div>
 
                             <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-2 py-1.5 space-y-0.5 text-[10px]">
@@ -2823,6 +3087,30 @@ export function DrawingViewExtractorModal({
                     <Crop className="h-3 w-3" />
                     <span>範囲指定</span>
                   </button>
+
+                  {selectedView && !isPlanLikeViewKind(selectedView.kind) && !readOnly && (
+                    <button
+                      type="button"
+                      data-testid="extractor-tool-set-gl"
+                      aria-pressed={toolMode === "set_gl"}
+                      onClick={() => {
+                        setPendingCropBounds(null);
+                        setHoverCropHandle(null);
+                        setPickedEntity(null);
+                        setCleanupMode(true);
+                        setToolMode((prev) => (prev === "set_gl" ? "cleanup_select" : "set_gl"));
+                      }}
+                      className={`inline-flex items-center gap-1 rounded px-2 py-1 font-bold transition ${
+                        toolMode === "set_gl"
+                          ? "bg-orange-600 text-white ring-1 ring-white/70"
+                          : "bg-slate-800 text-orange-300 hover:bg-orange-950/70"
+                      }`}
+                      title="断面図上の水平線または任意位置をクリックして GL=0 基準線を設定します"
+                    >
+                      <Crosshair className="h-3 w-3" />
+                      <span>GL=0 指定</span>
+                    </button>
+                  )}
 
                   {(toolMode === "crop_new" || toolMode === "crop_edit") && !readOnly && (
                     <div
@@ -3333,8 +3621,33 @@ export function DrawingViewExtractorModal({
                             })
                           : [];
 
+                      const pickedHorizontalY =
+                        !isPlanLikeViewKind(selectedView.kind)
+                          ? extractHorizontalEntityY(drawing.cadData, pickedEntity.info.entityId)
+                          : null;
+
                       return (
                         <div className="flex flex-col gap-1">
+                          {pickedHorizontalY !== null && (
+                            <button
+                              type="button"
+                              data-testid="popover-set-gl-datum-btn"
+                              onClick={() => {
+                                setHoverPreviewTarget(null);
+                                pushUndoSnapshot(selectedView);
+                                updateSelectedView((v) =>
+                                  setSectionGlDatumY(v, pickedHorizontalY)
+                                );
+                                setPickedEntity(null);
+                                setNotice(
+                                  `GL=0 基準線を Y=${pickedHorizontalY} に設定しました。`
+                                );
+                              }}
+                              className="w-full rounded-md bg-orange-600 hover:bg-orange-500 px-2 py-1 text-left font-bold text-white ring-1 ring-orange-300/60 transition"
+                            >
+                              この線を GL=0 基準線に設定
+                            </button>
+                          )}
                           {rightTab === "grid" ? (
                             <>
                               {pickedGridLine ? (
@@ -3558,6 +3871,113 @@ export function DrawingViewExtractorModal({
               </div>
 
               <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+                {selectedView && !isPlanLikeViewKind(selectedView.kind) && (() => {
+                  const cbMinY = Math.min(
+                    selectedView.cropBounds.y,
+                    selectedView.cropBounds.y + selectedView.cropBounds.height
+                  );
+                  const cbH = Math.max(1, Math.abs(selectedView.cropBounds.height));
+                  const glY = resolveSectionGlY(selectedView);
+                  const ratio = (glY - cbMinY) / cbH;
+                  const pctFromTop = Math.round((1 - ratio) * 100);
+                  const posLabel =
+                    pctFromTop < 0
+                      ? "上端超過"
+                      : pctFromTop > 100
+                        ? "下端基準"
+                        : `上端から ${pctFromTop}%`;
+                  const presets: { label: string; ratio: number }[] = [
+                    { label: "上端 (100%)", ratio: 1 },
+                    { label: "上寄り (75%)", ratio: 0.75 },
+                    { label: "中央 (50%)", ratio: 0.5 },
+                    { label: "下端 (0%)", ratio: 0 },
+                  ];
+                  return (
+                    <div
+                      data-testid="section-gl-datum-panel"
+                      className="rounded-lg border border-orange-700/70 bg-orange-950/25 p-2.5 space-y-2 text-[10px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-orange-300">GL=0 基準線</span>
+                        <span className="rounded bg-orange-950 border border-orange-700/70 px-1.5 py-0.5 font-mono text-orange-200">
+                          {posLabel}
+                        </span>
+                      </div>
+                      <p className="text-orange-100/80 leading-relaxed">
+                        この線を 3D 高さ 0 (GL) とし、下側をマイナスZ (基礎) として配置します。
+                      </p>
+                      {!readOnly && (
+                        <>
+                          <button
+                            type="button"
+                            data-testid="section-gl-pick-btn"
+                            aria-pressed={toolMode === "set_gl"}
+                            onClick={() => {
+                              setPendingCropBounds(null);
+                              setHoverCropHandle(null);
+                              setPickedEntity(null);
+                              setCleanupMode(true);
+                              setToolMode((prev) =>
+                                prev === "set_gl" ? "cleanup_select" : "set_gl"
+                              );
+                            }}
+                            className={`w-full inline-flex items-center justify-center gap-1 rounded px-2 py-1 font-bold transition ${
+                              toolMode === "set_gl"
+                                ? "bg-orange-500 text-white ring-1 ring-white/70"
+                                : "bg-orange-700/90 hover:bg-orange-600 text-white"
+                            }`}
+                          >
+                            <Crosshair className="h-3 w-3" />
+                            <span>
+                              {toolMode === "set_gl"
+                                ? "指定中 (図面をクリック)"
+                                : "図面上で GL=0 を指定"}
+                            </span>
+                          </button>
+                          <div className="grid grid-cols-2 gap-1">
+                            {presets.map((p) => (
+                              <button
+                                key={p.label}
+                                type="button"
+                                data-testid={`section-gl-preset-${Math.round(p.ratio * 100)}`}
+                                onClick={() => {
+                                  const targetY =
+                                    Math.round((cbMinY + cbH * p.ratio) * 10) / 10;
+                                  pushUndoSnapshot(selectedView);
+                                  updateSelectedView((v) =>
+                                    setSectionGlDatumY(v, targetY)
+                                  );
+                                  setNotice(
+                                    `GL=0 基準線を ${p.label} (Y=${targetY}) に設定しました。`
+                                  );
+                                }}
+                                className="rounded border border-orange-800/80 bg-slate-900/90 hover:bg-orange-950/70 px-1.5 py-1 font-semibold text-orange-100 transition"
+                              >
+                                {p.label}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                      <label className="flex items-center justify-between gap-2 pt-0.5">
+                        <span className="text-orange-200 shrink-0">GL基準 Y</span>
+                        <input
+                          type="number"
+                          step={10}
+                          disabled={readOnly}
+                          data-testid="section-gl-y-input"
+                          value={Math.round(glY * 10) / 10}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            if (!Number.isFinite(val)) return;
+                            updateSelectedView((v) => setSectionGlDatumY(v, val));
+                          }}
+                          className="w-28 rounded border border-orange-700/80 bg-slate-900 px-1.5 py-0.5 text-right font-mono text-[11px] text-white focus:outline-none focus:border-orange-400 disabled:opacity-60"
+                        />
+                      </label>
+                    </div>
+                  );
+                })()}
                 {!selectedView ? (
                   <p className="text-[11px] text-slate-400 leading-relaxed">
                     左ペインでモデルパーツを選択するか、「+ パーツを追加」から必要な範囲を切り出してください。

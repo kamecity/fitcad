@@ -3,7 +3,9 @@ import {
   analyzeNonStructuralEntities,
   classifyEntityWithContext,
   clipSegmentToRect,
+  computeDefaultSectionGlY,
   getEntityEffectiveAttributes,
+  isPlanLikeViewKind,
   normalizeColorKey,
   normalizeEntityFilter,
   type CanvasPosition,
@@ -2726,9 +2728,13 @@ export function applyRecommendedAlignmentToViews(
     const anchorX = targetGrid ? Math.round((minX + targetGrid.midX) * 10) / 10 : undefined;
     const anchorY = targetGrid ? Math.round((minY + targetGrid.midY) * 10) / 10 : undefined;
     const resolvedAxis =
-      v.kind !== "plan" && baseView
+      !isPlanLikeViewKind(v.kind) && baseView
         ? resolveConnectedSectionAxisAndLabel(v, baseView, targetGeo, baseGeo, connections)
         : null;
+    const preservedSectionGlY =
+      typeof v.sectionAnchor?.y === "number" && Number.isFinite(v.sectionAnchor.y)
+        ? v.sectionAnchor.y
+        : computeDefaultSectionGlY(v.cropBounds);
     return {
       ...v,
       scale: {
@@ -2739,7 +2745,7 @@ export function applyRecommendedAlignmentToViews(
         scaleDenominator: alignment.recommendedScaleDenominator!,
       },
       ...(anchorX !== undefined && anchorY !== undefined
-        ? v.kind === "plan"
+        ? isPlanLikeViewKind(v.kind)
           ? {
               planAnchor: {
                 ...(v.planAnchor || {
@@ -2762,7 +2768,7 @@ export function applyRecommendedAlignmentToViews(
                   planeOffsetMm: 0,
                 }),
                 x: anchorX,
-                y: anchorY,
+                y: preservedSectionGlY,
                 ...(resolvedAxis
                   ? {
                       orientationAxis: resolvedAxis.orientationAxis,

@@ -4,6 +4,7 @@ import {
   DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM,
   extractCroppedSegmentsAndCircles,
   isPlanLikeViewKind,
+  resolveSectionGlY,
   type DrawingViewDefinition,
   type GridAnchorSide,
   type SectionOrientationAxis,
@@ -864,7 +865,7 @@ export function build25DScene(
 
     const sa = view.sectionAnchor;
     const sx = sa?.x ?? view.cropBounds.x;
-    const sy = sa?.y ?? view.cropBounds.y;
+    const sy = resolveSectionGlY(view);
     const elevZ = Number.isFinite(sa?.elevationMm) ? sa!.elevationMm : 0;
     const levelLabel = sa?.levelLabel || "GL";
 
