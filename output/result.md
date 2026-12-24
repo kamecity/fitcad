@@ -3482,3 +3482,57 @@
 - `.env.example`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+---
+
+## 67. 平面図(上階)の分類追加・高さ簡易固定での3D半透明立ち上げ（2026-12-24）
+
+### 実装内容
+1. **図面分類 `平面図(上階)`（`upper_plan`）の追加と高さ項目保持**（`src/lib/cad/drawing-views.ts`, `src/components/DrawingViewExtractorModal.tsx`）
+   - `DrawingViewKind` に `"upper_plan"` を追加し、表示名を **`平面図(上階)`**（中黒なし、アクセントカラー `#2dd4bf`）として登録。
+   - 簡易固定高さ項目として `baseHeightMm`（既定値 `400` mm）および `wallHeightMm`（既定値 `2400` mm）を `DrawingViewDefinition` へ追加し、`normalizeDrawingViews` で永続化・往復保持に対応。
+   - `isPlanLikeViewKind` ヘルパーを追加し、`plan` と `upper_plan` で平面系処理を共通化。
+   - モデルパーツ属性インライン編集 UI に `開始高さ (mm)` および `立ち上がり高さ (mm)` 入力欄を追加（`upper_plan` 選択時のみ表示）し、カード上に `GL+{base}〜{base+wall}mm` バッジを表示。
+2. **モデル前配置キャンバスでの通り芯接続・視覚識別**（`src/lib/cad/premodel-layout.ts`, `src/components/PreModelLayoutCanvas.tsx`）
+   - `resolvePlanToPlanAlignment`（`PlanToPlanAlignmentResult`）を追加し、基礎 `平面図` の X / Y 通り芯座標へ `平面図(上階)` を 2点スパン拡縮または 1点平行移動で整合配置するロジックを実装。
+   - `PreModelLayoutCanvas` で `isPlan: isPlanLikeViewKind(part.view.kind)` とし、`X` / `Y` 通り芯両端バッジおよび `anchorSide` 接続ロジックを再利用。
+   - サイドバーおよびキャンバスカードのヘッダーに `[上階 H:...]` 表示とティール系バッジ・サムネイル色（`#99f6e4`）を適用し、基礎平面図と視覚的に区別。
+3. **3D 半透明壁立ち上げと `上階壁を表示` トグル**（`src/lib/cad/model-25d.ts`, `src/lib/cad/model-viewer-3d.ts`, `src/components/ModelViewer3DCanvas.tsx`）
+   - `UPPER_PLAN_WALL_COLOR = "#7dd3fc"`、`Box3DPrimitive.isUpperPlanWall`、`Scene25D.stats.upperPlanPrimitiveCount` を追加。
+   - `build25DScene` の Pass 1 で `isPlanLikeViewKind` をスキップし、Pass 3 で `upper_plan` の有効線分・円を `resolvePlanToPlanAlignment` で水平整合したうえで、`zMin = baseHeightMm` 〜 `zMax = baseHeightMm + wallHeightMm`（壁厚 `130` mm）の半透明ライトブルー壁として生成。
+   - `model-viewer-3d.ts` に `Render3DOptions.showUpperPlanWalls` を追加し、ON 時は半透明面（`alpha = darkCanvas ? 0.22 : 0.28`）＋強調エッジ線で描画、OFF 時は非表示化。
+   - `ModelViewer3DCanvas.tsx` に `showUpperPlanWalls` / `onToggleUpperPlanWalls`（既定内部状態 `true`）と **`上階壁を表示`** トグルボタン（`data-testid="toggle-upper-plan-walls-btn"`、`hasUpperPlanWalls` 時のみ表示）を追加。
+
+### DBスキーマ・環境変数変更
+- なし（DBマイグレーション不要・環境変数変更なし）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証：
+  - `npx tsx scripts/verify-model-hierarchy-3d.ts`：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（新規セクション15：`upper_plan` ラベル、既定/任意高さ永続化、両端バッジ、基礎平面図への X / Y オフセット整合、`zMin=500` / `zMax=3100`、`isUpperPlanWall=true`、`UPPER_PLAN_WALL_COLOR`、`stats.upperPlanPrimitiveCount` を含む全15セクション PASS）。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（`verify:jww`, `verify:jww-v803`, `verify:dxf`, `verify:dxf-rich`、公式サンプル15件 22,564要素 OK）
+  - `npm run build`：PASS（全68ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- クリーンルーム商標・中黒チェック：`git diff src/` にて他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win`）**0件**、UIラベル中黒（`・`）**0件**。
+- GitHub `origin/main` プッシュ（コミット `7cad2a5`）→ Cloud Build トリガー `fitcad-main-deploy`（`asia-northeast1`、ビルド ID `1d7abc31-87d6-4fcd-aad6-546e9c097084`）全4ステップ（`docker-build` / `docker-push-build` / `docker-push-latest` / `cloud-run-deploy`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00038-xh2`**（100% トラフィック、`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`)・`/faq` (`200`)・`/pricing` (`200`)・`/login` (`200`)・`/legal` (`200`)
+  - ステルス 0バイト HTTP 404：`/projects`・`/clash-check`・`/nonexistent-check-t67` すべて `status=404`, `bytes=0`, `cl=0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`, `x-powered-by: null`（注: 応答の `content-type: text/html` を観測）。
+
+### 変更ファイル一覧
+- `src/lib/cad/drawing-views.ts`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/lib/cad/premodel-layout.ts`
+- `src/components/PreModelLayoutCanvas.tsx`
+- `src/lib/cad/model-25d.ts`
+- `src/lib/cad/model-viewer-3d.ts`
+- `src/components/ModelViewer3DCanvas.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
