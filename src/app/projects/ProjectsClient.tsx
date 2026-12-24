@@ -226,6 +226,21 @@ export function ProjectsClient({
     key: string;
     mode: "move" | "copy";
   } | null>(null);
+  const [isFileDragOver, setIsFileDragOver] = useState(false);
+  const fileDragCounterRef = useRef(0);
+
+  useEffect(() => {
+    const resetFileDrag = () => {
+      fileDragCounterRef.current = 0;
+      setIsFileDragOver(false);
+    };
+    window.addEventListener("dragend", resetFileDrag);
+    window.addEventListener("blur", resetFileDrag);
+    return () => {
+      window.removeEventListener("dragend", resetFileDrag);
+      window.removeEventListener("blur", resetFileDrag);
+    };
+  }, []);
 
   // Unified Project Create / Edit Modal (Project Name + External Code + Member Sharing)
   const [projectFormModal, setProjectFormModal] = useState<{
@@ -934,12 +949,60 @@ export function ProjectsClient({
     router.push(`/editor/${out.drawing.id}`);
   };
 
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const inputEl = e.currentTarget;
-    const selectedFiles = Array.from(e.target.files || []);
-    try {
-      if (selectedFiles.length === 0) return;
+  const isExternalFileDrag = (e: React.DragEvent): boolean => {
+    if (draggedIds.length > 0) return false;
+    const types = Array.from(e.dataTransfer?.types || []);
+    if (types.includes("application/x-fitcad-drawings")) return false;
+    return types.includes("Files");
+  };
 
+  const handleFileListDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!hasCadAccess || !isExternalFileDrag(e)) return;
+    e.preventDefault();
+    fileDragCounterRef.current += 1;
+    setIsFileDragOver(true);
+  };
+
+  const handleFileListDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!hasCadAccess || !isExternalFileDrag(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    if (!isFileDragOver) {
+      setIsFileDragOver(true);
+    }
+  };
+
+  const handleFileListDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e)) return;
+    e.preventDefault();
+    fileDragCounterRef.current = Math.max(0, fileDragCounterRef.current - 1);
+    if (fileDragCounterRef.current === 0) {
+      setIsFileDragOver(false);
+    }
+  };
+
+  const handleFileListDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!isExternalFileDrag(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    fileDragCounterRef.current = 0;
+    setIsFileDragOver(false);
+    if (!hasCadAccess || importingFiles) return;
+    const droppedFiles = Array.from(e.dataTransfer.files || []);
+    if (droppedFiles.length > 0) {
+      void importDrawingFiles(droppedFiles);
+    }
+  };
+
+  const importDrawingFiles = async (selectedFiles: File[]) => {
+    if (selectedFiles.length === 0) return;
+    if (!hasCadAccess) {
+      setStatusMsg("図面取込の権限がありません");
+      return;
+    }
+    if (importingFiles) return;
+
+    try {
       const validFiles: File[] = [];
       const invalidFiles: File[] = [];
       for (const f of selectedFiles) {
@@ -1007,9 +1070,18 @@ export function ProjectsClient({
       setStatusMsg(parts.join(" / "));
       await loadProjects();
     } finally {
-      inputEl.value = "";
       setImportingFiles(false);
       setImportingFileCount(0);
+    }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.currentTarget;
+    const selectedFiles = Array.from(e.target.files || []);
+    try {
+      await importDrawingFiles(selectedFiles);
+    } finally {
+      inputEl.value = "";
     }
   };
 
@@ -2071,12 +2143,37 @@ export function ProjectsClient({
               </div>
             )}
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            <div
+              data-testid="drawing-list-dropzone"
+              onDragEnter={handleFileListDragEnter}
+              onDragOver={handleFileListDragOver}
+              onDragLeave={handleFileListDragLeave}
+              onDrop={handleFileListDrop}
+              className={`relative rounded-xl border bg-white dark:bg-slate-900 overflow-hidden transition ${
+                isFileDragOver
+                  ? "border-blue-500 ring-2 ring-blue-500/40"
+                  : "border-slate-200 dark:border-slate-800"
+              }`}
+            >
+              {isFileDragOver && (
+                <div
+                  data-testid="drawing-list-drop-overlay"
+                  className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-blue-500 bg-blue-50/90 dark:bg-blue-950/85 px-6 py-8 text-center backdrop-blur-[1px]"
+                >
+                  <Upload className="h-8 w-8 text-blue-600 dark:text-blue-400" />
+                  <p className="text-sm font-bold text-blue-800 dark:text-blue-200">
+                    ここに図面ファイルをドロップしてアップロード
+                  </p>
+                  <p className="text-xs text-blue-700/90 dark:text-blue-300/90">
+                    対応形式: DXF (.dxf) / JWW (.jww)（複数ファイル対応）
+                  </p>
+                </div>
+              )}
               {visibleDrawings.length === 0 ? (
-                <div className="p-10 text-center text-xs text-slate-500">
+                <div className="min-h-[200px] flex items-center justify-center p-10 text-center text-xs text-slate-500">
                   {activeSelectedProject && !selectedFolderId
-                    ? `「${activeSelectedProject.name}」直下に図面はありません。「新規図面」または「図面取込」、あるいは左ツリーのプロジェクト行へのドラッグ＆ドロップで直下に配置できます。`
-                    : "この場所には図面がありません。「新規図面」または「図面取込」、あるいは左ツリーへのドラッグ＆ドロップで図面を配置できます。"}
+                    ? `「${activeSelectedProject.name}」直下に図面はありません。「新規図面」または「図面取込」、このエリアへのDXF(.dxf) / JWW(.jww)ファイルのドロップ、あるいは左ツリーのプロジェクト行へのドラッグ移動で直下に配置できます。`
+                    : "この場所には図面がありません。「新規図面」または「図面取込」、このエリアへのDXF(.dxf) / JWW(.jww)ファイルのドロップ、あるいは左ツリーへのドラッグ移動で図面を配置できます。"}
                 </div>
               ) : (
                 <div className="overflow-x-auto fitcad-table-scroll">

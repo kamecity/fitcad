@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import {
   build25DScene,
   detectModelClashes,
@@ -61,7 +63,12 @@ import {
   FONT_SIZE_OPTIONS,
   normalizeFontSizePercent,
 } from "../src/lib/font-size";
-import { normalizeUserDeviceSettings } from "../src/lib/device-settings";
+import {
+  applyDeviceSettingChange,
+  applyDeviceSettingLinkToggle,
+  createDefaultDeviceSettings,
+  normalizeUserDeviceSettings,
+} from "../src/lib/device-settings";
 import {
   computeModelSetMetrics,
   reconcileExcludedDrawingIds,
@@ -2071,6 +2078,89 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(skySheet.sheetZ > scene16.bounds.maxZ, "sky sheet must sit above model maxZ");
   assert.equal(ugSheet.guideLines.length, 4);
   assert.equal(skySheet.guideLines.length, 4);
+}
+
+// 18. operationMode matrix persistence & passive wheel / D&D upload regressions
+{
+  const base = createDefaultDeviceSettings();
+  assert.equal(base.linked.operationMode, true);
+  assert.equal(base.profiles.pc.operationMode, "standard");
+
+  // Linked ON: changing PC to jww_style propagates to pc, tablet, mobile
+  const linkedUpdated = applyDeviceSettingChange(
+    base,
+    "pc",
+    "operationMode",
+    "jww_style"
+  );
+  assert.equal(linkedUpdated.profiles.pc.operationMode, "jww_style");
+  assert.equal(linkedUpdated.profiles.tablet.operationMode, "jww_style");
+  assert.equal(linkedUpdated.profiles.mobile.operationMode, "jww_style");
+
+  // Round-trip through JSON serialization + normalizeUserDeviceSettings
+  const roundTripped = normalizeUserDeviceSettings(
+    JSON.parse(JSON.stringify(linkedUpdated))
+  );
+  assert.equal(roundTripped.profiles.pc.operationMode, "jww_style");
+  assert.equal(roundTripped.profiles.tablet.operationMode, "jww_style");
+  assert.equal(roundTripped.profiles.mobile.operationMode, "jww_style");
+
+  // Linked OFF: changing tablet back to standard leaves pc & mobile as jww_style
+  const unlinked = applyDeviceSettingLinkToggle(
+    roundTripped,
+    "operationMode",
+    false,
+    "pc"
+  );
+  const perDevice = applyDeviceSettingChange(
+    unlinked,
+    "tablet",
+    "operationMode",
+    "standard"
+  );
+  assert.equal(perDevice.profiles.pc.operationMode, "jww_style");
+  assert.equal(perDevice.profiles.tablet.operationMode, "standard");
+  assert.equal(perDevice.profiles.mobile.operationMode, "jww_style");
+
+  // Static assertions for key regressions
+  const extractorSrc = fs.readFileSync(
+    path.join(process.cwd(), "src/components/DrawingViewExtractorModal.tsx"),
+    "utf8"
+  );
+  assert.ok(
+    !extractorSrc.includes("onWheel={handleWheel}"),
+    "DrawingViewExtractorModal must not bind synthetic passive onWheel"
+  );
+  assert.ok(
+    extractorSrc.includes('addEventListener("wheel", onWheel, { passive: false })'),
+    "DrawingViewExtractorModal must attach non-passive native wheel listener"
+  );
+
+  const deviceClientSrc = fs.readFileSync(
+    path.join(process.cwd(), "src/app/device-settings/DeviceSettingsClient.tsx"),
+    "utf8"
+  );
+  assert.ok(
+    deviceClientSrc.includes('row.key === "operationMode"'),
+    "DeviceSettingsClient must handle operationMode select onChange"
+  );
+
+  const projectsClientSrc = fs.readFileSync(
+    path.join(process.cwd(), "src/app/projects/ProjectsClient.tsx"),
+    "utf8"
+  );
+  assert.ok(
+    projectsClientSrc.includes('data-testid="drawing-list-dropzone"'),
+    "ProjectsClient must expose drawing-list-dropzone"
+  );
+  assert.ok(
+    projectsClientSrc.includes('data-testid="drawing-list-drop-overlay"'),
+    "ProjectsClient must expose drawing-list-drop-overlay"
+  );
+  assert.ok(
+    projectsClientSrc.includes("isExternalFileDrag"),
+    "ProjectsClient must guard external file drags from internal drawing drags"
+  );
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

@@ -2109,22 +2109,32 @@ export function DrawingViewExtractorModal({
     );
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const rect = e.currentTarget.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    const factor = e.deltaY < 0 ? 1.15 : 0.87;
-    setVp((prev) => {
-      const nextZoom = Math.max(0.0005, Math.min(20, prev.zoom * factor));
-      const worldPt = screenToWorld({ x: sx, y: sy }, prev);
-      return {
-        zoom: nextZoom,
-        panX: sx - worldPt.x * nextZoom,
-        panY: sy + worldPt.y * nextZoom,
-      };
-    });
-  };
+  // Register non-passive native wheel listener so preventDefault() never triggers passive event warnings
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.15 : 0.87;
+      setVp((prev) => {
+        const nextZoom = Math.max(0.0005, Math.min(20, prev.zoom * factor));
+        const worldPt = screenToWorld({ x: sx, y: sy }, prev);
+        return {
+          zoom: nextZoom,
+          panX: sx - worldPt.x * nextZoom,
+          panY: sy + worldPt.y * nextZoom,
+        };
+      });
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      canvas.removeEventListener("wheel", onWheel);
+    };
+  }, []);
 
   const handleSave = async () => {
     const draftErrors = Object.values(gridLabelDrafts).filter((d) => Boolean(d.error));
@@ -3349,7 +3359,6 @@ export function DrawingViewExtractorModal({
                     dragStateRef.current = null;
                     setIsPanning(false);
                   }}
-                  onWheel={handleWheel}
                   className={`block w-full h-full touch-none ${cursorClass}`}
                 />
 

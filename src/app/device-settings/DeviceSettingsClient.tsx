@@ -25,6 +25,7 @@ import {
   type UserDeviceSettingsMatrix,
 } from "@/lib/device-settings";
 import type { LineWidthDisplayMode } from "@/lib/cad/line-width-mode";
+import type { CadOperationMode } from "@/lib/editor-layout";
 
 interface SettingRowSpec {
   key: DeviceSettingKey;
@@ -377,6 +378,13 @@ export function DeviceSettingsClient({
                                       kind,
                                       "inputMode",
                                       nextVal as DeviceInputMode,
+                                      row.label
+                                    );
+                                  } else if (row.key === "operationMode") {
+                                    handleChangeValue(
+                                      kind,
+                                      "operationMode",
+                                      nextVal as CadOperationMode,
                                       row.label
                                     );
                                   }

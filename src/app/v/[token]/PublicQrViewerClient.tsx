@@ -316,13 +316,13 @@ export function PublicQrViewerClient({
   // Prevent browser page-wide pinch zoom
   useEffect(() => {
     const preventGesture = (ev: Event) => {
-      ev.preventDefault();
+      if (ev.cancelable) ev.preventDefault();
     };
     const preventPageMultiTouch = (ev: TouchEvent) => {
-      if (ev.touches.length >= 2) ev.preventDefault();
+      if (ev.touches.length >= 2 && ev.cancelable) ev.preventDefault();
     };
     const preventPageCtrlWheel = (ev: WheelEvent) => {
-      if (ev.ctrlKey) ev.preventDefault();
+      if (ev.ctrlKey && ev.cancelable) ev.preventDefault();
     };
 
     document.addEventListener("gesturestart", preventGesture, { passive: false });
@@ -346,7 +346,7 @@ export function PublicQrViewerClient({
     if (!canvas || !unlocked || !doc) return;
 
     const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
+      if (e.cancelable) e.preventDefault();
       e.stopPropagation();
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
@@ -378,7 +378,7 @@ export function PublicQrViewerClient({
 
     const onTouchMove = (e: TouchEvent) => {
       if (e.touches.length >= 2) {
-        e.preventDefault();
+        if (e.cancelable) e.preventDefault();
         e.stopPropagation();
         const rect = canvas.getBoundingClientRect();
         const t0 = e.touches[0];
@@ -418,7 +418,7 @@ export function PublicQrViewerClient({
           };
         });
       } else if (e.touches.length === 1 && draggingMeasureIdxRef.current !== null) {
-        e.preventDefault();
+        if (e.cancelable) e.preventDefault();
         const rect = canvas.getBoundingClientRect();
         const t0 = e.touches[0];
         const rawWorld = screenToWorld(
@@ -433,7 +433,7 @@ export function PublicQrViewerClient({
         measurePtsRef.current = nextPts;
         setMeasurePts(nextPts);
       } else if (e.touches.length === 1 && dragRef.current.panning) {
-        e.preventDefault();
+        if (e.cancelable) e.preventDefault();
         const t0 = e.touches[0];
         const dx = t0.clientX - dragRef.current.lastX;
         const dy = t0.clientY - dragRef.current.lastY;

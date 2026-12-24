@@ -919,15 +919,15 @@ export function CadEditorClient({
   // Block Browser Page-Wide Pinch Zoom everywhere (Toolbar/Panels always stay 100% 1x fixed)
   useEffect(() => {
     const preventGesture = (ev: Event) => {
-      ev.preventDefault();
+      if (ev.cancelable) ev.preventDefault();
     };
     const preventPageMultiTouch = (ev: TouchEvent) => {
-      if (ev.touches.length >= 2) {
+      if (ev.touches.length >= 2 && ev.cancelable) {
         ev.preventDefault();
       }
     };
     const preventPageCtrlWheel = (ev: WheelEvent) => {
-      if (ev.ctrlKey) {
+      if (ev.ctrlKey && ev.cancelable) {
         ev.preventDefault();
       }
     };
@@ -2530,7 +2530,7 @@ export function CadEditorClient({
     if (!canvas) return;
 
     const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
+      if (e.cancelable) e.preventDefault();
       e.stopPropagation();
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
@@ -2562,7 +2562,7 @@ export function CadEditorClient({
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      e.preventDefault();
+      if (e.cancelable) e.preventDefault();
       if (e.touches.length >= 2) {
         e.stopPropagation();
         const rect = canvas.getBoundingClientRect();

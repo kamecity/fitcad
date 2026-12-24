@@ -214,7 +214,7 @@ export function ModelViewer3DCanvas({
     const el = containerRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
+      if (e.cancelable) e.preventDefault();
       const factor = e.deltaY > 0 ? 1.12 : 0.89;
       const cur = camRef.current;
       onChangeCamera({
@@ -223,7 +223,7 @@ export function ModelViewer3DCanvas({
       });
     };
     const onTouchMove = (e: TouchEvent) => {
-      if (e.touches.length >= 2) {
+      if (e.touches.length >= 2 && e.cancelable) {
         e.preventDefault();
       }
     };

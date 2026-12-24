@@ -183,6 +183,9 @@ export function AppPreferencesProvider({
   const setDeviceSettings = useCallback(
     (next: UserDeviceSettingsMatrix) => {
       setDeviceSettingsState(next);
+      setOperationModeState(
+        next.profiles[detectCurrentDeviceKind()].operationMode
+      );
       persistDeviceCache(next);
     },
     [persistDeviceCache]
