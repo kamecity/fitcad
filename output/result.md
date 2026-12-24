@@ -2958,3 +2958,55 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 57. 通り芯の除外描画連動・データソース一本化（X2不整合解消）・モデルパーツ一元管理・属性インライン編集（2026-12-24）
+
+### 実施概要
+1. **通り芯データソースの一本化と ID 安定化（`src/lib/cad/premodel-layout.ts`）**
+   - `ViewGridLine` に `sourceEntityIds?: string[]` / `excluded?: boolean`、`PreModelViewGeometry` に `allGridLines` を追加し、`gridLines` は `allGridLines.filter((g) => !g.excluded)` の単一ソースから導出。
+   - クラスタリング前に `gridExcludedSet.has(ent.id)` でスキップしていた処理を廃止したことで、`grid-v-0`（`X1`）/ `grid-v-1`（`X2`）/ `grid-h-0`（`Y1`）等の ID が除外・復元でズレないよう改善。
+   - 統一判定・同期ヘルパー `isGridLineExcluded` / `excludeGridLinesFromView` / `restoreGridLineInView` / `restoreAllGridLinesInView` / `toggleGridEntityInView` を実装し、過去の `jww-ent-*` のみでの除外データも含めて `grid-*` ID と構成エンティティ ID を完全同期。
+2. **通り芯の除外色落とし／非表示連動（`src/lib/cad/premodel-layout.ts`・`src/components/DrawingViewExtractorModal.tsx`）**
+   - `resolveGridTabEntitySets` を新設し、除外通り芯に紐づく元線分・近傍の丸ラベル（`circle` / `arc`）・寸法線状シアン線・端点近傍ラベルテキスト（`Y1`, `Y2` 等）を特定。
+   - `displayCadData` およびキャンバスオーバーレイ（破線＋四角いラベル）の双方を **`除外済み` 3状態トグル** に完全連動：
+     - `除外済み：薄く表示`（初期値）→ シアン色を落として低不透明度グレー（`rgba(148, 163, 184, 0.22)`）で描画。
+     - `除外済み：消す` → キャンバスから完全に非表示。
+     - `除外済み：表示` → 通常色（シアン）で描画。
+   - 左ペイン（`通り芯 X本`・ラベル）・右ペイン（`通り芯一覧 X本`・`除外中の通り芯` 復元チップ）・キャンバス描画がすべて `selectedSummary.allGridLines` / `gridLines` の同一ソースを参照し、右ペインで有効な通り芯は必ず件数カウント＆四角いラベル描画される状態へ統一。
+3. **`モデルパーツ` のモデル単位一元管理（`src/components/DrawingViewExtractorModal.tsx`・`src/app/clash-check/ClashCheckClient.tsx`）**
+   - `DrawingViewExtractorModal` の `key` をモデル単位（`activeModel?.id`）へ安定化し、内部で全図面横断の `viewsByDrawing` および `allModelParts` を一元管理（`onSavedAll` による複数図面の一括保存・件数更新に対応）。
+   - 左ペイン `モデルパーツ` 一覧にモデル紐づけ全図面のパーツをまとめて表示し、カードクリックで元図面が異なる場合は中央の元図面と切り出し範囲への自動フィットを連動（サブテキストで元図面名を表示）。
+   - 上部ドロップダウン（`data-testid="extractor-source-drawing-select"`）を「切り出し元」切替専用に整理し、図面名後ろの `(0パーツ)` 等の件数表記を削除。
+4. **パーツカードの属性インライン編集（`モデルパーツ管理` のみ）（`src/components/DrawingViewExtractorModal.tsx`）**
+   - 別モーダル（`part-meta-edit-modal`）を廃止し、左ペインのパーツカード選択時（または `編集` ボタン押下時）にカード内へ `パーツ名`・`図面種別`・`区分` のインライン入力フォーム（`data-testid="part-inline-edit-form-${v.id}"`）を展開。
+   - **`確定`** ボタン（または `Enter`）で属性を反映して通常表示へ復帰（階層2 `PreModelLayoutCanvas.tsx` は閲覧・配置・組立専用を維持）。
+
+### DBスキーマ・環境変数変更
+- なし（DBマイグレーション不要・環境変数追加なし）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`scripts/verify-model-hierarchy-3d.ts`）：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（`X2` 複数エンティティクラスタの除外・復元 ID 安定性、レガシー `jww-ent-y2` のみ除外時の `isGridLineExcluded`・丸ラベル `circle`・テキスト `"Y2"` の `excludedGridEntityIds` / `excludedGridTextIds` 判定、全復元同期を PASS）。
+- クリーンルーム商標・中黒チェック（変更4ファイル）：他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win`）**0件**、差分新規行の中黒（`・`）**0件**。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（公式サンプル15件 22,564図形同期 OK、拒否0件、巨大円0件）
+  - `npm run build`：PASS（全67ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- ビルド成果物 JS チャンク確認（`.next/static/chunks/*.js`）：`extractor-source-drawing-select` / `part-inline-edit-form-` / `part-inline-confirm-btn` / `grid-restore-all-btn` / `確定` 含有、および `src/` 内から廃止モーダル `part-meta-edit-modal` 非含有確認 PASS。
+- GitHub `origin/main` プッシュ（コミット `9ecc24e`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `89b5ea6b-f5e6-421b-935a-aaf476c8709f`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00028-n5r`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`)・`/pricing` (`200`)・`/faq` (`200`)・`/login` (`200`)
+  - 未認証 0バイト HTTP 404：`/projects`・`/clash-check`・`/nonexistent-check-t57` すべて `status=404`, `bytes=0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`（`set-cookie` / `x-powered-by` 非付与）
+
+### 変更ファイル一覧
+- `src/lib/cad/premodel-layout.ts`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
