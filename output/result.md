@@ -3010,3 +3010,51 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 58. 通り芯の★マーク・上寄せソート・★以外一括除外・双方向ハイライト・左カード「編集」の再編集化（2026-12-24）
+
+### 実施概要
+1. **データ型・永続化・純粋ロジックヘルパー（`src/lib/cad/drawing-views.ts`・`src/lib/cad/premodel-layout.ts`）**
+   - `DrawingViewDefinition` に `starredGridIds?: string[]` を追加し、`normalizeDrawingViews` で重複除去・トリム・往復保持に対応（DB マイグレーション不要、`Drawing.drawingViewsJson` に保存）。
+   - `ViewGridLine` に `starred?: boolean` を追加し、`extractPreModelViewGeometry` で `starredGridIds` から自動付与。
+   - `sortGridLinesWithStarredFirst`（`★` を上部、各グループ内は `vertical` → `horizontal` → `oblique` ＆自然順 `X1`/`X2` ... `Y1`/`Y2` ...）、`toggleStarredGridInView`、`excludeNonStarredGridLinesFromView`（`★` が1本以上ある場合のみ非 `★` を一括除外）、`reopenPartForReediting`（`partStatus` を `"selecting"` へ戻す）を追加。
+2. **右ペイン `通り芯一覧`：`★` トグル・上寄せソート・`★ 以外を一括除外`（`src/components/DrawingViewExtractorModal.tsx`）**
+   - 各行先頭に **`★` / `☆` トグルボタン**（`data-testid="grid-star-btn-${g.id}"`）を配置し、チェック済み行は薄い黄色系ハイライト＋上寄せソート表示（Undo スナップショットにも `starredGridIds` を追加）。
+   - キャンバス上の `★` 通り芯は破線・四角いラベルを黄色強調（`★ ${g.label}`）で表示。
+   - ヘッダー付近に **`★ 以外を一括除外`** ボタン（`data-testid="grid-exclude-non-starred-btn"`、`★` が1本以上かつ未チェック行が1本以上のとき有効）を追加し、押下後は `元に戻す` または `除外中の通り芯` から復元可能。
+3. **リスト ⇔ キャンバスの双方向ハイライト（`src/components/DrawingViewExtractorModal.tsx`）**
+   - **リスト → キャンバス**：右ペイン `通り芯一覧` の行ホバー／クリックで、中央キャンバス上の該当通り芯（破線＋四角いラベル）をハロー＋太線・高輝度で最前面強調。
+   - **キャンバス → リスト**：中央キャンバス上で通り芯（またはラベル付近）をクリックすると、`gridRowRefs` を用いて右ペインの該当行へ自動スクロール＋ハイライト表示。
+4. **左ペイン・パーツカードの `編集` ボタン再編集化（`src/components/DrawingViewExtractorModal.tsx`）**
+   - 左カードの **`編集`** ボタン（`data-testid="extractor-reedit-part-${v.id}"`）を「通り芯と設計実線の再編集」に変更し、`完了` パーツでも **`選別中`** へ復帰＋元図面切替・切り出し範囲フォーカス＋右ペイン **`通り芯`** タブ先頭オープンを実行。
+   - パーツ名・図面種別・区分などの属性編集（インライン入力・`確定`）は、別ボタン **`属性編集`**（`data-testid="extractor-edit-part-meta-${v.id}"`）およびタイトル部クリックから開けるよう分離・維持。
+
+### DBスキーマ・環境変数変更
+- なし（DBマイグレーション不要・環境変数追加なし）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`scripts/verify-model-hierarchy-3d.ts`）：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（`★` 0本時の no-op、`starredGridIds` の `normalizeDrawingViews` 往復、`sortGridLinesWithStarredFirst` 上寄せ＋自然順 `["X2", "Y2", "X1", "Y1"]`、`excludeNonStarredGridLinesFromView` 一括除外＆全復元、`reopenPartForReediting` の `"done"` → `"selecting"` 復帰すべて PASS）。
+- クリーンルーム商標・中黒チェック（変更4ファイル）：他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win`）**0件**、差分新規行の中黒（`・`）**0件**。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（公式サンプル15件 22,564図形同期 OK、拒否0件、巨大円0件）
+  - `npm run build`：PASS（全67ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- ビルド成果物 JS チャンク確認（`.next/static/chunks/*.js`）：`grid-exclude-non-starred-btn` / `以外を一括除外` / `grid-star-btn-` / `extractor-reedit-part-` / `属性編集` 全5トークン含有確認 PASS。
+- GitHub `origin/main` プッシュ（コミット `0699e61`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `1ded9fdd-dd8c-4269-b14f-d07df0929c15`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00029-jg5`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`)・`/pricing` (`200`)・`/faq` (`200`)・`/login` (`200`)
+  - 未認証 0バイト HTTP 404：`/projects`・`/clash-check`・`/nonexistent-check-t58` すべて `status=404`, `bytes=0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`（`set-cookie` / `x-powered-by` 非付与）
+
+### 変更ファイル一覧
+- `src/lib/cad/drawing-views.ts`
+- `src/lib/cad/premodel-layout.ts`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
