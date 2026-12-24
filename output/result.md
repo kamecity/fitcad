@@ -2902,3 +2902,59 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 56. 図面一覧フルワイド化・自動除外の廃止（レイヤー切替中心＆薄く表示初期値）・個人設定の文字サイズ5段階対応（2026-12-24）
+
+### 実施概要
+1. **図面管理ダッシュボードのフルワイド化（`src/app/projects/ProjectsClient.tsx`）**
+   - `<main>` の `mx-auto max-w-7xl` を撤廃して共通ヘッダー（`MemberHeader.tsx`）と同じ `w-full px-4` フルワイドに統一し、左の `プロジェクト / フォルダ` サイドバーをヘッダー左の `FitCAD` ロゴ、右上の `図面取込` / `図面出力` / `+ 新規図面` をヘッダー右端のアカウント系と縦に揃えた。
+   - 2カラムを `flex flex-col lg:flex-row items-start gap-4` に変更し、左ペイン幅を `rem` 基準（`w-full lg:w-[18rem] xl:w-[19.5rem] lg:shrink-0`）、右ペインを `flex-1 min-w-0 w-full` として `すべての図面` テーブルを画面幅いっぱいに広げつつ最大文字サイズ時も崩れにくくした。
+2. **`モデルパーツ管理` 画面：自動除外判定の廃止と初期値の変更（`src/lib/cad/drawing-views.ts`・`src/lib/cad/premodel-layout.ts`・`src/components/DrawingViewExtractorModal.tsx`）**
+   - `DEFAULT_VIEW_ENTITY_FILTER` の自動除外系フラグ（`includeDimensions` / `includeHatching` / `includeSheetFrame` / `includeSymbolBoxes` / `includeCrossDiags`）をすべて `true` に変更。
+   - `extractCroppedSegmentsAndCircles` および `extractPreModelViewGeometry` から、種別推定（シアン色・ハッチング層・平行斜線・図面枠・符号枠・対角線・`dimension`）による自動除外処理を廃止し、過去保存データで `include* = false` が残っていても全要素を有効として扱うよう変更（除外は手動の個別除外・レイヤー除外・色除外・線種除外・通り芯タブ管理のみ）。
+   - `DrawingViewExtractorModal.tsx` の `exclusionReasonMap` から自動除外分岐を撤去し、未使用となった `analyzeNonStructuralEntities` 参照を整理して `classifyEntityForExtraction` のみに統一。
+   - 右ペイン `設計実線` タブから `種別フィルタ（寸法と注記は常時自動除外）` と `既定除外` バッジを削除し、`レイヤー切替` セクションを最上部（1レイヤー以上なら常時表示・行ボタン形式・`有効` / `除外中` バッジ・`すべて有効` ボタン付き）へ整理。
+   - `除外済み` 3状態トグルの初期値を **`除外済み：薄く表示`**（`"dim"`、`rgba(148, 163, 184, 0.22)`）に変更し、誤除外の確認や復元をやりやすくした。
+3. **個人設定：文字サイズの5段階切替（`src/lib/font-size.ts`・`src/lib/device-settings.ts`・`src/app/api/settings/device/route.ts`・`src/app/globals.css`・`src/app/layout.tsx`・`src/components/AppPreferencesProvider.tsx`・`src/components/MemberHeader.tsx`）**
+   - 現在サイズを最小基準とした5段階スケール（`標準: 100%` / `少し大きめ: 108%` / `大きめ: 116%` / `かなり大きめ: 125%` / `最大: 135%`）を `src/lib/font-size.ts` に定義。
+   - ルート CSS カスタムプロパティ `--fitcad-font-scale` を `globals.css` の `html { font-size: var(--fitcad-font-scale, 100%); }` に適用し、`layout.tsx` `<head>` の同期初期化スクリプトでリロード時のちらつき（FOUC）を防止。
+   - `localStorage`（`fitcad_font_size_percent`）および既存 `User.deviceSettings` JSON カラム（DBマイグレーション不要、`PATCH /api/settings/device` で `fontSizePercent` の単独更新にも対応）へ永続化し、リロード・再ログイン後も維持。
+   - `MemberHeader.tsx` 右端のユーザー表示をクリック可能なボタン（`data-testid="account-personal-settings-btn"`）へ変更し、背景暗転・中央表示の **`個人設定` モーダル**（5段階セグメントボタン・即時プレビュー枠・保存済み表示・端末設定への導線）を実装。135% 拡大時にも文字が切れたり重なったりしないようヘッダー折り返し境界（`2xl:flex-nowrap` / `xl:flex-nowrap`）および `rem` ベースの最大幅へ調整。
+
+### DBスキーマ・環境変数変更
+- なし（DBマイグレーション不要・既存 `User.deviceSettings` JSON に `fontSizePercent` を格納・環境変数追加なし）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`scripts/verify-model-hierarchy-3d.ts`）：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（旧 `include* = false` 指定時でもシアン線・`dimension`・ハッチング層が自動除外されないこと、手動 `excludedLayerIds` では対象レイヤーのみ除外されること、5段階文字サイズ `[100, 108, 116, 125, 135]` および `normalizeUserDeviceSettings` 往復を PASS）。
+- クリーンルーム商標・中黒チェック（変更・新規12ファイル）：他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win`）**0件**、差分新規行の中黒（`・`）**0件**。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（公式サンプル15件 22,564図形同期 OK、拒否0件、巨大円0件）
+  - `npm run build`：PASS（全67ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- ビルド成果物 JS チャンク確認（`.next/static/chunks/*.js`）：`account-personal-settings-btn` / `personal-settings-modal` / `少し大きめ` / `かなり大きめ` / `extractor-layer-toggle-list` / `fitcad_font_size_percent` 含有確認、および `src/` 内から廃止文言 `種別フィルタ（寸法と注記は常時自動除外）` / `既定除外` の完全非含有を確認 PASS。
+- GitHub `origin/main` プッシュ（コミット `c778971`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `fcb2978b-4600-46c9-9ef9-2cf158c6b1d9`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00027-xms`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`, `55943 bytes`, `fitcad_font_size_percent` 初期化スクリプト含み確認 `True`)・`/pricing` (`200`, `56260 bytes`)・`/faq` (`200`, `31354 bytes`)・`/login` (`200`, `9842 bytes`)
+  - 未認証 0バイト HTTP 404：`/projects`・`/clash-check`・`/nonexistent-check-t56` すべて `status=404`, `bytes=0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`（`set-cookie` / `x-powered-by` 非付与）
+
+### 変更・新規作成ファイル一覧
+- `src/lib/font-size.ts`（新規）
+- `src/lib/device-settings.ts`
+- `src/app/api/settings/device/route.ts`
+- `src/app/globals.css`
+- `src/app/layout.tsx`
+- `src/components/AppPreferencesProvider.tsx`
+- `src/components/MemberHeader.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/lib/cad/drawing-views.ts`
+- `src/lib/cad/premodel-layout.ts`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
