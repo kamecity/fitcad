@@ -135,13 +135,14 @@ export async function POST(request: NextRequest) {
       } else {
         params["line_items[0][price_data][currency]"] = "jpy";
         params["line_items[0][price_data][unit_amount]"] = unitAmountYen;
+        params["line_items[0][price_data][tax_behavior]"] = "inclusive";
         params["line_items[0][price_data][recurring][interval]"] =
           interval === "annual" ? "year" : "month";
         params["line_items[0][price_data][product_data][name]"] = `FitCAD ${planDef.name}`;
       }
 
       if (wantBankTransfer) {
-        // 法人年額契約向け 銀行振込（Stripe バーチャル口座 自動入金消込）＋カード併用
+        // 法人年額契約向け 銀行振込（自動入金消込）＋カード併用
         params["payment_method_types[0]"] = "card";
         params["payment_method_types[1]"] = "customer_balance";
         params["payment_method_options[customer_balance][funding_type]"] =

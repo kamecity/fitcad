@@ -219,6 +219,7 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     defaultModelLimit: 10,
     defaultSeatLimit: 2,
     allowsBankTransferAnnual: false,
+    stripePriceEnvKey: "STRIPE_PRICE_PERSONAL_MINI",
     summary: "広告非表示 / 2ユーザースタート",
   },
   PERSONAL_BASIC: {
@@ -240,6 +241,7 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     defaultModelLimit: 50,
     defaultSeatLimit: 1,
     allowsBankTransferAnnual: false,
+    stripePriceEnvKey: "STRIPE_PRICE_PERSONAL_BASIC",
     summary: "広告なし / 干渉チェック無制限 / 図面1,000枚・5GB上限",
   },
   PERSONAL_ADFREE: {
@@ -348,6 +350,8 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     defaultModelLimit: 50,
     defaultSeatLimit: 2,
     allowsBankTransferAnnual: true,
+    stripePriceEnvKey: "STRIPE_PRICE_CORP_MINI_MONTHLY",
+    stripeAnnualPriceEnvKey: "STRIPE_PRICE_CORP_MINI_ANNUAL",
     summary: "広告非表示 / 2ユーザースタート",
   },
   CORP_BASIC: {
@@ -369,6 +373,8 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     defaultModelLimit: 200,
     defaultSeatLimit: 2,
     allowsBankTransferAnnual: true,
+    stripePriceEnvKey: "STRIPE_PRICE_CORP_BASIC_MONTHLY",
+    stripeAnnualPriceEnvKey: "STRIPE_PRICE_CORP_BASIC_ANNUAL",
     summary: "広告なし / 干渉チェック無制限 / 図面10,000枚・50GB上限",
   },
   CORP_PRO: {
@@ -390,6 +396,8 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     defaultModelLimit: 500,
     defaultSeatLimit: 2,
     allowsBankTransferAnnual: true,
+    stripePriceEnvKey: "STRIPE_PRICE_CORP_PRO_MONTHLY",
+    stripeAnnualPriceEnvKey: "STRIPE_PRICE_CORP_PRO_ANNUAL",
     summary: "広告なし / 干渉チェック無制限 / 図面50,000枚・100GB上限",
   },
   CORP_STANDARD: {

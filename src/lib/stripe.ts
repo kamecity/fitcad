@@ -107,7 +107,7 @@ export async function stripeApiRequest<T = Record<string, unknown>>(
 
 /**
  * Stripe Webhook 署名検証（t=...,v1=... HMAC-SHA256 + タイミング攻撃耐性 + リプレイ防止）
- * Stripe CLI (`stripe listen --forward-to localhost:3020/api/webhooks/stripe`) 完全互換
+ * Stripe CLI (`stripe listen --forward-to localhost:3020/api/stripe/webhook` および互換 `/api/webhooks/stripe`) 完全互換
  */
 export function verifyStripeWebhookSignature(
   rawBody: string,
@@ -268,6 +268,7 @@ export async function syncCustomStripePriceForTenant(params: {
   const priceParams: Record<string, string | number | boolean | undefined> = {
     currency: "jpy",
     unit_amount: Math.max(0, Math.round(params.monthlyYen)),
+    tax_behavior: "inclusive",
     "recurring[interval]": "month",
     "metadata[private_custom_price]": "true",
     "metadata[tenant_id]": params.tenantId,

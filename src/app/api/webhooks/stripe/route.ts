@@ -59,6 +59,22 @@ function extractSubscriptionFields(subObj: Record<string, unknown>) {
   };
 }
 
+function extractInvoiceSubscriptionId(
+  obj: Record<string, unknown>
+): string | null {
+  if (typeof obj.subscription === "string" && obj.subscription) {
+    return obj.subscription;
+  }
+  const parent = obj.parent as
+    | { subscription_details?: { subscription?: unknown } }
+    | undefined;
+  const nested = parent?.subscription_details?.subscription;
+  if (typeof nested === "string" && nested) {
+    return nested;
+  }
+  return null;
+}
+
 export async function POST(request: NextRequest) {
   const webhookSecret = getStripeWebhookSecret();
   if (!webhookSecret) {
@@ -225,8 +241,7 @@ export async function POST(request: NextRequest) {
     }
   } else if (event.type === "invoice.payment_failed") {
     const customerId = typeof obj.customer === "string" ? obj.customer : null;
-    const subId =
-      typeof obj.subscription === "string" ? obj.subscription : null;
+    const subId = extractInvoiceSubscriptionId(obj);
     const tenant =
       (subId &&
         (await prisma.tenant.findUnique({
@@ -246,10 +261,12 @@ export async function POST(request: NextRequest) {
         },
       });
     }
-  } else if (event.type === "invoice.paid") {
+  } else if (
+    event.type === "invoice.paid" ||
+    event.type === "invoice.payment_succeeded"
+  ) {
     const customerId = typeof obj.customer === "string" ? obj.customer : null;
-    const subId =
-      typeof obj.subscription === "string" ? obj.subscription : null;
+    const subId = extractInvoiceSubscriptionId(obj);
     const tenant =
       (subId &&
         (await prisma.tenant.findUnique({

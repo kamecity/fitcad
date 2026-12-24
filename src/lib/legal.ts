@@ -69,7 +69,7 @@ export const DEFAULT_LEGAL_NOTICE: LegalNoticeConfig = {
   additionalFees:
     "本サービスの閲覧および利用に伴うインターネット接続料金、通信費用はお客様のご負担となります。法人年額プランで銀行振込を選択された場合の振込手数料はお客様のご負担となります。",
   paymentMethods:
-    "クレジットカード決済（決済代行: Stripe, Inc.）\n銀行振込（法人年額契約のみ / Stripe バーチャル口座）",
+    "クレジットカード決済（決済代行: Stripe, Inc.）\n銀行振込（年額契約のみ）",
   paymentTiming:
     "クレジットカード決済: 有料プラン申込時に初回決済が行われ、以降は契約周期（毎月または毎年）の更新日に自動決済されます。法人プランで契約期間中にユーザー数を増減した場合は Stripe により自動で日割り精算されます。\n銀行振込: お申込時に発行される専用振込先口座へ指定期日までにお振込みください（前払い）。入金確認後に自動消込されます。",
   deliveryTiming:
@@ -128,7 +128,12 @@ export function normalizeLegalNoticeConfig(raw: unknown): LegalNoticeConfig {
     paymentMethods: pickNonEmptyString(
       src.paymentMethods,
       DEFAULT_LEGAL_NOTICE.paymentMethods
-    ),
+    )
+      .replace(
+        /銀行振込（法人年額契約のみ\s*\/\s*Stripe\s*バーチャル口座）/g,
+        "銀行振込（年額契約のみ）"
+      )
+      .replace(/\s*\/\s*Stripe\s*バーチャル口座/g, ""),
     paymentTiming: pickNonEmptyString(
       src.paymentTiming,
       DEFAULT_LEGAL_NOTICE.paymentTiming

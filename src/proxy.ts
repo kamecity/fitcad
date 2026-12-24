@@ -151,8 +151,8 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 1b. Stripe Webhook (`/api/webhooks/stripe`): POST + Stripe-Signature 必須（未付与時は 0バイト 404）
-  if (path === "/api/webhooks/stripe") {
+  // 1b. Stripe Webhook (`/api/stripe/webhook` および互換 `/api/webhooks/stripe`): POST + Stripe-Signature 必須（未付与時は 0バイト 404）
+  if (path === "/api/webhooks/stripe" || path === "/api/stripe/webhook") {
     if (
       request.method !== "POST" ||
       !request.headers.get("stripe-signature")
