@@ -31,6 +31,7 @@ import {
   type ModelDrawingInput,
 } from "@/lib/cad/model-25d";
 import {
+  buildExtractorDisplayDocument,
   classifyEntityForExtraction,
   computeScaleCalibrationFactor,
   DEFAULT_VIEW_ENTITY_FILTER,
@@ -44,6 +45,7 @@ import {
   normalizeColorKey,
   normalizeEntityFilter,
   parseScaleDenominator,
+  resolveDesignPopoverActions,
   type DrawingViewCropBounds,
   type DrawingViewDefinition,
   type DrawingViewEntityFilter,
@@ -701,101 +703,26 @@ export function DrawingViewExtractorModal({
     return out;
   }, [hoverPreviewTarget, drawing.cadData, cropEntityIdSet, layerMap]);
 
-  // Unified display CAD document (IMPORTANT: use rgba(...) so darkCanvas never inverts dimmed colors to white!)
+  // Unified excluded entity ID set for hit-test priority
+  const excludedEntityIdSet = useMemo(
+    () => new Set(exclusionReasonMap.keys()),
+    [exclusionReasonMap]
+  );
+
+  // Unified display CAD document (normalizes layer visibility, stacks excluded underneath active, uses rgba to prevent darkCanvas white inversion)
   const sourceCadData = drawing.cadData;
   const displayCadData = useMemo(() => {
     if (!sourceCadData) return sourceCadData;
-    const cropBounds = cleanupMode && selectedView ? selectedView.cropBounds : null;
-    const cMinX = cropBounds ? Math.min(cropBounds.x, cropBounds.x + cropBounds.width) : -Infinity;
-    const cMaxX = cropBounds ? Math.max(cropBounds.x, cropBounds.x + cropBounds.width) : Infinity;
-    const cMinY = cropBounds ? Math.min(cropBounds.y, cropBounds.y + cropBounds.height) : -Infinity;
-    const cMaxY = cropBounds ? Math.max(cropBounds.y, cropBounds.y + cropBounds.height) : Infinity;
-
-    const entities: typeof sourceCadData.entities = [];
-    for (const ent of sourceCadData.entities) {
-      if (ent.type === "text" || ent.type === "leader") {
-        if (cropBounds && ent.type === "text") {
-          if (
-            ent.position.x < cMinX ||
-            ent.position.x > cMaxX ||
-            ent.position.y < cMinY ||
-            ent.position.y > cMaxY
-          ) {
-            continue;
-          }
-        }
-        const isExcludedGridText =
-          selectedView && rightTab === "grid" && gridTabEntitySets.excludedGridTextIds.has(ent.id);
-        if (isExcludedGridText) {
-          if (excludedDisplayMode === "hide") continue;
-          if (excludedDisplayMode === "dim") {
-            entities.push({ ...ent, color: "rgba(148, 163, 184, 0.22)" });
-            continue;
-          }
-          entities.push(ent);
-          continue;
-        }
-        if (textDisplayMode === "hide") continue;
-        if (textDisplayMode === "dim") {
-          entities.push({ ...ent, color: "rgba(148, 163, 184, 0.34)" });
-        } else {
-          entities.push(ent);
-        }
-        continue;
-      }
-      if (ent.type === "cloud" || ent.type === "hatch") {
-        continue;
-      }
-      if (cropEntityIdSet && !cropEntityIdSet.has(ent.id)) {
-        continue;
-      }
-
-      const isExcluded = exclusionReasonMap.has(ent.id);
-
-      if (selectedView && rightTab === "grid") {
-        const isActiveGrid =
-          gridTabEntitySets.activeGridEntityIds.has(ent.id) && !isExcluded;
-        const isExcludedByRule = gridTabEntitySets.excludedByRuleEntityIds.has(ent.id);
-        const isExcludedGrid = gridTabEntitySets.excludedGridEntityIds.has(ent.id);
-
-        if (isActiveGrid) {
-          entities.push({ ...ent, color: "#22d3ee", lineWidth: 2.2 });
-        } else if (isExcludedByRule) {
-          if (excludedDisplayMode === "show") {
-            entities.push({ ...ent, lineWidth: Math.max(1.2, ent.lineWidth || 1.2) });
-          } else if (excludedDisplayMode === "dim") {
-            entities.push({ ...ent, color: "rgba(148, 163, 184, 0.22)", lineWidth: 0.6 });
-          }
-        } else if (isExcludedGrid || isExcluded) {
-          if (excludedDisplayMode === "show") {
-            if (isExcludedGrid) {
-              entities.push({ ...ent, color: "#22d3ee", lineWidth: 1.8 });
-            } else {
-              entities.push({ ...ent, lineWidth: Math.max(1.2, ent.lineWidth || 1.2) });
-            }
-          } else if (excludedDisplayMode === "dim") {
-            entities.push({ ...ent, color: "rgba(148, 163, 184, 0.22)", lineWidth: 0.6 });
-          }
-        } else {
-          // Non-grid active design lines stay subtly visible as reference in Grid tab
-          entities.push({ ...ent, color: "rgba(148, 163, 184, 0.34)", lineWidth: 0.8 });
-        }
-        continue;
-      }
-
-      // Design tab (or full sheet overview)
-      if (isExcluded) {
-        if (excludedDisplayMode === "show") {
-          entities.push({ ...ent, lineWidth: Math.max(1.4, ent.lineWidth || 1.4) });
-        } else if (excludedDisplayMode === "dim") {
-          entities.push({ ...ent, color: "rgba(148, 163, 184, 0.22)", lineWidth: 0.6 });
-        }
-        continue;
-      }
-      entities.push({ ...ent, lineWidth: Math.max(1.8, ent.lineWidth || 1.8) });
-    }
-
-    return { ...sourceCadData, entities };
+    return buildExtractorDisplayDocument(sourceCadData, {
+      cropBounds: cleanupMode && selectedView ? selectedView.cropBounds : null,
+      cropEntityIdSet,
+      exclusionReasonMap,
+      hasSelectedView: Boolean(selectedView),
+      rightTab,
+      excludedDisplayMode,
+      textDisplayMode,
+      gridTabEntitySets,
+    });
   }, [
     sourceCadData,
     cleanupMode,
@@ -1819,7 +1746,11 @@ export function DrawingViewExtractorModal({
         const hit = findNearestEntityAtPoint(
           displayCadData,
           worldPt,
-          Math.max(4, 10 / Math.max(0.0005, vp.zoom))
+          Math.max(4, 10 / Math.max(0.0005, vp.zoom)),
+          {
+            sourceCadData: drawing.cadData,
+            excludedEntityIds: excludedEntityIdSet,
+          }
         );
         if (hit) {
           setPickedEntity({ info: hit, sx, sy, worldPt });
@@ -1876,9 +1807,13 @@ export function DrawingViewExtractorModal({
         const hit = findNearestEntityAtPoint(
           displayCadData,
           worldPt,
-          Math.max(4, 12 / Math.max(0.0005, vp.zoom))
+          Math.max(4, 12 / Math.max(0.0005, vp.zoom)),
+          {
+            sourceCadData: drawing.cadData,
+            excludedEntityIds: excludedEntityIdSet,
+          }
         );
-        if (hit && (excludedDisplayMode !== "hide" || !manualExcludedSet.has(hit.entityId))) {
+        if (hit && (excludedDisplayMode !== "hide" || !exclusionReasonMap.has(hit.entityId))) {
           setCleanupSelectedIds((prev) => {
             const next = e.shiftKey ? new Set(prev) : new Set<string>();
             if (e.shiftKey && next.has(hit.entityId)) next.delete(hit.entityId);
@@ -1919,7 +1854,7 @@ export function DrawingViewExtractorModal({
           drawing.cadData,
           bounds,
           selectedView.cropBounds
-        ).filter((id) => !manualExcludedSet.has(id));
+        ).filter((id) => !exclusionReasonMap.has(id));
         if (rawHits.length === 0) {
           if (!e.shiftKey) setCleanupSelectedIds(new Set());
           setNotice("指定範囲内に選択可能な要素はありませんでした。");
@@ -3052,9 +2987,20 @@ export function DrawingViewExtractorModal({
                 />
 
                 {pickedEntity && (() => {
+                  const sourcePickedEnt = drawing.cadData?.entities.find(
+                    (e) => e.id === pickedEntity.info.entityId
+                  );
+                  const resolvedAttrs = sourcePickedEnt
+                    ? getEntityEffectiveAttributes(sourcePickedEnt, layerMap)
+                    : {
+                        color: pickedEntity.info.color,
+                        lineStyle: pickedEntity.info.lineStyle,
+                        layerId: pickedEntity.info.layerId,
+                        layerName: pickedEntity.info.layerName,
+                      };
                   const pickedReason = exclusionReasonMap.get(pickedEntity.info.entityId);
-                  const pickedColorKey = normalizeColorKey(pickedEntity.info.color);
-                  const pickedStyleKey = pickedEntity.info.lineStyle.toLowerCase();
+                  const pickedColorKey = normalizeColorKey(resolvedAttrs.color);
+                  const pickedStyleKey = resolvedAttrs.lineStyle.toLowerCase();
                   const pickedGridLine =
                     rightTab === "grid" && selectedView
                       ? findGridLineForEntity(
@@ -3091,7 +3037,7 @@ export function DrawingViewExtractorModal({
                     if (cropEntityIdSet && !cropEntityIdSet.has(ent.id)) continue;
                     const ea = getEntityEffectiveAttributes(ent, layerMap);
                     if (ea.color === pickedColorKey) matchColorCount += 1;
-                    if (ea.layerId === pickedEntity.info.layerId) matchLayerCount += 1;
+                    if (ea.layerId === resolvedAttrs.layerId) matchLayerCount += 1;
                     if (ea.lineStyle === pickedStyleKey) matchStyleCount += 1;
                   }
                   return (
@@ -3147,21 +3093,21 @@ export function DrawingViewExtractorModal({
                               : "状態：有効"}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
-                          <span className="inline-flex items-center gap-1 font-mono">
+                          <span className="inline-flex items-center gap-1 font-mono" data-testid="popover-entity-color">
                             <span
                               className="inline-block h-2.5 w-2.5 rounded-sm border border-slate-500"
-                              style={{ backgroundColor: pickedEntity.info.color }}
+                              style={{ backgroundColor: resolvedAttrs.color }}
                             />
-                            {pickedEntity.info.color}
+                            {resolvedAttrs.color}
                           </span>
                           <span className="text-slate-500">|</span>
                           <span className="truncate max-w-[100px]">
-                            {pickedEntity.info.layerName}
+                            {resolvedAttrs.layerName}
                           </span>
                           <span className="text-slate-500">|</span>
                           <span>
-                            {LINE_STYLE_LABELS[pickedEntity.info.lineStyle] ||
-                              pickedEntity.info.lineStyle}
+                            {LINE_STYLE_LABELS[resolvedAttrs.lineStyle] ||
+                              resolvedAttrs.lineStyle}
                           </span>
                         </div>
                       </div>
@@ -3179,219 +3125,95 @@ export function DrawingViewExtractorModal({
                     </div>
 
                     {selectedView && !readOnly ? (() => {
-                      const colorExcluded = selectedViewFilter.excludedColors.includes(pickedColorKey);
-                      const layerExcluded = selectedViewFilter.excludedLayerIds.includes(
-                        pickedEntity.info.layerId
+                      const colorExcluded = selectedViewFilter.excludedColors.some(
+                        (c) => normalizeColorKey(c) === pickedColorKey
                       );
-                      const styleExcluded = selectedViewFilter.excludedLineStyles.includes(pickedStyleKey);
+                      const layerExcluded = selectedViewFilter.excludedLayerIds.includes(
+                        resolvedAttrs.layerId
+                      );
+                      const styleExcluded = selectedViewFilter.excludedLineStyles.some(
+                        (s) => s.toLowerCase() === pickedStyleKey
+                      );
                       const isCurrentlyGrid = pickedGridLine
                         ? !pickedGridLine.excluded
                         : gridTabEntitySets.activeGridEntityIds.has(pickedEntity.info.entityId) &&
                           !gridTabEntitySets.excludedGridEntityIds.has(pickedEntity.info.entityId);
                       const isManuallyExcluded = manualExcludedSet.has(pickedEntity.info.entityId);
 
-                      return (
-                        <div className="flex flex-col gap-1">
-                          {rightTab === "grid" ? (
-                            pickedGridLine ? (
-                              <>
-                                {!pickedGridLine.excluded && (
-                                  <button
-                                    type="button"
-                                    data-testid="popover-grid-star-toggle"
-                                    aria-pressed={Boolean(pickedGridLine.starred)}
-                                    onMouseEnter={() => setHoveredGridId(pickedGridLine.id)}
-                                    onMouseLeave={() =>
-                                      setHoveredGridId((prev) =>
-                                        prev === pickedGridLine.id ? null : prev
-                                      )
-                                    }
-                                    onClick={() => {
-                                      pushUndoSnapshot(selectedView);
-                                      const wasStarred = Boolean(pickedGridLine.starred);
-                                      updateSelectedView((v) =>
-                                        toggleStarredGridInView(
-                                          ensureSavedGridSnapshot(v, allGridLinesForSelected),
-                                          pickedGridLine.id
-                                        )
-                                      );
-                                      setFocusedGridId(pickedGridLine.id);
-                                      setNotice(
-                                        wasStarred
-                                          ? `通り芯「${pickedGridLine.label}」の ★ を解除しました。`
-                                          : `通り芯「${pickedGridLine.label}」を ★ 有効（確認済み）にしました。`
-                                      );
-                                    }}
-                                    className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
-                                      pickedGridLine.starred
-                                        ? "bg-amber-950/80 hover:bg-amber-900 border border-amber-500/80 text-amber-200"
-                                        : "bg-amber-500 hover:bg-amber-400 text-slate-950"
-                                    }`}
-                                  >
-                                    {pickedGridLine.starred
-                                      ? "★ を解除"
-                                      : "★ 有効（確認済み）にする"}
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  data-testid="grid-toggle-promote"
-                                  onMouseEnter={() =>
-                                    setHoverPreviewTarget({
-                                      kind: "single",
-                                      value: pickedEntity.info.entityId,
-                                    })
-                                  }
-                                  onMouseLeave={() => setHoverPreviewTarget(null)}
-                                  onClick={() => {
-                                    setHoverPreviewTarget(null);
-                                    togglePromoteGridEntity(
-                                      pickedEntity.info.entityId,
-                                      pickedGridLine.id
-                                    );
-                                  }}
-                                  className={`w-full rounded-md px-2 py-1 text-left font-bold text-white transition ${
-                                    isCurrentlyGrid
-                                      ? "bg-rose-600 hover:bg-rose-500"
-                                      : "bg-emerald-700 hover:bg-emerald-600"
-                                  }`}
-                                >
-                                  {isCurrentlyGrid ? "通り芯から除外" : "通り芯として採用"}
-                                </button>
-                              </>
-                            ) : pickedEntity.info.entityType === "circle" ||
-                              pickedEntity.info.entityType === "arc" ? (
-                              <div className="rounded-md border border-slate-700 bg-slate-800/70 px-2 py-1 text-[10px] text-slate-300">
-                                円と円弧は通り芯として登録できません
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                data-testid="grid-create-from-entity-btn"
-                                onMouseEnter={() =>
-                                  setHoverPreviewTarget({
-                                    kind: "single",
-                                    value: pickedEntity.info.entityId,
-                                  })
-                                }
-                                onMouseLeave={() => setHoverPreviewTarget(null)}
-                                onClick={() => {
-                                  setHoverPreviewTarget(null);
-                                  pushUndoSnapshot(selectedView);
-                                  const snapped = ensureSavedGridSnapshot(
-                                    selectedView,
-                                    allGridLinesForSelected
-                                  );
-                                  const { nextView, createdGridId } =
-                                    promoteEntityAsNewGridInView(
-                                      snapped,
-                                      pickedEntity.info.entityId,
-                                      drawing.cadData
-                                    );
-                                  updateSelectedView(() => nextView);
-                                  setFocusedGridId(createdGridId);
-                                  setNotice(
-                                    "新しい通り芯を作成（採用）しました。右ペインで ★ 設定やラベル編集ができます。"
-                                  );
-                                }}
-                                className="w-full rounded-md bg-cyan-600 hover:bg-cyan-500 px-2 py-1 text-left font-bold text-white transition"
-                              >
-                                通り芯として作成（採用）
-                              </button>
-                            )
-                          ) : isManuallyExcluded ? (
+                      const renderAttrButton = (
+                        kind: "toggle_color" | "toggle_layer" | "toggle_style",
+                        isPrimaryRestore: boolean
+                      ) => {
+                        if (kind === "toggle_color") {
+                          return (
                             <button
+                              key="toggle_color"
                               type="button"
-                              data-testid="cleanup-popover-restore-one"
+                              data-testid="attr-toggle-color"
+                              onMouseEnter={() =>
+                                setHoverPreviewTarget({ kind: "color", value: pickedColorKey })
+                              }
+                              onMouseLeave={() => setHoverPreviewTarget(null)}
+                              onClick={() => {
+                                setHoverPreviewTarget(null);
+                                toggleSelectedAttrFilter(
+                                  "excludedColors",
+                                  resolvedAttrs.color,
+                                  `色 ${resolvedAttrs.color}`
+                                );
+                              }}
+                              className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
+                                colorExcluded
+                                  ? isPrimaryRestore
+                                    ? "bg-emerald-600 hover:bg-emerald-500 text-white ring-1 ring-emerald-300/60"
+                                    : "bg-emerald-700 hover:bg-emerald-600 text-white"
+                                  : "bg-slate-800 hover:bg-rose-900 border border-slate-700 text-slate-100"
+                              }`}
+                            >
+                              {colorExcluded
+                                ? `色を有効に戻す (${matchColorCount})`
+                                : `同じ色を除外 (${matchColorCount})`}
+                            </button>
+                          );
+                        }
+                        if (kind === "toggle_layer") {
+                          return (
+                            <button
+                              key="toggle_layer"
+                              type="button"
+                              data-testid="attr-toggle-layer"
                               onMouseEnter={() =>
                                 setHoverPreviewTarget({
-                                  kind: "single",
-                                  value: pickedEntity.info.entityId,
+                                  kind: "layer",
+                                  value: resolvedAttrs.layerId,
                                 })
                               }
                               onMouseLeave={() => setHoverPreviewTarget(null)}
                               onClick={() => {
                                 setHoverPreviewTarget(null);
-                                restoreManualEntity(pickedEntity.info.entityId);
+                                toggleSelectedAttrFilter(
+                                  "excludedLayerIds",
+                                  resolvedAttrs.layerId,
+                                  `レイヤー「${resolvedAttrs.layerName}」`
+                                );
                               }}
-                              className="w-full rounded-md bg-emerald-700 hover:bg-emerald-600 px-2 py-1 text-left font-bold text-white transition"
+                              className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
+                                layerExcluded
+                                  ? isPrimaryRestore
+                                    ? "bg-emerald-600 hover:bg-emerald-500 text-white ring-1 ring-emerald-300/60"
+                                    : "bg-emerald-700 hover:bg-emerald-600 text-white"
+                                  : "bg-slate-800 hover:bg-rose-900 border border-slate-700 text-slate-100"
+                              }`}
                             >
-                              個別除外を復元
+                              {layerExcluded
+                                ? `レイヤーを有効に戻す (${matchLayerCount})`
+                                : `同じレイヤーを除外 (${matchLayerCount})`}
                             </button>
-                          ) : (
-                            <button
-                              type="button"
-                              data-testid="cleanup-popover-exclude-one"
-                              onMouseEnter={() =>
-                                setHoverPreviewTarget({
-                                  kind: "single",
-                                  value: pickedEntity.info.entityId,
-                                })
-                              }
-                              onMouseLeave={() => setHoverPreviewTarget(null)}
-                              onClick={() => {
-                                setHoverPreviewTarget(null);
-                                excludeIdsFromSelected([pickedEntity.info.entityId]);
-                              }}
-                              className="w-full rounded-md bg-rose-600 hover:bg-rose-500 px-2 py-1 text-left font-bold text-white transition"
-                            >
-                              この要素を個別除外 (Delete)
-                            </button>
-                          )}
+                          );
+                        }
+                        return (
                           <button
-                            type="button"
-                            data-testid="attr-toggle-color"
-                            onMouseEnter={() =>
-                              setHoverPreviewTarget({ kind: "color", value: pickedColorKey })
-                            }
-                            onMouseLeave={() => setHoverPreviewTarget(null)}
-                            onClick={() => {
-                              setHoverPreviewTarget(null);
-                              toggleSelectedAttrFilter(
-                                "excludedColors",
-                                pickedEntity.info.color,
-                                `色 ${pickedEntity.info.color}`
-                              );
-                            }}
-                            className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
-                              colorExcluded
-                                ? "bg-emerald-700 hover:bg-emerald-600 text-white"
-                                : "bg-slate-800 hover:bg-rose-900 border border-slate-700 text-slate-100"
-                            }`}
-                          >
-                            {colorExcluded
-                              ? `色を有効に戻す (${matchColorCount})`
-                              : `同じ色を除外 (${matchColorCount})`}
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="attr-toggle-layer"
-                            onMouseEnter={() =>
-                              setHoverPreviewTarget({
-                                kind: "layer",
-                                value: pickedEntity.info.layerId,
-                              })
-                            }
-                            onMouseLeave={() => setHoverPreviewTarget(null)}
-                            onClick={() => {
-                              setHoverPreviewTarget(null);
-                              toggleSelectedAttrFilter(
-                                "excludedLayerIds",
-                                pickedEntity.info.layerId,
-                                `レイヤー「${pickedEntity.info.layerName}」`
-                              );
-                            }}
-                            className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
-                              layerExcluded
-                                ? "bg-emerald-700 hover:bg-emerald-600 text-white"
-                                : "bg-slate-800 hover:bg-rose-900 border border-slate-700 text-slate-100"
-                            }`}
-                          >
-                            {layerExcluded
-                              ? `レイヤーを有効に戻す (${matchLayerCount})`
-                              : `同じレイヤーを除外 (${matchLayerCount})`}
-                          </button>
-                          <button
+                            key="toggle_style"
                             type="button"
                             data-testid="attr-toggle-style"
                             onMouseEnter={() =>
@@ -3402,13 +3224,15 @@ export function DrawingViewExtractorModal({
                               setHoverPreviewTarget(null);
                               toggleSelectedAttrFilter(
                                 "excludedLineStyles",
-                                pickedEntity.info.lineStyle,
-                                `線種「${LINE_STYLE_LABELS[pickedEntity.info.lineStyle] || pickedEntity.info.lineStyle}」`
+                                resolvedAttrs.lineStyle,
+                                `線種「${LINE_STYLE_LABELS[resolvedAttrs.lineStyle] || resolvedAttrs.lineStyle}」`
                               );
                             }}
                             className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
                               styleExcluded
-                                ? "bg-emerald-700 hover:bg-emerald-600 text-white"
+                                ? isPrimaryRestore
+                                  ? "bg-emerald-600 hover:bg-emerald-500 text-white ring-1 ring-emerald-300/60"
+                                  : "bg-emerald-700 hover:bg-emerald-600 text-white"
                                 : "bg-slate-800 hover:bg-rose-900 border border-slate-700 text-slate-100"
                             }`}
                           >
@@ -3416,6 +3240,185 @@ export function DrawingViewExtractorModal({
                               ? `線種を有効に戻す (${matchStyleCount})`
                               : `同じ線種を除外 (${matchStyleCount})`}
                           </button>
+                        );
+                      };
+
+                      const designActions =
+                        rightTab === "design"
+                          ? resolveDesignPopoverActions({
+                              isManuallyExcluded,
+                              layerExcluded,
+                              colorExcluded,
+                              styleExcluded,
+                              hasOtherExclusionReason: Boolean(pickedReason),
+                            })
+                          : [];
+
+                      return (
+                        <div className="flex flex-col gap-1">
+                          {rightTab === "grid" ? (
+                            <>
+                              {pickedGridLine ? (
+                                <>
+                                  {!pickedGridLine.excluded && (
+                                    <button
+                                      type="button"
+                                      data-testid="popover-grid-star-toggle"
+                                      aria-pressed={Boolean(pickedGridLine.starred)}
+                                      onMouseEnter={() => setHoveredGridId(pickedGridLine.id)}
+                                      onMouseLeave={() =>
+                                        setHoveredGridId((prev) =>
+                                          prev === pickedGridLine.id ? null : prev
+                                        )
+                                      }
+                                      onClick={() => {
+                                        pushUndoSnapshot(selectedView);
+                                        const wasStarred = Boolean(pickedGridLine.starred);
+                                        updateSelectedView((v) =>
+                                          toggleStarredGridInView(
+                                            ensureSavedGridSnapshot(v, allGridLinesForSelected),
+                                            pickedGridLine.id
+                                          )
+                                        );
+                                        setFocusedGridId(pickedGridLine.id);
+                                        setNotice(
+                                          wasStarred
+                                            ? `通り芯「${pickedGridLine.label}」の ★ を解除しました。`
+                                            : `通り芯「${pickedGridLine.label}」を ★ 有効（確認済み）にしました。`
+                                        );
+                                      }}
+                                      className={`w-full rounded-md px-2 py-1 text-left font-bold transition ${
+                                        pickedGridLine.starred
+                                          ? "bg-amber-950/80 hover:bg-amber-900 border border-amber-500/80 text-amber-200"
+                                          : "bg-amber-500 hover:bg-amber-400 text-slate-950"
+                                      }`}
+                                    >
+                                      {pickedGridLine.starred
+                                        ? "★ を解除"
+                                        : "★ 有効（確認済み）にする"}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    data-testid="grid-toggle-promote"
+                                    onMouseEnter={() =>
+                                      setHoverPreviewTarget({
+                                        kind: "single",
+                                        value: pickedEntity.info.entityId,
+                                      })
+                                    }
+                                    onMouseLeave={() => setHoverPreviewTarget(null)}
+                                    onClick={() => {
+                                      setHoverPreviewTarget(null);
+                                      togglePromoteGridEntity(
+                                        pickedEntity.info.entityId,
+                                        pickedGridLine.id
+                                      );
+                                    }}
+                                    className={`w-full rounded-md px-2 py-1 text-left font-bold text-white transition ${
+                                      isCurrentlyGrid
+                                        ? "bg-rose-600 hover:bg-rose-500"
+                                        : "bg-emerald-700 hover:bg-emerald-600"
+                                    }`}
+                                  >
+                                    {isCurrentlyGrid ? "通り芯から除外" : "通り芯として採用"}
+                                  </button>
+                                </>
+                              ) : pickedEntity.info.entityType === "circle" ||
+                                pickedEntity.info.entityType === "arc" ? (
+                                <div className="rounded-md border border-slate-700 bg-slate-800/70 px-2 py-1 text-[10px] text-slate-300">
+                                  円と円弧は通り芯として登録できません
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  data-testid="grid-create-from-entity-btn"
+                                  onMouseEnter={() =>
+                                    setHoverPreviewTarget({
+                                      kind: "single",
+                                      value: pickedEntity.info.entityId,
+                                    })
+                                  }
+                                  onMouseLeave={() => setHoverPreviewTarget(null)}
+                                  onClick={() => {
+                                    setHoverPreviewTarget(null);
+                                    pushUndoSnapshot(selectedView);
+                                    const snapped = ensureSavedGridSnapshot(
+                                      selectedView,
+                                      allGridLinesForSelected
+                                    );
+                                    const { nextView, createdGridId } =
+                                      promoteEntityAsNewGridInView(
+                                        snapped,
+                                        pickedEntity.info.entityId,
+                                        drawing.cadData
+                                      );
+                                    updateSelectedView(() => nextView);
+                                    setFocusedGridId(createdGridId);
+                                    setNotice(
+                                      "新しい通り芯を作成（採用）しました。右ペインで ★ 設定やラベル編集ができます。"
+                                    );
+                                  }}
+                                  className="w-full rounded-md bg-cyan-600 hover:bg-cyan-500 px-2 py-1 text-left font-bold text-white transition"
+                                >
+                                  通り芯として作成（採用）
+                                </button>
+                              )}
+                              {renderAttrButton("toggle_color", false)}
+                              {renderAttrButton("toggle_layer", false)}
+                              {renderAttrButton("toggle_style", false)}
+                            </>
+                          ) : (
+                            designActions.map((act) => {
+                              if (act.kind === "restore_one") {
+                                return (
+                                  <button
+                                    key="restore_one"
+                                    type="button"
+                                    data-testid="cleanup-popover-restore-one"
+                                    onMouseEnter={() =>
+                                      setHoverPreviewTarget({
+                                        kind: "single",
+                                        value: pickedEntity.info.entityId,
+                                      })
+                                    }
+                                    onMouseLeave={() => setHoverPreviewTarget(null)}
+                                    onClick={() => {
+                                      setHoverPreviewTarget(null);
+                                      restoreManualEntity(pickedEntity.info.entityId);
+                                    }}
+                                    className="w-full rounded-md bg-emerald-600 hover:bg-emerald-500 px-2 py-1 text-left font-bold text-white ring-1 ring-emerald-300/60 transition"
+                                  >
+                                    個別除外を復元
+                                  </button>
+                                );
+                              }
+                              if (act.kind === "exclude_one") {
+                                return (
+                                  <button
+                                    key="exclude_one"
+                                    type="button"
+                                    data-testid="cleanup-popover-exclude-one"
+                                    onMouseEnter={() =>
+                                      setHoverPreviewTarget({
+                                        kind: "single",
+                                        value: pickedEntity.info.entityId,
+                                      })
+                                    }
+                                    onMouseLeave={() => setHoverPreviewTarget(null)}
+                                    onClick={() => {
+                                      setHoverPreviewTarget(null);
+                                      excludeIdsFromSelected([pickedEntity.info.entityId]);
+                                    }}
+                                    className="w-full rounded-md bg-rose-600 hover:bg-rose-500 px-2 py-1 text-left font-bold text-white transition"
+                                  >
+                                    この要素を個別除外 (Delete)
+                                  </button>
+                                );
+                              }
+                              return renderAttrButton(act.kind, act.isPrimaryRestore);
+                            })
+                          )}
                         </div>
                       );
                     })() : (

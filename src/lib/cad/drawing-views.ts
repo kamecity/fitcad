@@ -1666,6 +1666,246 @@ export function classifyEntityWithContext(
   return base;
 }
 
+export type ExtractorDisplayMode = "show" | "dim" | "hide";
+export type ExtractorTextDisplayMode = "clear" | "dim" | "hide";
+
+export const EXTRACTOR_DIM_COLOR = "rgba(148, 163, 184, 0.30)";
+export const EXTRACTOR_GRID_DIM_COLOR = "rgba(148, 163, 184, 0.26)";
+export const EXTRACTOR_GRID_REF_COLOR = "rgba(148, 163, 184, 0.42)";
+export const EXTRACTOR_TEXT_DIM_COLOR = "rgba(148, 163, 184, 0.34)";
+
+export interface BuildExtractorDisplayOptions {
+  cropBounds?: DrawingViewCropBounds | null;
+  cropEntityIdSet?: ReadonlySet<string> | null;
+  exclusionReasonMap: ReadonlyMap<string, string>;
+  hasSelectedView: boolean;
+  rightTab: "design" | "grid";
+  excludedDisplayMode: ExtractorDisplayMode;
+  textDisplayMode: ExtractorTextDisplayMode;
+  gridTabEntitySets?: {
+    activeGridEntityIds: ReadonlySet<string>;
+    excludedGridEntityIds: ReadonlySet<string>;
+    excludedGridTextIds: ReadonlySet<string>;
+    excludedByRuleEntityIds: ReadonlySet<string>;
+  };
+}
+
+/**
+ * モデルパーツ編集キャンバス用の表示ドキュメントを生成する純粋関数。
+ * - レイヤーの visible は表示側で true に正規化し、除外トグル「薄く表示」「表示」時に非表示レイヤーが黙って消えることを防ぐ。
+ * - 描画順を [除外済み下層 → 参照線/テキスト → 有効最前面] の3バケットに分け、重複線分でも除外線が有効線の上に描画されないようにする。
+ * - rgba(...) を用いることで darkCanvas 時の自動白反転を防止する。
+ */
+export function buildExtractorDisplayDocument(
+  sourceCadData: CadDocument,
+  opts: BuildExtractorDisplayOptions
+): CadDocument {
+  const {
+    cropBounds,
+    cropEntityIdSet,
+    exclusionReasonMap,
+    hasSelectedView,
+    rightTab,
+    excludedDisplayMode,
+    textDisplayMode,
+    gridTabEntitySets,
+  } = opts;
+
+  const cMinX = cropBounds ? Math.min(cropBounds.x, cropBounds.x + cropBounds.width) : -Infinity;
+  const cMaxX = cropBounds ? Math.max(cropBounds.x, cropBounds.x + cropBounds.width) : Infinity;
+  const cMinY = cropBounds ? Math.min(cropBounds.y, cropBounds.y + cropBounds.height) : -Infinity;
+  const cMaxY = cropBounds ? Math.max(cropBounds.y, cropBounds.y + cropBounds.height) : Infinity;
+
+  const excludedUnderlayEntities: CadEntity[] = [];
+  const referenceEntities: CadEntity[] = [];
+  const activeTopEntities: CadEntity[] = [];
+
+  for (const ent of sourceCadData.entities || []) {
+    if (ent.type === "text" || ent.type === "leader") {
+      if (cropBounds && ent.type === "text") {
+        if (
+          ent.position.x < cMinX ||
+          ent.position.x > cMaxX ||
+          ent.position.y < cMinY ||
+          ent.position.y > cMaxY
+        ) {
+          continue;
+        }
+      }
+      const isExcludedGridText =
+        hasSelectedView &&
+        rightTab === "grid" &&
+        Boolean(gridTabEntitySets?.excludedGridTextIds.has(ent.id));
+      if (isExcludedGridText) {
+        if (excludedDisplayMode === "hide") continue;
+        if (excludedDisplayMode === "dim") {
+          excludedUnderlayEntities.push({ ...ent, color: EXTRACTOR_DIM_COLOR });
+          continue;
+        }
+        referenceEntities.push(ent);
+        continue;
+      }
+      if (textDisplayMode === "hide") continue;
+      if (textDisplayMode === "dim") {
+        referenceEntities.push({ ...ent, color: EXTRACTOR_TEXT_DIM_COLOR });
+      } else {
+        referenceEntities.push(ent);
+      }
+      continue;
+    }
+
+    if (ent.type === "cloud" || ent.type === "hatch") {
+      continue;
+    }
+    if (cropEntityIdSet && !cropEntityIdSet.has(ent.id)) {
+      continue;
+    }
+
+    const isExcluded = exclusionReasonMap.has(ent.id);
+
+    if (hasSelectedView && rightTab === "grid") {
+      const isActiveGrid =
+        Boolean(gridTabEntitySets?.activeGridEntityIds.has(ent.id)) && !isExcluded;
+      const isExcludedByRule = Boolean(gridTabEntitySets?.excludedByRuleEntityIds.has(ent.id));
+      const isExcludedGrid = Boolean(gridTabEntitySets?.excludedGridEntityIds.has(ent.id));
+
+      if (isActiveGrid) {
+        activeTopEntities.push({ ...ent, color: "#22d3ee", lineWidth: 2.2 });
+      } else if (isExcludedByRule || isExcludedGrid || isExcluded) {
+        if (excludedDisplayMode === "show") {
+          if (isExcludedGrid) {
+            excludedUnderlayEntities.push({ ...ent, color: "#22d3ee", lineWidth: 1.8 });
+          } else {
+            excludedUnderlayEntities.push({
+              ...ent,
+              lineWidth: Math.max(1.2, ent.lineWidth || 1.2),
+            });
+          }
+        } else if (excludedDisplayMode === "dim") {
+          excludedUnderlayEntities.push({
+            ...ent,
+            color: EXTRACTOR_GRID_DIM_COLOR,
+            lineWidth: 0.8,
+          });
+        }
+      } else {
+        // Non-grid active design lines stay subtly visible as reference in Grid tab
+        referenceEntities.push({
+          ...ent,
+          color: EXTRACTOR_GRID_REF_COLOR,
+          lineWidth: 1.0,
+        });
+      }
+      continue;
+    }
+
+    // Design tab (or full sheet overview)
+    if (isExcluded) {
+      if (excludedDisplayMode === "show") {
+        excludedUnderlayEntities.push({
+          ...ent,
+          lineWidth: Math.max(1.4, ent.lineWidth || 1.4),
+        });
+      } else if (excludedDisplayMode === "dim") {
+        excludedUnderlayEntities.push({
+          ...ent,
+          color: EXTRACTOR_DIM_COLOR,
+          lineWidth: 0.9,
+        });
+      }
+      continue;
+    }
+    activeTopEntities.push({ ...ent, lineWidth: Math.max(1.8, ent.lineWidth || 1.8) });
+  }
+
+  return {
+    ...sourceCadData,
+    layers: (sourceCadData.layers || []).map((l) => ({ ...l, visible: true })),
+    entities: [...excludedUnderlayEntities, ...referenceEntities, ...activeTopEntities],
+  };
+}
+
+export type DesignPopoverActionKind =
+  | "exclude_one"
+  | "restore_one"
+  | "toggle_layer"
+  | "toggle_color"
+  | "toggle_style";
+
+export interface DesignPopoverActionItem {
+  kind: DesignPopoverActionKind;
+  isPrimaryRestore: boolean;
+  isExcludedAttr: boolean;
+}
+
+/**
+ * 設計実線タブの要素ポップアップに表示するアクション順と復元優先度を解決する純粋関数。
+ * 除外中の要素（個別除外／レイヤー除外／色除外／線種除外）では「個別除外」を表示せず、
+ * 対応する復元アクションを先頭のプライマリボタンとして返す。
+ */
+export function resolveDesignPopoverActions(state: {
+  isManuallyExcluded: boolean;
+  layerExcluded: boolean;
+  colorExcluded: boolean;
+  styleExcluded: boolean;
+  hasOtherExclusionReason?: boolean;
+}): DesignPopoverActionItem[] {
+  const isExcluded =
+    state.isManuallyExcluded ||
+    state.layerExcluded ||
+    state.colorExcluded ||
+    state.styleExcluded ||
+    Boolean(state.hasOtherExclusionReason);
+
+  if (!isExcluded) {
+    return [
+      { kind: "exclude_one", isPrimaryRestore: false, isExcludedAttr: false },
+      { kind: "toggle_color", isPrimaryRestore: false, isExcludedAttr: false },
+      { kind: "toggle_layer", isPrimaryRestore: false, isExcludedAttr: false },
+      { kind: "toggle_style", isPrimaryRestore: false, isExcludedAttr: false },
+    ];
+  }
+
+  const actions: DesignPopoverActionItem[] = [];
+  const addedAttrs = new Set<DesignPopoverActionKind>();
+
+  if (state.isManuallyExcluded) {
+    actions.push({ kind: "restore_one", isPrimaryRestore: true, isExcludedAttr: true });
+  }
+  if (state.layerExcluded) {
+    actions.push({
+      kind: "toggle_layer",
+      isPrimaryRestore: actions.length === 0,
+      isExcludedAttr: true,
+    });
+    addedAttrs.add("toggle_layer");
+  }
+  if (state.colorExcluded) {
+    actions.push({
+      kind: "toggle_color",
+      isPrimaryRestore: actions.length === 0,
+      isExcludedAttr: true,
+    });
+    addedAttrs.add("toggle_color");
+  }
+  if (state.styleExcluded) {
+    actions.push({
+      kind: "toggle_style",
+      isPrimaryRestore: actions.length === 0,
+      isExcludedAttr: true,
+    });
+    addedAttrs.add("toggle_style");
+  }
+
+  for (const attr of ["toggle_color", "toggle_layer", "toggle_style"] as const) {
+    if (!addedAttrs.has(attr)) {
+      actions.push({ kind: attr, isPrimaryRestore: false, isExcludedAttr: false });
+    }
+  }
+
+  return actions;
+}
+
 export interface PickedEntityInfo {
   entityId: string;
   entityType: CadEntity["type"];
@@ -1676,17 +1916,26 @@ export interface PickedEntityInfo {
   layerName: string;
 }
 
+export interface FindNearestEntityOptions {
+  /** 元図面データ。指定時は色・線種・レイヤー・カテゴリを displayCadData の減光色ではなく元エンティティから取得する */
+  sourceCadData?: CadDocument;
+  /** 除外中エンティティID集合。同一座標に重複線分がある場合は有効要素を優先してヒットさせる */
+  excludedEntityIds?: ReadonlySet<string>;
+}
+
 export function findNearestEntityAtPoint(
   cadData: CadDocument,
   worldPt: { x: number; y: number },
-  toleranceWorld: number
+  toleranceWorld: number,
+  opts?: FindNearestEntityOptions
 ): PickedEntityInfo | null {
-  const layerMap = new Map<string, CadLayer>();
-  for (const l of cadData?.layers || []) layerMap.set(l.id, l);
-  const analysis = analyzeNonStructuralEntities(cadData);
+  const maxTol = Math.max(0.5, toleranceWorld);
+  const tieEps = Math.min(2, Math.max(0.5, maxTol * 0.25));
+  const excludedSet = opts?.excludedEntityIds;
 
-  let bestDist = Math.max(0.5, toleranceWorld);
+  let bestDist = maxTol;
   let bestEnt: CadEntity | null = null;
+  let bestIsExcluded = true;
 
   for (const ent of cadData?.entities || []) {
     if (
@@ -1735,7 +1984,7 @@ export function findNearestEntityAtPoint(
       const radialD = Math.abs(
         Math.hypot(worldPt.x - ent.center.x, worldPt.y - ent.center.y) - ent.radius
       );
-      if (radialD < bestDist) {
+      if (radialD <= maxTol) {
         const ang = Math.atan2(worldPt.y - ent.center.y, worldPt.x - ent.center.x);
         const norm = (a: number) => ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
         const s = norm(ent.startAngle);
@@ -1746,18 +1995,40 @@ export function findNearestEntityAtPoint(
       }
     }
 
-    if (d < bestDist) {
+    if (d > maxTol) continue;
+
+    const candIsExcluded = excludedSet ? excludedSet.has(ent.id) : false;
+    let shouldTake = false;
+    if (!bestEnt) {
+      shouldTake = true;
+    } else if (!candIsExcluded && bestIsExcluded && d <= bestDist + tieEps) {
+      shouldTake = true;
+    } else if (candIsExcluded && !bestIsExcluded) {
+      shouldTake = d + tieEps < bestDist;
+    } else {
+      shouldTake = d <= bestDist + 1e-6;
+    }
+
+    if (shouldTake) {
       bestDist = d;
       bestEnt = ent;
+      bestIsExcluded = candIsExcluded;
     }
   }
 
   if (!bestEnt) return null;
-  const attrs = getEntityEffectiveAttributes(bestEnt, layerMap);
+  const sourceDoc = opts?.sourceCadData ?? cadData;
+  const sourceLayerMap = new Map<string, CadLayer>();
+  for (const l of sourceDoc?.layers || []) sourceLayerMap.set(l.id, l);
+  const sourceEnt =
+    (opts?.sourceCadData ? sourceDoc.entities.find((e) => e.id === bestEnt.id) : undefined) ??
+    bestEnt;
+  const analysis = analyzeNonStructuralEntities(sourceDoc);
+  const attrs = getEntityEffectiveAttributes(sourceEnt, sourceLayerMap);
   return {
-    entityId: bestEnt.id,
-    entityType: bestEnt.type,
-    category: classifyEntityWithContext(bestEnt, layerMap, analysis),
+    entityId: sourceEnt.id,
+    entityType: sourceEnt.type,
+    category: classifyEntityWithContext(sourceEnt, sourceLayerMap, analysis),
     ...attrs,
   };
 }

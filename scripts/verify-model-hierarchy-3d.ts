@@ -11,9 +11,13 @@ import {
   type ModelDrawingInput,
 } from "../src/lib/cad/model-25d";
 import {
+  buildExtractorDisplayDocument,
   DEFAULT_VIEW_ENTITY_FILTER,
+  EXTRACTOR_DIM_COLOR,
   extractCroppedSegmentsAndCircles,
+  findNearestEntityAtPoint,
   normalizeDrawingViews,
+  resolveDesignPopoverActions,
   type DrawingViewDefinition,
 } from "../src/lib/cad/drawing-views";
 import {
@@ -1369,6 +1373,158 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   const denseGeo = extractPreModelViewGeometry(denseDoc, denseView);
   const activeCount = denseGeo.designSegments.filter((s) => !s.excluded).length;
   assert.equal(activeCount, 50, "all 50 active design segments on plan MUST survive 700 prior excluded segments");
+}
+
+// 13. Excluded entity display modes (dim/hide/show), overlap stacking/hit-test priority, and popover color/action consistency
+{
+  const srcDoc13 = {
+    ...makeDoc([
+      // Overlapping pair at (0,0)-(5000,0): excluded column layer FIRST, active design layer SECOND
+      {
+        id: "col-overlap",
+        type: "line",
+        layerId: "layer-col",
+        color: "#ffffff",
+        lineWidth: 1,
+        lineStyle: "solid",
+        p1: { x: 0, y: 0 },
+        p2: { x: 5000, y: 0 },
+      },
+      {
+        id: "design-overlap",
+        type: "line",
+        layerId: "layer-design",
+        color: "#38bdf8",
+        lineWidth: 1,
+        lineStyle: "solid",
+        p1: { x: 0, y: 0 },
+        p2: { x: 5000, y: 0 },
+      },
+      // Non-overlapping excluded column line on a layer that was originally hidden in the source drawing
+      {
+        id: "col-solo-hidden-layer",
+        type: "line",
+        layerId: "layer-col",
+        color: "#ffffff",
+        lineWidth: 1,
+        lineStyle: "solid",
+        p1: { x: 0, y: 2000 },
+        p2: { x: 4000, y: 2000 },
+      },
+    ] as CadEntity[]),
+    layers: [
+      { id: "layer-col", name: "柱構造", color: "#ffffff", visible: false, locked: false, lineWidth: 1, lineStyle: "solid" },
+      { id: "layer-design", name: "設計", color: "#38bdf8", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+    ],
+  } as unknown as CadDocument;
+
+  const reasonMap13 = new Map<string, string>([
+    ["col-overlap", "レイヤー「柱構造」が除外設定"],
+    ["col-solo-hidden-layer", "レイヤー「柱構造」が除外設定"],
+  ]);
+  const excludedSet13 = new Set(reasonMap13.keys());
+
+  // 13a. dim mode: all layers forced visible, excluded entities dimmed (never white, never dropped), stacked BEFORE active
+  const dimDoc = buildExtractorDisplayDocument(srcDoc13, {
+    exclusionReasonMap: reasonMap13,
+    hasSelectedView: true,
+    rightTab: "design",
+    excludedDisplayMode: "dim",
+    textDisplayMode: "dim",
+  });
+  assert.equal(dimDoc.layers.every((l) => l.visible === true), true, "dim mode must normalize all layers visible");
+  const dimColOverlap = dimDoc.entities.find((e) => e.id === "col-overlap");
+  const dimColSolo = dimDoc.entities.find((e) => e.id === "col-solo-hidden-layer");
+  const dimDesignOverlap = dimDoc.entities.find((e) => e.id === "design-overlap");
+  assert.ok(dimColOverlap && dimColSolo && dimDesignOverlap, "dim mode must retain both active and excluded entities");
+  assert.equal(dimColOverlap.color, EXTRACTOR_DIM_COLOR, "excluded entity must use dimmed color in dim mode");
+  assert.equal(dimColSolo.color, EXTRACTOR_DIM_COLOR, "excluded entity on hidden layer must still draw dimmed");
+  assert.equal(dimDesignOverlap.color, "#38bdf8", "active entity keeps its original color");
+  assert.ok(
+    dimDoc.entities.indexOf(dimColOverlap) < dimDoc.entities.indexOf(dimDesignOverlap),
+    "excluded underlay entity must be drawn BEFORE overlapping active entity"
+  );
+
+  // 13b. hide mode: excluded entities completely removed
+  const hideDoc = buildExtractorDisplayDocument(srcDoc13, {
+    exclusionReasonMap: reasonMap13,
+    hasSelectedView: true,
+    rightTab: "design",
+    excludedDisplayMode: "hide",
+    textDisplayMode: "hide",
+  });
+  assert.deepEqual(
+    hideDoc.entities.map((e) => e.id),
+    ["design-overlap"],
+    "hide mode must omit all excluded entities"
+  );
+
+  // 13c. show mode: excluded entities keep original color
+  const showDoc = buildExtractorDisplayDocument(srcDoc13, {
+    exclusionReasonMap: reasonMap13,
+    hasSelectedView: true,
+    rightTab: "design",
+    excludedDisplayMode: "show",
+    textDisplayMode: "clear",
+  });
+  const showColSolo = showDoc.entities.find((e) => e.id === "col-solo-hidden-layer");
+  assert.equal(showColSolo?.color, "#ffffff", "show mode must preserve original entity color");
+
+  // 13d. Overlap hit-test prefers active topmost entity even when excluded appears earlier in source
+  const hitOverlap = findNearestEntityAtPoint(
+    dimDoc,
+    { x: 2500, y: 0 },
+    20,
+    { sourceCadData: srcDoc13, excludedEntityIds: excludedSet13 }
+  );
+  assert.ok(hitOverlap);
+  assert.equal(hitOverlap.entityId, "design-overlap", "overlapping hit-test must prefer active entity on top");
+  assert.equal(hitOverlap.color, "#38bdf8", "picked active entity must report original CAD color");
+
+  // 13e. Picking non-overlapping dimmed excluded entity returns ORIGINAL color (#ffffff), NOT rgba(...)
+  const hitSoloExcluded = findNearestEntityAtPoint(
+    dimDoc,
+    { x: 2000, y: 2000 },
+    20,
+    { sourceCadData: srcDoc13, excludedEntityIds: excludedSet13 }
+  );
+  assert.ok(hitSoloExcluded);
+  assert.equal(hitSoloExcluded.entityId, "col-solo-hidden-layer");
+  assert.equal(
+    hitSoloExcluded.color,
+    "#ffffff",
+    "picked dimmed excluded entity must return original hex color instead of dimmed rgba()"
+  );
+  assert.equal(hitSoloExcluded.layerId, "layer-col");
+  assert.equal(hitSoloExcluded.layerName, "柱構造");
+
+  // 13f. Popover actions: layer-excluded entity puts toggle_layer restore first and hides exclude_one, no duplicates
+  const layerExActions = resolveDesignPopoverActions({
+    isManuallyExcluded: false,
+    layerExcluded: true,
+    colorExcluded: false,
+    styleExcluded: false,
+  });
+  assert.equal(layerExActions[0]?.kind, "toggle_layer");
+  assert.equal(layerExActions[0]?.isPrimaryRestore, true);
+  assert.equal(layerExActions.some((a) => a.kind === "exclude_one"), false);
+  assert.equal(
+    new Set(layerExActions.map((a) => a.kind)).size,
+    layerExActions.length,
+    "popover actions must not duplicate any button"
+  );
+  assert.equal(layerExActions.length, 3);
+
+  // Active entity shows exclude_one first
+  const activeActions = resolveDesignPopoverActions({
+    isManuallyExcluded: false,
+    layerExcluded: false,
+    colorExcluded: false,
+    styleExcluded: false,
+  });
+  assert.equal(activeActions[0]?.kind, "exclude_one");
+  assert.equal(activeActions[0]?.isPrimaryRestore, false);
+  assert.equal(activeActions.length, 4);
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");
