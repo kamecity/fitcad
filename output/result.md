@@ -3728,3 +3728,61 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+## 71. 3D図面配置の左右上下アンカー判定 / 2D図面シート緑系色統一 / DXF辺基準ヒットテスト修正（2026-12-24）
+
+### デプロイ情報
+- 実装コミット: `85a433a`（`main`）
+- Cloud Build: `9ec1660b-e97a-4d82-b47c-5dc96f23a555`（`asia-northeast1` / `SUCCESS` / `2026-12-24T08:09:31Z` → `08:14:38Z`）
+- Cloud Run リビジョン: `fitcad-00042-hhd`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション: なし
+
+### 改修内容
+1. **3Dビューでの断面図オフセット方向のアンカー基準修正**
+   - 図面名での左右上下判定は一切行わず、2D関連図（構成図）における基準図面の通り芯アイコン（`fromAnchorSide` / `toAnchorSide`）を3Dオフセット方向へ直接反映。
+   - `src/lib/cad/premodel-layout.ts`（`resolveConnectedSectionAxisAndLabel`）:
+     - 断面軸が `Y` の場合は `left` / `right`、`X` の場合は `top` / `bottom` の結線側カウントを優先。
+     - 旧データで `fromAnchorSide` / `toAnchorSide` が未保存の場合のみ、2D関連図上の基準カード中心と断面カード中心の相対位置からフォールバック判定（`Y` 軸: 右は `right` / 左は `left`、`X` 軸: 上は `top` / 下は `bottom`）。
+   - `src/lib/cad/model-25d.ts`:
+     - Pass 4 の同側複数断面スタッガ間隔 `slotStepXY` を `450` → `700` に拡大し、同側に複数断面がある場合の重なりを防止。
+   - `src/components/PreModelLayoutCanvas.tsx`:
+     - `createConnection` 時に `resolveConnectedSectionAxisAndLabel` の `anchorSide` / `orientationAxis` を断面パーツの `sectionAnchor` へ即時同期。
+
+2. **3Dビュー内の2D図面シート色統一（緑系）**
+   - `src/lib/cad/model-25d.ts`: `DRAWING_SHEET_2D_COLOR = "#22c55e"` を追加し、断面図（`verticalPlanes`）および基礎伏図・上階平面図シート（`planSheets`）すべてへ統一適用。3Dモデル本体の色分け（対象階: オレンジ系 / 上階: 水色系 `#7dd3fc`）は維持。
+   - `src/lib/cad/model-viewer-3d.ts`: `getDrawingSheetPalette(darkCanvas)` を追加し、2D図面シートの枠線・投影線分・ラベル枠・基準点ドット・基準点ラベル文字色を緑系（暗背景 `#22c55e` / `#4ade80`、明背景 `#15803d`）へ統一し、ガイド線（破線）は薄めの同系色（`rgba(74, 222, 128, 0.36)` / `rgba(22, 163, 74, 0.34)`）に統一。
+   - `src/components/ModelViewer3DCanvas.tsx`: `2D図面シート` トグルと `図面切替` ポップオーバー内のバッジ（`断面` / `上空` / `地中`）を緑系（`emerald-*`）へ統一。
+
+3. **DXF等の辺（エッジ）基準ヒットテスト修正**
+   - `src/lib/cad/geometry.ts`:
+     - `entityDistanceToPoint(ent, pt, tolerance)` を新設。閉じた矩形・ポリライン・多角形・雲マーク・ハッチング・円・円弧はすべて辺（線分・円周）からの最短距離のみで判定し、BBox内部・面（fill）のフォールバック判定を廃止（`text` のみ外接矩形判定＋重複線分優先マージン）。
+     - `hitTestEntity` を `entityDistanceToPoint <= tolerance` に統一。
+     - `pickEntityFromIndex` を修正し、配列順・描画順での打ち切りを廃止して距離最小の候補を優先選択（同距離のみ上位インデックス優先）。
+   - `src/lib/cad/drawing-views.ts`（`findNearestEntityAtPoint`）: `polygon` の辺距離判定と `arc` の角度許容を追加し、厳密な距離最小優先（`d < bestDist - 1e-6`）へ修正。
+   - `src/components/PreModelLayoutCanvas.tsx`: SVG設計円 `<circle fill="none">` に `pointerEvents="stroke"` を追加。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 19A: アンカー基準の左右上下配置・同側スタッガ・レガシー相対位置フォールバック、19B: 全2Dシート緑統一・本体色維持、19C: 閉じた矩形・ポリライン・円の内側非ヒットと最短距離優先）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 54キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS
+- `npm run build`: PASS（71/71ページ生成）
+- 差分コンプライアンスチェック（`git diff src/`）: UI中黒（`・`）追加0件 / 他社登録商標0件 / 不要なURLパス直書き0件
+- 本番疎通確認:
+  - `https://fitcad.app/` → HTTP `200`（`size=56473`）
+  - `https://fitcad.app/nonexistent-stealth-check-71` → HTTP `404`（`size=0`、`Content-Length: 0`、`cache-control: no-store`、`x-robots-tag: noindex, nofollow, noarchive`）
+
+### 変更ファイル
+- `src/lib/cad/premodel-layout.ts`
+- `src/lib/cad/model-25d.ts`
+- `src/lib/cad/model-viewer-3d.ts`
+- `src/components/ModelViewer3DCanvas.tsx`
+- `src/components/PreModelLayoutCanvas.tsx`
+- `src/lib/cad/geometry.ts`
+- `src/lib/cad/drawing-views.ts`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
