@@ -3590,3 +3590,87 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+---
+
+## 69. 料金ページ・特商法・問い合わせ受信/返信・プロジェクト数制限・3D図面シート配置と表示切替（2026-12-24）
+
+### 実装内容
+1. **料金ページ（`/pricing`）の改修・レスポンシブ対応**（`src/lib/plans.ts`, `src/app/(public)/pricing/page.tsx`）
+   - 初期ユーザー数の直下に **`図面/容量`**（`Trial`: `10図面 / 10MB`、`Mini`: `1,000図面 / 5GB`、`Basic`: `10,000図面 / 50GB`、`Pro`: `50,000図面 / 100GB`）および **`プロジェクト数（作業用除く）`**（`Trial`: `1`、`Mini` / `Basic` / `Pro`: `無制限`）を追加。
+   - 「複数現場レビュー管理」を **`タスク管理（現場での絞り込み）`** へ名称変更（`Trial` / `Mini` 対象外、`Basic` / `Pro` 対応を維持）。
+   - **PC / タブレット（`hidden md:block`）**: `table-fixed w-full min-w-[720px]` ＋ 5列各20%固定 `<colgroup>` ＋ 左端列 `sticky left-0` 固定。同一テーブル内の **オプション追加費用** 行で `colSpan={2}`（`比較項目`＋`Trial` 結合、`Trialは対象外` 注記）を採用し、`ユーザー追加` / `図面/容量追加` / `干渉モデル利用数追加` の3項目を上下ズレなく表示。
+   - **スマホ（`md:hidden`）**: プラン別の縦積みカード表示＋ **`オプション追加費用（Trial対象外）`** カードへ自動切替。
+   - 下部リンクバーに「お問い合わせフォーム」リンクを追加。
+2. **プロジェクト数制限（`作業用` を除く）**（`src/lib/plans.ts`, `src/app/api/projects/route.ts`, `src/app/projects/ProjectsClient.tsx`）
+   - `getMaxNonWorkProjectsForPlan` を追加（`PERSONAL_FREE` / `CORP_FREE`: `1`、有料プラン: `null`［無制限］）。
+   - `GET /api/projects` で `nonWorkProjectCount` / `maxNonWorkProjects` を返却し、`POST /api/projects` で上限超過時は HTTP `403`（`code: "PROJECT_LIMIT_REACHED"`）を返却。
+   - 新規プロジェクト作成モーダルで上限到達時に警告バナー（「料金ページ」「契約設定」リンク付き）を表示し、作成ボタンを無効化。
+3. **特定商取引法に基づく表記（`/legal`）・プライバシー・公開ナビ整理**（`src/app/(public)/legal/page.tsx`, `src/app/(public)/privacy/page.tsx`, `src/components/PublicSiteShell.tsx`, `src/lib/legal.ts`）
+   - 販売価格欄から `10図面 10MB` 等の詳細記述を削除し、「各プランの『料金ページ』に表示された価格（税込）に準じます。」（テキストリンク）へ整理。
+   - 未有効メールアドレス表示を撤去し、「『お問い合わせフォーム』よりご連絡ください。」（テキストリンク）へ統一（`privacy/page.tsx` も同様、本文内URLパス直書きゼロ）。
+   - ヘッダーおよびフッターに「お問い合わせ」リンクを追加、`LEGAL_INFO.businessHours` の中黒を除去。
+4. **お問い合わせフォーム & `sysadmin` 問い合わせ管理（受信・履歴・返信）**
+   - **DBスキーマ / Migration 17**: `prisma/schema.prisma` および `prisma/migrations/20261224163000_add_contact_inquiries/migration.sql` に `enum InquiryStatus`（`OPEN` / `IN_PROGRESS` / `CLOSED`）、`ContactInquiry`、`ContactInquiryReply`（`onDelete: Cascade`）を追加。ローカル PostgreSQL および本番 Cloud SQL（`fitcad-db`）の双方に **全17マイグレーション適用済**。
+   - **メール送信抽象化（`src/lib/mailer.ts`、`.env.example`）**: Resend（`RESEND_API_KEY`）と SendGrid（`SENDGRID_API_KEY`）を環境変数で自動切替。**現在、リポジトリ・Cloud Run 環境にはメール送信プロバイダ未設定**のため、未設定時は安全に `RECORD_ONLY`（DBへ返信履歴のみ保存・UI上へ明示）として動作する。
+     - 本番で直接メール送信を有効化する場合は、Secret Manager へ `RESEND_API_KEY`（または `SENDGRID_API_KEY`）を登録し、Cloud Run に `--set-secrets` と `MAIL_FROM`（例: `FitCAD 運営事務局 <no-reply@fitcad.app>`）、必要に応じて `MAIL_PROVIDER` / `MAIL_REPLY_TO` を設定する。
+   - **公開ルート**: `src/app/(public)/contact/page.tsx`、`ContactFormClient.tsx`、`POST /api/public/contact`（`zod` 検証＋ハニーポット＋GET等は0バイト404）。
+   - **`sysadmin` 管理画面**: `/api/sysadmin/inquiries`、`/[inquiryId]`、`/[inquiryId]/reply` および `SysadminClient.tsx` の **`問い合わせ管理`** タブ（未対応件数バッジ、ステータス絞り込み・更新、検索、2ペイン一覧/詳細、返信スレッド履歴、宛先直接返信フォーム）。
+5. **3Dビューの2D図面シートオフセット配置と表示ON/OFF切替**（`src/lib/cad/model-25d.ts`, `src/lib/cad/model-viewer-3d.ts`, `src/components/ModelViewer3DCanvas.tsx`）
+   - `build25DScene` Pass 4 でコア建物 `scene.bounds` を保ったまま、断面図シート（`verticalPlanes`）を上下左右の外側へオフセット配置、基礎 `plan` シートを地中側（モデル最下端より下）、`upper_plan` シートを空側（モデル最上端より上）へ配置し、薄い破線ガイド線で本体と接続。
+   - `ModelViewer3DCanvas` に **`2D図面シート`** 一括ON/OFFボタンおよび **`図面切替`** ポップオーバー（一括表示、`断面図` / `平面図と伏図` の種別切替、個別パーツごとのON/OFFチェックボックス）を追加。
+
+### DBスキーマ・環境変数変更
+- **DBマイグレーション（Migration 17）**: `prisma/migrations/20261224163000_add_contact_inquiries/migration.sql` を追加し、ローカル PostgreSQL および本番 Cloud SQL（`fitcad:asia-northeast1:fitcad-db`）へ `npx prisma migrate deploy` で適用完了。
+- **環境変数テンプレート（`.env.example`）**: `MAIL_PROVIDER`, `MAIL_FROM`, `MAIL_REPLY_TO`, `RESEND_API_KEY`, `SENDGRID_API_KEY`（空プレースホルダのみ、実キー未収録）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動（なお旧残存プロセス PID `18616` が Windows Prisma DLL をロックしていたため停止後 `prisma generate` を完了）。
+- 単体検証：
+  - `npx tsx scripts/verify-model-hierarchy-3d.ts`：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（新規セクション17：プラン別非作業用プロジェクト上限、断面シート外側オフセット＆ガイド線、地中/上空平面シート配置＆4隅ガイド線を含む全17セクション PASS）。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（公式サンプル15件 22,564要素 OK）
+  - `npm run build`：PASS（全71ルート正常ビルド、マニュアル `sig=658bf958e33d`）
+- コンプライアンスチェック：他社登録商標 **0件**、UI中黒（`・`）**0件**、公開本文のURLパス直書き **0件**。
+- GitHub `origin/main` プッシュ（コミット `67080fb`）→ Cloud Build トリガー `fitcad-main-deploy`（`asia-northeast1`、ビルド ID `443123b2-06cf-4fe1-907a-b007b15bbf37`）全4ステップ `SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00040-zm6`**（100% トラフィック、`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `200`: `/`・`/pricing`・`/legal`・`/faq`・`/login`・`/contact`
+  - `/pricing` 内容検証：`図面/容量`・`タスク管理（現場での絞り込み）`・`オプション追加費用`・`table-fixed`・モバイルカードすべて **あり**
+  - `/legal` 内容検証：`料金ページ`・`お問い合わせフォーム` **あり** / `10図面 10MB`・`support@fitcad.app` **なし**
+  - ステルス 0バイト HTTP 404：`/projects`・`/clash-check`・`GET /api/public/contact`・`/api/sysadmin/inquiries`・`/nonexistent-check-t69` すべて `status=404`, `bytes=0`, `cl=0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`, `x-powered-by: null`（注: 応答の `content-type: text/html` を観測）。
+
+### 変更・新規作成ファイル一覧
+- `prisma/schema.prisma`
+- `prisma/migrations/20261224163000_add_contact_inquiries/migration.sql`（新規）
+- `.env.example`
+- `src/lib/plans.ts`
+- `src/lib/legal.ts`
+- `src/lib/inquiries.ts`（新規）
+- `src/lib/mailer.ts`（新規）
+- `src/proxy.ts`
+- `src/components/PublicSiteShell.tsx`
+- `src/app/(public)/pricing/page.tsx`
+- `src/app/(public)/legal/page.tsx`
+- `src/app/(public)/privacy/page.tsx`
+- `src/app/(public)/contact/page.tsx`（新規）
+- `src/app/(public)/contact/ContactFormClient.tsx`（新規）
+- `src/app/api/public/contact/route.ts`（新規）
+- `src/app/api/projects/route.ts`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/api/sysadmin/inquiries/route.ts`（新規）
+- `src/app/api/sysadmin/inquiries/[inquiryId]/route.ts`（新規）
+- `src/app/api/sysadmin/inquiries/[inquiryId]/reply/route.ts`（新規）
+- `src/app/sysadmin/SysadminClient.tsx`
+- `src/lib/cad/model-25d.ts`
+- `src/lib/cad/model-viewer-3d.ts`
+- `src/components/ModelViewer3DCanvas.tsx`
+- `src/generated/manual-data.json`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
