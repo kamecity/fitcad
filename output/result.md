@@ -3102,3 +3102,46 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 60. 通り芯の近接マージ廃止・候補外からの新規作成・円と斜め線の初期除外（2026-12-24）
+
+### 実施概要
+1. **近接平行線の自動マージ廃止（`src/lib/cad/premodel-layout.ts`）**
+   - `mergeOrthogonalFrags` の `tolV = Math.max(10, width * 0.015)` / `tolH = Math.max(10, height * 0.015)` を廃止し、同一座標上の断片連結のみを許容する `COINCIDENT_AXIS_TOL = 1.0`（1.0mm）へ変更。
+   - 厳格直交判定ヘルパー（`isStrictVerticalDelta` / `isStrictHorizontalDelta`）を導入し、`○X1` と隣の `X5` のように位置が異なる平行線を別々の `ViewGridLine`（固有の `grid-*` ID と `sourceEntityIds`）として独立抽出・保持。
+2. **候補外エンティティからの独立した新規通り芯作成（`src/lib/cad/premodel-layout.ts`・`src/components/DrawingViewExtractorModal.tsx`）**
+   - `promoteEntityAsNewGridInView` を新設し、手動採用（`promotedGridEntityIds`）したエンティティを自動クラスタへ混ぜず、固定 ID **`grid-p-${ent.id}`** の独立した `ViewGridLine` として追加（既存 `grid-v-*` / `grid-h-*` の ID ズレゼロ、そのまま `★` トグル・ラベル編集・Undo 対応）。
+   - ポップアップ（`extractor-attr-popover`）の状態表示を3分岐し、通り芯候補にも除外済みにも入っていない線分では **`状態：候補外（未登録）`** と明示し、**`通り芯として作成（採用）`** ボタン（`data-testid="grid-create-from-entity-btn"`）を配置（`circle` / `arc` は登録不可注記を表示）。
+3. **`通り芯` タブでの「円と円弧」「斜め線」の除外設定（初期値 ON）（`src/lib/cad/premodel-layout.ts`・`src/components/DrawingViewExtractorModal.tsx`）**
+   - `isObliqueEntityInGridTab` を新設し、`extractPreModelViewGeometry(..., { excludeObliqueGrids })` および `resolveGridTabEntitySets(..., { excludeGridCircles, excludeGridObliques })`（`excludedByRuleEntityIds` 返却追加）を拡張。
+   - 右ペイン `通り芯` タブ上部に **`円と円弧を除外`**（`data-testid="grid-toggle-exclude-circles"`）と **`斜め線を除外`**（`data-testid="grid-toggle-exclude-obliques"`）のトグル（ともに初期値 ON）を配置。
+   - ON 時は大小問わず **すべての円・円弧** および **斜め線** を通り芯候補から除外し、シアン色を落として `除外済み` 3状態トグル（`薄く表示` / `消す` / `表示`）に合わせて減光または非表示化。OFF 時は通常表示・候補確認へ即時復帰。
+
+### DBスキーマ・環境変数変更
+- なし（DBマイグレーション不要・環境変数追加なし）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証（`scripts/verify-model-hierarchy-3d.ts`）：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（`x=1000` 同一座標断片は連結しつつ 80mm 離れた `x=1080` は別々の `gridId` として抽出されること、候補外 `ent-unreg` が `null` → `promoteEntityAsNewGridInView` で独立した `grid-p-ent-unreg` 作成＆`★` 付与できること、大円/小円/円弧/斜め線が既定 ON で全除外され OFF で復帰することを PASS）。
+- クリーンルーム商標・中黒チェック（変更3ファイル）：他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win`）**0件**、差分新規行の中黒（`・`）**0件**。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run verify:jww`：PASS（公式サンプル15件 22,564図形同期 OK、拒否0件、巨大円0件）
+  - `npm run build`：PASS（全67ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- ビルド成果物 JS チャンク確認（`.next/static/chunks/*.js`）：`状態：候補外（未登録）` / `通り芯として作成（採用）` / `grid-toggle-exclude-circles` / `grid-toggle-exclude-obliques` / `円と円弧を除外` / `斜め線を除外` 全6トークン含有確認 PASS。
+- GitHub `origin/main` プッシュ（コミット `0eebc96`）→ Cloud Build トリガー `fitcad-main-deploy`（ビルド ID `3947a365-da48-4565-b8f3-e111b6c7ca28`）`SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00031-t44`**（`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`)・`/pricing` (`200`)・`/faq` (`200`)・`/login` (`200`)
+  - 未認証 0バイト HTTP 404：`/projects`・`/clash-check`・`/nonexistent-check-t60` すべて `status=404`, `bytes=0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`（`set-cookie` / `x-powered-by` 非付与）
+
+### 変更ファイル一覧
+- `src/lib/cad/premodel-layout.ts`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
