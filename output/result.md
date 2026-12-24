@@ -3353,3 +3353,61 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+---
+
+## 65. 平面図XY両端表示と向き保持・オフセットカーソル近傍UI・DXF読込修正（2026-12-24）
+
+### 実装内容
+1. **平面図（伏図）カードの `X` / `Y` ラベル両端表示と接続側（`anchorSide`）保持**（`src/lib/cad/drawing-views.ts`, `src/lib/cad/premodel-layout.ts`, `src/lib/cad/model-25d.ts`, `src/components/PreModelLayoutCanvas.tsx`）
+   - `GridAnchorSide`（`"top" | "bottom" | "left" | "right"`）を定義し、`PreModelGridConnection`（`fromAnchorSide` / `toAnchorSide`）および `SectionViewAnchor.anchorSide` に往復正規化対応で保持。
+   - `resolveGridBadgeAnchorsForEntry` により平面図カードの `X` 系縦線は `top`/`bottom` 両端、`Y` 系横線は `left`/`right` 両端にラベルバッジを描画・個別操作可能化。
+   - `selectBestGridConnectionAnchors` により指定側または相手カードへ近い側の端バッジへ接合線・ピンク破線を接続し、図面本体を横切らないように制御。全バッジをピル障害物に登録。
+   - `resolveConnectedSectionAxisAndLabel` / `applyRecommendedAlignmentToViews` / `build25DScene` を連携し、`anchorSide`（例: `Y1-Y2` の `left`/`right`、`X1-X2` の `top`/`bottom`）に応じた 3D 配置位置（`planeX`/`planeY`）と `VerticalPlanePrimitive.anchorSide` へ伝播。
+2. **オフセット機能のカーソル近傍オーバーレイ（ダイナミック入力）**（`src/lib/cad/cursor-overlay.ts`, `src/components/CursorDynamicInputOverlay.tsx`, `src/lib/cad/operations.ts`, `src/app/editor/[drawingId]/CadEditorClient.tsx`）
+   - 共通座標算出ヘルパー `computeClampedCursorOverlayPosition`（画面右端・下端で左/上へ自動折り返し＋クランプ）と疎結合UI `CursorDynamicInputOverlay` を新設（既存ダイナミック入力HUDにもクランプ適用）。
+   - `offsetSourceId` 選択中に、カーソル側へオフセット予定線の破線半透明ゴーストをリアルタイム描画（元図形をまたぐと即反転、距離 0 以下時は非表示ガード）。
+   - ポインター近傍の距離入力欄と下部ステータスバー `距離(mm)` / 上部入力欄を双方向同期し、Enter またはクリックで確定。入力中はグローバル単キーショートカットを抑制。
+3. **DXF 読み込み不具合の修正（MTEXT制御コード・線種・全レイヤー・レイヤー色）**（`src/lib/cad/jww-dxf.ts`, `src/lib/cad/renderer.ts`, `src/lib/cad/geometry.ts`）
+   - `normalizeDxfMtextToPlainText` を追加し、`\pxql;` 等の段落書式、`\f...;` / `\C...;` / `\H...;` 等のインライン制御、`\S...;`、`\L`/`\l`、`{}` を除去し、`\P`→改行 `\n`・`\U+XXXX`・建築記号を正規化。`renderer.ts` / `geometry.ts` を複数行テキスト描画および外接矩形計算に対応。
+   - `mapDxfAciToHex`（ACI 1〜255 網羅・ACI 7 は `#ffffff`）および `mapDxfTrueColorToHex`（グループコード `420` 優先）を実装し、`LWPOLYLINE` の色 `"BYLAYER"` 固定バグも解消。
+   - `classifyDxfLtypePattern`（コード `49` ダッシュ長解析）および `mapDxfLtypeToLineStyle`（`HIDDEN`, `DASHED`, `CENTER`, `DOT`, `ACAD_ISO*`, `JIS_02` 等）を実装し、`LAYER` テーブルが `LTYPE` より前にある場合も2パス再評価で厳密反映。
+   - `LAYER` テーブル全件抽出（上限なし・初期ダミーレイヤー置換・負ACI非表示・フリーズ/ロック・線幅反映）、`BLOCKS` 定義収集と `INSERT` 展開、`POLYLINE`+`VERTEX`..`SEQEND` 読込に対応。
+
+### DBスキーマ・環境変数変更
+- なし（DBマイグレーション不要・環境変数追加なし）。
+
+### 検証・本番デプロイ結果
+- ローカル開発サーバー：指示に従い未起動。
+- 単体検証：
+  - `npx tsx scripts/verify-model-hierarchy-3d.ts`：`ALL_MODEL_HIERARCHY_3D_TESTS_PASSED`（新規セクション14：平面図両端バッジ、`selectBestGridConnectionAnchors` 最短/指定側、`anchorSide` 正規化往復、`build25DScene` 西/東配置、`computeClampedCursorOverlayPosition` 折り返しクランプを含む全14セクション PASS）。
+  - `npm run verify:jww`：PASS（新規セクション5 `verify:dxf-rich`：MTEXT改行・制御コード、6レイヤー全件・ACI/TrueColor、`HIDDEN`/`CENTER`/`DOT`/カスタム `LTYPE`、エンティティ個別線種/色、および公式サンプル15件 22,564図形同期 OK）。
+- クリーンルーム商標・中黒チェック：他社登録商標（`AutoCAD` / `Autodesk` / `Jw_cad` / `jw_win`）**0件**、UIラベル中黒（`・`）**0件**。
+- 静的検証・ビルド：
+  - `npx next typegen`：PASS
+  - `npm run verify:i18n`：PASS（9言語 54キー）
+  - `npx tsc --noEmit`：PASS
+  - `npm run lint`：PASS（**0エラー・0警告**）
+  - `npm run build`：PASS（全67ルート正常ビルド、マニュアル `sig=07f8bb2dff30` 最新）
+- GitHub `origin/main` プッシュ（コミット `ee843b8`）→ Cloud Build トリガー `fitcad-main-deploy`（`asia-northeast1`、ビルド ID `2ea4d55e-d60c-4ff0-aedc-05680bc3225d`）全ステップ `SUCCESS`。
+- **本番 Cloud Run リビジョン番号**：**`fitcad-00036-gvs`**（100% トラフィック、`https://fitcad-miasbxdrcq-an.a.run.app` / `https://fitcad.app`）
+- **本番 HTTP 確認（`https://fitcad.app`）**：
+  - `/` (`200`)・`/faq` (`200`)・`/pricing` (`200`)・`/login` (`200`)
+  - 未認証 0バイト HTTP 404：`/projects`・`/clash-check`・`/nonexistent-check-t65` すべて `status=404`, `bytes=0`, `cl=0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`
+
+### 変更ファイル一覧
+- `src/lib/cad/drawing-views.ts`
+- `src/lib/cad/premodel-layout.ts`
+- `src/lib/cad/model-25d.ts`
+- `src/components/PreModelLayoutCanvas.tsx`
+- `src/lib/cad/cursor-overlay.ts`（新規）
+- `src/components/CursorDynamicInputOverlay.tsx`（新規）
+- `src/lib/cad/operations.ts`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/lib/cad/jww-dxf.ts`
+- `src/lib/cad/renderer.ts`
+- `src/lib/cad/geometry.ts`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `scripts/verify-jww-dxf.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
