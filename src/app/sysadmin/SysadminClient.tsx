@@ -10,8 +10,10 @@ import {
   ExternalLink,
   KeyRound,
   LogOut,
+  Mail,
   Plus,
   Search,
+  Send,
   ShieldAlert,
   ShieldCheck,
   UserPlus,
@@ -46,6 +48,46 @@ import {
   type TenantContractConfig,
 } from "@/lib/tenant-contract";
 import { DEFAULT_LEGAL_NOTICE, type LegalNoticeConfig } from "@/lib/legal";
+import {
+  getInquiryCategoryLabel,
+  INQUIRY_STATUS_BADGE_CLASSES,
+  INQUIRY_STATUS_LABELS,
+  type InquiryStatusValue,
+} from "@/lib/inquiries";
+import type { MailerStatus } from "@/lib/mailer";
+
+interface SysInquiryReply {
+  id: string;
+  inquiryId: string;
+  subject: string;
+  body: string;
+  sentByEmail: string;
+  deliveryStatus: string;
+  providerName: string;
+  providerMsgId: string | null;
+  errorMessage: string | null;
+  sentAt: string;
+}
+
+interface SysInquiryRow {
+  id: string;
+  email: string;
+  name: string;
+  companyName: string;
+  category: string;
+  subject: string;
+  body: string;
+  status: InquiryStatusValue;
+  createdAt: string;
+  updatedAt: string;
+  replies: SysInquiryReply[];
+}
+
+interface SysInquiriesPayload {
+  inquiries: SysInquiryRow[];
+  counts: { ALL: number; OPEN: number; IN_PROGRESS: number; CLOSED: number };
+  mailerStatus: MailerStatus;
+}
 
 interface SysTenantMember {
   membershipId: string;
@@ -202,7 +244,7 @@ export function SysadminClient({
   const router = useRouter();
   const [data, setData] = useState<SysOverview | null>(null);
   const [activeTab, setActiveTab] = useState<
-    "directory" | "api_gateway" | "quotas" | "billing" | "ads" | "devices" | "legal"
+    "directory" | "inquiries" | "api_gateway" | "quotas" | "billing" | "ads" | "devices" | "legal"
   >("directory");
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -276,6 +318,120 @@ export function SysadminClient({
   // Legal notice editor state
   const [legalForm, setLegalForm] = useState<LegalNoticeConfig>(DEFAULT_LEGAL_NOTICE);
   const [savingLegal, setSavingLegal] = useState(false);
+
+  // Inquiries management state
+  const [inquiriesData, setInquiriesData] = useState<SysInquiriesPayload | null>(null);
+  const [inquiryStatusFilter, setInquiryStatusFilter] = useState<"ALL" | InquiryStatusValue>("ALL");
+  const [inquirySearch, setInquirySearch] = useState("");
+  const [selectedInquiryId, setSelectedInquiryId] = useState<string | null>(null);
+  const [replySubject, setReplySubject] = useState("");
+  const [replyBody, setReplyBody] = useState("");
+  const [replyNextStatus, setReplyNextStatus] = useState<InquiryStatusValue>("IN_PROGRESS");
+  const [sendingReply, setSendingReply] = useState(false);
+  const [updatingInquiryStatus, setUpdatingInquiryStatus] = useState(false);
+
+  const loadInquiries = useCallback(async () => {
+    const params = new URLSearchParams();
+    if (inquiryStatusFilter !== "ALL") params.set("status", inquiryStatusFilter);
+    if (inquirySearch.trim()) params.set("q", inquirySearch.trim());
+    const qs = params.toString();
+    const res = await fetch(`/api/sysadmin/inquiries${qs ? `?${qs}` : ""}`);
+    if (res.ok) {
+      const json = (await res.json()) as SysInquiriesPayload;
+      setInquiriesData(json);
+    }
+  }, [inquiryStatusFilter, inquirySearch]);
+
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams();
+    if (inquiryStatusFilter !== "ALL") params.set("status", inquiryStatusFilter);
+    if (inquirySearch.trim()) params.set("q", inquirySearch.trim());
+    const qs = params.toString();
+    void fetch(`/api/sysadmin/inquiries${qs ? `?${qs}` : ""}`).then(async (res) => {
+      if (!active || !res.ok) return;
+      const json = (await res.json()) as SysInquiriesPayload;
+      setInquiriesData(json);
+    });
+    return () => {
+      active = false;
+    };
+  }, [inquiryStatusFilter, inquirySearch]);
+
+  const selectedInquiry = useMemo(() => {
+    if (!inquiriesData || !selectedInquiryId) return null;
+    return inquiriesData.inquiries.find((i) => i.id === selectedInquiryId) || null;
+  }, [inquiriesData, selectedInquiryId]);
+
+  const handleSelectInquiry = (inq: SysInquiryRow) => {
+    setSelectedInquiryId(inq.id);
+    setReplySubject(inq.subject.startsWith("Re:") ? inq.subject : `Re: ${inq.subject}`);
+    setReplyBody("");
+    setReplyNextStatus(inq.status === "OPEN" ? "IN_PROGRESS" : inq.status);
+  };
+
+  const handleUpdateInquiryStatus = async (
+    inquiryId: string,
+    nextStatus: InquiryStatusValue
+  ) => {
+    setUpdatingInquiryStatus(true);
+    setMsg(null);
+    try {
+      const res = await fetch(`/api/sysadmin/inquiries/${inquiryId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (res.ok) {
+        setMsg(`問い合わせステータスを「${INQUIRY_STATUS_LABELS[nextStatus]}」に更新しました`);
+        await loadInquiries();
+      } else {
+        setMsg("ステータスの更新に失敗しました");
+      }
+    } finally {
+      setUpdatingInquiryStatus(false);
+    }
+  };
+
+  const handleSendInquiryReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedInquiry || !replySubject.trim() || !replyBody.trim()) return;
+    setSendingReply(true);
+    setMsg(null);
+    try {
+      const res = await fetch(`/api/sysadmin/inquiries/${selectedInquiry.id}/reply`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subject: replySubject.trim(),
+          body: replyBody.trim(),
+          nextStatus: replyNextStatus,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        delivery?: { delivered: boolean; status: string; note?: string | null; errorMessage?: string | null };
+      };
+      if (!res.ok || !json.ok) {
+        setMsg(json.error || "返信処理に失敗しました");
+        return;
+      }
+      setReplyBody("");
+      if (json.delivery?.delivered) {
+        setMsg("送信者宛にメール返信を送信し、履歴を保存しました");
+      } else if (json.delivery?.note) {
+        setMsg(json.delivery.note);
+      } else if (json.delivery?.errorMessage) {
+        setMsg(`メール送信に失敗しましたが履歴は保存しました: ${json.delivery.errorMessage}`);
+      } else {
+        setMsg("返信内容を保存しました");
+      }
+      await loadInquiries();
+    } finally {
+      setSendingReply(false);
+    }
+  };
 
   // Bulk quota state
   const [bulkPlan, setBulkPlan] = useState<UnifiedPlanCode>("CORP_FREE");
@@ -876,6 +1032,7 @@ export function SysadminClient({
           {(
             [
               ["directory", "テナントとユーザー管理"],
+              ["inquiries", "問い合わせ管理"],
               ["api_gateway", "外部API公開制御 / ooicp連携窓口"],
               ["quotas", "3層クォータ規定値"],
               ["billing", "法人入金消込履歴"],
@@ -889,13 +1046,18 @@ export function SysadminClient({
               type="button"
               data-testid={`sysadmin-tab-${key}`}
               onClick={() => setActiveTab(key)}
-              className={`rounded-lg px-3.5 py-2 transition ${
+              className={`rounded-lg px-3.5 py-2 transition inline-flex items-center gap-1.5 ${
                 activeTab === key
                   ? "bg-purple-600 text-white"
                   : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800"
               }`}
             >
-              {label}
+              <span>{label}</span>
+              {key === "inquiries" && (inquiriesData?.counts.OPEN ?? 0) > 0 && (
+                <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
+                  {inquiriesData?.counts.OPEN}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -2143,6 +2305,313 @@ export function SysadminClient({
                   </button>
                 </div>
               </form>
+            )}
+
+            {/* TAB: Inquiries Management (受信, 履歴, 返信) */}
+            {activeTab === "inquiries" && (
+              <div data-testid="sysadmin-inquiries-panel" className="space-y-4 text-xs">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Mail className="h-4 w-4 text-purple-600" />
+                      <span className="font-bold text-sm">お問い合わせ管理</span>
+                      {inquiriesData?.mailerStatus && (
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                            inquiriesData.mailerStatus.configured
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                              : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                          }`}
+                        >
+                          {inquiriesData.mailerStatus.label}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void loadInquiries()}
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 font-semibold hover:bg-slate-100 dark:hover:bg-slate-700"
+                    >
+                      最新に更新
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          ["ALL", `すべて (${inquiriesData?.counts.ALL ?? 0})`],
+                          ["OPEN", `未対応 (${inquiriesData?.counts.OPEN ?? 0})`],
+                          ["IN_PROGRESS", `対応中 (${inquiriesData?.counts.IN_PROGRESS ?? 0})`],
+                          ["CLOSED", `完了 (${inquiriesData?.counts.CLOSED ?? 0})`],
+                        ] as const
+                      ).map(([code, label]) => (
+                        <button
+                          key={code}
+                          type="button"
+                          data-testid={`inquiry-filter-${code}`}
+                          onClick={() => setInquiryStatusFilter(code)}
+                          className={`rounded-full px-3 py-1 font-bold border transition ${
+                            inquiryStatusFilter === code
+                              ? "border-purple-600 bg-purple-600 text-white"
+                              : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="relative w-full sm:w-64">
+                      <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={inquirySearch}
+                        onChange={(e) => setInquirySearch(e.target.value)}
+                        placeholder="メールや件名で検索"
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-8 pr-3 py-1.5"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid lg:grid-cols-12 gap-4 items-start">
+                  {/* Left list */}
+                  <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+                    {!inquiriesData || inquiriesData.inquiries.length === 0 ? (
+                      <div className="p-6 text-center text-slate-500">
+                        該当するお問い合わせはありません
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[640px] overflow-y-auto">
+                        {inquiriesData.inquiries.map((inq) => {
+                          const isSelected = inq.id === selectedInquiryId;
+                          return (
+                            <button
+                              key={inq.id}
+                              type="button"
+                              data-testid={`inquiry-row-${inq.id}`}
+                              onClick={() => handleSelectInquiry(inq)}
+                              className={`w-full text-left p-3.5 space-y-1.5 transition ${
+                                isSelected
+                                  ? "bg-purple-50 dark:bg-purple-950/40"
+                                  : "hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    INQUIRY_STATUS_BADGE_CLASSES[inq.status]
+                                  }`}
+                                >
+                                  {INQUIRY_STATUS_LABELS[inq.status]}
+                                </span>
+                                <span className="text-[10px] text-slate-500 font-mono">
+                                  {new Date(inq.createdAt).toLocaleString("ja-JP", {
+                                    timeZone: "Asia/Tokyo",
+                                  })}
+                                </span>
+                              </div>
+                              <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                                {inq.subject}
+                              </div>
+                              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                                <span className="truncate font-mono">{inq.email}</span>
+                                <span className="shrink-0">
+                                  {getInquiryCategoryLabel(inq.category)}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                                {[inq.companyName, inq.name].filter(Boolean).join(" / ") ||
+                                  "名前未入力"}
+                                {inq.replies.length > 0 && (
+                                  <span className="ml-2 text-purple-600 dark:text-purple-300 font-bold">
+                                    返信 {inq.replies.length}件
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right detail & reply */}
+                  <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-5">
+                    {!selectedInquiry ? (
+                      <div className="py-16 text-center text-slate-500">
+                        左の一覧からお問い合わせを選択すると詳細と返信画面が表示されます
+                      </div>
+                    ) : (
+                      <>
+                        <div className="space-y-2 border-b border-slate-100 dark:border-slate-800 pb-4">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="space-y-1">
+                              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                                {selectedInquiry.subject}
+                              </h3>
+                              <div className="text-[11px] text-slate-500 space-x-2">
+                                <span className="font-mono text-slate-700 dark:text-slate-300">
+                                  {selectedInquiry.email}
+                                </span>
+                                <span>
+                                  {getInquiryCategoryLabel(selectedInquiry.category)}
+                                </span>
+                                <span>
+                                  {new Date(selectedInquiry.createdAt).toLocaleString("ja-JP", {
+                                    timeZone: "Asia/Tokyo",
+                                  })}
+                                </span>
+                              </div>
+                              {(selectedInquiry.companyName || selectedInquiry.name) && (
+                                <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                                  {[selectedInquiry.companyName, selectedInquiry.name]
+                                    .filter(Boolean)
+                                    .join(" / ")}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1">
+                              {(["OPEN", "IN_PROGRESS", "CLOSED"] as const).map((st) => (
+                                <button
+                                  key={st}
+                                  type="button"
+                                  disabled={updatingInquiryStatus || selectedInquiry.status === st}
+                                  onClick={() =>
+                                    void handleUpdateInquiryStatus(selectedInquiry.id, st)
+                                  }
+                                  className={`rounded-md px-2.5 py-1 text-[10px] font-bold border transition disabled:cursor-default ${
+                                    selectedInquiry.status === st
+                                      ? "border-purple-600 bg-purple-600 text-white"
+                                      : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  }`}
+                                >
+                                  {INQUIRY_STATUS_LABELS[st]}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 whitespace-pre-wrap text-slate-800 dark:text-slate-200 leading-relaxed">
+                            {selectedInquiry.body}
+                          </div>
+                        </div>
+
+                        {/* Reply history thread */}
+                        <div className="space-y-2.5">
+                          <h4 className="font-bold text-slate-700 dark:text-slate-300">
+                            対応履歴 ({selectedInquiry.replies.length}件)
+                          </h4>
+                          {selectedInquiry.replies.length === 0 ? (
+                            <p className="text-[11px] text-slate-500">
+                              まだ返信履歴はありません
+                            </p>
+                          ) : (
+                            <div className="space-y-2">
+                              {selectedInquiry.replies.map((rep) => (
+                                <div
+                                  key={rep.id}
+                                  className="rounded-lg border border-purple-200 dark:border-purple-900 bg-purple-50/50 dark:bg-purple-950/25 p-3 space-y-1.5"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
+                                    <span className="font-bold text-purple-800 dark:text-purple-300">
+                                      {rep.subject}
+                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                      <span
+                                        className={`rounded px-1.5 py-0.5 font-bold ${
+                                          rep.deliveryStatus === "SENT"
+                                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                                            : rep.deliveryStatus === "FAILED"
+                                              ? "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300"
+                                              : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                                        }`}
+                                      >
+                                        {rep.deliveryStatus === "SENT"
+                                          ? "メール送信済"
+                                          : rep.deliveryStatus === "FAILED"
+                                            ? "送信失敗"
+                                            : "履歴保存のみ"}
+                                      </span>
+                                      <span className="font-mono">
+                                        {new Date(rep.sentAt).toLocaleString("ja-JP", {
+                                          timeZone: "Asia/Tokyo",
+                                        })}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <div className="whitespace-pre-wrap text-slate-800 dark:text-slate-200 leading-relaxed">
+                                    {rep.body}
+                                  </div>
+                                  {rep.errorMessage && (
+                                    <div className="text-[10px] text-rose-600 dark:text-rose-400">
+                                      エラー: {rep.errorMessage}
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Reply form */}
+                        <form
+                          onSubmit={(e) => void handleSendInquiryReply(e)}
+                          data-testid="sysadmin-inquiry-reply-form"
+                          className="space-y-3 border-t border-slate-100 dark:border-slate-800 pt-4"
+                        >
+                          <div className="font-bold text-slate-800 dark:text-slate-200">
+                            返信を作成（宛先: {selectedInquiry.email}）
+                          </div>
+                          <input
+                            type="text"
+                            required
+                            value={replySubject}
+                            onChange={(e) => setReplySubject(e.target.value)}
+                            placeholder="件名"
+                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5"
+                          />
+                          <textarea
+                            required
+                            rows={5}
+                            value={replyBody}
+                            onChange={(e) => setReplyBody(e.target.value)}
+                            placeholder="返信本文を入力してください"
+                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 leading-relaxed"
+                          />
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 text-[11px]">
+                              <span className="text-slate-500">送信後ステータス</span>
+                              <select
+                                value={replyNextStatus}
+                                onChange={(e) =>
+                                  setReplyNextStatus(e.target.value as InquiryStatusValue)
+                                }
+                                className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1"
+                              >
+                                <option value="IN_PROGRESS">対応中</option>
+                                <option value="CLOSED">完了</option>
+                                <option value="OPEN">未対応</option>
+                              </select>
+                            </label>
+                            <button
+                              type="submit"
+                              disabled={sendingReply}
+                              data-testid="sysadmin-inquiry-send-reply-btn"
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-50 px-4 py-2 font-bold text-white"
+                            >
+                              <Send className="h-3.5 w-3.5" />
+                              <span>{sendingReply ? "送信中..." : "返信を送信"}</span>
+                            </button>
+                          </div>
+                        </form>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
             )}
           </>
         )}

@@ -32,6 +32,7 @@ import { AdSlot } from "@/components/AdSlot";
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
 import { formatUpdatedAtJst } from "@/lib/format-jst-date";
 import type { EffectiveQuotaSummary } from "@/lib/quota";
+import { getMaxNonWorkProjectsForPlan } from "@/lib/plans";
 import { normalizeSysadminPlanCode } from "@/lib/sysadmin-plans";
 import {
   resolveEffectiveDrawingTitle,
@@ -327,12 +328,18 @@ export function ProjectsClient({
   const [copyConfirmBusy, setCopyConfirmBusy] = useState(false);
 
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [maxNonWorkProjects, setMaxNonWorkProjects] = useState<number | null>(() =>
+    getMaxNonWorkProjectsForPlan(planCode)
+  );
+  const [projectFormError, setProjectFormError] = useState<string | null>(null);
 
   const applyProjectsApiPayload = useCallback(
     (json: {
       hasCadAccess: boolean;
       externalApiEnabled?: boolean;
       workProjectId: string;
+      nonWorkProjectCount?: number;
+      maxNonWorkProjects?: number | null;
       userOutputDefaults?: { paperSize?: string; scale?: string };
       projects: ProjectRow[];
       folders: FolderRow[];
@@ -344,6 +351,9 @@ export function ProjectsClient({
       setHasCadAccess(json.hasCadAccess);
       if (typeof json.externalApiEnabled === "boolean") {
         setEffectiveExternalApiEnabled(json.externalApiEnabled);
+      }
+      if ("maxNonWorkProjects" in json) {
+        setMaxNonWorkProjects(json.maxNonWorkProjects ?? null);
       }
       setWorkProjectId(json.workProjectId);
       setProjects(json.projects || []);
@@ -532,10 +542,18 @@ export function ProjectsClient({
     [projects]
   );
 
+  const nonWorkProjectCount = useMemo(
+    () => projects.filter((p) => !p.isDefaultWork).length,
+    [projects]
+  );
+  const isAtProjectLimit =
+    maxNonWorkProjects !== null && nonWorkProjectCount >= maxNonWorkProjects;
+
   // ---- Project Create / Edit / Delete ----
   const openCreateProjectModal = () => {
     setProjFormName("");
     setProjFormExternalCode("");
+    setProjectFormError(null);
     setShareRestrictEnabled(false);
     const map: Record<string, "EDITOR" | "VIEWER_COMMENTER" | "OFF"> = {};
     for (const u of tenantUsers) {
@@ -549,6 +567,7 @@ export function ProjectsClient({
     if (proj.isDefaultWork) return;
     setProjFormName(proj.name);
     setProjFormExternalCode(proj.externalCode || "");
+    setProjectFormError(null);
     const hasExplicitList = proj.members.length > 0;
     setShareRestrictEnabled(hasExplicitList);
     const map: Record<string, "EDITOR" | "VIEWER_COMMENTER" | "OFF"> = {};
@@ -595,9 +614,12 @@ export function ProjectsClient({
         error?: string;
       };
       if (!res.ok || !out.project) {
-        setStatusMsg(out.error || "プロジェクトの作成に失敗しました");
+        const msg = out.error || "プロジェクトの作成に失敗しました";
+        setProjectFormError(msg);
+        setStatusMsg(msg);
         return;
       }
+      setProjectFormError(null);
       setProjectFormModal(null);
       setSelectedProjectId(out.project.id);
       setSelectedFolderId(null);
@@ -2496,9 +2518,13 @@ export function ProjectsClient({
                 projectFormModal.mode === "edit" &&
                   projectFormModal.target?.isExternallyManaged
               );
+              const blockedByLimit =
+                projectFormModal.mode === "create" && isAtProjectLimit;
               const canSave =
-                projectFormModal.mode === "create" ||
-                (!locked && projectFormModal.target?.canManageProject);
+                (projectFormModal.mode === "create" && !blockedByLimit) ||
+                (projectFormModal.mode === "edit" &&
+                  !locked &&
+                  projectFormModal.target?.canManageProject);
 
               return (
                 <>
@@ -2511,7 +2537,33 @@ export function ProjectsClient({
                           : `プロジェクトの編集 — ${projectFormModal.target?.name}`}
                       </span>
                     </h2>
-                    {locked ? (
+                    {blockedByLimit ? (
+                      <div
+                        data-testid="project-limit-warning"
+                        className="mt-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 p-3 text-xs text-amber-900 dark:text-amber-200 space-y-1.5"
+                      >
+                        <p className="font-bold">
+                          プロジェクト数の上限に達しています（現在 {nonWorkProjectCount} / {maxNonWorkProjects} 件、「作業用」除く）
+                        </p>
+                        <p>
+                          現在のプランでは「作業用」を除くプロジェクトを最大{maxNonWorkProjects}件まで作成できます。複数プロジェクトをご利用になる場合は{" "}
+                          <Link
+                            href="/pricing"
+                            className="font-bold underline text-blue-700 dark:text-blue-300"
+                          >
+                            料金ページ
+                          </Link>{" "}
+                          または{" "}
+                          <Link
+                            href="/settings"
+                            className="font-bold underline text-blue-700 dark:text-blue-300"
+                          >
+                            契約設定
+                          </Link>{" "}
+                          をご確認ください。
+                        </p>
+                      </div>
+                    ) : locked ? (
                       <div className="mt-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 p-2.5 text-[11px] text-amber-900 dark:text-amber-200">
                         <b>外部連携により同期管理されています</b> —
                         外部コードが登録されているため、プロジェクト名、参加メンバー、権限の手動変更および削除はロックされています。
@@ -2520,6 +2572,20 @@ export function ProjectsClient({
                       <p className="text-[11px] text-slate-500 mt-0.5">
                         プロジェクト名は図面の表題欄「工事名」として自動参照されます。
                       </p>
+                    )}
+                    {projectFormError && !blockedByLimit && (
+                      <div
+                        data-testid="project-form-error"
+                        className="mt-2 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 p-2.5 text-[11px] text-rose-800 dark:text-rose-200"
+                      >
+                        <span>{projectFormError}</span>{" "}
+                        <Link
+                          href="/pricing"
+                          className="font-bold underline text-blue-700 dark:text-blue-300"
+                        >
+                          料金ページ
+                        </Link>
+                      </div>
                     )}
                   </div>
 

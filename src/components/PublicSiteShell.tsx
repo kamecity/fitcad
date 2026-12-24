@@ -11,6 +11,7 @@ const NAV_LINKS = [
   { href: "/pricing", label: "料金プラン" },
   { href: "/faq", label: "よくある質問" },
   { href: "/legal", label: "特定商取引法に基づく表記" },
+  { href: "/contact", label: "お問い合わせ" },
 ];
 
 export function PublicSiteShell({ children }: { children: React.ReactNode }) {
@@ -125,6 +126,9 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
               </Link>
               <Link href="/legal" className="hover:text-blue-600 transition">
                 特定商取引法に基づく表記
+              </Link>
+              <Link href="/contact" className="hover:text-blue-600 transition">
+                お問い合わせ
               </Link>
               <Link href="/login" className="hover:text-blue-600 transition">
                 ログイン

@@ -9,6 +9,7 @@ import {
   resolveProjectAccess,
 } from "@/lib/projects-access";
 import { isExternalApiEnabledForTenant } from "@/lib/external-api-guard";
+import { getMaxNonWorkProjectsForPlan } from "@/lib/plans";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function GET() {
@@ -237,10 +238,15 @@ export async function GET() {
     };
   });
 
+  const nonWorkProjectCount = projectsRaw.filter((p) => !p.isDefaultWork).length;
+  const maxNonWorkProjects = getMaxNonWorkProjectsForPlan(ctx.tenant.planCode);
+
   return NextResponse.json({
     hasCadAccess: hasCadLicenseRole(ctx.user.tenantRole),
     externalApiEnabled,
     workProjectId: workProject.id,
+    nonWorkProjectCount,
+    maxNonWorkProjects,
     userOutputDefaults: {
       paperSize: ctx.user.defaultOutputPaperSize || "A3",
       scale: ctx.user.defaultOutputScale || "1:100",
@@ -283,6 +289,28 @@ export async function POST(request: NextRequest) {
       { error: "「作業用」は既定プロジェクト専用名のため新規作成できません。" },
       { status: 400 }
     );
+  }
+
+  const maxNonWorkProjects = getMaxNonWorkProjectsForPlan(ctx.tenant.planCode);
+  if (maxNonWorkProjects !== null) {
+    const currentNonWorkCount = await prisma.project.count({
+      where: {
+        tenantId: ctx.tenant.id,
+        deletedAt: null,
+        isDefaultWork: false,
+      },
+    });
+    if (currentNonWorkCount >= maxNonWorkProjects) {
+      return NextResponse.json(
+        {
+          error: `現在のプランでは「作業用」を除くプロジェクトは最大${maxNonWorkProjects}件まで作成できます。複数プロジェクトを利用する場合は料金ページをご確認ください。`,
+          code: "PROJECT_LIMIT_REACHED",
+          limit: maxNonWorkProjects,
+          current: currentNonWorkCount,
+        },
+        { status: 403 }
+      );
+    }
   }
 
   const externalApiEnabled = await isExternalApiEnabledForTenant(ctx.tenant);

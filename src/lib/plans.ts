@@ -42,6 +42,19 @@ export function isPubliclyAvailablePlan(planCode?: PlanCode | string | null): bo
   return true;
 }
 
+/**
+ * プラン別の「作業用（work）」を除くプロジェクト作成上限。
+ * null は無制限。
+ */
+export function getMaxNonWorkProjectsForPlan(
+  planCode?: PlanCode | string | null
+): number | null {
+  if (!planCode || planCode === "PERSONAL_FREE" || planCode === "CORP_FREE") {
+    return 1;
+  }
+  return null;
+}
+
 export function getTenantFacingPlanDisplay(planCode?: PlanCode | string | null): {
   displayName: string;
   summary: string;
@@ -110,11 +123,16 @@ export interface PublicShowcasePlan {
   priceDisplay: string;
   availableNow: boolean;
   initialUsersLabel: string;
+  drawingsAndStorageLabel: string;
+  projectLimitLabel: string;
   adsLabel: string;
   adminOnlyUserLabel: "あり" | "なし";
   useCase: string;
   supportsMultiSiteReview: boolean;
   supportsAdminOnlyUser: boolean;
+  optionAddUserLabel: string;
+  optionAddStorageLabel: string;
+  optionAddModelLabel: string;
 }
 
 export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
@@ -126,11 +144,16 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     priceDisplay: "無料",
     availableNow: true,
     initialUsersLabel: "2ユーザー",
+    drawingsAndStorageLabel: "10図面 / 10MB",
+    projectLimitLabel: "1",
     adsLabel: "あり",
     adminOnlyUserLabel: "なし",
     useCase: "機能確認や1対1の図面共有とコメント体験",
     supportsMultiSiteReview: false,
     supportsAdminOnlyUser: false,
+    optionAddUserLabel: "対象外",
+    optionAddStorageLabel: "対象外",
+    optionAddModelLabel: "対象外",
   },
   {
     id: "mini",
@@ -140,11 +163,16 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     priceDisplay: "準備中",
     availableNow: false,
     initialUsersLabel: "2ユーザー",
+    drawingsAndStorageLabel: "1,000図面 / 5GB",
+    projectLimitLabel: "無制限",
     adsLabel: "なし",
     adminOnlyUserLabel: "なし",
     useCase: "広告なしで実務を回し完了後にダウンロードして削除する使い切り運用",
     supportsMultiSiteReview: false,
     supportsAdminOnlyUser: false,
+    optionAddUserLabel: "不可",
+    optionAddStorageLabel: "追加可（準備中）",
+    optionAddModelLabel: "追加可（準備中）",
   },
   {
     id: "basic",
@@ -154,12 +182,17 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     priceDisplay: "準備中",
     availableNow: false,
     initialUsersLabel: "2ユーザー（追加可）",
+    drawingsAndStorageLabel: "10,000図面 / 50GB",
+    projectLimitLabel: "無制限",
     adsLabel: "なし",
     adminOnlyUserLabel: "なし",
     useCase:
-      "複数現場や複数人のレビュー管理（横断フィルタ、担当者指定、期限設定、リビジョン履歴保持）",
+      "タスク管理（現場での絞り込み）や担当者指定と期限設定およびリビジョン履歴保持",
     supportsMultiSiteReview: true,
     supportsAdminOnlyUser: false,
+    optionAddUserLabel: "追加可（準備中）",
+    optionAddStorageLabel: "追加可（準備中）",
+    optionAddModelLabel: "追加可（準備中）",
   },
   {
     id: "pro",
@@ -169,12 +202,17 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     priceDisplay: "準備中",
     availableNow: false,
     initialUsersLabel: "2ユーザー（追加可）",
+    drawingsAndStorageLabel: "50,000図面 / 100GB",
+    projectLimitLabel: "無制限",
     adsLabel: "なし",
     adminOnlyUserLabel: "あり",
     useCase:
       "組織や管理向けの運用（Basicの全機能に加えて経理や総務などの管理専用ユーザーあり）",
     supportsMultiSiteReview: true,
     supportsAdminOnlyUser: true,
+    optionAddUserLabel: "追加可（準備中）",
+    optionAddStorageLabel: "追加可（準備中）",
+    optionAddModelLabel: "追加可（準備中）",
   },
 ];
 

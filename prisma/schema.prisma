@@ -697,3 +697,43 @@ model StripeWebhookEvent {
   eventType   String
   processedAt DateTime @default(now())
 }
+
+enum InquiryStatus {
+  OPEN
+  IN_PROGRESS
+  CLOSED
+}
+
+model ContactInquiry {
+  id          String                @id @default(cuid())
+  email       String
+  name        String                @default("")
+  companyName String                @default("")
+  category    String                @default("GENERAL")
+  subject     String
+  body        String
+  status      InquiryStatus         @default(OPEN)
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  replies     ContactInquiryReply[]
+
+  @@index([status, createdAt])
+  @@index([email])
+}
+
+model ContactInquiryReply {
+  id              String         @id @default(cuid())
+  inquiryId       String
+  subject         String
+  body            String
+  sentByEmail     String
+  deliveryStatus  String         @default("RECORD_ONLY")
+  providerName    String         @default("")
+  providerMsgId   String?
+  errorMessage    String?
+  sentAt          DateTime       @default(now())
+
+  inquiry         ContactInquiry @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
+
+  @@index([inquiryId, sentAt])
+}

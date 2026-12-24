@@ -32,7 +32,7 @@ export const LEGAL_INFO: LegalMerchantInfo = {
     process.env.NEXT_PUBLIC_LEGAL_PHONE ||
     "消費者からの請求があり次第、遅滞なく電子メールにて開示いたします",
   businessHours:
-    "平日 10:00〜17:00（土日祝日および年末年始を除く / 個別サポートは大手法人契約を除きFAQ・自動操作マニュアル対応）",
+    "平日 10:00〜17:00（土日祝日および年末年始を除く / 個別サポートは大手法人契約を除きFAQおよび自動操作マニュアル対応）",
   effectiveDate: "2026年12月22日",
 };
 

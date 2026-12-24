@@ -1,4 +1,5 @@
 import React from "react";
+import Link from "next/link";
 import type { Metadata } from "next";
 import { LEGAL_INFO } from "@/lib/legal";
 
@@ -102,7 +103,13 @@ export default function PrivacyPolicyPage() {
           <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 text-xs space-y-1">
             <div>事業者名: {LEGAL_INFO.sellerName}</div>
             <div>責任者: {LEGAL_INFO.representativeName}</div>
-            <div>連絡先メールアドレス: {LEGAL_INFO.contactEmail}</div>
+            <div>
+              お問い合わせ: 「
+              <Link href="/contact" className="text-blue-600 hover:underline font-semibold">
+                お問い合わせフォーム
+              </Link>
+              」よりご連絡ください。
+            </div>
           </div>
         </section>
       </div>

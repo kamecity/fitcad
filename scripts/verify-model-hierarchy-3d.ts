@@ -56,6 +56,7 @@ import {
   toggleStarredGridInView,
 } from "../src/lib/cad/premodel-layout";
 import { computeClampedCursorOverlayPosition } from "../src/lib/cad/cursor-overlay";
+import { getMaxNonWorkProjectsForPlan } from "../src/lib/plans";
 import {
   FONT_SIZE_OPTIONS,
   normalizeFontSizePercent,
@@ -2041,6 +2042,35 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   const upperBoxes16Shifted = scene16Shifted.boxes.filter((b) => b.isUpperPlanWall);
   assert.equal(upperBoxes16Shifted[0].zMin, 400);
   assert.equal(upperBoxes16Shifted[0].zMax, 2800);
+
+  // 17. Project count limits & 3D offset 2D drawing sheets with guide lines
+  assert.equal(getMaxNonWorkProjectsForPlan("PERSONAL_FREE"), 1);
+  assert.equal(getMaxNonWorkProjectsForPlan("CORP_FREE"), 1);
+  assert.equal(getMaxNonWorkProjectsForPlan(undefined), 1);
+  assert.equal(getMaxNonWorkProjectsForPlan("CORP_MINI"), null);
+  assert.equal(getMaxNonWorkProjectsForPlan("CORP_BASIC"), null);
+  assert.equal(getMaxNonWorkProjectsForPlan("CORP_PRO"), null);
+
+  // Offset vertical section sheet outside core model footprint with guide lines
+  assert.ok(
+    (scene16.verticalPlanes[0].offsetDistanceMm ?? 0) !== 0,
+    "vertical section sheet must be offset outward from model core"
+  );
+  assert.ok(
+    (scene16.verticalPlanes[0].guideLines?.length ?? 0) >= 2,
+    "offset section sheet must carry guide lines"
+  );
+
+  // Plan sheets: foundation plan underground, upper_plan in sky, each with 4 corner guide lines
+  const sheets17 = scene16.planSheets || [];
+  const ugSheet = sheets17.find((s) => s.placement === "underground");
+  const skySheet = sheets17.find((s) => s.placement === "sky");
+  assert.ok(ugSheet, "underground foundation plan sheet must exist");
+  assert.ok(skySheet, "sky upper_plan sheet must exist");
+  assert.ok(ugSheet.sheetZ < scene16.bounds.minZ, "underground sheet must sit below model minZ");
+  assert.ok(skySheet.sheetZ > scene16.bounds.maxZ, "sky sheet must sit above model maxZ");
+  assert.equal(ugSheet.guideLines.length, 4);
+  assert.equal(skySheet.guideLines.length, 4);
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

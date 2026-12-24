@@ -2,11 +2,7 @@ import React from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getLegalNoticeConfig } from "@/lib/legal-server";
-import {
-  getPublicPlanPriceDisplay,
-  PAID_PLANS_COMING_SOON,
-  PLAN_DEFINITIONS,
-} from "@/lib/plans";
+import { PAID_PLANS_COMING_SOON } from "@/lib/plans";
 
 export const dynamic = "force-dynamic";
 
@@ -43,8 +39,16 @@ export default async function LegalNoticePage() {
       ),
     },
     {
-      label: "メールアドレス",
-      content: legal.contactEmail,
+      label: "連絡先",
+      content: (
+        <p>
+          「
+          <Link href="/contact" className="text-blue-600 hover:underline font-semibold">
+            お問い合わせフォーム
+          </Link>
+          」よりご連絡ください。
+        </p>
+      ),
     },
     {
       label: "サービス名および販売URL",
@@ -60,46 +64,21 @@ export default async function LegalNoticePage() {
     },
     {
       label: "販売価格",
-      content: PAID_PLANS_COMING_SOON ? (
+      content: (
         <div className="space-y-1.5">
           <p>
-            現在は「{PLAN_DEFINITIONS.PERSONAL_FREE.name}（無料 / 10図面 10MB）」のみ提供しております。
+            各プランの「
+            <Link href="/pricing" className="text-blue-600 hover:underline font-semibold">
+              料金ページ
+            </Link>
+            」に表示された価格（税込）に準じます。
           </p>
-          <p className="text-xs text-slate-500">
-            有料プランおよび法人プランは現在準備中（近日公開）です。提供開始時に販売価格を本ページおよび{" "}
-            <Link href="/pricing" className="text-blue-600 hover:underline">
-              プラン詳細ページ
-            </Link>{" "}
-            に掲載いたします。
-          </p>
+          {PAID_PLANS_COMING_SOON && (
+            <p className="text-xs text-slate-500">
+              現在は無料プランのみ受付中です。有料プランは提供開始時に料金ページへ掲載いたします。
+            </p>
+          )}
         </div>
-      ) : (
-        <ul className="list-disc pl-5 space-y-1">
-          <li>
-            {PLAN_DEFINITIONS.PERSONAL_FREE.name}:{" "}
-            {getPublicPlanPriceDisplay(PLAN_DEFINITIONS.PERSONAL_FREE)}
-          </li>
-          <li>
-            {PLAN_DEFINITIONS.PERSONAL_ADFREE.name}:{" "}
-            {getPublicPlanPriceDisplay(PLAN_DEFINITIONS.PERSONAL_ADFREE)}
-          </li>
-          <li>
-            {PLAN_DEFINITIONS.PERSONAL_PRO.name}:{" "}
-            {getPublicPlanPriceDisplay(PLAN_DEFINITIONS.PERSONAL_PRO)}
-          </li>
-          <li>
-            {PLAN_DEFINITIONS.PERSONAL_MAX.name}:{" "}
-            {getPublicPlanPriceDisplay(PLAN_DEFINITIONS.PERSONAL_MAX)}
-          </li>
-          <li>
-            {PLAN_DEFINITIONS.CORP_FREE.name}:{" "}
-            {getPublicPlanPriceDisplay(PLAN_DEFINITIONS.CORP_FREE)}
-          </li>
-          <li>
-            {PLAN_DEFINITIONS.CORP_STANDARD.name}:{" "}
-            {getPublicPlanPriceDisplay(PLAN_DEFINITIONS.CORP_STANDARD)}
-          </li>
-        </ul>
       ),
     },
     {

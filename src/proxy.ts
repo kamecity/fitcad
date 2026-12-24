@@ -33,6 +33,7 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/terms",
   "/privacy",
   "/faq",
+  "/contact",
   "/login",
 ]);
 const PUBLIC_API_PATTERNS = [
@@ -85,7 +86,8 @@ const SYSADMIN_AUTH_API_PATHS = new Set([
   "/api/sysadmin/auth/dev-login",
 ]);
 const SYSADMIN_API_PATTERNS = [
-  /^\/api\/sysadmin\/(overview|tenants|quotas|billing|ads|devices|impersonate|stop-impersonate|api-config|legal)$/,
+  /^\/api\/sysadmin\/(overview|tenants|quotas|billing|ads|devices|impersonate|stop-impersonate|api-config|legal|inquiries)$/,
+  /^\/api\/sysadmin\/inquiries\/[A-Za-z0-9_-]+(\/reply)?$/,
   /^\/api\/sysadmin\/tenants\/[A-Za-z0-9_-]+(\/(contract|users))?$/,
   /^\/api\/sysadmin\/users\/[A-Za-z0-9_-]+$/,
   /^\/api\/sysadmin\/projects\/external-sync$/,
@@ -148,6 +150,14 @@ export async function proxy(request: NextRequest) {
 
   // 1. 公開固定ルート（LP `/`, `/login`, 認証API）
   if (isPublicFixedPath(path)) {
+    return NextResponse.next();
+  }
+
+  // 1a. 公開お問い合わせ送信 API (`/api/public/contact`): POST のみ許可
+  if (path === "/api/public/contact") {
+    if (request.method !== "POST") {
+      return createStealth404Response();
+    }
     return NextResponse.next();
   }
 

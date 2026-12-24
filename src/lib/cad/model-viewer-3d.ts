@@ -8,6 +8,7 @@ import type {
   Bounds3D,
   ModelClashItem,
   NonOrthoAnnotation3D,
+  PlanSheet3DPrimitive,
   Scene25D,
   Vec3,
   VerticalPlanePrimitive,
@@ -263,6 +264,10 @@ export interface Render3DOptions {
   showViewLabels?: boolean;
   showNonOrthoAnnotations?: boolean;
   showUpperPlanWalls?: boolean;
+  showDrawingSheets?: boolean;
+  showSectionSheets?: boolean;
+  showPlanSheets?: boolean;
+  hiddenSheetIds?: Set<string>;
   activeClashId: string | null;
   activeNonOrthoId?: string | null;
   commentDisplayMode: CommentDisplayMode;
@@ -385,6 +390,25 @@ function drawVerticalPlane(
   const minY = vp.minY ?? vp.planeY;
   const maxY = vp.maxY ?? vp.planeY;
 
+  // Thin dashed guide lines linking the original model position to the offset sheet
+  if (vp.guideLines && vp.guideLines.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = hexToRgba(vp.color, 0.42);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    for (const gl of vp.guideLines) {
+      const p1 = projectPoint3D(gl.from, cam, width, height, basis);
+      const p2 = projectPoint3D(gl.to, cam, width, height, basis);
+      if (!p1.visible || !p2.visible) continue;
+      ctx.moveTo(p1.sx, p1.sy);
+      ctx.lineTo(p2.sx, p2.sy);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
   const corners = isYAxis
     ? [
         projectPoint3D({ x: planeX, y: minY, z: vp.minZ }, cam, width, height, basis),
@@ -493,6 +517,94 @@ function drawVerticalPlane(
     });
   }
   ctx.restore();
+}
+
+function drawPlanSheet3D(
+  ctx: CanvasRenderingContext2D,
+  sheet: PlanSheet3DPrimitive,
+  cam: Camera3D,
+  width: number,
+  height: number,
+  basis: CameraBasis,
+  darkCanvas: boolean,
+  labelCandidates: ScreenLabelCandidate[]
+) {
+  // Thin dashed guide lines linking model footprint corners to floating plan sheet
+  if (sheet.guideLines.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = hexToRgba(sheet.color, 0.38);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    for (const gl of sheet.guideLines) {
+      const p1 = projectPoint3D(gl.from, cam, width, height, basis);
+      const p2 = projectPoint3D(gl.to, cam, width, height, basis);
+      if (!p1.visible || !p2.visible) continue;
+      ctx.moveTo(p1.sx, p1.sy);
+      ctx.lineTo(p2.sx, p2.sy);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // Translucent horizontal sheet plane border
+  const corners = [
+    projectPoint3D({ x: sheet.minX, y: sheet.minY, z: sheet.sheetZ }, cam, width, height, basis),
+    projectPoint3D({ x: sheet.maxX, y: sheet.minY, z: sheet.sheetZ }, cam, width, height, basis),
+    projectPoint3D({ x: sheet.maxX, y: sheet.maxY, z: sheet.sheetZ }, cam, width, height, basis),
+    projectPoint3D({ x: sheet.minX, y: sheet.maxY, z: sheet.sheetZ }, cam, width, height, basis),
+  ];
+  if (corners.every((c) => c.visible)) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(corners[0].sx, corners[0].sy);
+    ctx.lineTo(corners[1].sx, corners[1].sy);
+    ctx.lineTo(corners[2].sx, corners[2].sy);
+    ctx.lineTo(corners[3].sx, corners[3].sy);
+    ctx.closePath();
+    ctx.fillStyle = hexToRgba(sheet.color, darkCanvas ? 0.06 : 0.09);
+    ctx.fill();
+    ctx.strokeStyle = hexToRgba(sheet.color, 0.65);
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([5, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // 2D linework projected onto sheetZ
+  ctx.save();
+  ctx.strokeStyle = hexToRgba(sheet.color, 0.88);
+  ctx.lineWidth = 1.05;
+  ctx.beginPath();
+  for (const seg of sheet.segments) {
+    const p1 = projectPoint3D({ x: seg.x1, y: seg.y1, z: sheet.sheetZ }, cam, width, height, basis);
+    const p2 = projectPoint3D({ x: seg.x2, y: seg.y2, z: sheet.sheetZ }, cam, width, height, basis);
+    if (!p1.visible || !p2.visible) continue;
+    ctx.moveTo(p1.sx, p1.sy);
+    ctx.lineTo(p2.sx, p2.sy);
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  const labelPt = projectPoint3D(
+    { x: (sheet.minX + sheet.maxX) / 2, y: sheet.maxY + 120, z: sheet.sheetZ },
+    cam,
+    width,
+    height,
+    basis
+  );
+  if (labelPt.visible) {
+    const placeLabel = sheet.placement === "sky" ? "上空配置" : "地中配置";
+    labelCandidates.push({
+      x: labelPt.sx,
+      y: labelPt.sy,
+      text: `${sheet.drawingTitle} [${placeLabel}]`,
+      color: sheet.color,
+      kind: "header",
+    });
+  }
 }
 
 /**
@@ -794,19 +906,38 @@ export function renderScene3D(
     }
   }
 
-  // 4. Upright vertical reference planes (Elevations, Sections, Boring logs)
+  // 4. Upright vertical reference planes (Elevations, Sections, Boring logs) + Horizontal floating plan sheets
   const labelCandidates: ScreenLabelCandidate[] = [];
-  for (const vp of scene.verticalPlanes) {
-    drawVerticalPlane(
-      ctx,
-      vp,
-      cam,
-      width,
-      height,
-      basis,
-      opts.darkCanvas,
-      labelCandidates
-    );
+  const sheetsVisible = opts.showDrawingSheets !== false;
+  if (sheetsVisible && opts.showSectionSheets !== false) {
+    for (const vp of scene.verticalPlanes) {
+      if (opts.hiddenSheetIds?.has(vp.id)) continue;
+      drawVerticalPlane(
+        ctx,
+        vp,
+        cam,
+        width,
+        height,
+        basis,
+        opts.darkCanvas,
+        labelCandidates
+      );
+    }
+  }
+  if (sheetsVisible && opts.showPlanSheets !== false && scene.planSheets && scene.planSheets.length > 0) {
+    for (const ps of scene.planSheets) {
+      if (opts.hiddenSheetIds?.has(ps.id)) continue;
+      drawPlanSheet3D(
+        ctx,
+        ps,
+        cam,
+        width,
+        height,
+        basis,
+        opts.darkCanvas,
+        labelCandidates
+      );
+    }
   }
 
   // 4b. Collision-free view / anchor labels with pill backing

@@ -197,8 +197,41 @@ export interface VerticalPlaneSegment3D {
   source?: PrimitiveGeometrySource;
 }
 
+export interface GuideLine3D {
+  from: Vec3;
+  to: Vec3;
+}
+
+export interface PlanSheetSegment3D {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface PlanSheet3DPrimitive {
+  id: string;
+  partId: string;
+  drawingId: string;
+  drawingTitle: string;
+  viewKind: "plan" | "upper_plan";
+  placement: "underground" | "sky";
+  discipline: DrawingDiscipline;
+  floorLabel: string;
+  color: string;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  sheetZ: number;
+  modelRefZ: number;
+  segments: PlanSheetSegment3D[];
+  guideLines: GuideLine3D[];
+}
+
 export interface VerticalPlanePrimitive {
   id: string;
+  partId?: string;
   drawingId: string;
   drawingTitle: string;
   drawingKind: DrawingKind;
@@ -217,6 +250,8 @@ export interface VerticalPlanePrimitive {
   maxY?: number;
   anchorPoint?: Vec3;
   anchorLabel?: string;
+  offsetDistanceMm?: number;
+  guideLines?: GuideLine3D[];
   segments: VerticalPlaneSegment3D[];
 }
 
@@ -233,6 +268,7 @@ export interface GroundReferenceLine3D {
 export interface Scene25D {
   boxes: Box3DPrimitive[];
   verticalPlanes: VerticalPlanePrimitive[];
+  planSheets?: PlanSheet3DPrimitive[];
   groundLines?: GroundReferenceLine3D[];
   nonOrthoAnnotations: NonOrthoAnnotation3D[];
   bounds: Bounds3D;
@@ -768,8 +804,28 @@ export function build25DScene(
 ): Scene25D {
   const boxes: Box3DPrimitive[] = [];
   const verticalPlanes: VerticalPlanePrimitive[] = [];
+  const planSheets: PlanSheet3DPrimitive[] = [];
   const groundLines: GroundReferenceLine3D[] = [];
   const nonOrthoAnnotations: NonOrthoAnnotation3D[] = [];
+
+  type PendingPlanSheet = {
+    id: string;
+    partId: string;
+    drawingId: string;
+    drawingTitle: string;
+    viewKind: "plan" | "upper_plan";
+    placement: "underground" | "sky";
+    discipline: DrawingDiscipline;
+    floorLabel: string;
+    color: string;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    modelRefZ: number;
+    segments: PlanSheetSegment3D[];
+  };
+  const pendingPlanSheets: PendingPlanSheet[] = [];
   let interpolatedCount = 0;
   let totalPartCount = 0;
   let placedPartCount = 0;
@@ -1047,6 +1103,7 @@ export function build25DScene(
           : { x: anchorU, y: offset, z: elevZ };
       verticalPlanes.push({
         id: `vp-${d.id}-${view.id}`,
+        partId: view.id,
         drawingId: `${d.id}:${view.id}`,
         drawingTitle: view.label,
         drawingKind: view.kind === "detail" ? "OTHER" : "SECTION",
@@ -1152,6 +1209,11 @@ export function build25DScene(
     };
 
     const confirmedPlanSegs2D: Segment2DInput[] = [];
+    const sheetSegs2D: PlanSheetSegment3D[] = [];
+    let sheetMinX = Infinity;
+    let sheetMaxX = -Infinity;
+    let sheetMinY = Infinity;
+    let sheetMaxY = -Infinity;
     let defaultConfirmedZMin = Infinity;
     let defaultConfirmedZMax = -Infinity;
     for (const r of confirmedRegions) {
@@ -1164,6 +1226,13 @@ export function build25DScene(
       const wy1 = (seg.y1 - ay) * factor;
       const wx2 = (seg.x2 - ax) * factor;
       const wy2 = (seg.y2 - ay) * factor;
+      if (sheetSegs2D.length < 240) {
+        sheetSegs2D.push({ x1: wx1, y1: wy1, x2: wx2, y2: wy2 });
+      }
+      sheetMinX = Math.min(sheetMinX, wx1, wx2);
+      sheetMaxX = Math.max(sheetMaxX, wx1, wx2);
+      sheetMinY = Math.min(sheetMinY, wy1, wy2);
+      sheetMaxY = Math.max(sheetMaxY, wy1, wy2);
       const confirmed = findConfirmedHeight(wx1, wy1, wx2, wy2);
       if (confirmed) {
         confirmedPlanSegs2D.push({ id: seg.id, x1: wx1, y1: wy1, x2: wx2, y2: wy2 });
@@ -1310,6 +1379,43 @@ export function build25DScene(
         }
         expandBounds(cx - r, cx + r, cy - r, cy + r, 0, 0);
       }
+      sheetMinX = Math.min(sheetMinX, cx - r);
+      sheetMaxX = Math.max(sheetMaxX, cx + r);
+      sheetMinY = Math.min(sheetMinY, cy - r);
+      sheetMaxY = Math.max(sheetMaxY, cy + r);
+      if (sheetSegs2D.length < 232) {
+        const steps = 8;
+        for (let i = 0; i < steps; i++) {
+          const a0 = (Math.PI * 2 * i) / steps;
+          const a1 = (Math.PI * 2 * (i + 1)) / steps;
+          sheetSegs2D.push({
+            x1: cx + Math.cos(a0) * r,
+            y1: cy + Math.sin(a0) * r,
+            x2: cx + Math.cos(a1) * r,
+            y2: cy + Math.sin(a1) * r,
+          });
+        }
+      }
+    }
+
+    if (sheetSegs2D.length > 0 && Number.isFinite(sheetMinX)) {
+      pendingPlanSheets.push({
+        id: `ps-${d.id}-${view.id}`,
+        partId: view.id,
+        drawingId: partOwnerId,
+        drawingTitle: view.label,
+        viewKind: "plan",
+        placement: "underground",
+        discipline: view.discipline,
+        floorLabel: viewInput.floorLabel,
+        color: vDiscMeta.color,
+        minX: sheetMinX,
+        maxX: sheetMaxX,
+        minY: sheetMinY,
+        maxY: sheetMaxY,
+        modelRefZ: Number.isFinite(defaultConfirmedZMin) ? Math.min(0, defaultConfirmedZMin) : 0,
+        segments: sheetSegs2D,
+      });
     }
   }
 
@@ -1379,12 +1485,24 @@ export function build25DScene(
       floorLabel: `GL+${zMin}〜${zMax}`,
     };
     const wallThick = 130;
+    const upperSheetSegs2D: PlanSheetSegment3D[] = [];
+    let uSheetMinX = Infinity;
+    let uSheetMaxX = -Infinity;
+    let uSheetMinY = Infinity;
+    let uSheetMaxY = -Infinity;
 
     for (const seg of cropped.segments) {
       const wx1 = mapX(seg.x1);
       const wy1 = mapY(seg.y1);
       const wx2 = mapX(seg.x2);
       const wy2 = mapY(seg.y2);
+      if (upperSheetSegs2D.length < 240) {
+        upperSheetSegs2D.push({ x1: wx1, y1: wy1, x2: wx2, y2: wy2 });
+      }
+      uSheetMinX = Math.min(uSheetMinX, wx1, wx2);
+      uSheetMaxX = Math.max(uSheetMaxX, wx1, wx2);
+      uSheetMinY = Math.min(uSheetMinY, wy1, wy2);
+      uSheetMaxY = Math.max(uSheetMaxY, wy1, wy2);
       const box = makeSegmentBox(
         `${d.id}:${view.id}:${seg.id}`,
         viewInput,
@@ -1438,6 +1556,183 @@ export function build25DScene(
         zMin,
         zMax
       );
+      uSheetMinX = Math.min(uSheetMinX, cx - r);
+      uSheetMaxX = Math.max(uSheetMaxX, cx + r);
+      uSheetMinY = Math.min(uSheetMinY, cy - r);
+      uSheetMaxY = Math.max(uSheetMaxY, cy + r);
+      if (upperSheetSegs2D.length < 232) {
+        const steps = 8;
+        for (let i = 0; i < steps; i++) {
+          const a0 = (Math.PI * 2 * i) / steps;
+          const a1 = (Math.PI * 2 * (i + 1)) / steps;
+          upperSheetSegs2D.push({
+            x1: cx + Math.cos(a0) * r,
+            y1: cy + Math.sin(a0) * r,
+            x2: cx + Math.cos(a1) * r,
+            y2: cy + Math.sin(a1) * r,
+          });
+        }
+      }
+    }
+
+    if (upperSheetSegs2D.length > 0 && Number.isFinite(uSheetMinX)) {
+      pendingPlanSheets.push({
+        id: `ps-${d.id}-${view.id}`,
+        partId: view.id,
+        drawingId: partOwnerId,
+        drawingTitle: view.label,
+        viewKind: "upper_plan",
+        placement: "sky",
+        discipline: view.discipline,
+        floorLabel: viewInput.floorLabel,
+        color: UPPER_PLAN_WALL_COLOR,
+        minX: uSheetMinX,
+        maxX: uSheetMaxX,
+        minY: uSheetMinY,
+        maxY: uSheetMaxY,
+        modelRefZ: zMax,
+        segments: upperSheetSegs2D,
+      });
+    }
+  }
+
+  // Pass 4: Offset 2D reference drawing sheets OUTSIDE the core 3D model volume with dashed guide lines
+  // (core scene.bounds intentionally kept strictly on building geometry)
+  if (Number.isFinite(minX)) {
+    const coreMinX = minX;
+    const coreMaxX = maxX;
+    const coreMinY = minY;
+    const coreMaxY = maxY;
+    const coreMinZ = minZ;
+    const coreMaxZ = maxZ;
+    const centerX = (coreMinX + coreMaxX) / 2;
+    const centerY = (coreMinY + coreMaxY) / 2;
+    const spanX = Math.max(1000, coreMaxX - coreMinX);
+    const spanY = Math.max(1000, coreMaxY - coreMinY);
+    const spanZ = Math.max(1500, coreMaxZ - coreMinZ);
+    const gapXY = Math.max(800, Math.min(2500, Math.round(Math.max(spanX, spanY) * 0.18)));
+    const gapZ = Math.max(700, Math.min(1800, Math.round(spanZ * 0.35)));
+    const slotStepXY = 450;
+    const slotStepZ = 450;
+
+    const sideCounts: Record<"left" | "right" | "top" | "bottom", number> = {
+      left: 0,
+      right: 0,
+      top: 0,
+      bottom: 0,
+    };
+
+    for (const vp of verticalPlanes) {
+      const isYAxis = vp.orientationAxis === "Y";
+      if (isYAxis) {
+        const origX = vp.planeX ?? (vp.minX + vp.maxX) / 2;
+        const side: "left" | "right" =
+          vp.anchorSide === "left"
+            ? "left"
+            : vp.anchorSide === "right"
+              ? "right"
+              : origX <= centerX
+                ? "left"
+                : "right";
+        const stackIdx = sideCounts[side];
+        sideCounts[side] += 1;
+        const targetX =
+          side === "left"
+            ? coreMinX - gapXY - stackIdx * slotStepXY
+            : coreMaxX + gapXY + stackIdx * slotStepXY;
+        const dx = targetX - origX;
+        const vpMinY = vp.minY ?? vp.planeY;
+        const vpMaxY = vp.maxY ?? vp.planeY;
+        vp.guideLines = [
+          { from: { x: origX, y: vpMinY, z: vp.minZ }, to: { x: targetX, y: vpMinY, z: vp.minZ } },
+          { from: { x: origX, y: vpMaxY, z: vp.minZ }, to: { x: targetX, y: vpMaxY, z: vp.minZ } },
+          { from: { x: origX, y: vpMaxY, z: vp.maxZ }, to: { x: targetX, y: vpMaxY, z: vp.maxZ } },
+        ];
+        if (vp.anchorPoint) {
+          vp.anchorPoint = { ...vp.anchorPoint, x: vp.anchorPoint.x + dx };
+        }
+        vp.segments = vp.segments.map((sg) => ({
+          ...sg,
+          a: { ...sg.a, x: sg.a.x + dx },
+          b: { ...sg.b, x: sg.b.x + dx },
+        }));
+        vp.minX += dx;
+        vp.maxX += dx;
+        vp.planeX = targetX;
+        vp.offsetDistanceMm = Math.round(dx);
+      } else {
+        const origY = vp.planeY;
+        const side: "top" | "bottom" =
+          vp.anchorSide === "top"
+            ? "top"
+            : vp.anchorSide === "bottom"
+              ? "bottom"
+              : origY >= centerY
+                ? "top"
+                : "bottom";
+        const stackIdx = sideCounts[side];
+        sideCounts[side] += 1;
+        const targetY =
+          side === "top"
+            ? coreMaxY + gapXY + stackIdx * slotStepXY
+            : coreMinY - gapXY - stackIdx * slotStepXY;
+        const dy = targetY - origY;
+        vp.guideLines = [
+          { from: { x: vp.minX, y: origY, z: vp.minZ }, to: { x: vp.minX, y: targetY, z: vp.minZ } },
+          { from: { x: vp.maxX, y: origY, z: vp.minZ }, to: { x: vp.maxX, y: targetY, z: vp.minZ } },
+          { from: { x: vp.maxX, y: origY, z: vp.maxZ }, to: { x: vp.maxX, y: targetY, z: vp.maxZ } },
+        ];
+        if (vp.anchorPoint) {
+          vp.anchorPoint = { ...vp.anchorPoint, y: vp.anchorPoint.y + dy };
+        }
+        vp.segments = vp.segments.map((sg) => ({
+          ...sg,
+          a: { ...sg.a, y: sg.a.y + dy },
+          b: { ...sg.b, y: sg.b.y + dy },
+        }));
+        if (vp.minY !== undefined) vp.minY += dy;
+        if (vp.maxY !== undefined) vp.maxY += dy;
+        vp.planeY = targetY;
+        vp.offsetDistanceMm = Math.round(dy);
+      }
+    }
+
+    let undergroundIdx = 0;
+    let skyIdx = 0;
+    for (const ps of pendingPlanSheets) {
+      let sheetZ: number;
+      if (ps.placement === "underground") {
+        sheetZ = Math.min(0, coreMinZ) - gapZ - undergroundIdx * slotStepZ;
+        undergroundIdx += 1;
+      } else {
+        sheetZ = Math.max(0, coreMaxZ) + gapZ + skyIdx * slotStepZ;
+        skyIdx += 1;
+      }
+      const guideLines: GuideLine3D[] = [
+        { from: { x: ps.minX, y: ps.minY, z: ps.modelRefZ }, to: { x: ps.minX, y: ps.minY, z: sheetZ } },
+        { from: { x: ps.maxX, y: ps.minY, z: ps.modelRefZ }, to: { x: ps.maxX, y: ps.minY, z: sheetZ } },
+        { from: { x: ps.maxX, y: ps.maxY, z: ps.modelRefZ }, to: { x: ps.maxX, y: ps.maxY, z: sheetZ } },
+        { from: { x: ps.minX, y: ps.maxY, z: ps.modelRefZ }, to: { x: ps.minX, y: ps.maxY, z: sheetZ } },
+      ];
+      planSheets.push({
+        id: ps.id,
+        partId: ps.partId,
+        drawingId: ps.drawingId,
+        drawingTitle: ps.drawingTitle,
+        viewKind: ps.viewKind,
+        placement: ps.placement,
+        discipline: ps.discipline,
+        floorLabel: ps.floorLabel,
+        color: ps.color,
+        minX: ps.minX,
+        maxX: ps.maxX,
+        minY: ps.minY,
+        maxY: ps.maxY,
+        sheetZ,
+        modelRefZ: ps.modelRefZ,
+        segments: ps.segments,
+        guideLines,
+      });
     }
   }
 
@@ -1447,6 +1742,7 @@ export function build25DScene(
     return {
       boxes: [],
       verticalPlanes: [],
+      planSheets: [],
       groundLines: [],
       nonOrthoAnnotations: [],
       bounds: { minX: -2000, maxX: 2000, minY: -2000, maxY: 2000, minZ: 0, maxZ: 3000 },
@@ -1466,6 +1762,7 @@ export function build25DScene(
   return {
     boxes,
     verticalPlanes,
+    planSheets,
     groundLines,
     nonOrthoAnnotations,
     bounds: { minX, maxX, minY, maxY, minZ, maxZ },
