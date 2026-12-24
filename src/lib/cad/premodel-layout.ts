@@ -278,10 +278,102 @@ export function shiftSavedGridLinesForCropChange(
   return out;
 }
 
+export function allocateProvisionalGridLabel(
+  usedLabels: Set<string>,
+  prefix = "G"
+): string {
+  const safePrefix = (prefix || "G").trim().toUpperCase();
+  let n = 1;
+  while (usedLabels.has(`${safePrefix}${n}`)) {
+    n += 1;
+  }
+  const label = `${safePrefix}${n}`;
+  usedLabels.add(label.toUpperCase());
+  return label;
+}
+
+export function findDuplicateActiveGridLabels(
+  gridLines: ViewGridLine[]
+): Map<string, ViewGridLine[]> {
+  const groups = new Map<string, ViewGridLine[]>();
+  for (const g of gridLines) {
+    if (g.excluded) continue;
+    const norm = g.label.trim().toUpperCase();
+    if (!norm) continue;
+    const list = groups.get(norm);
+    if (list) list.push(g);
+    else groups.set(norm, [g]);
+  }
+  const duplicates = new Map<string, ViewGridLine[]>();
+  for (const [key, list] of groups.entries()) {
+    if (list.length >= 2) duplicates.set(key, list);
+  }
+  return duplicates;
+}
+
+export function dedupeGridLinesInView(
+  view: DrawingViewDefinition,
+  allGridLines: ViewGridLine[]
+): {
+  nextView: DrawingViewDefinition;
+  renamedCount: number;
+  renames: { gridId: string; from: string; to: string }[];
+} {
+  const snapped = ensureSavedGridSnapshot(view, allGridLines);
+  const duplicates = findDuplicateActiveGridLabels(allGridLines);
+  if (duplicates.size === 0) {
+    return { nextView: snapped, renamedCount: 0, renames: [] };
+  }
+
+  const usedLabels = new Set<string>();
+  for (const g of allGridLines) {
+    const norm = g.label.trim().toUpperCase();
+    if (norm) usedLabels.add(norm);
+  }
+
+  const renameMap = new Map<string, string>();
+  const renames: { gridId: string; from: string; to: string }[] = [];
+  for (const list of duplicates.values()) {
+    // Keep starred entry first; otherwise keep first in existing order
+    const ordered = [...list].sort(
+      (a, b) => (b.starred ? 1 : 0) - (a.starred ? 1 : 0)
+    );
+    for (let i = 1; i < ordered.length; i++) {
+      const target = ordered[i];
+      const nextLabel = allocateProvisionalGridLabel(usedLabels, "G");
+      renameMap.set(target.id, nextLabel);
+      renames.push({ gridId: target.id, from: target.label, to: nextLabel });
+    }
+  }
+
+  const nextGridLabels: Record<string, string> = { ...(snapped.gridLabels || {}) };
+  for (const [gridId, label] of renameMap.entries()) {
+    nextGridLabels[gridId] = label;
+  }
+
+  const nextSaved = Array.isArray(snapped.savedGridLines)
+    ? snapped.savedGridLines.map((s) => {
+        const renamed = renameMap.get(s.id);
+        return renamed ? { ...s, label: renamed } : s;
+      })
+    : undefined;
+
+  return {
+    nextView: {
+      ...snapped,
+      gridLabels: nextGridLabels,
+      ...(nextSaved !== undefined ? { savedGridLines: nextSaved } : {}),
+    },
+    renamedCount: renames.length,
+    renames,
+  };
+}
+
 export function buildPromotedGridLineFromEntity(
   cadData: CadDocument,
   view: DrawingViewDefinition,
-  entityId: string
+  entityId: string,
+  existingLabels?: Iterable<string>
 ): ViewGridLine | null {
   const ent = (cadData?.entities || []).find((item) => item.id === entityId);
   if (!ent) return null;
@@ -366,6 +458,28 @@ export function buildPromotedGridLineFromEntity(
     : isStrictHorizontalDelta(dx, dy)
       ? "horizontal"
       : "oblique";
+
+  const usedLabels = new Set<string>();
+  if (existingLabels) {
+    for (const l of existingLabels) {
+      const norm = l.trim().toUpperCase();
+      if (norm) usedLabels.add(norm);
+    }
+  }
+  for (const sg of view.savedGridLines || []) {
+    const norm = sg.label.trim().toUpperCase();
+    if (norm) usedLabels.add(norm);
+  }
+  for (const ov of Object.values(view.gridLabels || {})) {
+    const norm = ov.trim().toUpperCase();
+    if (norm) usedLabels.add(norm);
+  }
+  const rawLabel = segs[0].label?.trim() || "";
+  const finalLabel =
+    rawLabel && !usedLabels.has(rawLabel.toUpperCase())
+      ? rawLabel
+      : allocateProvisionalGridLabel(usedLabels, "G");
+
   return {
     id: `grid-p-${ent.id}`,
     viewId: view.id,
@@ -382,7 +496,7 @@ export function buildPromotedGridLineFromEntity(
     y2,
     midX: (x1 + x2) / 2,
     midY: (y1 + y2) / 2,
-    label: segs[0].label?.trim() || "",
+    label: finalLabel,
     sourceEntityIds: [ent.id],
     isManual: true,
   };
@@ -746,28 +860,20 @@ export function promoteEntityAsNewGridInView(
         return copy;
       });
     } else if (cadData) {
-      const built = buildPromotedGridLineFromEntity(cadData, rest, entityId);
+      const existingLabels = [
+        ...view.savedGridLines.map((s) => s.label),
+        ...Object.values(view.gridLabels || {}),
+      ];
+      const built = buildPromotedGridLineFromEntity(
+        cadData,
+        rest,
+        entityId,
+        existingLabels
+      );
       if (built) {
-        const prefix =
-          built.orientation === "vertical"
-            ? "X"
-            : built.orientation === "horizontal"
-              ? "Y"
-              : "G";
-        const usedLabels = new Set(
-          view.savedGridLines.map((s) => s.label.trim().toUpperCase())
-        );
-        let label = built.label.trim();
-        if (!label) {
-          let n =
-            view.savedGridLines.filter((s) => s.orientation === built.orientation)
-              .length + 1;
-          while (usedLabels.has(`${prefix}${n}`)) n += 1;
-          label = `${prefix}${n}`;
-        }
         rest.savedGridLines = [
           ...view.savedGridLines,
-          ...buildSavedGridLinesSnapshot([{ ...built, label }]),
+          ...buildSavedGridLinesSnapshot([built]),
         ];
       }
     }
@@ -1005,31 +1111,10 @@ export function resolveGridTabEntitySets(
 }
 
 interface GridLabelTextPoint {
+  id: string;
   x: number;
   y: number;
   label: string;
-}
-
-function findNearbyGridLabelText(
-  labels: GridLabelTextPoint[],
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  tol: number
-): string | null {
-  let bestDist = tol;
-  let bestLabel: string | null = null;
-  for (const item of labels) {
-    const d1 = Math.hypot(item.x - x1, item.y - y1);
-    const d2 = Math.hypot(item.x - x2, item.y - y2);
-    const d = Math.min(d1, d2);
-    if (d <= bestDist) {
-      bestDist = d;
-      bestLabel = item.label;
-    }
-  }
-  return bestLabel;
 }
 
 function mergeOrthogonalFrags(
@@ -1047,7 +1132,9 @@ function mergeOrthogonalFrags(
   // Only join collinear segments on essentially the exact same coordinate axis (no proximity merge of distinct parallel lines!)
   const COINCIDENT_AXIS_TOL = 1.0;
   const { width, height, minX, minY, gridLabelTexts, excludeObliques } = opts;
-  const labelTol = Math.max(350, Math.min(width, height) * 0.12);
+  // Strict distance cap so a single Y1/X1 text never leaks onto parallel lines 1,900mm+ away
+  const labelTol = Math.min(1200, Math.max(350, Math.min(width, height) * 0.08));
+  const perpTol = Math.min(600, labelTol * 0.65);
 
   type Cluster = {
     posSum: number;
@@ -1067,7 +1154,7 @@ function mergeOrthogonalFrags(
   const obliques: (RawGridFrag & {
     len: number;
     hasEndpointLabel: boolean;
-    matchedLabel?: string;
+    label?: string;
     spanRatio: number;
   })[] = [];
 
@@ -1134,63 +1221,122 @@ function mergeOrthogonalFrags(
       const len = Math.hypot(frag.x2 - frag.x1, frag.y2 - frag.y1);
       const spanRatio = len / Math.max(1, Math.min(width, height));
       if (spanRatio >= 0.25) {
-        const matchedLabel = findNearbyGridLabelText(
-          gridLabelTexts,
-          minX + frag.x1,
-          minY + frag.y1,
-          minX + frag.x2,
-          minY + frag.y2,
-          labelTol
-        );
         obliques.push({
           ...frag,
           len,
           spanRatio,
-          hasEndpointLabel: matchedLabel !== null,
-          matchedLabel: matchedLabel || undefined,
+          hasEndpointLabel: false,
+          label: frag.explicitLabel?.trim() || undefined,
         });
       }
     }
   }
 
-  // Condition 2 (length ratio >= 25% of crop span) + Condition 3 (endpoint label match)
+  // Condition 2: length ratio >= 25% of crop span
   const validVerts = verts.filter((c) => {
     c.spanRatio = (c.maxSpan - c.minSpan) / Math.max(1, height);
-    if (c.spanRatio < 0.25) return false;
-    const x = c.posSum / c.count;
-    const matched = findNearbyGridLabelText(
-      gridLabelTexts,
-      minX + x,
-      minY + c.minSpan,
-      minX + x,
-      minY + c.maxSpan,
-      labelTol
-    );
-    if (matched) {
-      c.hasEndpointLabel = true;
-      if (!c.label) c.label = matched;
-    }
-    return true;
+    return c.spanRatio >= 0.25;
   });
 
   const validHorizs = horizs.filter((c) => {
     c.spanRatio = (c.maxSpan - c.minSpan) / Math.max(1, width);
-    if (c.spanRatio < 0.25) return false;
-    const y = c.posSum / c.count;
-    const matched = findNearbyGridLabelText(
-      gridLabelTexts,
-      minX + c.minSpan,
-      minY + y,
-      minX + c.maxSpan,
-      minY + y,
-      labelTol
-    );
-    if (matched) {
-      c.hasEndpointLabel = true;
-      if (!c.label) c.label = matched;
-    }
-    return true;
+    return c.spanRatio >= 0.25;
   });
+
+  // Condition 3: Global greedy nearest-pair 1-to-1 matching (1 text entity = at most 1 grid line)
+  type MatchTarget = {
+    label?: string;
+    hasEndpointLabel: boolean;
+  };
+  type MatchPair = {
+    candKey: string;
+    target: MatchTarget;
+    textIdx: number;
+    label: string;
+    dist: number;
+  };
+
+  const usedAssignedLabels = new Set<string>();
+  const registerExplicitLabel = (target: MatchTarget) => {
+    const raw = target.label?.trim();
+    if (!raw) return;
+    const norm = raw.toUpperCase();
+    if (usedAssignedLabels.has(norm)) {
+      target.label = undefined;
+    } else {
+      usedAssignedLabels.add(norm);
+    }
+  };
+  for (const c of validVerts) registerExplicitLabel(c);
+  for (const c of validHorizs) registerExplicitLabel(c);
+  for (const f of obliques) registerExplicitLabel(f);
+
+  const pairs: MatchPair[] = [];
+  validVerts.forEach((c, idx) => {
+    if (c.label?.trim()) return;
+    const wx = minX + c.posSum / c.count;
+    const wy1 = minY + c.minSpan;
+    const wy2 = minY + c.maxSpan;
+    gridLabelTexts.forEach((item, textIdx) => {
+      if (Math.abs(item.x - wx) > perpTol) return;
+      const dist = Math.min(
+        Math.hypot(item.x - wx, item.y - wy1),
+        Math.hypot(item.x - wx, item.y - wy2)
+      );
+      if (dist <= labelTol) {
+        pairs.push({ candKey: `v-${idx}`, target: c, textIdx, label: item.label, dist });
+      }
+    });
+  });
+
+  validHorizs.forEach((c, idx) => {
+    if (c.label?.trim()) return;
+    const wy = minY + c.posSum / c.count;
+    const wx1 = minX + c.minSpan;
+    const wx2 = minX + c.maxSpan;
+    gridLabelTexts.forEach((item, textIdx) => {
+      if (Math.abs(item.y - wy) > perpTol) return;
+      const dist = Math.min(
+        Math.hypot(item.x - wx1, item.y - wy),
+        Math.hypot(item.x - wx2, item.y - wy)
+      );
+      if (dist <= labelTol) {
+        pairs.push({ candKey: `h-${idx}`, target: c, textIdx, label: item.label, dist });
+      }
+    });
+  });
+
+  obliques.forEach((f, idx) => {
+    if (f.label?.trim()) return;
+    const wx1 = minX + f.x1;
+    const wy1 = minY + f.y1;
+    const wx2 = minX + f.x2;
+    const wy2 = minY + f.y2;
+    gridLabelTexts.forEach((item, textIdx) => {
+      const dist = Math.min(
+        Math.hypot(item.x - wx1, item.y - wy1),
+        Math.hypot(item.x - wx2, item.y - wy2)
+      );
+      if (dist <= labelTol) {
+        pairs.push({ candKey: `o-${idx}`, target: f, textIdx, label: item.label, dist });
+      }
+    });
+  });
+
+  pairs.sort((a, b) => a.dist - b.dist);
+  const usedTextIndices = new Set<number>();
+  const assignedCandKeys = new Set<string>();
+  for (const pair of pairs) {
+    if (usedTextIndices.has(pair.textIdx)) continue;
+    if (assignedCandKeys.has(pair.candKey)) continue;
+    const norm = pair.label.trim().toUpperCase();
+    if (!norm || usedAssignedLabels.has(norm)) continue;
+    pair.target.label = pair.label.trim();
+    pair.target.hasEndpointLabel = true;
+    usedTextIndices.add(pair.textIdx);
+    assignedCandKeys.add(pair.candKey);
+    usedAssignedLabels.add(norm);
+  }
 
   const hasPriorityMatch =
     validVerts.some((c) => c.hasGridLayer || c.hasEndpointLabel) ||
@@ -1203,7 +1349,8 @@ function mergeOrthogonalFrags(
         ? c.hasGridLayer || c.hasEndpointLabel
         : c.isGenericUnnamedLayer && c.spanRatio >= 0.55
     )
-    .sort((a, b) => a.posSum / a.count - b.posSum / b.count);
+    .sort((a, b) => a.posSum / a.count - b.posSum / b.count)
+    .slice(0, 120);
 
   const filteredHorizs = validHorizs
     .filter((c) =>
@@ -1211,17 +1358,57 @@ function mergeOrthogonalFrags(
         ? c.hasGridLayer || c.hasEndpointLabel
         : c.isGenericUnnamedLayer && c.spanRatio >= 0.55
     )
-    .sort((a, b) => a.posSum / a.count - b.posSum / b.count);
+    .sort((a, b) => a.posSum / a.count - b.posSum / b.count)
+    .slice(0, 120);
 
-  const filteredObliques = obliques.filter((f) =>
-    hasPriorityMatch
-      ? f.hasGridLayer || f.hasEndpointLabel
-      : f.isGenericUnnamedLayer && f.spanRatio >= 0.55
-  );
+  const filteredObliques = excludeObliques
+    ? []
+    : obliques
+        .filter((f) =>
+          hasPriorityMatch
+            ? f.hasGridLayer || f.hasEndpointLabel
+            : f.isGenericUnnamedLayer && f.spanRatio >= 0.55
+        )
+        .slice(0, 32);
+
+  // Reserve all valid matched/explicit labels first, then assign unique provisional G1, G2, ... to unmatched lines
+  const finalUsedLabels = new Set<string>();
+  const resolveUniqueLabel = (raw?: string): string => {
+    const trimmed = raw?.trim() || "";
+    if (trimmed && !finalUsedLabels.has(trimmed.toUpperCase())) {
+      finalUsedLabels.add(trimmed.toUpperCase());
+      return trimmed;
+    }
+    return allocateProvisionalGridLabel(finalUsedLabels, "G");
+  };
+  for (const c of filteredVerts) {
+    const trimmed = c.label?.trim();
+    if (trimmed && !finalUsedLabels.has(trimmed.toUpperCase())) {
+      finalUsedLabels.add(trimmed.toUpperCase());
+    } else if (trimmed) {
+      c.label = undefined;
+    }
+  }
+  for (const c of filteredHorizs) {
+    const trimmed = c.label?.trim();
+    if (trimmed && !finalUsedLabels.has(trimmed.toUpperCase())) {
+      finalUsedLabels.add(trimmed.toUpperCase());
+    } else if (trimmed) {
+      c.label = undefined;
+    }
+  }
+  for (const f of filteredObliques) {
+    const trimmed = f.label?.trim();
+    if (trimmed && !finalUsedLabels.has(trimmed.toUpperCase())) {
+      finalUsedLabels.add(trimmed.toUpperCase());
+    } else if (trimmed) {
+      f.label = undefined;
+    }
+  }
 
   const out: ViewGridLine[] = [];
 
-  filteredVerts.slice(0, 120).forEach((c, idx) => {
+  filteredVerts.forEach((c, idx) => {
     const x = c.posSum / c.count;
     out.push({
       id: `grid-v-${idx}`,
@@ -1234,12 +1421,12 @@ function mergeOrthogonalFrags(
       y2: c.maxSpan,
       midX: x,
       midY: (c.minSpan + c.maxSpan) / 2,
-      label: c.label?.trim() || `X${idx + 1}`,
+      label: c.label?.trim() || resolveUniqueLabel(undefined),
       sourceEntityIds: Array.from(c.entityIds),
     });
   });
 
-  filteredHorizs.slice(0, 120).forEach((c, idx) => {
+  filteredHorizs.forEach((c, idx) => {
     const y = c.posSum / c.count;
     out.push({
       id: `grid-h-${idx}`,
@@ -1252,29 +1439,27 @@ function mergeOrthogonalFrags(
       y2: y,
       midX: (c.minSpan + c.maxSpan) / 2,
       midY: y,
-      label: c.label?.trim() || `Y${idx + 1}`,
+      label: c.label?.trim() || resolveUniqueLabel(undefined),
       sourceEntityIds: Array.from(c.entityIds),
     });
   });
 
-  if (!excludeObliques) {
-    filteredObliques.slice(0, 32).forEach((f, idx) => {
-      out.push({
-        id: `grid-o-${idx}`,
-        viewId,
-        orientation: "oblique",
-        posOnAxis: Math.hypot((f.x1 + f.x2) / 2, (f.y1 + f.y2) / 2),
-        x1: f.x1,
-        y1: f.y1,
-        x2: f.x2,
-        y2: f.y2,
-        midX: (f.x1 + f.x2) / 2,
-        midY: (f.y1 + f.y2) / 2,
-        label: f.explicitLabel?.trim() || f.matchedLabel || `G${idx + 1}`,
-        sourceEntityIds: [f.entityId],
-      });
+  filteredObliques.forEach((f, idx) => {
+    out.push({
+      id: `grid-o-${idx}`,
+      viewId,
+      orientation: "oblique",
+      posOnAxis: Math.hypot((f.x1 + f.x2) / 2, (f.y1 + f.y2) / 2),
+      x1: f.x1,
+      y1: f.y1,
+      x2: f.x2,
+      y2: f.y2,
+      midX: (f.x1 + f.x2) / 2,
+      midY: (f.y1 + f.y2) / 2,
+      label: f.label?.trim() || resolveUniqueLabel(undefined),
+      sourceEntityIds: [f.entityId],
     });
-  }
+  });
 
   return out;
 }
@@ -1347,7 +1532,7 @@ export function extractPreModelViewGeometry(
       }
       const norm = normalizeGridLabelText(ent.text || "");
       if (norm) {
-        gridLabelTexts.push({ x: tx, y: ty, label: norm });
+        gridLabelTexts.push({ id: ent.id, x: tx, y: ty, label: norm });
       }
     }
   }
@@ -1577,30 +1762,22 @@ export function extractPreModelViewGeometry(
         excludeObliques: excludeObliqueGrids,
       });
 
-  const usedLabels = new Set(
-    baseGridLines.map((g) => g.label.trim().toUpperCase())
-  );
-  let nextX = baseGridLines.filter((g) => g.orientation === "vertical").length + 1;
-  let nextY = baseGridLines.filter((g) => g.orientation === "horizontal").length + 1;
-  let nextG = baseGridLines.filter((g) => g.orientation === "oblique").length + 1;
+  const labelOverrides = view.gridLabels || {};
+  const usedLabels = new Set<string>();
+  for (const g of baseGridLines) {
+    const eff = (labelOverrides[g.id]?.trim() || g.label.trim()).toUpperCase();
+    if (eff) usedLabels.add(eff);
+  }
   const finalizedPromoted = promotedGridLines.map((pg) => {
-    if (pg.label) return pg;
-    let label = "";
-    if (pg.orientation === "vertical") {
-      while (usedLabels.has(`X${nextX}`)) nextX += 1;
-      label = `X${nextX++}`;
-    } else if (pg.orientation === "horizontal") {
-      while (usedLabels.has(`Y${nextY}`)) nextY += 1;
-      label = `Y${nextY++}`;
-    } else {
-      while (usedLabels.has(`G${nextG}`)) nextG += 1;
-      label = `G${nextG++}`;
+    const raw = pg.label.trim();
+    if (raw && !usedLabels.has(raw.toUpperCase())) {
+      usedLabels.add(raw.toUpperCase());
+      return { ...pg, label: raw };
     }
-    usedLabels.add(label);
+    const label = allocateProvisionalGridLabel(usedLabels, "G");
     return { ...pg, label };
   });
 
-  const labelOverrides = view.gridLabels || {};
   const starredSet = new Set(view.starredGridIds || []);
   const allGridLines = [...baseGridLines, ...finalizedPromoted].map((g) => {
     const override = labelOverrides[g.id]?.trim();

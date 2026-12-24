@@ -20,7 +20,7 @@ export const FOUR_CATEGORY_LABELS: Record<FourPlanCategory, string> = {
 };
 
 export const SELF_SERVICE_SUPPORT_POLICY_TEXT =
-  "個別サポートは大手法人契約を除き非対応となっております（FAQおよび自動操作マニュアル・AIガイド対応のみ）。";
+  "個別サポートは上位契約を除き非対応となっております（FAQおよび自動操作マニュアル、AIガイド対応のみ）。";
 
 /**
  * 当面の間、価格表示と有料プラン（個人有料・法人プラン）の新規申込を停止し、

@@ -583,7 +583,7 @@ export function LanguageThemeControls() {
   const { language, setLanguage, theme, setTheme, t } = useAppPreferences();
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2 shrink-0">
       <select
         aria-label="Language selector"
         value={language}
@@ -597,13 +597,13 @@ export function LanguageThemeControls() {
         ))}
       </select>
 
-      <div className="inline-flex rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
+      <div className="inline-flex shrink-0 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-xs">
         {(["light", "dark", "system"] as const).map((mode) => (
           <button
             key={mode}
             type="button"
             onClick={() => setTheme(mode)}
-            className={`rounded px-2 py-0.5 font-medium transition ${
+            className={`whitespace-nowrap rounded px-2 py-0.5 font-medium transition ${
               theme === mode
                 ? "bg-blue-600 text-white"
                 : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"

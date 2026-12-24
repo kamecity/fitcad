@@ -6,7 +6,7 @@ import { SELF_SERVICE_SUPPORT_POLICY_TEXT } from "@/lib/plans";
 export const metadata: Metadata = {
   title: "よくある質問（FAQ） | FitCAD",
   description:
-    "FitCADの料金プラン、干渉チェック回数制限、QR図面共有、解約、法人メンバー管理、動作環境に関するよくある質問",
+    "FitCADの料金プラン、干渉チェック回数制限、QR図面共有、解約、メンバー管理、動作環境に関するよくある質問",
 };
 
 interface FaqCategory {
@@ -20,11 +20,11 @@ const FAQ_SECTIONS: FaqCategory[] = [
     items: [
       {
         q: "現在利用できるプランは何ですか？無料プランに試用期間の制限はありますか？",
-        a: "現在は無料プラン（登録図面10枚 / 保管容量10MB / 干渉チェック月5回）のみご提供しており、期間制限やクレジットカード登録なしで継続してご利用いただけます。",
+        a: "現在は無料プランのみご提供しており、期間制限やクレジットカード登録なしで継続してご利用いただけます（上限の最新数値は料金プランページをご確認ください）。",
       },
       {
-        q: "個人向けの有料プラン（広告非表示や上位容量）や法人プランはいつから申し込めますか？",
-        a: "個人広告非表示プラン、個人上位プラン、および法人プランは現在準備中（近日公開）です。受付開始時はプランページおよびアプリ内でお知らせいたします。",
+        q: "有料プラン（広告非表示や上位容量、メンバー追加オプション等）はいつから申し込めますか？",
+        a: "各有料プランおよびオプションは現在準備中（近日公開）です。受付開始時はプランページおよびアプリ内でお知らせいたします。",
       },
     ],
   },
@@ -87,7 +87,7 @@ export default function FaqPage() {
           よくある質問（FAQ）
         </h1>
         <p className="text-sm text-slate-600 dark:text-slate-300">
-          料金プラン、干渉チェック、QR図面共有、法人メンバー管理に関する代表的な質問をまとめています。ログイン後は画面上部の「マニュアル」から全作図ツールの自動生成操作マニュアルも閲覧できます。
+          料金プラン、干渉チェック、QR図面共有、メンバー管理に関する代表的な質問をまとめています。ログイン後は画面上部の「マニュアル」から全作図ツールの自動生成操作マニュアルも閲覧できます。
         </p>
       </div>
 
@@ -122,7 +122,7 @@ export default function FaqPage() {
 
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-wrap items-center justify-between gap-4">
         <div className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
-          無料プラン（10図面 / 10MB）で2D作図、DXF形式とJWW形式の入出力、干渉チェックをお試しいただけます。
+          無料プランで2D作図、DXF形式とJWW形式の入出力、干渉チェックをお試しいただけます。
         </div>
         <div className="flex items-center gap-3">
           <Link
@@ -135,7 +135,7 @@ export default function FaqPage() {
             href="/login"
             className="rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 text-xs font-bold"
           >
-            無料で始める（10図面 / 10MB）
+            無料で始める
           </Link>
         </div>
       </div>

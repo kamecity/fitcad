@@ -17,11 +17,14 @@ import {
   type DrawingViewDefinition,
 } from "../src/lib/cad/drawing-views";
 import {
+  buildPromotedGridLineFromEntity,
   buildSavedGridLinesSnapshot,
+  dedupeGridLinesInView,
   ensureSavedGridSnapshot,
   excludeGridLinesFromView,
   excludeNonStarredGridLinesFromView,
   extractPreModelViewGeometry,
+  findDuplicateActiveGridLabels,
   findGridLineForEntity,
   isGridLineExcluded,
   isObliqueEntityInGridTab,
@@ -530,10 +533,13 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     ...makeDoc([
       // X1, X2 vertical center lines (multi-entity for X2 to verify full cluster sync)
       { id: "jww-ent-x1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1000, y: 0 }, p2: { x: 1000, y: 6000 } },
+      { id: "jww-ent-x1-text", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: 1000, y: -200 }, text: "X1", fontSize: 180 },
       { id: "jww-ent-x2a", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 4000, y: 0 }, p2: { x: 4000, y: 3000 } },
       { id: "jww-ent-x2b", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 4000, y: 3000 }, p2: { x: 4000, y: 6000 } },
+      { id: "jww-ent-x2-text", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: 4000, y: -200 }, text: "X2", fontSize: 180 },
       // Y1, Y2 horizontal center lines
       { id: "jww-ent-y1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 1000 }, p2: { x: 6000, y: 1000 } },
+      { id: "jww-ent-y1-text", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: -200, y: 1000 }, text: "Y1", fontSize: 180 },
       { id: "jww-ent-y2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 4000 }, p2: { x: 6000, y: 4000 } },
       // Round label circle + text near Y2 endpoint
       { id: "jww-ent-y2-circle", type: "circle", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "solid", center: { x: -200, y: 4000 }, radius: 180 },
@@ -616,9 +622,13 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   const gridDoc = {
     ...makeDoc([
       { id: "g-x1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1000, y: 0 }, p2: { x: 1000, y: 5000 } },
+      { id: "g-x1-t", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: 1000, y: -150 }, text: "X1", fontSize: 180 },
       { id: "g-x2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 3000, y: 0 }, p2: { x: 3000, y: 5000 } },
+      { id: "g-x2-t", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: 3000, y: -150 }, text: "X2", fontSize: 180 },
       { id: "g-y1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 1000 }, p2: { x: 5000, y: 1000 } },
+      { id: "g-y1-t", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: -150, y: 1000 }, text: "Y1", fontSize: 180 },
       { id: "g-y2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 3000 }, p2: { x: 5000, y: 3000 } },
+      { id: "g-y2-t", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: -150, y: 3000 }, text: "Y2", fontSize: 180 },
     ] as CadEntity[]),
     layers: [
       { id: "layer-grid", name: "通り芯", color: "#00ffff", visible: true, locked: false, lineWidth: 1, lineStyle: "center" },
@@ -677,13 +687,21 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   const manyGridDoc = {
     ...makeDoc([
       { id: "ent-x1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 1000, y: 0 }, p2: { x: 1000, y: 5000 } },
+      { id: "ent-x1-t", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: 1000, y: -150 }, text: "X1", fontSize: 180 },
       { id: "ent-x2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 2000, y: 0 }, p2: { x: 2000, y: 5000 } },
+      { id: "ent-x2-t", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: 2000, y: -150 }, text: "X2", fontSize: 180 },
       { id: "ent-x3", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 3000, y: 0 }, p2: { x: 3000, y: 5000 } },
+      { id: "ent-x3-t", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: 3000, y: -150 }, text: "X3", fontSize: 180 },
       { id: "ent-x4", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 4000, y: 0 }, p2: { x: 4000, y: 5000 } },
+      { id: "ent-x4-t", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: 4000, y: -150 }, text: "X4", fontSize: 180 },
       { id: "ent-x5", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 5000, y: 0 }, p2: { x: 5000, y: 5000 } },
+      { id: "ent-x5-t", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: 5000, y: -150 }, text: "X5", fontSize: 180 },
       { id: "ent-y1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 1000 }, p2: { x: 6000, y: 1000 } },
+      { id: "ent-y1-t", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: -150, y: 1000 }, text: "Y1", fontSize: 180 },
       { id: "ent-y2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 2500 }, p2: { x: 6000, y: 2500 } },
+      { id: "ent-y2-t", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: -150, y: 2500 }, text: "Y2", fontSize: 180 },
       { id: "ent-y3", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 4000 }, p2: { x: 6000, y: 4000 } },
+      { id: "ent-y3-t", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: -150, y: 4000 }, text: "Y3", fontSize: 180 },
       // Shared polyline covering both X1 (x=1000) and Y1 (y=1000)
       {
         id: "poly-shared",
@@ -983,6 +1001,108 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     ["st-pass-layer", "st-pass-label"]
   );
   assert.equal(geoStrict.allGridLines[1].label, "X3", "nearby endpoint text must be picked up as label");
+}
+
+// 11. Grid label uniqueness (1-to-1 text consumption, distance cap, provisional G1/G2 numbering, saved duplicate detection & dedupe)
+{
+  // 11a. Distant parallel lines (1,900mm & 4,300mm away) must NEVER steal the single "Y1" label
+  const doc11Far = {
+    ...makeDoc([
+      { id: "f11-y1", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 1000 }, p2: { x: 30000, y: 1000 } },
+      { id: "f11-y2", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 2900 }, p2: { x: 30000, y: 2900 } },
+      { id: "f11-y3", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 5300 }, p2: { x: 30000, y: 5300 } },
+      { id: "f11-txt", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: -200, y: 1000 }, text: "Y1", fontSize: 200 },
+    ] as CadEntity[]),
+    layers: [
+      { id: "layer-grid", name: "02_通り芯", color: "#00ffff", visible: true, locked: false, lineWidth: 1, lineStyle: "center" },
+    ],
+  } as unknown as CadDocument;
+
+  const view11Far: DrawingViewDefinition = {
+    ...makePlanPart("vp-11-far", "d11", "重複解消検証", "GROUND", true),
+    cropBounds: { x: -1000, y: -1000, width: 40000, height: 20000 },
+  };
+  const geo11Far = extractPreModelViewGeometry(doc11Far, view11Far);
+  assert.equal(geo11Far.allGridLines.length, 3);
+  assert.deepEqual(
+    geo11Far.allGridLines.map((g) => g.label),
+    ["Y1", "G1", "G2"],
+    "single Y1 text must only bind to nearest line; distant 1,900mm/4,300mm lines must get G1/G2"
+  );
+  assert.equal(findDuplicateActiveGridLabels(geo11Far.gridLines).size, 0);
+
+  // Close parallel lines (both within tolerance of a single "Y1" text): ONLY the closer one consumes "Y1"
+  const doc11Close = {
+    ...makeDoc([
+      { id: "c11-a", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 1000 }, p2: { x: 6000, y: 1000 } },
+      { id: "c11-b", type: "line", layerId: "layer-grid", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 1300 }, p2: { x: 6000, y: 1300 } },
+      { id: "c11-txt", type: "text", layerId: "layer-grid", color: "#00ffff", position: { x: -100, y: 1020 }, text: "Y1", fontSize: 180 },
+    ] as CadEntity[]),
+    layers: [
+      { id: "layer-grid", name: "02_通り芯", color: "#00ffff", visible: true, locked: false, lineWidth: 1, lineStyle: "center" },
+    ],
+  } as unknown as CadDocument;
+
+  const view11Close: DrawingViewDefinition = {
+    ...makePlanPart("vp-11-close", "d11c", "近接1対1検証", "GROUND", true),
+    cropBounds: { x: -500, y: -500, width: 7000, height: 4000 },
+  };
+  const geo11Close = extractPreModelViewGeometry(doc11Close, view11Close);
+  assert.deepEqual(
+    geo11Close.allGridLines.map((g) => g.label),
+    ["Y1", "G1"],
+    "only the closest line may consume the Y1 text entity"
+  );
+
+  // 11b. Manual promotion (buildPromotedGridLineFromEntity / promoteEntityAsNewGridInView) avoids collisions
+  const doc11Prom = {
+    ...doc11Close,
+    entities: [
+      ...doc11Close.entities,
+      { id: "p11-unlabeled", type: "line", layerId: "layer-design", color: "#ffffff", lineWidth: 1, lineStyle: "solid", p1: { x: 0, y: 2500 }, p2: { x: 6000, y: 2500 } },
+      { id: "p11-collide", type: "gridAxis", layerId: "layer-design", color: "#00ffff", lineWidth: 1, lineStyle: "center", p1: { x: 0, y: 3000 }, p2: { x: 6000, y: 3000 }, label: "Y1" },
+    ] as CadEntity[],
+  } as unknown as CadDocument;
+
+  const snapped11 = ensureSavedGridSnapshot(view11Close, geo11Close.allGridLines);
+  const builtUnlabeled = buildPromotedGridLineFromEntity(doc11Prom, snapped11, "p11-unlabeled");
+  assert.equal(builtUnlabeled?.label, "G2", "manual promote must allocate next free provisional label G2");
+  const prom1 = promoteEntityAsNewGridInView(snapped11, "p11-unlabeled", doc11Prom);
+  const prom2 = promoteEntityAsNewGridInView(prom1.nextView, "p11-collide", doc11Prom);
+  const geoProm2 = extractPreModelViewGeometry(doc11Prom, prom2.nextView);
+  assert.equal(
+    geoProm2.gridLines.find((g) => g.id === "grid-p-p11-unlabeled")?.label,
+    "G2"
+  );
+  assert.equal(
+    geoProm2.gridLines.find((g) => g.id === "grid-p-p11-collide")?.label,
+    "G3",
+    "colliding gridAxis raw label Y1 must be bumped to G3"
+  );
+  assert.equal(findDuplicateActiveGridLabels(geoProm2.gridLines).size, 0);
+
+  // 11c. Saved snapshot duplicate detection & one-click auto-rename (preserving starred)
+  const dupSavedView: DrawingViewDefinition = {
+    ...view11Close,
+    savedGridLines: [
+      { id: "dup-1", orientation: "horizontal", posOnAxis: 1000, x1: 0, y1: 1000, x2: 6000, y2: 1000, midX: 3000, midY: 1000, label: "Y1" },
+      { id: "dup-2", orientation: "horizontal", posOnAxis: 2000, x1: 0, y1: 2000, x2: 6000, y2: 2000, midX: 3000, midY: 2000, label: "Y1", starred: true },
+      { id: "dup-3", orientation: "horizontal", posOnAxis: 3000, x1: 0, y1: 3000, x2: 6000, y2: 3000, midX: 3000, midY: 3000, label: "Y1" },
+      { id: "exist-g1", orientation: "vertical", posOnAxis: 500, x1: 500, y1: 0, x2: 500, y2: 3500, midX: 500, midY: 1750, label: "G1" },
+    ],
+  };
+  const geoDup = extractPreModelViewGeometry(doc11Close, dupSavedView);
+  const dupMap = findDuplicateActiveGridLabels(geoDup.gridLines);
+  assert.equal(dupMap.size, 1);
+  assert.equal(dupMap.get("Y1")?.length, 3);
+
+  const deduped = dedupeGridLinesInView(dupSavedView, geoDup.allGridLines);
+  assert.equal(deduped.renamedCount, 2);
+  const geoDeduped = extractPreModelViewGeometry(doc11Close, deduped.nextView);
+  assert.equal(findDuplicateActiveGridLabels(geoDeduped.gridLines).size, 0);
+  assert.equal(geoDeduped.gridLines.find((g) => g.id === "dup-2")?.label, "Y1", "starred grid keeps original label");
+  assert.equal(geoDeduped.gridLines.find((g) => g.id === "dup-1")?.label, "G2", "must skip existing G1");
+  assert.equal(geoDeduped.gridLines.find((g) => g.id === "dup-3")?.label, "G3");
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

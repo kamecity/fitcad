@@ -55,10 +55,12 @@ import {
 } from "@/lib/cad/drawing-views";
 import {
   buildSavedGridLinesSnapshot,
+  dedupeGridLinesInView,
   ensureSavedGridSnapshot,
   excludeGridLinesFromView,
   excludeNonStarredGridLinesFromView,
   extractPreModelViewGeometry,
+  findDuplicateActiveGridLabels,
   findGridLineForEntity,
   isObliqueEntityInGridTab,
   promoteEntityAsNewGridInView,
@@ -454,6 +456,9 @@ export function DrawingViewExtractorModal({
   const [focusedGridId, setFocusedGridId] = useState<string | null>(null);
   const [excludeGridCircles, setExcludeGridCircles] = useState<boolean>(true);
   const [excludeGridObliques, setExcludeGridObliques] = useState<boolean>(true);
+  const [gridLabelDrafts, setGridLabelDrafts] = useState<
+    Record<string, { value: string; error: string }>
+  >({});
   const gridRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   const [saving, setSaving] = useState(false);
@@ -545,6 +550,29 @@ export function DrawingViewExtractorModal({
     () => allGridLinesForSelected.filter((g) => g.excluded),
     [allGridLinesForSelected]
   );
+
+  const duplicateActiveGridMap = useMemo(
+    () => findDuplicateActiveGridLabels(activeGridLinesForSelected),
+    [activeGridLinesForSelected]
+  );
+
+  const duplicateActiveLabels = useMemo(
+    () => Array.from(duplicateActiveGridMap.values()).map((list) => list[0].label),
+    [duplicateActiveGridMap]
+  );
+
+  const clearDraftsForView = useCallback((viewId: string) => {
+    const prefix = `${viewId}::`;
+    setGridLabelDrafts((prev) => {
+      let changed = false;
+      const next: Record<string, { value: string; error: string }> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (k.startsWith(prefix)) changed = true;
+        else next[k] = v;
+      }
+      return changed ? next : prev;
+    });
+  }, []);
 
   const gridTabEntitySets = useMemo(() => {
     if (!selectedView || !drawing.cadData || rightTab !== "grid") {
@@ -1354,8 +1382,9 @@ export function DrawingViewExtractorModal({
     }));
     setCleanupSelectedIds(new Set());
     setPickedEntity(null);
+    clearDraftsForView(selectedView.id);
     setNotice("直前の選別操作を元に戻しました。");
-  }, [selectedView, readOnly, undoStack, updateSelectedView, setNotice]);
+  }, [selectedView, readOnly, undoStack, updateSelectedView, clearDraftsForView, setNotice]);
 
   const restoreManualEntity = useCallback(
     (entityId: string) => {
@@ -1938,29 +1967,60 @@ export function DrawingViewExtractorModal({
   };
 
   const handleSave = async () => {
+    const draftErrors = Object.values(gridLabelDrafts).filter((d) => Boolean(d.error));
+    if (draftErrors.length > 0) {
+      setNotice(
+        `通り芯ラベルに未解決のエラー（${draftErrors[0].error}）があるため保存できません。重複や空欄を解消してから再実行してください。`
+      );
+      return;
+    }
+
+    const targetIds =
+      dirtyDrawingIds.length > 0
+        ? Array.from(new Set(dirtyDrawingIds))
+        : [drawing.id];
+
+    const preparedByDrawing = new Map<string, DrawingViewDefinition[]>();
+    const dupFound: string[] = [];
+    for (const dId of targetIds) {
+      const owner = modelDrawings.find((d) => d.id === dId);
+      const rawViews = viewsByDrawing[dId] ?? [];
+      if (!owner) {
+        preparedByDrawing.set(dId, rawViews);
+        continue;
+      }
+      const snappedViews = rawViews.map((v) => {
+        const geo = extractPreModelViewGeometry(owner.cadData, v, {
+          excludeObliqueGrids: excludeGridObliques,
+        });
+        const dups = findDuplicateActiveGridLabels(geo.gridLines);
+        if (dups.size > 0) {
+          for (const list of dups.values()) {
+            dupFound.push(`${v.label}: ${list[0].label}`);
+          }
+        }
+        return {
+          ...v,
+          savedGridLines: buildSavedGridLinesSnapshot(geo.allGridLines),
+        };
+      });
+      preparedByDrawing.set(dId, snappedViews);
+    }
+
+    if (dupFound.length > 0) {
+      setNotice(
+        `重複している通り芯ラベル（${dupFound.join("、")}）があるため保存できません。重複を解消してから再実行してください。`
+      );
+      return;
+    }
+
     setSaving(true);
     setNotice(null);
     try {
-      const targetIds =
-        dirtyDrawingIds.length > 0
-          ? Array.from(new Set(dirtyDrawingIds))
-          : [drawing.id];
       const savedUpdates: { drawingId: string; views: DrawingViewDefinition[] }[] = [];
 
       for (const dId of targetIds) {
-        const owner = modelDrawings.find((d) => d.id === dId);
-        const rawViews = viewsByDrawing[dId] ?? [];
-        const dViews = owner
-          ? rawViews.map((v) => {
-              const geo = extractPreModelViewGeometry(owner.cadData, v, {
-                excludeObliqueGrids: excludeGridObliques,
-              });
-              return {
-                ...v,
-                savedGridLines: buildSavedGridLinesSnapshot(geo.allGridLines),
-              };
-            })
-          : rawViews;
+        const dViews = preparedByDrawing.get(dId) ?? [];
         const res = await fetch(`/api/drawings/${dId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -2070,6 +2130,7 @@ export function DrawingViewExtractorModal({
       targetDrawingId,
       currentViews.filter((item) => item.id !== viewId)
     );
+    clearDraftsForView(viewId);
     if (editingMetaId === viewId) {
       setEditingMetaId(null);
       setMetaDraft(null);
@@ -3636,6 +3697,16 @@ export function DrawingViewExtractorModal({
                         <button
                           type="button"
                           onClick={() => {
+                            const viewPrefix = `${selectedView.id}::`;
+                            const hasDraftErr = Object.entries(gridLabelDrafts).some(
+                              ([k, d]) => k.startsWith(viewPrefix) && Boolean(d.error)
+                            );
+                            if (hasDraftErr || duplicateActiveLabels.length > 0) {
+                              setNotice(
+                                `重複または未入力の通り芯ラベル${duplicateActiveLabels.length > 0 ? `（${duplicateActiveLabels.join("、")}）` : ""}があるため完了にできません。重複を解消してから再実行してください。`
+                              );
+                              return;
+                            }
                             updateSelectedView((v) => ({
                               ...ensureSavedGridSnapshot(v, allGridLinesForSelected),
                               partStatus: "done",
@@ -3692,6 +3763,50 @@ export function DrawingViewExtractorModal({
                       data-testid="extractor-grid-list"
                       className="space-y-1.5"
                     >
+                      {duplicateActiveLabels.length > 0 && (
+                        <div
+                          data-testid="grid-duplicate-warning"
+                          className="rounded-lg border border-rose-500/70 bg-rose-950/50 px-2.5 py-2 space-y-1.5 text-[10px] text-rose-200"
+                        >
+                          <div className="font-bold text-rose-300">
+                            重複ラベルあり: {duplicateActiveLabels.join("、")}
+                          </div>
+                          <p className="leading-relaxed text-rose-200/90">
+                            同じ通り芯名が複数存在すると3D統合時に衝突します。重複分を仮番号へ変更するか手動で修正してください。
+                          </p>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              data-testid="grid-dedupe-btn"
+                              onClick={() => {
+                                pushUndoSnapshot(selectedView);
+                                const { nextView, renamedCount, renames } =
+                                  dedupeGridLinesInView(
+                                    ensureSavedGridSnapshot(
+                                      selectedView,
+                                      allGridLinesForSelected
+                                    ),
+                                    allGridLinesForSelected
+                                  );
+                                if (renamedCount === 0) return;
+                                updateSelectedView(() => nextView);
+                                clearDraftsForView(selectedView.id);
+                                const preview = renames
+                                  .slice(0, 6)
+                                  .map((r) => `${r.from}→${r.to}`)
+                                  .join("、");
+                                setNotice(
+                                  `${renamedCount}件の重複通り芯を仮番号（${preview}${renames.length > 6 ? " ほか" : ""}）へリネームしました（元に戻すで復元できます）。`
+                                );
+                              }}
+                              className="w-full rounded-md bg-rose-600 hover:bg-rose-500 px-2 py-1 font-bold text-white transition"
+                            >
+                              重複を仮番号へ自動リネーム
+                            </button>
+                          )}
+                        </div>
+                      )}
+
                       <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold text-slate-400">
                         <span className="inline-flex items-center gap-1.5">
                           <span>通り芯一覧</span>
@@ -3745,6 +3860,13 @@ export function DrawingViewExtractorModal({
                                   : "斜";
                             const currentLabel =
                               selectedView.gridLabels?.[g.id] ?? g.label;
+                            const draftKey = `${selectedView.id}::${g.id}`;
+                            const draft = gridLabelDrafts[draftKey];
+                            const inputValue = draft ? draft.value : currentLabel;
+                            const isSavedDuplicate = duplicateActiveGridMap.has(
+                              currentLabel.trim().toUpperCase()
+                            );
+                            const hasRowError = Boolean(draft?.error) || isSavedDuplicate;
                             const isStarred = Boolean(g.starred);
                             const isHighlighted =
                               hoveredGridId === g.id || focusedGridId === g.id;
@@ -3765,14 +3887,17 @@ export function DrawingViewExtractorModal({
                                   setCleanupSelectedIds(new Set());
                                   setFocusedGridId(g.id);
                                 }}
-                                className={`flex items-center gap-1 rounded-lg border px-1.5 py-1.5 transition cursor-pointer ${
-                                  isHighlighted
-                                    ? "border-cyan-400 bg-cyan-950/55 ring-1 ring-cyan-400/70"
-                                    : isStarred
-                                      ? "border-amber-500/70 bg-amber-950/30"
-                                      : "border-slate-800 bg-slate-950/70 hover:border-slate-700"
+                                className={`rounded-lg border px-1.5 py-1.5 transition cursor-pointer space-y-1 ${
+                                  hasRowError
+                                    ? "border-rose-500/80 bg-rose-950/35"
+                                    : isHighlighted
+                                      ? "border-cyan-400 bg-cyan-950/55 ring-1 ring-cyan-400/70"
+                                      : isStarred
+                                        ? "border-amber-500/70 bg-amber-950/30"
+                                        : "border-slate-800 bg-slate-950/70 hover:border-slate-700"
                                 }`}
                               >
+                                <div className="flex items-center gap-1">
                                 <button
                                   type="button"
                                   data-testid={`grid-star-btn-${g.id}`}
@@ -3816,14 +3941,52 @@ export function DrawingViewExtractorModal({
                                 <input
                                   type="text"
                                   data-testid={`grid-label-input-${g.id}`}
+                                  aria-invalid={hasRowError}
                                   disabled={readOnly}
-                                  value={currentLabel}
+                                  value={inputValue}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setFocusedGridId(g.id);
                                   }}
                                   onChange={(e) => {
                                     const val = e.target.value;
+                                    const trimmed = val.trim();
+                                    const norm = trimmed.toUpperCase();
+                                    if (!trimmed) {
+                                      setGridLabelDrafts((prev) => ({
+                                        ...prev,
+                                        [draftKey]: {
+                                          value: val,
+                                          error: "通り芯名を入力してください",
+                                        },
+                                      }));
+                                      return;
+                                    }
+                                    const isDup = activeGridLinesForSelected.some((other) => {
+                                      if (other.id === g.id) return false;
+                                      const otherLabel = (
+                                        selectedView.gridLabels?.[other.id] ?? other.label
+                                      )
+                                        .trim()
+                                        .toUpperCase();
+                                      return otherLabel === norm;
+                                    });
+                                    if (isDup) {
+                                      setGridLabelDrafts((prev) => ({
+                                        ...prev,
+                                        [draftKey]: {
+                                          value: val,
+                                          error: `「${trimmed}」は他の通り芯と重複しています`,
+                                        },
+                                      }));
+                                      return;
+                                    }
+                                    setGridLabelDrafts((prev) => {
+                                      if (!(draftKey in prev)) return prev;
+                                      const next = { ...prev };
+                                      delete next[draftKey];
+                                      return next;
+                                    });
                                     updateSelectedView((v) => {
                                       const snapped = ensureSavedGridSnapshot(
                                         v,
@@ -3833,20 +3996,29 @@ export function DrawingViewExtractorModal({
                                         ...snapped,
                                         gridLabels: {
                                           ...(snapped.gridLabels || {}),
-                                          [g.id]: val,
+                                          [g.id]: trimmed,
                                         },
                                         ...(Array.isArray(snapped.savedGridLines)
                                           ? {
                                               savedGridLines: snapped.savedGridLines.map((s) =>
-                                                s.id === g.id ? { ...s, label: val } : s
+                                                s.id === g.id ? { ...s, label: trimmed } : s
                                               ),
                                             }
                                           : {}),
                                       };
                                     });
                                   }}
-                                  className="flex-1 min-w-0 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-bold text-cyan-200 focus:outline-none focus:border-cyan-400"
+                                  className={`flex-1 min-w-0 rounded border bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-bold focus:outline-none ${
+                                    hasRowError
+                                      ? "border-rose-500 text-rose-200 focus:border-rose-400"
+                                      : "border-slate-700 text-cyan-200 focus:border-cyan-400"
+                                  }`}
                                 />
+                                {isSavedDuplicate && !draft?.error && (
+                                  <span className="shrink-0 rounded bg-rose-900/80 border border-rose-500/70 px-1 py-0.5 text-[9px] font-bold text-rose-200">
+                                    重複
+                                  </span>
+                                )}
                                 {!readOnly && (
                                   <button
                                     type="button"
@@ -3859,6 +4031,12 @@ export function DrawingViewExtractorModal({
                                           [g]
                                         )
                                       );
+                                      setGridLabelDrafts((prev) => {
+                                        if (!(draftKey in prev)) return prev;
+                                        const next = { ...prev };
+                                        delete next[draftKey];
+                                        return next;
+                                      });
                                       if (focusedGridId === g.id) setFocusedGridId(null);
                                       if (hoveredGridId === g.id) setHoveredGridId(null);
                                       setNotice(`通り芯「${currentLabel}」を除外しました。`);
@@ -3868,6 +4046,15 @@ export function DrawingViewExtractorModal({
                                   >
                                     <X className="h-3.5 w-3.5" />
                                   </button>
+                                )}
+                                </div>
+                                {draft?.error && (
+                                  <div
+                                    data-testid={`grid-label-error-${g.id}`}
+                                    className="text-[10px] font-semibold text-rose-300 px-1"
+                                  >
+                                    {draft.error}
+                                  </div>
                                 )}
                               </div>
                             );
@@ -3947,6 +4134,16 @@ export function DrawingViewExtractorModal({
                           type="button"
                           data-testid="extractor-confirm-part-btn"
                           onClick={() => {
+                            const viewPrefix = `${selectedView.id}::`;
+                            const hasDraftErr = Object.entries(gridLabelDrafts).some(
+                              ([k, d]) => k.startsWith(viewPrefix) && Boolean(d.error)
+                            );
+                            if (hasDraftErr || duplicateActiveLabels.length > 0) {
+                              setNotice(
+                                `重複または未入力の通り芯ラベル${duplicateActiveLabels.length > 0 ? `（${duplicateActiveLabels.join("、")}）` : ""}があるため確定できません。重複を解消してから再実行してください。`
+                              );
+                              return;
+                            }
                             updateSelectedView((v) => ({
                               ...ensureSavedGridSnapshot(v, allGridLinesForSelected),
                               partStatus: "done",

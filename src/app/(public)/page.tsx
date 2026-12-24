@@ -280,20 +280,20 @@ export default function PublicLandingPage() {
           <div className="space-y-2 max-w-3xl">
             <div className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
               <ShieldCheck className="h-4 w-4" />
-              <span>個人Google認証 × 法人マルチテナント設計</span>
+              <span>個人Google認証 × チーム共有設計</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-bold">
-              個人の Google アカウントのまま法人現場へ招待参加、退職や外注終了時はワンクリックでアクセス停止
+              個人の Google アカウントのままメンバーを招待、契約終了時はワンクリックでアクセス停止
             </h2>
             <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-              社員や協力会社パートナーの個人 Google アカウント（@gmail.com 等）で招待リンクから法人ワークスペースへ参加でき、上部ヘッダーから個人用と複数法人用のワークスペースを切り替えられます。契約終了時は管理画面からアクセス権のみを即座に無効化でき、作成済みの図面とコメント履歴は法人側に安全に保全されます。
+              社員や協力会社パートナーの個人 Google アカウント（@gmail.com 等）で招待リンクからワークスペースへ参加でき、上部ヘッダーから複数のワークスペースを切り替えられます。契約終了時は管理画面からアクセス権のみを即座に無効化でき、作成済みの図面とコメント履歴は契約者側に安全に保全されます。
             </p>
           </div>
           <Link
             href="/faq"
             className="rounded-xl bg-indigo-600 hover:bg-indigo-700 px-5 py-3 text-sm font-bold text-white whitespace-nowrap transition"
           >
-            法人運用のFAQを見る
+            よくある質問を見る
           </Link>
         </div>
       </section>

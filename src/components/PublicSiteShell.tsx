@@ -19,13 +19,13 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur">
-        <div className="mx-auto max-w-7xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-6">
-            <Link href="/" className="flex items-center gap-2.5">
+        <div className="mx-auto w-full max-w-screen-2xl px-4 lg:px-6 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-4 xl:gap-6 min-w-0">
+            <Link href="/" className="flex items-center gap-2.5 shrink-0">
               <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-white font-bold shadow-sm">
                 FC
               </span>
-              <div>
+              <div className="whitespace-nowrap">
                 <div className="font-bold text-lg leading-tight">FitCAD</div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
                   建築現場での実務特化 2D CAD
@@ -35,7 +35,7 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
 
             <nav
               aria-label="公開ナビゲーション"
-              className="hidden md:flex items-center gap-1 text-sm"
+              className="hidden lg:flex items-center gap-1 text-xs xl:text-sm min-w-0"
             >
               {NAV_LINKS.map((item) => {
                 const active = pathname === item.href;
@@ -43,7 +43,7 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`rounded-lg px-3 py-1.5 font-medium transition ${
+                    className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 font-medium transition ${
                       active
                         ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
                         : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -56,11 +56,11 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
             <LanguageThemeControls />
             <Link
               href="/login"
-              className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 text-sm font-bold text-white shadow-sm transition"
+              className="whitespace-nowrap shrink-0 rounded-lg bg-blue-600 hover:bg-blue-700 px-3.5 py-2 text-xs sm:text-sm font-bold text-white shadow-sm transition"
             >
               ログイン / 無料開始
             </Link>
@@ -69,7 +69,7 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
 
         <nav
           aria-label="モバイル公開ナビゲーション"
-          className="md:hidden border-t border-slate-100 dark:border-slate-800 px-4 py-2 flex items-center gap-2 overflow-x-auto text-xs"
+          className="lg:hidden border-t border-slate-100 dark:border-slate-800 px-4 py-2 flex items-center gap-2 overflow-x-auto text-xs"
         >
           {NAV_LINKS.map((item) => {
             const active = pathname === item.href;
