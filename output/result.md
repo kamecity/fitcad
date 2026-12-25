@@ -3880,3 +3880,58 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 74. 文字機能のインライン編集・フローティング書式バー実装 ＋ 2D作図・編集機能の全体強化（2026-12-25）
+
+### デプロイ情報
+- 実装コミット: `7dd6af6`（`main`）
+- Cloud Build: `c2f9bd7a-3588-4d04-ae39-f9e11e9978cc`（`asia-northeast1` / `SUCCESS` / `2026-12-25T03:22:04Z` → `03:27:56Z`）
+- Cloud Run リビジョン: `fitcad-00045-xt8`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション / 環境変数追加: なし
+
+### 改修内容
+1. **文字入力バグの根本修正とインライン文字編集・フローティング書式バー（`FloatingTextEditorOverlay.tsx` / `CadEditorClient.tsx` / `types.ts` / `renderer.ts` / `geometry.ts`）**
+   - 下部パラメータ欄の通常フォーム入力に誤付与されていた `data-cad-control-input="true"` を撤去し（`dynDistInputRef` / `dynAngleInputRef` / `commandInputRef` および `CursorDynamicInputOverlay` のみ維持）、文字入力中にグローバルキーボードショートカット（英字コマンド・`Backspace`・`Delete`・`F` 等）がキー入力を横取りする不具合を根本解消。
+   - 文字ツール選択後のキャンバスクリックでクリック位置にインライン `<textarea>` とフローティング書式バーを展開し、`Enter`（日本語IME変換中を除く、改行は `Shift+Enter`）、`確定` ボタン、または枠外クリックで確定（`Esc` / `×` でキャンセル）。
+   - 既存文字のダブルクリック、`F2` キー、または文字選択時の下部バー `文字編集 [F2]` ボタンから同一インライン入力＋書式バーで内容・書式を再編集可能（編集中は旧文字のゴースト重なりを抑止し、確定で `commitDocUpdate` による Undo / Redo 履歴へ反映）。
+   - 書式項目として、フォント種類（`ゴシック` / `明朝` / `等幅`）、文字高さ（mm）、文字色（`ByLayer` 連動＋プリセットスウォッチ＋カラーピッカー）、太字（`B`）・斜体（`I`）・下線（`U`）・取消線（`S`）、水平位置揃え（`左` / `中` / `右`）、垂直位置揃え（`上` / `中` / `下`）、回転角度（°）、建築記号クイック挿入（`⌀` / `±` / `㎡` / `FL±0` / `GL`）を実装し、回転・位置揃えを考慮した外接矩形ヒットテストへ対応。
+2. **標準的な2D解析幾何による作図・編集サブモードの全体強化（`operations.ts` / `tools-catalog.ts` / `CadToolIcon.tsx` / `CadEditorClient.tsx`）**
+   - **円（6方式）**: `中心と半径`、`中心と直径`、`2点直径`、`3点通過`、`2接線と半径`（指定2線分に接する半径R円をクリック象限ヒント付きで解析算出）、`3接線`（指定3線分に接する内接円/傍接円を解析算出）。
+   - **円弧（3方式）**: `3点通過`（始点→通過点→終点）、`始点と中心と終点`、`始点と終点と半径`（膨らみ方向リアルタイムプレビュー付き）。
+   - **矩形・正多角形**: 矩形に `2点指定` と `回転矩形`（底辺2点＋直交高さ指定で閉じた4頂点ポリライン生成）の切替、正多角形に角数＋`外接` / `内接` 切替を追加。
+   - **編集・作図補助**:
+     - `オフセット`: 線分・通り芯・矩形・円に加えて **ポリライン** と **円弧** の平行複写に対応。
+     - `フィレット` / `面取り [CHA]`: クリック側ヒントを考慮したR付け（R=0で角結び）およびC1/C2指定の直線面取りを実装。
+     - `トリム` / `延長 [EX]`: 線分・ポリライン・矩形・円・円弧を境界（事前選択がある場合は選択図形を境界）として不要区間切断および最近傍境界までの端点延長を実装。
+     - `ミラー [MI]`: 2点対称軸に対する鏡像複写/反転（`元図形を残す` 切替＋リアルタイム鏡像プレビュー）。
+     - `配列複写 [AR]`: `矩形配列`（行数×列数×行ピッチ×列ピッチ）および `円形配列`（中心点クリック×個数×角度×回転連動、リアルタイムプレビュー付き）。
+     - `分解 [XP]` / `結合 [J]`: 矩形・ポリライン・正多角形から個別線分への一括分解と、端点一致線分群からポリライン（閉合自動判定付き）への双方向結合。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 22: 円全方式・円弧全方式・回転矩形・内接/外接多角形・ポリラインオフセット・フィレット・面取り・トリム・延長・ミラー・矩形/円形配列・分解/結合往復・書式付き文字BBox＆ヒットテスト・`data-cad-control-input` 件数監査を追加）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 54キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS（Ver.600 / Ver.803 / DXF / 公式サンプル15件 22,564要素）
+- `npm run build`: PASS（全73ルート生成、マニュアル `tools=26` 自動更新）
+- 知財クリーンルーム・表記監査: 他社製品名・登録商標 **0件**、UI追加行の中黒（`・`）**0件**
+- 本番疎通確認（`fitcad-00045-xt8`）:
+  - `https://fitcad.app/` → HTTP `200`（`57003 bytes`）
+  - 未認証保護ルート・未定義パス → HTTP `404`（`0 bytes`, `Content-Length: 0`, `x-robots-tag: noindex, nofollow, noarchive`）
+
+### 変更ファイル
+- `src/lib/cad/types.ts`
+- `src/lib/cad/geometry.ts`
+- `src/lib/cad/renderer.ts`
+- `src/lib/cad/operations.ts`
+- `src/lib/cad/tools-catalog.ts`
+- `src/components/CadToolIcon.tsx`
+- `src/components/FloatingTextEditorOverlay.tsx`（新規）
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/generated/manual-data.json`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
