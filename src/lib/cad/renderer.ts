@@ -13,6 +13,7 @@ import {
   detectLayerInterferences,
   dist2D,
   getEntityBoundingBox,
+  getPolygonVertices,
   normalizePositiveArcSweep,
   resolveEntityDisplayColor,
   type BoundingBox2D,
@@ -545,19 +546,63 @@ function drawSingleCadEntity(
       ctx.globalAlpha = 0.75;
     }
     ctx.fillStyle = strokeColor;
+    ctx.strokeStyle = strokeColor;
     const sp = worldToScreen(ent.position, vp);
-    const px = Math.min(96, rawPx);
+    const px = Math.min(192, rawPx);
     ctx.translate(sp.x, sp.y);
     if (ent.rotation) {
       ctx.rotate((-ent.rotation * Math.PI) / 180);
     }
     const fontStyle = ent.italic ? "italic " : "";
     const fontWeight = ent.bold ? "bold " : "";
-    ctx.font = `${fontStyle}${fontWeight}${px}px sans-serif`;
+    const familyCss =
+      ent.fontFamily === "serif"
+        ? '"Yu Mincho", "Hiragino Mincho ProN", Georgia, serif'
+        : ent.fontFamily === "mono"
+          ? '"Consolas", "BIZ UDGothic", monospace'
+          : "sans-serif";
+    ctx.font = `${fontStyle}${fontWeight}${px}px ${familyCss}`;
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+
     const lines = ent.text.split(/\r?\n/);
     const lineHeightPx = px * 1.3;
+    const totalH = px + (lines.length - 1) * lineHeightPx;
+    let blockTopY = -px * 0.85;
+    if (ent.alignV === "top") {
+      blockTopY = 0;
+    } else if (ent.alignV === "middle") {
+      blockTopY = -totalH / 2;
+    } else if (ent.alignV === "bottom") {
+      blockTopY = -totalH;
+    }
+
+    const alignH = ent.alignH || "left";
+    const decoWidth = Math.max(1, px * 0.075);
+
     for (let i = 0; i < lines.length; i++) {
-      ctx.fillText(lines[i], 0, i * lineHeightPx);
+      const lineText = lines[i];
+      const lineW = ctx.measureText(lineText).width;
+      const lineX =
+        alignH === "center" ? -lineW / 2 : alignH === "right" ? -lineW : 0;
+      const lineY = blockTopY + i * lineHeightPx;
+      ctx.fillText(lineText, lineX, lineY);
+
+      if (lineW > 0 && (ent.underline || ent.strikethrough)) {
+        ctx.lineWidth = decoWidth;
+        if (ent.underline) {
+          ctx.beginPath();
+          ctx.moveTo(lineX, lineY + px * 1.06);
+          ctx.lineTo(lineX + lineW, lineY + px * 1.06);
+          ctx.stroke();
+        }
+        if (ent.strikethrough) {
+          ctx.beginPath();
+          ctx.moveTo(lineX, lineY + px * 0.54);
+          ctx.lineTo(lineX + lineW, lineY + px * 0.54);
+          ctx.stroke();
+        }
+      }
     }
     ctx.restore();
     return;
@@ -636,14 +681,10 @@ function drawSingleCadEntity(
     );
     ctx.stroke();
   } else if (ent.type === "polygon") {
+    const pts = getPolygonVertices(ent);
     ctx.beginPath();
-    for (let i = 0; i < ent.sides; i++) {
-      const ang = (Math.PI * 2 * i) / ent.sides;
-      const wp = {
-        x: ent.center.x + Math.cos(ang) * ent.radius,
-        y: ent.center.y + Math.sin(ang) * ent.radius,
-      };
-      const sp = worldToScreen(wp, vp);
+    for (let i = 0; i < pts.length; i++) {
+      const sp = worldToScreen(pts[i], vp);
       if (i === 0) ctx.moveTo(sp.x, sp.y);
       else ctx.lineTo(sp.x, sp.y);
     }

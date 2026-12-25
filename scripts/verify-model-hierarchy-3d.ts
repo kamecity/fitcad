@@ -82,10 +82,39 @@ import {
   buildClashCheckHistoryUrl,
   parseClashCheckHistorySearch,
 } from "../src/lib/clash-history-url";
-import { hitTestEntity, pickEntityFromIndex } from "../src/lib/cad/geometry";
+import {
+  dist2D,
+  getEntityBoundingBox,
+  getPolygonVertices,
+  hitTestEntity,
+  isAngleWithinArcSweep,
+  pickEntityFromIndex,
+  projectPointToSegment,
+} from "../src/lib/cad/geometry";
+import {
+  applyChamferBetweenLines,
+  applyFilletBetweenLines,
+  computeArcStartCenterEnd,
+  computeArcStartEndRadius,
+  computeArcThreePoints,
+  computeCircleTangentTangentRadius,
+  computeCircleThreePoints,
+  computeCircleThreeTangents,
+  computeCircleTwoPoints,
+  computeRotatedRectPoints,
+  createOffsetEntity,
+  createPolarArray,
+  createRectangularArray,
+  explodeEntities,
+  extendLineEntityAtClick,
+  joinEntitiesToPolylines,
+  mirrorEntityAcrossAxis,
+  trimLineEntityAtClick,
+} from "../src/lib/cad/operations";
+import { resolveCommandAlias } from "../src/lib/cad/tools-catalog";
 import { CadSpatialIndex } from "../src/lib/cad/spatial-index";
 import { parseImportedCadBuffer } from "../src/lib/cad/jww-dxf";
-import type { CadDocument, CadEntity } from "../src/lib/cad/types";
+import type { CadDocument, CadEntity, LineEntity, TextEntity } from "../src/lib/cad/types";
 
 function makeDoc(entities: CadEntity[]): CadDocument {
   return {
@@ -2472,6 +2501,336 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.equal(byId.get("mini")?.drawingsAndStorageLabel, "準備中");
   assert.equal(byId.get("basic")?.drawingsAndStorageLabel, "準備中");
   assert.equal(byId.get("pro")?.drawingsAndStorageLabel, "準備中");
+}
+
+// 22. Inline Text Formatting + Analytical 2D Drawing & Editing Solvers
+{
+  // 22a. Circle modes: 2-point, 3-point, TTR (2 tangents + radius), TTT (3 tangents)
+  const c2 = computeCircleTwoPoints({ x: 0, y: 0 }, { x: 1000, y: 0 });
+  assert.ok(c2);
+  assert.deepEqual(c2.center, { x: 500, y: 0 });
+  assert.equal(c2.radius, 500);
+
+  const c3 = computeCircleThreePoints(
+    { x: 0, y: 0 },
+    { x: 600, y: 0 },
+    { x: 0, y: 800 }
+  );
+  assert.ok(c3);
+  assert.deepEqual(c3.center, { x: 300, y: 400 });
+  assert.equal(c3.radius, 500);
+  assert.equal(
+    computeCircleThreePoints({ x: 0, y: 0 }, { x: 100, y: 100 }, { x: 200, y: 200 }),
+    null,
+    "collinear points must return null"
+  );
+
+  const xAxis = { p1: { x: -2000, y: 0 }, p2: { x: 2000, y: 0 } };
+  const yAxis = { p1: { x: 0, y: -2000 }, p2: { x: 0, y: 2000 } };
+  const ttrQ1 = computeCircleTangentTangentRadius(
+    xAxis,
+    yAxis,
+    300,
+    { x: 400, y: 0 },
+    { x: 0, y: 400 }
+  );
+  assert.ok(ttrQ1);
+  assert.deepEqual(ttrQ1.center, { x: 300, y: 300 });
+  assert.equal(ttrQ1.radius, 300);
+
+  const ttrQ2 = computeCircleTangentTangentRadius(
+    xAxis,
+    yAxis,
+    300,
+    { x: -400, y: 0 },
+    { x: 0, y: 400 }
+  );
+  assert.ok(ttrQ2);
+  assert.deepEqual(ttrQ2.center, { x: -300, y: 300 });
+
+  // TTT: incircle of 3000-4000-5000 right triangle -> r = 1000, center = (1000, 1000)
+  const triHyp = { p1: { x: 3000, y: 0 }, p2: { x: 0, y: 4000 } };
+  const tttIncircle = computeCircleThreeTangents(
+    { p1: { x: 0, y: 0 }, p2: { x: 3000, y: 0 } },
+    { p1: { x: 0, y: 0 }, p2: { x: 0, y: 4000 } },
+    triHyp,
+    { x: 1000, y: 0 },
+    { x: 0, y: 1000 },
+    { x: 1500, y: 2000 }
+  );
+  assert.ok(tttIncircle);
+  assert.ok(Math.abs(tttIncircle.center.x - 1000) < 0.5);
+  assert.ok(Math.abs(tttIncircle.center.y - 1000) < 0.5);
+  assert.ok(Math.abs(tttIncircle.radius - 1000) < 0.5);
+
+  // 22b. Arc modes: 3-point, start-center-end, start-end-radius
+  const arc3 = computeArcThreePoints(
+    { x: 1000, y: 0 },
+    { x: 0, y: 1000 },
+    { x: -1000, y: 0 }
+  );
+  assert.ok(arc3);
+  assert.deepEqual(arc3.center, { x: 0, y: 0 });
+  assert.equal(arc3.radius, 1000);
+  assert.equal(
+    isAngleWithinArcSweep(Math.PI / 2, arc3.startAngle, arc3.endAngle),
+    true,
+    "3-point arc must sweep through the middle point at +Y"
+  );
+
+  const arcSce = computeArcStartCenterEnd(
+    { x: 500, y: 0 },
+    { x: 0, y: 0 },
+    { x: 0, y: 500 }
+  );
+  assert.ok(arcSce);
+  assert.equal(arcSce.radius, 500);
+  assert.equal(
+    isAngleWithinArcSweep(Math.PI / 4, arcSce.startAngle, arcSce.endAngle),
+    true
+  );
+
+  const arcSer = computeArcStartEndRadius(
+    { x: 0, y: 0 },
+    { x: 1000, y: 0 },
+    500,
+    { x: 500, y: 500 }
+  );
+  assert.ok(arcSer);
+  assert.deepEqual(arcSer.center, { x: 500, y: 0 });
+  assert.equal(arcSer.radius, 500);
+  assert.equal(
+    computeArcStartEndRadius({ x: 0, y: 0 }, { x: 1000, y: 0 }, 400),
+    null,
+    "radius smaller than half chord must return null"
+  );
+
+  // 22c. Rotated rectangle & regular polygon (inscribed vs circumscribed)
+  const rotRect = computeRotatedRectPoints(
+    { x: 0, y: 0 },
+    { x: 1000, y: 1000 },
+    { x: 0, y: 1000 }
+  );
+  assert.ok(rotRect && rotRect.length === 4);
+  const baseLen = dist2D(rotRect[0], rotRect[1]);
+  const sideLen = dist2D(rotRect[1], rotRect[2]);
+  assert.ok(Math.abs(baseLen - Math.SQRT2 * 1000) < 1);
+  assert.ok(Math.abs(sideLen - Math.SQRT1_2 * 1000) < 1);
+
+  const hexInscribed = getPolygonVertices({
+    center: { x: 0, y: 0 },
+    radius: 1000,
+    sides: 6,
+    polygonMode: "inscribed",
+  });
+  const hexCircumscribed = getPolygonVertices({
+    center: { x: 0, y: 0 },
+    radius: 1000,
+    sides: 6,
+    polygonMode: "circumscribed",
+  });
+  assert.ok(Math.abs(dist2D({ x: 0, y: 0 }, hexInscribed[0]) - 1000) < 0.1);
+  const hexApothem = projectPointToSegment(
+    { x: 0, y: 0 },
+    hexCircumscribed[0],
+    hexCircumscribed[1]
+  ).distance;
+  assert.ok(
+    Math.abs(hexApothem - 1000) < 0.5,
+    "circumscribed polygon edge apothem must equal specified radius"
+  );
+
+  // 22d. Offset (polyline & arc), Fillet, Chamfer, Trim, Extend, Mirror, Array, Explode & Join
+  const polySrc: CadEntity = {
+    id: "pl-ofs",
+    type: "polyline",
+    layerId: "layer-1",
+    color: "BYLAYER",
+    lineStyle: "BYLAYER",
+    lineWidth: 0,
+    points: [
+      { x: 0, y: 0 },
+      { x: 1000, y: 0 },
+      { x: 1000, y: 1000 },
+    ],
+  };
+  const ofsPoly = createOffsetEntity(polySrc, 100, { x: 200, y: 200 }, "pl-ofs-out");
+  assert.ok(ofsPoly && ofsPoly.type === "polyline");
+  assert.equal(ofsPoly.points.length, 3);
+  assert.deepEqual(ofsPoly.points[1], { x: 900, y: 100 });
+
+  const lineH: LineEntity = {
+    id: "l-h",
+    type: "line",
+    layerId: "layer-1",
+    color: "BYLAYER",
+    lineStyle: "BYLAYER",
+    lineWidth: 0,
+    p1: { x: 0, y: 0 },
+    p2: { x: 1000, y: 0 },
+  };
+  const lineV: LineEntity = {
+    id: "l-v",
+    type: "line",
+    layerId: "layer-1",
+    color: "BYLAYER",
+    lineStyle: "BYLAYER",
+    lineWidth: 0,
+    p1: { x: 0, y: 0 },
+    p2: { x: 0, y: 1000 },
+  };
+  const fil = applyFilletBetweenLines(
+    lineH,
+    lineV,
+    200,
+    "fil-arc",
+    { x: 800, y: 0 },
+    { x: 0, y: 800 }
+  );
+  assert.ok(fil && fil.filletArc);
+  assert.deepEqual(fil.filletArc.center, { x: 200, y: 200 });
+  assert.equal(fil.filletArc.radius, 200);
+
+  const cha = applyChamferBetweenLines(
+    lineH,
+    lineV,
+    150,
+    250,
+    "cha-ln",
+    { x: 800, y: 0 },
+    { x: 0, y: 800 }
+  );
+  assert.ok(cha && cha.chamferLine);
+  assert.deepEqual(cha.chamferLine.p1, { x: 150, y: 0 });
+  assert.deepEqual(cha.chamferLine.p2, { x: 0, y: 250 });
+
+  // Trim & Extend
+  const crossBoundary: LineEntity = {
+    id: "bnd-1",
+    type: "line",
+    layerId: "layer-1",
+    color: "BYLAYER",
+    lineStyle: "BYLAYER",
+    lineWidth: 0,
+    p1: { x: 500, y: -500 },
+    p2: { x: 500, y: 500 },
+  };
+  const trimmed = trimLineEntityAtClick(lineH, { x: 800, y: 0 }, [crossBoundary]);
+  assert.equal(trimmed.length, 1);
+  assert.deepEqual(trimmed[0].p1, { x: 0, y: 0 });
+  assert.deepEqual(trimmed[0].p2, { x: 500, y: 0 });
+
+  const shortLine: LineEntity = { ...lineH, p2: { x: 300, y: 0 } };
+  const extended = extendLineEntityAtClick(shortLine, { x: 290, y: 0 }, [crossBoundary]);
+  assert.ok(extended);
+  assert.deepEqual(extended.p2, { x: 500, y: 0 });
+
+  // Mirror across Y axis (x = 0)
+  const mirrored = mirrorEntityAcrossAxis(
+    { ...lineH, p1: { x: 200, y: 100 }, p2: { x: 600, y: 300 } },
+    { x: 0, y: 0 },
+    { x: 0, y: 1000 },
+    "mir-1"
+  );
+  assert.equal(mirrored.type, "line");
+  if (mirrored.type === "line") {
+    assert.deepEqual(mirrored.p1, { x: -200, y: 100 });
+    assert.deepEqual(mirrored.p2, { x: -600, y: 300 });
+  }
+
+  // Rectangular & Polar Array
+  const rectArr = createRectangularArray(
+    [shortLine],
+    { rows: 2, cols: 3, rowSpacingMm: 500, colSpacingMm: 1000 },
+    "rarr"
+  );
+  assert.equal(rectArr.length, 5, "2x3 rectangular array creates 5 additional copies");
+
+  const polarArr = createPolarArray(
+    [shortLine],
+    { center: { x: 0, y: 0 }, count: 6, totalAngleDeg: 360, rotateItems: true },
+    "parr"
+  );
+  assert.equal(polarArr.length, 5, "6-item polar array creates 5 additional rotated copies");
+
+  // Explode & Join round-trip
+  const boxEnt: CadEntity = {
+    id: "box-1",
+    type: "rect",
+    layerId: "layer-1",
+    color: "BYLAYER",
+    lineStyle: "BYLAYER",
+    lineWidth: 0,
+    x: 0,
+    y: 0,
+    width: 1200,
+    height: 800,
+  };
+  const exp = explodeEntities([boxEnt], "exp");
+  assert.equal(exp.explodedCount, 1);
+  assert.equal(exp.generatedCount, 4);
+  const joined = joinEntitiesToPolylines(exp.result, "join");
+  assert.equal(joined.polylines.length, 1);
+  assert.equal(joined.polylines[0].closed, true);
+  assert.equal(joined.polylines[0].points.length, 4);
+
+  // 22e. Formatted TextEntity bounding box, hit-test, command aliases, and focus guard audit
+  const styledText: TextEntity = {
+    id: "txt-styled",
+    type: "text",
+    layerId: "layer-1",
+    color: "#3b82f6",
+    lineStyle: "BYLAYER",
+    lineWidth: 0,
+    position: { x: 1000, y: 2000 },
+    text: "RC造 基礎梁符号\nFG1 (600×1200)",
+    fontSize: 200,
+    fontFamily: "serif",
+    bold: true,
+    italic: true,
+    underline: true,
+    strikethrough: false,
+    alignH: "right",
+    alignV: "top",
+    rotation: 0,
+  };
+  const txtBb = getEntityBoundingBox(styledText);
+  assert.ok(txtBb.maxX <= 1000.1 && txtBb.minX < 200, "right-aligned text bbox extends to the left of anchor");
+  assert.ok(txtBb.maxY <= 2000.1 && txtBb.minY < 1600, "top-aligned 2-line text bbox extends below anchor");
+  assert.equal(hitTestEntity(styledText, { x: 600, y: 1800 }, 10), true);
+
+  assert.equal(resolveCommandAlias("CHA"), "chamfer");
+  assert.equal(resolveCommandAlias("EX"), "extend");
+  assert.equal(resolveCommandAlias("MI"), "mirror");
+  assert.equal(resolveCommandAlias("AR"), "array");
+  assert.equal(resolveCommandAlias("XP"), "explode");
+  assert.equal(resolveCommandAlias("J"), "join");
+  assert.equal(resolveCommandAlias("TX"), "text");
+
+  // Ensure CadEditorClient only uses data-cad-control-input="true" on the 3 HUD/command inputs (4 total with dynDist + dynAngle + offsetInput + commandInput)
+  const editorSrc = fs.readFileSync(
+    path.join(process.cwd(), "src/app/editor/[drawingId]/CadEditorClient.tsx"),
+    "utf8"
+  );
+  const controlAttrMatches = editorSrc.match(/data-cad-control-input="true"/g) || [];
+  assert.equal(
+    controlAttrMatches.length,
+    3,
+    "only dynDistInputRef, dynAngleInputRef, and commandInputRef in CadEditorClient (plus CursorDynamicInputOverlay) may carry data-cad-control-input"
+  );
+  assert.ok(
+    editorSrc.includes("<FloatingTextEditorOverlay"),
+    "FloatingTextEditorOverlay must be mounted in CadEditorClient"
+  );
+  const overlaySrc = fs.readFileSync(
+    path.join(process.cwd(), "src/components/FloatingTextEditorOverlay.tsx"),
+    "utf8"
+  );
+  assert.equal(
+    overlaySrc.includes('data-cad-control-input="true"'),
+    false,
+    "FloatingTextEditorOverlay inputs must never carry data-cad-control-input"
+  );
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

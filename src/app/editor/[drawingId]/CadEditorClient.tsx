@@ -42,6 +42,10 @@ import {
 import { EditorWideSideAdColumn } from "@/components/AdSlot";
 import { CadToolIcon } from "@/components/CadToolIcon";
 import { CursorDynamicInputOverlay } from "@/components/CursorDynamicInputOverlay";
+import {
+  FloatingTextEditorOverlay,
+  type InlineTextEditSession,
+} from "@/components/FloatingTextEditorOverlay";
 import { computeClampedCursorOverlayPosition } from "@/lib/cad/cursor-overlay";
 import {
   CommentsListDrawer,
@@ -74,9 +78,14 @@ import {
   type PaperOrientation,
   type PaperSize,
   type Point2D,
+  type PolygonRadiusMode,
   type PrintColorMode,
   type PrintConfig,
   type QrEmbedPlacement,
+  type TextAlignH,
+  type TextAlignV,
+  type TextEntity,
+  type TextFontFamily,
 } from "@/lib/cad/types";
 import { PRINT_COLOR_MODE_OPTIONS } from "@/lib/cad/print-color";
 import {
@@ -103,10 +112,29 @@ import {
 import { CadSpatialIndex } from "@/lib/cad/spatial-index";
 import {
   alignEntities,
+  applyChamferBetweenLines,
   applyFilletBetweenLines,
   applyWallEnvelopeClean,
+  computeArcStartCenterEnd,
+  computeArcStartEndRadius,
+  computeArcThreePoints,
+  computeCircleTangentTangentRadius,
+  computeCircleThreePoints,
+  computeCircleThreeTangents,
+  computeCircleTwoPoints,
+  computeRotatedRectPoints,
   createOffsetEntity,
+  createPolarArray,
+  createRectangularArray,
+  explodeEntities,
+  extendLineEntityAtClick,
+  joinEntitiesToPolylines,
+  mirrorEntityAcrossAxis,
   trimLineEntityAtClick,
+  type ArcSubMode,
+  type ArraySubMode,
+  type CircleSubMode,
+  type RectSubMode,
 } from "@/lib/cad/operations";
 import {
   computeDrawingContentBounds,
@@ -237,6 +265,10 @@ export function CadEditorClient({
   const reactRenderCountRef = useRef(0);
   const lastTouchTimestampRef = useRef(0);
   const [resizeTick, setResizeTick] = useState(0);
+  const [canvasCssSize, setCanvasCssSize] = useState<{ w: number; h: number }>({
+    w: 960,
+    h: 640,
+  });
 
   // Track committed React render count for diagnostics without mutating refs during render
   useEffect(() => {
@@ -373,6 +405,16 @@ export function CadEditorClient({
   const [filletFirstLineId, setFilletFirstLineId] = useState<string | null>(
     null
   );
+  const [filletFirstPickPt, setFilletFirstPickPt] = useState<Point2D | null>(
+    null
+  );
+  const [chamferFirstPick, setChamferFirstPick] = useState<{
+    id: string;
+    pt: Point2D;
+  } | null>(null);
+  const [tangentPicks, setTangentPicks] = useState<
+    Array<{ id: string; pt: Point2D }>
+  >([]);
   const [offsetSourceId, setOffsetSourceId] = useState<string | null>(null);
   const [measurePts, setMeasurePts] = useState<Point2D[]>([]);
   const measurePtsRef = useRef<Point2D[]>([]);
@@ -433,20 +475,67 @@ export function CadEditorClient({
     shiftKey: false,
   });
 
-  // Tool parameters
+  // Tool parameters & sub-modes
   const [numericBuffer, setNumericBuffer] = useState("");
   const [offsetDistMm, setOffsetDistMm] = useState(150);
   const [offsetDistText, setOffsetDistText] = useState("150");
   const offsetHudRef = useRef<HTMLDivElement | null>(null);
   const offsetInputRef = useRef<HTMLInputElement | null>(null);
   const [filletRadiusMm, setFilletRadiusMm] = useState(200);
+  const [chamferDistAMm, setChamferDistAMm] = useState(100);
+  const [chamferDistBMm, setChamferDistBMm] = useState(100);
+  const [circleMode, setCircleMode] = useState<CircleSubMode>("center_radius");
+  const [ttrRadiusMm, setTtrRadiusMm] = useState(300);
+  const [arcMode, setArcMode] = useState<ArcSubMode>("three_point");
+  const [arcRadiusMm, setArcRadiusMm] = useState(600);
+  const [rectMode, setRectMode] = useState<RectSubMode>("two_point");
   const [polygonSides, setPolygonSides] = useState(6);
+  const [polygonMode, setPolygonMode] =
+    useState<PolygonRadiusMode>("circumscribed");
+  const [mirrorKeepSource, setMirrorKeepSource] = useState(true);
+  const [arrayMode, setArrayMode] = useState<ArraySubMode>("rectangular");
+  const [arrayRows, setArrayRows] = useState(2);
+  const [arrayCols, setArrayCols] = useState(3);
+  const [arrayRowSpacingMm, setArrayRowSpacingMm] = useState(1000);
+  const [arrayColSpacingMm, setArrayColSpacingMm] = useState(1000);
+  const [arrayPolarCount, setArrayPolarCount] = useState(6);
+  const [arrayPolarAngleDeg, setArrayPolarAngleDeg] = useState(360);
+  const [arrayPolarRotate, setArrayPolarRotate] = useState(true);
   const [axisLabelInput, setAxisLabelInput] = useState("X3");
   const [dimMode, setDimMode] = useState<"aligned" | "horizontal" | "vertical">(
     "horizontal"
   );
-  const [textContentInput, setTextContentInput] = useState("現場実測確認 FL±0");
+  const [textContentInput, setTextContentInput] = useState("施工注記");
   const [textSizeInput, setTextSizeInput] = useState(160);
+  const [inlineTextSession, setInlineTextSession] =
+    useState<InlineTextEditSession | null>(null);
+  const inlineTextSessionRef = useRef<InlineTextEditSession | null>(null);
+  useEffect(() => {
+    inlineTextSessionRef.current = inlineTextSession;
+  }, [inlineTextSession]);
+  const textFormatDefaultsRef = useRef<{
+    fontSize: number;
+    fontFamily: TextFontFamily;
+    color: string;
+    bold: boolean;
+    italic: boolean;
+    underline: boolean;
+    strikethrough: boolean;
+    alignH: TextAlignH;
+    alignV: TextAlignV;
+    rotation: number;
+  }>({
+    fontSize: 160,
+    fontFamily: "sans",
+    color: "BYLAYER",
+    bold: false,
+    italic: false,
+    underline: false,
+    strikethrough: false,
+    alignH: "left",
+    alignV: "bottom",
+    rotation: 0,
+  });
   const [hatchPattern, setHatchPattern] = useState<
     "diagonal" | "cross" | "concrete"
   >("diagonal");
@@ -800,28 +889,36 @@ export function CadEditorClient({
 
   // Dynamically resolve live Tenant/User/Project/Drawing metadata into TitleBlockFrame (never baked into entities)
   const resolvedProjectName = currentProject?.name || liveDynamicMeta.projectName;
-  const effectiveDoc = useMemo(
-    () =>
-      applyDynamicFrameMetadata(doc, {
-        fileName: title,
-        drawingTitle,
-        drawingNumber,
-        companyName: liveDynamicMeta.companyName,
-        projectName: resolvedProjectName,
-        authorName: liveDynamicMeta.authorName,
-        updatedAt: currentUpdatedDate,
-      }),
-    [
-      doc,
-      title,
+  const editingInlineTextEntityId =
+    inlineTextSession?.mode === "edit" ? inlineTextSession.entityId : undefined;
+  const effectiveDoc = useMemo(() => {
+    const withMeta = applyDynamicFrameMetadata(doc, {
+      fileName: title,
       drawingTitle,
       drawingNumber,
-      liveDynamicMeta.companyName,
-      resolvedProjectName,
-      liveDynamicMeta.authorName,
-      currentUpdatedDate,
-    ]
-  );
+      companyName: liveDynamicMeta.companyName,
+      projectName: resolvedProjectName,
+      authorName: liveDynamicMeta.authorName,
+      updatedAt: currentUpdatedDate,
+    });
+    if (!editingInlineTextEntityId) return withMeta;
+    return {
+      ...withMeta,
+      entities: withMeta.entities.filter(
+        (e) => e.id !== editingInlineTextEntityId
+      ),
+    };
+  }, [
+    doc,
+    title,
+    drawingTitle,
+    drawingNumber,
+    liveDynamicMeta.companyName,
+    resolvedProjectName,
+    liveDynamicMeta.authorName,
+    currentUpdatedDate,
+    editingInlineTextEntityId,
+  ]);
 
   // One-click Zoom-Fit (全体表示): Fits outer frame or all visible entities neatly in canvas
   const handleZoomFit = useCallback(() => {
@@ -868,6 +965,13 @@ export function CadEditorClient({
       if (resizeRafRef.current !== null) cancelAnimationFrame(resizeRafRef.current);
       resizeRafRef.current = requestAnimationFrame(() => {
         resizeRafRef.current = null;
+        const container = canvasRef.current?.parentElement;
+        if (container) {
+          setCanvasCssSize({
+            w: container.clientWidth || 960,
+            h: container.clientHeight || 640,
+          });
+        }
         setResizeTick((t) => t + 1);
       });
     };
@@ -878,7 +982,14 @@ export function CadEditorClient({
   // Coalesced ResizeObserver on canvas container (skips no-op size notifications to prevent flicker spikes)
   useEffect(() => {
     const parent = canvasRef.current?.parentElement;
-    if (!parent || typeof ResizeObserver === "undefined") return;
+    if (!parent) return;
+    queueMicrotask(() => {
+      setCanvasCssSize({
+        w: parent.clientWidth || 960,
+        h: parent.clientHeight || 640,
+      });
+    });
+    if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
       const nw = parent.clientWidth;
       const nh = parent.clientHeight;
@@ -891,6 +1002,10 @@ export function CadEditorClient({
       if (resizeRafRef.current !== null) cancelAnimationFrame(resizeRafRef.current);
       resizeRafRef.current = requestAnimationFrame(() => {
         resizeRafRef.current = null;
+        setCanvasCssSize({
+          w: parent.clientWidth || 960,
+          h: parent.clientHeight || 640,
+        });
         setResizeTick((t) => t + 1);
       });
     });
@@ -968,6 +1083,7 @@ export function CadEditorClient({
 
   // Anchor point for Dynamic Input (active only after a start/base point is set)
   const dynamicAnchorPt: Point2D | null = useMemo(() => {
+    if (inlineTextSession) return null;
     if (tool === "pasteBase" && clipboard) {
       return clipboard.basePoint;
     }
@@ -975,15 +1091,31 @@ export function CadEditorClient({
       return measurePts[0];
     }
     if (
+      tool === "circle" &&
+      (circleMode === "ttr" || circleMode === "ttt")
+    ) {
+      return null;
+    }
+    if (
       draftPoints.length >= 1 &&
       tool !== "select" &&
       !(tool === "dimension" && draftPoints.length >= 2)
     ) {
-      if (tool === "arc") return draftPoints[0];
+      if (tool === "arc" && arcMode === "start_center_end") {
+        return draftPoints.length >= 2 ? draftPoints[1] : draftPoints[0];
+      }
       return draftPoints[draftPoints.length - 1];
     }
     return null;
-  }, [tool, clipboard, measurePts, draftPoints]);
+  }, [
+    inlineTextSession,
+    tool,
+    clipboard,
+    measurePts,
+    circleMode,
+    draftPoints,
+    arcMode,
+  ]);
 
   // Spatial hash index rebuilt ONLY when entities or layer visibility changes (zero rebuild on pointermove/pan/zoom)
   const spatialIndex = useMemo(() => {
@@ -1096,6 +1228,36 @@ export function CadEditorClient({
         };
       }
       if (tool === "rect") {
+        if (rectMode === "rotated") {
+          if (draftPoints.length === 1) {
+            return {
+              id: "__preview",
+              type: "line",
+              layerId,
+              color: "#38bdf8",
+              lineStyle: "dashed",
+              lineWidth: 1.5,
+              p1,
+              p2,
+            };
+          }
+          const rotPts = computeRotatedRectPoints(
+            draftPoints[0],
+            draftPoints[1],
+            p2
+          );
+          if (!rotPts) return null;
+          return {
+            id: "__preview",
+            type: "polyline",
+            layerId,
+            color: "BYLAYER",
+            lineStyle: "BYLAYER",
+            lineWidth: 0,
+            points: rotPts,
+            closed: true,
+          };
+        }
         return {
           id: "__preview",
           type: "rect",
@@ -1141,6 +1303,62 @@ export function CadEditorClient({
         };
       }
       if (tool === "circle") {
+        if (circleMode === "center_diameter") {
+          return {
+            id: "__preview",
+            type: "circle",
+            layerId,
+            color: "BYLAYER",
+            lineStyle: "BYLAYER",
+            lineWidth: 0,
+            center: p1,
+            radius: Math.max(2.5, dist2D(p1, p2) / 2),
+          };
+        }
+        if (circleMode === "two_point") {
+          const c2 = computeCircleTwoPoints(p1, p2);
+          if (!c2) return null;
+          return {
+            id: "__preview",
+            type: "circle",
+            layerId,
+            color: "BYLAYER",
+            lineStyle: "BYLAYER",
+            lineWidth: 0,
+            center: c2.center,
+            radius: Math.max(2.5, c2.radius),
+          };
+        }
+        if (circleMode === "three_point") {
+          if (draftPoints.length === 1) {
+            return {
+              id: "__preview",
+              type: "line",
+              layerId,
+              color: "#38bdf8",
+              lineStyle: "dashed",
+              lineWidth: 1.5,
+              p1,
+              p2,
+            };
+          }
+          const c3 = computeCircleThreePoints(
+            draftPoints[0],
+            draftPoints[1],
+            p2
+          );
+          if (!c3) return null;
+          return {
+            id: "__preview",
+            type: "circle",
+            layerId,
+            color: "BYLAYER",
+            lineStyle: "BYLAYER",
+            lineWidth: 0,
+            center: c3.center,
+            radius: c3.radius,
+          };
+        }
         return {
           id: "__preview",
           type: "circle",
@@ -1150,6 +1368,44 @@ export function CadEditorClient({
           lineWidth: 0,
           center: p1,
           radius: Math.max(5, dist2D(p1, p2)),
+        };
+      }
+      if (tool === "arc") {
+        if (draftPoints.length === 1) {
+          return {
+            id: "__preview",
+            type: "line",
+            layerId,
+            color: "#38bdf8",
+            lineStyle: "dashed",
+            lineWidth: 1.5,
+            p1,
+            p2,
+          };
+        }
+        const computed =
+          arcMode === "three_point"
+            ? computeArcThreePoints(draftPoints[0], draftPoints[1], p2)
+            : arcMode === "start_center_end"
+              ? computeArcStartCenterEnd(draftPoints[0], draftPoints[1], p2)
+              : computeArcStartEndRadius(
+                  draftPoints[0],
+                  draftPoints[1],
+                  arcRadiusMm,
+                  p2
+                );
+        if (!computed) return null;
+        return {
+          id: "__preview",
+          type: "arc",
+          layerId,
+          color: "BYLAYER",
+          lineStyle: "BYLAYER",
+          lineWidth: 0,
+          center: computed.center,
+          radius: computed.radius,
+          startAngle: computed.startAngle,
+          endAngle: computed.endAngle,
         };
       }
       if (tool === "polygon") {
@@ -1163,6 +1419,7 @@ export function CadEditorClient({
           center: p1,
           radius: Math.max(10, dist2D(p1, p2)),
           sides: Math.max(3, polygonSides),
+          polygonMode,
         };
       }
       if (tool === "polyline") {
@@ -1221,12 +1478,17 @@ export function CadEditorClient({
       axisLabelInput,
       hatchPattern,
       polygonSides,
+      polygonMode,
+      rectMode,
+      circleMode,
+      arcMode,
+      arcRadiusMm,
       dimMode,
       textContentInput,
     ]
   );
 
-  // Multi-entity preview for interactive Move (M) & Copy (CO)
+  // Multi-entity preview for interactive Move (M), Copy (CO), Mirror (MI), & Polar Array (AR)
   const buildPreviewEntities = useCallback(
     (targetWorld: Point2D): CadEntity[] => {
       if (
@@ -1249,9 +1511,75 @@ export function CadEditorClient({
         });
         return out;
       }
+      if (
+        tool === "mirror" &&
+        draftPoints.length === 1 &&
+        selectedIds.size > 0 &&
+        dist2D(draftPoints[0], targetWorld) > 1
+      ) {
+        const axisA = draftPoints[0];
+        const out: CadEntity[] = [
+          {
+            id: "__mirror_axis_preview",
+            type: "line",
+            layerId: doc.activeLayerId,
+            color: "#38bdf8",
+            lineStyle: "center",
+            lineWidth: 1.5,
+            p1: axisA,
+            p2: targetWorld,
+          },
+        ];
+        let idx = 0;
+        selectedIds.forEach((id) => {
+          const e = spatialIndex.findEntityById(id);
+          if (!e) return;
+          out.push(
+            mirrorEntityAcrossAxis(
+              e,
+              axisA,
+              targetWorld,
+              `__mirror_preview_${idx++}`
+            )
+          );
+        });
+        return out;
+      }
+      if (
+        tool === "array" &&
+        arrayMode === "polar" &&
+        selectedIds.size > 0
+      ) {
+        const sources: CadEntity[] = [];
+        selectedIds.forEach((id) => {
+          const e = spatialIndex.findEntityById(id);
+          if (e) sources.push(e);
+        });
+        if (sources.length === 0) return [];
+        return createPolarArray(
+          sources,
+          {
+            center: targetWorld,
+            count: arrayPolarCount,
+            totalAngleDeg: arrayPolarAngleDeg,
+            rotateItems: arrayPolarRotate,
+          },
+          "__polar_preview"
+        );
+      }
       return [];
     },
-    [tool, draftPoints, selectedIds, spatialIndex]
+    [
+      tool,
+      draftPoints,
+      selectedIds,
+      spatialIndex,
+      doc.activeLayerId,
+      arrayMode,
+      arrayPolarCount,
+      arrayPolarAngleDeg,
+      arrayPolarRotate,
+    ]
   );
 
   // Resolve world coordinate with spatial-indexed Snap + Shift/F8 Ortho Lock (updates refs only — zero React re-render)
@@ -1264,8 +1592,10 @@ export function CadEditorClient({
           : tool === "measure" && measurePts.length === 1
             ? measurePts[0]
             : draftPoints.length > 0
-              ? tool === "arc"
-                ? draftPoints[0]
+              ? tool === "arc" && arcMode === "start_center_end"
+                ? draftPoints.length >= 2
+                  ? draftPoints[1]
+                  : draftPoints[0]
                 : draftPoints[draftPoints.length - 1]
               : null;
 
@@ -1298,6 +1628,7 @@ export function CadEditorClient({
     [
       vp,
       tool,
+      arcMode,
       clipboard,
       measurePts,
       draftPoints,
@@ -1317,12 +1648,247 @@ export function CadEditorClient({
       resetDynamicInput();
       setOffsetSourceId(null);
       setFilletFirstLineId(null);
+      setFilletFirstPickPt(null);
+      setChamferFirstPick(null);
+      setTangentPicks([]);
       setAwaitingCopyBasePoint(false);
       setPlacingCustomQrPos(false);
       setTool("select");
     },
     [resetDynamicInput]
   );
+
+  const openInlineTextForEntity = useCallback((ent: TextEntity) => {
+    setInlineTextSession({
+      mode: "edit",
+      entityId: ent.id,
+      position: ent.position,
+      text: ent.text,
+      fontSize: ent.fontSize,
+      fontFamily: ent.fontFamily || "sans",
+      color: ent.color || "BYLAYER",
+      bold: Boolean(ent.bold),
+      italic: Boolean(ent.italic),
+      underline: Boolean(ent.underline),
+      strikethrough: Boolean(ent.strikethrough),
+      alignH: ent.alignH || "left",
+      alignV: ent.alignV || "bottom",
+      rotation: ent.rotation || 0,
+    });
+  }, []);
+
+  const openInlineTextCreateAt = useCallback(
+    (pt: Point2D) => {
+      const d = textFormatDefaultsRef.current;
+      setInlineTextSession({
+        mode: "create",
+        position: pt,
+        text: "",
+        fontSize: Math.max(10, textSizeInput || d.fontSize),
+        fontFamily: d.fontFamily,
+        color: d.color,
+        bold: d.bold,
+        italic: d.italic,
+        underline: d.underline,
+        strikethrough: d.strikethrough,
+        alignH: d.alignH,
+        alignV: d.alignV,
+        rotation: d.rotation,
+      });
+    },
+    [textSizeInput]
+  );
+
+  const cancelInlineTextSession = useCallback(() => {
+    setInlineTextSession(null);
+  }, []);
+
+  const commitInlineTextSession = useCallback(() => {
+    const s = inlineTextSessionRef.current;
+    if (!s) return;
+    textFormatDefaultsRef.current = {
+      fontSize: s.fontSize,
+      fontFamily: s.fontFamily,
+      color: s.color,
+      bold: s.bold,
+      italic: s.italic,
+      underline: s.underline,
+      strikethrough: s.strikethrough,
+      alignH: s.alignH,
+      alignV: s.alignV,
+      rotation: s.rotation,
+    };
+    setTextSizeInput(s.fontSize);
+
+    const normalizedText = s.text.replace(/\r\n/g, "\n");
+    if (normalizedText.trim() === "") {
+      setInlineTextSession(null);
+      if (s.mode === "create") {
+        completeOperationAndReturnToSelect("text");
+      } else {
+        setStatusNotice("空文字のため変更をキャンセルしました。");
+      }
+      return;
+    }
+
+    if (s.mode === "edit" && s.entityId) {
+      const targetId = s.entityId;
+      commitDocUpdate((prev) => ({
+        ...prev,
+        entities: prev.entities.map((ent) =>
+          ent.id === targetId && ent.type === "text"
+            ? {
+                ...ent,
+                text: normalizedText,
+                fontSize: Math.max(10, s.fontSize),
+                fontFamily: s.fontFamily,
+                color: s.color || "BYLAYER",
+                bold: s.bold,
+                italic: s.italic,
+                underline: s.underline,
+                strikethrough: s.strikethrough,
+                alignH: s.alignH,
+                alignV: s.alignV,
+                rotation: s.rotation,
+              }
+            : ent
+        ),
+      }));
+      setInlineTextSession(null);
+      setStatusNotice("文字を更新しました。");
+      return;
+    }
+
+    const layerId =
+      activeLayer?.id || docRef.current.layers[0]?.id || "layer-0";
+    const newId = `txt-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+    commitDocUpdate((prev) => ({
+      ...prev,
+      entities: [
+        ...prev.entities,
+        {
+          id: newId,
+          type: "text",
+          layerId,
+          color: s.color || "BYLAYER",
+          lineStyle: "BYLAYER",
+          lineWidth: 0,
+          position: s.position,
+          text: normalizedText,
+          fontSize: Math.max(10, s.fontSize),
+          fontFamily: s.fontFamily,
+          bold: s.bold,
+          italic: s.italic,
+          underline: s.underline,
+          strikethrough: s.strikethrough,
+          alignH: s.alignH,
+          alignV: s.alignV,
+          rotation: s.rotation,
+        },
+      ],
+    }));
+    setInlineTextSession(null);
+    setSelectedIds(new Set([newId]));
+    completeOperationAndReturnToSelect("text");
+    setStatusNotice("文字を配置しました。");
+  }, [activeLayer?.id, commitDocUpdate, completeOperationAndReturnToSelect]);
+
+  const executeExplodeForIds = useCallback(
+    (targetIds: Set<string>): boolean => {
+      const targets = docRef.current.entities.filter(
+        (e) =>
+          targetIds.has(e.id) &&
+          (e.type === "rect" || e.type === "polyline" || e.type === "polygon")
+      );
+      if (targets.length === 0) return false;
+      const targetIdSet = new Set(targets.map((t) => t.id));
+      const { result: explodedLines, explodedCount, generatedCount } =
+        explodeEntities(targets, `exp-${Date.now()}`);
+      if (explodedCount === 0) return false;
+      commitDocUpdate((prev) => ({
+        ...prev,
+        entities: [
+          ...prev.entities.filter((e) => !targetIdSet.has(e.id)),
+          ...explodedLines,
+        ],
+      }));
+      setSelectedIds(new Set(explodedLines.map((e) => e.id)));
+      completeOperationAndReturnToSelect("explode");
+      setStatusNotice(
+        `${explodedCount}件の図形を${generatedCount}本の線分に分解しました。`
+      );
+      return true;
+    },
+    [commitDocUpdate, completeOperationAndReturnToSelect]
+  );
+
+  const executeJoinForIds = useCallback(
+    (targetIds: Set<string>): boolean => {
+      const candidates = docRef.current.entities.filter((e) =>
+        targetIds.has(e.id)
+      );
+      const { polylines, consumedIds } = joinEntitiesToPolylines(
+        candidates,
+        `join-${Date.now()}`
+      );
+      if (polylines.length === 0 || consumedIds.size < 2) return false;
+      commitDocUpdate((prev) => ({
+        ...prev,
+        entities: [
+          ...prev.entities.filter((e) => !consumedIds.has(e.id)),
+          ...polylines,
+        ],
+      }));
+      setSelectedIds(new Set(polylines.map((p) => p.id)));
+      completeOperationAndReturnToSelect("join");
+      setStatusNotice(
+        `${consumedIds.size}本の線を${polylines.length}件のポリラインに結合しました。`
+      );
+      return true;
+    },
+    [commitDocUpdate, completeOperationAndReturnToSelect]
+  );
+
+  const executeRectangularArraySelected = useCallback((): boolean => {
+    const sources = docRef.current.entities.filter((e) =>
+      selectedIds.has(e.id)
+    );
+    if (sources.length === 0) {
+      setStatusNotice("配列複写する図形を先に選択してください。");
+      return false;
+    }
+    const copies = createRectangularArray(
+      sources,
+      {
+        rows: arrayRows,
+        cols: arrayCols,
+        rowSpacingMm: arrayRowSpacingMm,
+        colSpacingMm: arrayColSpacingMm,
+      },
+      `arr-${Date.now()}`
+    );
+    if (copies.length === 0) {
+      setStatusNotice("行数または列数に2以上を指定してください。");
+      return false;
+    }
+    commitDocUpdate((prev) => ({
+      ...prev,
+      entities: [...prev.entities, ...copies],
+    }));
+    completeOperationAndReturnToSelect("array");
+    setStatusNotice(
+      `矩形配列（${arrayRows}行 × ${arrayCols}列）で${copies.length}件複写しました。`
+    );
+    return true;
+  }, [
+    selectedIds,
+    arrayRows,
+    arrayCols,
+    arrayRowSpacingMm,
+    arrayColSpacingMm,
+    commitDocUpdate,
+    completeOperationAndReturnToSelect,
+  ]);
 
   // Execute point commit (called on click in PC mode or Lift-to-Commit in Tablet mode)
   const commitCanvasPoint = useCallback(
@@ -1487,7 +2053,11 @@ export function CadEditorClient({
         }
         const layer = layerMap.get(hit.layerId);
         if (layer?.locked) return;
-        const pieces = trimLineEntityAtClick(hit, pt, doc.entities);
+        const boundaries =
+          selectedIds.size > 0
+            ? doc.entities.filter((e) => selectedIds.has(e.id))
+            : doc.entities;
+        const pieces = trimLineEntityAtClick(hit, pt, boundaries);
         commitDocUpdate((prev) => ({
           ...prev,
           entities: [
@@ -1499,15 +2069,45 @@ export function CadEditorClient({
         return;
       }
 
+      if (tool === "extend") {
+        const hit = pickEntity();
+        if (!hit || hit.type !== "line") {
+          setStatusNotice("延長したい線分の端点近くをクリックしてください。");
+          return;
+        }
+        const layer = layerMap.get(hit.layerId);
+        if (layer?.locked) return;
+        const boundaries =
+          selectedIds.size > 0
+            ? doc.entities.filter((e) => selectedIds.has(e.id))
+            : doc.entities;
+        const extended = extendLineEntityAtClick(hit, pt, boundaries);
+        if (!extended) {
+          setStatusNotice("延長方向に交差する境界図形が見つかりません。");
+          return;
+        }
+        commitDocUpdate((prev) => ({
+          ...prev,
+          entities: prev.entities.map((e) => (e.id === hit.id ? extended : e)),
+        }));
+        completeOperationAndReturnToSelect("extend");
+        setStatusNotice("線分を境界図形まで延長しました。");
+        return;
+      }
+
       if (tool === "offset") {
         if (!offsetSourceId) {
           const hit = pickEntity();
           if (!hit) {
-            setStatusNotice("オフセット元の要素（線分・矩形・円）を選択してください。");
+            setStatusNotice(
+              "オフセット元の図形（線分 / ポリライン / 矩形 / 円 / 円弧）を選択してください。"
+            );
             return;
           }
           setOffsetSourceId(hit.id);
-          setStatusNotice("配置する側へカーソルを動かし、距離を入力してEnterまたはクリックで確定してください。");
+          setStatusNotice(
+            "配置する側へカーソルを動かし、距離を入力してEnterまたはクリックで確定してください。"
+          );
           requestAnimationFrame(() => {
             offsetInputRef.current?.focus();
             offsetInputRef.current?.select();
@@ -1542,19 +2142,24 @@ export function CadEditorClient({
         }
         if (!filletFirstLineId) {
           setFilletFirstLineId(hit.id);
+          setFilletFirstPickPt(pt);
           setStatusNotice("2本目の線分をクリックしてください。");
           return;
         }
         const first = doc.entities.find(
           (e) => e.id === filletFirstLineId && e.type === "line"
         ) as LineEntity | undefined;
+        const firstHint = filletFirstPickPt || undefined;
         setFilletFirstLineId(null);
+        setFilletFirstPickPt(null);
         if (!first || first.id === hit.id) return;
         const res = applyFilletBetweenLines(
           first,
           hit,
           filletRadiusMm,
-          `flt-${Date.now()}`
+          `flt-${Date.now()}`,
+          firstHint,
+          pt
         );
         if (!res) {
           setStatusNotice("平行またはフィレット半径が大きすぎます。");
@@ -1574,6 +2179,179 @@ export function CadEditorClient({
           ],
         }));
         completeOperationAndReturnToSelect("fillet");
+        return;
+      }
+
+      if (tool === "chamfer") {
+        const hit = pickEntity();
+        if (!hit || hit.type !== "line") {
+          setStatusNotice("面取りする2本の線分を順にクリックしてください。");
+          return;
+        }
+        if (!chamferFirstPick) {
+          setChamferFirstPick({ id: hit.id, pt });
+          setStatusNotice("接続する2本目の線分をクリックしてください。");
+          return;
+        }
+        const first = doc.entities.find(
+          (e) => e.id === chamferFirstPick.id && e.type === "line"
+        ) as LineEntity | undefined;
+        const firstHint = chamferFirstPick.pt;
+        setChamferFirstPick(null);
+        if (!first || first.id === hit.id) return;
+        const res = applyChamferBetweenLines(
+          first,
+          hit,
+          chamferDistAMm,
+          chamferDistBMm,
+          `cha-${Date.now()}`,
+          firstHint,
+          pt
+        );
+        if (!res) {
+          setStatusNotice("平行または面取り距離が線分長を超えています。");
+          return;
+        }
+        commitDocUpdate((prev) => ({
+          ...prev,
+          entities: [
+            ...prev.entities.map((e) =>
+              e.id === first.id
+                ? res.updatedA
+                : e.id === hit.id
+                  ? res.updatedB
+                  : e
+            ),
+            ...(res.chamferLine ? [res.chamferLine] : []),
+          ],
+        }));
+        completeOperationAndReturnToSelect("chamfer");
+        setStatusNotice("面取りを適用しました。");
+        return;
+      }
+
+      if (tool === "mirror") {
+        if (selectedIds.size === 0) {
+          const hit = pickEntity();
+          if (hit) {
+            setSelectedIds((prev) => {
+              const next = new Set(prev);
+              if (additiveSelect && next.has(hit.id)) next.delete(hit.id);
+              else next.add(hit.id);
+              return next;
+            });
+          }
+          return;
+        }
+        if (draftPoints.length === 0) {
+          setDraftPoints([pt]);
+          resetDynamicInput();
+          return;
+        }
+        const axisA = draftPoints[0];
+        if (dist2D(axisA, pt) < 1) return;
+        const sources = doc.entities.filter((e) => selectedIds.has(e.id));
+        const mirrored = sources.map((ent, idx) =>
+          mirrorEntityAcrossAxis(ent, axisA, pt, `mir-${Date.now()}-${idx}`)
+        );
+        commitDocUpdate((prev) => ({
+          ...prev,
+          entities: mirrorKeepSource
+            ? [...prev.entities, ...mirrored]
+            : [
+                ...prev.entities.filter((e) => !selectedIds.has(e.id)),
+                ...mirrored,
+              ],
+        }));
+        setSelectedIds(new Set(mirrored.map((m) => m.id)));
+        completeOperationAndReturnToSelect("mirror");
+        setStatusNotice(
+          `${mirrored.length}件の図形を鏡像${mirrorKeepSource ? "複写" : "反転"}しました。`
+        );
+        return;
+      }
+
+      if (tool === "array") {
+        if (selectedIds.size === 0) {
+          const hit = pickEntity();
+          if (hit) {
+            setSelectedIds((prev) => {
+              const next = new Set(prev);
+              if (additiveSelect && next.has(hit.id)) next.delete(hit.id);
+              else next.add(hit.id);
+              return next;
+            });
+          }
+          return;
+        }
+        if (arrayMode === "rectangular") {
+          executeRectangularArraySelected();
+          return;
+        }
+        const sources = doc.entities.filter((e) => selectedIds.has(e.id));
+        const copies = createPolarArray(
+          sources,
+          {
+            center: pt,
+            count: arrayPolarCount,
+            totalAngleDeg: arrayPolarAngleDeg,
+            rotateItems: arrayPolarRotate,
+          },
+          `parr-${Date.now()}`
+        );
+        if (copies.length === 0) {
+          setStatusNotice("円形配列の個数には2以上を指定してください。");
+          return;
+        }
+        commitDocUpdate((prev) => ({
+          ...prev,
+          entities: [...prev.entities, ...copies],
+        }));
+        completeOperationAndReturnToSelect("array");
+        setStatusNotice(
+          `円形配列（${arrayPolarCount}個）で${copies.length}件複写しました。`
+        );
+        return;
+      }
+
+      if (tool === "explode") {
+        if (selectedIds.size > 0 && executeExplodeForIds(selectedIds)) {
+          return;
+        }
+        const hit = pickEntity();
+        if (
+          hit &&
+          (hit.type === "rect" ||
+            hit.type === "polyline" ||
+            hit.type === "polygon")
+        ) {
+          executeExplodeForIds(new Set([hit.id]));
+        } else {
+          setStatusNotice(
+            "分解対象の矩形 / ポリライン / 正多角形をクリックしてください。"
+          );
+        }
+        return;
+      }
+
+      if (tool === "join") {
+        const hit = pickEntity();
+        if (
+          hit &&
+          (hit.type === "line" || (hit.type === "polyline" && !hit.closed))
+        ) {
+          const next = new Set(selectedIds);
+          if (next.has(hit.id)) next.delete(hit.id);
+          else next.add(hit.id);
+          setSelectedIds(next);
+          if (next.size >= 2) {
+            setStatusNotice(
+              `${next.size}本選択中: 下部バーの「結合実行」でポリライン化できます。`
+            );
+          }
+        } else {
+          setStatusNotice("結合する線分を順にクリックして選択してください。");
+        }
         return;
       }
 
@@ -1606,24 +2384,18 @@ export function CadEditorClient({
       const layerId = activeLayer?.id || doc.layers[0]?.id || "layer-0";
 
       if (tool === "text") {
-        commitDocUpdate((prev) => ({
-          ...prev,
-          entities: [
-            ...prev.entities,
-            {
-              id: newId,
-              type: "text",
-              layerId,
-              color: "BYLAYER",
-              lineStyle: "BYLAYER",
-              lineWidth: 0,
-              position: pt,
-              text: textContentInput || "TEXT",
-              fontSize: Math.max(40, textSizeInput),
-            },
-          ],
-        }));
-        completeOperationAndReturnToSelect("text");
+        const hit = pickEntity();
+        if (hit && hit.type === "text") {
+          const hitLayer = layerMap.get(hit.layerId);
+          if (hitLayer?.locked) {
+            setStatusNotice(`レイヤー「${hitLayer.name}」がロックされています。`);
+            return;
+          }
+          setSelectedIds(new Set([hit.id]));
+          openInlineTextForEntity(hit);
+          return;
+        }
+        openInlineTextCreateAt(pt);
         return;
       }
 
@@ -1666,6 +2438,41 @@ export function CadEditorClient({
             ],
           }));
           completeOperationAndReturnToSelect(finishedTool);
+        }
+        return;
+      }
+
+      if (tool === "rect" && rectMode === "rotated") {
+        if (draftPoints.length < 2) {
+          if (draftPoints.length === 1 && dist2D(draftPoints[0], pt) < 2) {
+            return;
+          }
+          setDraftPoints((prev) => [...prev, pt]);
+        } else {
+          const rotPts = computeRotatedRectPoints(
+            draftPoints[0],
+            draftPoints[1],
+            pt
+          );
+          if (!rotPts) return;
+          setDraftPoints([]);
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: [
+              ...prev.entities,
+              {
+                id: newId,
+                type: "polyline",
+                layerId,
+                color: "BYLAYER",
+                lineStyle: "BYLAYER",
+                lineWidth: 0,
+                points: rotPts,
+                closed: true,
+              },
+            ],
+          }));
+          completeOperationAndReturnToSelect("rect");
         }
         return;
       }
@@ -1734,7 +2541,189 @@ export function CadEditorClient({
         return;
       }
 
-      if (tool === "circle" || tool === "polygon") {
+      if (tool === "circle") {
+        if (circleMode === "ttr" || circleMode === "ttt") {
+          const hit = pickEntity();
+          if (!hit || (hit.type !== "line" && hit.type !== "gridAxis")) {
+            setStatusNotice("接線として使用する線分をクリックしてください。");
+            return;
+          }
+          if (tangentPicks.some((p) => p.id === hit.id)) {
+            setStatusNotice("異なる線分をクリックしてください。");
+            return;
+          }
+          const nextPicks = [...tangentPicks, { id: hit.id, pt }];
+          if (circleMode === "ttr") {
+            if (nextPicks.length < 2) {
+              setTangentPicks(nextPicks);
+              return;
+            }
+            const lA = doc.entities.find((e) => e.id === nextPicks[0].id);
+            const lB = hit;
+            setTangentPicks([]);
+            if (
+              !lA ||
+              (lA.type !== "line" && lA.type !== "gridAxis")
+            ) {
+              return;
+            }
+            const solved = computeCircleTangentTangentRadius(
+              lA,
+              lB,
+              ttrRadiusMm,
+              nextPicks[0].pt,
+              nextPicks[1].pt
+            );
+            if (!solved) {
+              setStatusNotice("指定半径で2線分に接する円を作成できません。");
+              return;
+            }
+            commitDocUpdate((prev) => ({
+              ...prev,
+              entities: [
+                ...prev.entities,
+                {
+                  id: newId,
+                  type: "circle",
+                  layerId,
+                  color: "BYLAYER",
+                  lineStyle: "BYLAYER",
+                  lineWidth: 0,
+                  center: solved.center,
+                  radius: solved.radius,
+                },
+              ],
+            }));
+            completeOperationAndReturnToSelect("circle");
+            setStatusNotice(`2接線円（R=${solved.radius}mm）を作図しました。`);
+            return;
+          }
+
+          // TTT (3 tangents)
+          if (nextPicks.length < 3) {
+            setTangentPicks(nextPicks);
+            return;
+          }
+          const lA = doc.entities.find((e) => e.id === nextPicks[0].id);
+          const lB = doc.entities.find((e) => e.id === nextPicks[1].id);
+          const lC = hit;
+          setTangentPicks([]);
+          if (
+            !lA ||
+            !lB ||
+            (lA.type !== "line" && lA.type !== "gridAxis") ||
+            (lB.type !== "line" && lB.type !== "gridAxis")
+          ) {
+            return;
+          }
+          const solved = computeCircleThreeTangents(
+            lA,
+            lB,
+            lC,
+            nextPicks[0].pt,
+            nextPicks[1].pt,
+            nextPicks[2].pt
+          );
+          if (!solved) {
+            setStatusNotice("選択した3線分に接する円を計算できません。");
+            return;
+          }
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: [
+              ...prev.entities,
+              {
+                id: newId,
+                type: "circle",
+                layerId,
+                color: "BYLAYER",
+                lineStyle: "BYLAYER",
+                lineWidth: 0,
+                center: solved.center,
+                radius: solved.radius,
+              },
+            ],
+          }));
+          completeOperationAndReturnToSelect("circle");
+          setStatusNotice(`3接線円（R=${solved.radius}mm）を作図しました。`);
+          return;
+        }
+
+        if (circleMode === "three_point") {
+          if (draftPoints.length < 2) {
+            setDraftPoints((prev) => [...prev, pt]);
+            return;
+          }
+          const solved = computeCircleThreePoints(
+            draftPoints[0],
+            draftPoints[1],
+            pt
+          );
+          if (!solved) {
+            setStatusNotice("同一直線上の3点からは円を作成できません。");
+            return;
+          }
+          setDraftPoints([]);
+          commitDocUpdate((prev) => ({
+            ...prev,
+            entities: [
+              ...prev.entities,
+              {
+                id: newId,
+                type: "circle",
+                layerId,
+                color: "BYLAYER",
+                lineStyle: "BYLAYER",
+                lineWidth: 0,
+                center: solved.center,
+                radius: solved.radius,
+              },
+            ],
+          }));
+          completeOperationAndReturnToSelect("circle");
+          return;
+        }
+
+        if (draftPoints.length === 0) {
+          setDraftPoints([pt]);
+          return;
+        }
+        const p1 = draftPoints[0];
+        setDraftPoints([]);
+        const solved =
+          circleMode === "two_point"
+            ? computeCircleTwoPoints(p1, pt)
+            : circleMode === "center_diameter"
+              ? {
+                  center: p1,
+                  radius: Math.round((dist2D(p1, pt) / 2) * 10) / 10,
+                }
+              : {
+                  center: p1,
+                  radius: Math.round(dist2D(p1, pt) * 10) / 10,
+                };
+        if (!solved || solved.radius < 2) return;
+        commitDocUpdate((prev) => ({
+          ...prev,
+          entities: [
+            ...prev.entities,
+            {
+              id: newId,
+              type: "circle",
+              layerId,
+              color: "BYLAYER",
+              lineStyle: "BYLAYER",
+              lineWidth: 0,
+              center: solved.center,
+              radius: solved.radius,
+            },
+          ],
+        }));
+        completeOperationAndReturnToSelect("circle");
+        return;
+      }
+
+      if (tool === "polygon") {
         if (draftPoints.length === 0) {
           setDraftPoints([pt]);
         } else {
@@ -1742,36 +2731,25 @@ export function CadEditorClient({
           setDraftPoints([]);
           const radius = Math.round(dist2D(center, pt) * 10) / 10;
           if (radius < 2) return;
-          const finishedTool = tool;
           commitDocUpdate((prev) => ({
             ...prev,
             entities: [
               ...prev.entities,
-              finishedTool === "circle"
-                ? {
-                    id: newId,
-                    type: "circle",
-                    layerId,
-                    color: "BYLAYER",
-                    lineStyle: "BYLAYER",
-                    lineWidth: 0,
-                    center,
-                    radius,
-                  }
-                : {
-                    id: newId,
-                    type: "polygon",
-                    layerId,
-                    color: "BYLAYER",
-                    lineStyle: "BYLAYER",
-                    lineWidth: 0,
-                    center,
-                    radius,
-                    sides: Math.max(3, polygonSides),
-                  },
+              {
+                id: newId,
+                type: "polygon",
+                layerId,
+                color: "BYLAYER",
+                lineStyle: "BYLAYER",
+                lineWidth: 0,
+                center,
+                radius,
+                sides: Math.max(3, polygonSides),
+                polygonMode,
+              },
             ],
           }));
-          completeOperationAndReturnToSelect(finishedTool);
+          completeOperationAndReturnToSelect("polygon");
         }
         return;
       }
@@ -1779,21 +2757,27 @@ export function CadEditorClient({
       if (tool === "arc") {
         if (draftPoints.length < 2) {
           setDraftPoints((prev) => [...prev, pt]);
-          if (draftPoints.length === 0) {
-            setStatusNotice("円弧の始点をクリックしてください（中心→始点→終点）。");
-          } else {
-            setStatusNotice("円弧の終点方向をクリックしてください。");
-          }
         } else {
-          const center = draftPoints[0];
-          const startPt = draftPoints[1];
+          const computed =
+            arcMode === "three_point"
+              ? computeArcThreePoints(draftPoints[0], draftPoints[1], pt)
+              : arcMode === "start_center_end"
+                ? computeArcStartCenterEnd(draftPoints[0], draftPoints[1], pt)
+                : computeArcStartEndRadius(
+                    draftPoints[0],
+                    draftPoints[1],
+                    arcRadiusMm,
+                    pt
+                  );
+          if (!computed) {
+            setStatusNotice(
+              arcMode === "start_end_radius"
+                ? "指定した半径が始点と終点の距離の半分より小さいため作図できません。"
+                : "指定した3点から円弧を計算できません。"
+            );
+            return;
+          }
           setDraftPoints([]);
-          const radius = Math.max(10, dist2D(center, startPt));
-          const startAngle = Math.atan2(
-            startPt.y - center.y,
-            startPt.x - center.x
-          );
-          const endAngle = Math.atan2(pt.y - center.y, pt.x - center.x);
           commitDocUpdate((prev) => ({
             ...prev,
             entities: [
@@ -1805,10 +2789,10 @@ export function CadEditorClient({
                 color: "BYLAYER",
                 lineStyle: "BYLAYER",
                 lineWidth: 0,
-                center,
-                radius,
-                startAngle,
-                endAngle,
+                center: computed.center,
+                radius: computed.radius,
+                startAngle: computed.startAngle,
+                endAngle: computed.endAngle,
               },
             ],
           }));
@@ -1900,13 +2884,32 @@ export function CadEditorClient({
       jwwScaleFactor,
       jwwAngleDeg,
       filletFirstLineId,
+      filletFirstPickPt,
       filletRadiusMm,
+      chamferFirstPick,
+      chamferDistAMm,
+      chamferDistBMm,
+      mirrorKeepSource,
+      arrayMode,
+      arrayPolarCount,
+      arrayPolarAngleDeg,
+      arrayPolarRotate,
+      executeRectangularArraySelected,
+      executeExplodeForIds,
+      openInlineTextForEntity,
+      openInlineTextCreateAt,
+      rectMode,
+      circleMode,
+      tangentPicks,
+      ttrRadiusMm,
+      arcMode,
+      arcRadiusMm,
       textContentInput,
-      textSizeInput,
       draftPoints,
       axisLabelInput,
       hatchPattern,
       polygonSides,
+      polygonMode,
       dimMode,
       resetDynamicInput,
     ]
@@ -1966,11 +2969,17 @@ export function CadEditorClient({
       target: Exclude<CadTool, "pasteBase"> | "ZOOM_FIT",
       viaRepeat = false
     ) => {
+      if (inlineTextSessionRef.current) {
+        commitInlineTextSession();
+      }
       setCommandInput("");
       setDraftPoints([]);
       resetDynamicInput();
       setOffsetSourceId(null);
       setFilletFirstLineId(null);
+      setFilletFirstPickPt(null);
+      setChamferFirstPick(null);
+      setTangentPicks([]);
       setAwaitingCopyBasePoint(false);
       setPlacingCustomQrPos(false);
 
@@ -1985,6 +2994,18 @@ export function CadEditorClient({
       }
       if (target === "measure") {
         setMeasurePts([]);
+      }
+
+      if (target === "explode" && selectedIds.size > 0) {
+        if (executeExplodeForIds(selectedIds)) {
+          return;
+        }
+      }
+
+      if (target === "join" && selectedIds.size >= 2) {
+        if (executeJoinForIds(selectedIds)) {
+          return;
+        }
       }
 
       if (target === "envelope") {
@@ -2016,11 +3037,14 @@ export function CadEditorClient({
       }
     },
     [
+      commitInlineTextSession,
       resetDynamicInput,
       handleZoomFit,
       doc.entities,
       selectedIds,
       commitDocUpdate,
+      executeExplodeForIds,
+      executeJoinForIds,
     ]
   );
 
@@ -2049,6 +3073,10 @@ export function CadEditorClient({
 
   // Unified Right-Click & Escape handler: clears Dynamic Input locks & cancels start point, commits 2+ pt polyline, clears selection, or returns to Select tool
   const handleCancelOrFinishCurrentOp = useCallback(() => {
+    if (inlineTextSessionRef.current) {
+      cancelInlineTextSession();
+      return;
+    }
     if (pinAddMode) {
       setPinAddMode(false);
       setPendingPinPoint(null);
@@ -2094,6 +3122,8 @@ export function CadEditorClient({
       draftPoints.length > 0 ||
       offsetSourceId !== null ||
       filletFirstLineId !== null ||
+      chamferFirstPick !== null ||
+      tangentPicks.length > 0 ||
       awaitingCopyBasePoint ||
       placingCustomQrPos ||
       measurePts.length > 0 ||
@@ -2103,6 +3133,9 @@ export function CadEditorClient({
       resetDynamicInput();
       setOffsetSourceId(null);
       setFilletFirstLineId(null);
+      setFilletFirstPickPt(null);
+      setChamferFirstPick(null);
+      setTangentPicks([]);
       setAwaitingCopyBasePoint(false);
       setPlacingCustomQrPos(false);
       setMeasurePts([]);
@@ -2111,7 +3144,12 @@ export function CadEditorClient({
       return;
     }
 
-    if (tool === "move" || tool === "copy") {
+    if (
+      tool === "move" ||
+      tool === "copy" ||
+      tool === "mirror" ||
+      tool === "array"
+    ) {
       setTool("select");
       return;
     }
@@ -2125,6 +3163,7 @@ export function CadEditorClient({
       setTool("select");
     }
   }, [
+    cancelInlineTextSession,
     commandInput,
     dynDistLocked,
     dynAngleLocked,
@@ -2138,6 +3177,8 @@ export function CadEditorClient({
     commitDocUpdate,
     offsetSourceId,
     filletFirstLineId,
+    chamferFirstPick,
+    tangentPicks.length,
     awaitingCopyBasePoint,
     placingCustomQrPos,
     measurePts.length,
@@ -2183,11 +3224,18 @@ export function CadEditorClient({
       draftPointCount: draftPoints.length,
       hasOffsetSource: offsetSourceId !== null,
       hasFilletFirst: filletFirstLineId !== null,
+      hasChamferFirst: chamferFirstPick !== null,
       awaitingCopyBasePoint,
       placingCustomQrPos,
       measurePointCount: measurePts.length,
       selectedCount: selectedIds.size,
       lastTool,
+      circleSubMode: circleMode,
+      arcSubMode: arcMode,
+      rectSubMode: rectMode,
+      arraySubMode: arrayMode,
+      tangentPickCount: tangentPicks.length,
+      inlineTextEditing: inlineTextSession !== null,
     });
   }, [
     isViewMode,
@@ -2197,16 +3245,28 @@ export function CadEditorClient({
     draftPoints.length,
     offsetSourceId,
     filletFirstLineId,
+    chamferFirstPick,
     awaitingCopyBasePoint,
     placingCustomQrPos,
     measurePts.length,
     selectedIds.size,
     lastTool,
+    circleMode,
+    arcMode,
+    rectMode,
+    arrayMode,
+    tangentPicks.length,
+    inlineTextSession,
   ]);
 
   // PC Keyboard Shortcuts, F3/F8 Function Keys, F Zoom-Fit, Dynamic Input Tab/Digits, Command Aliases, & Idle Enter/Space Repeat
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Suspend global CAD shortcuts completely while inline text editor or format bar is active
+      if (inlineTextSessionRef.current !== null) {
+        return;
+      }
+
       // View Mode: allow only F (Zoom Fit) and Escape (cancel pin add) when not typing in an input
       if (isViewMode) {
         if (isInputFocused) return;
@@ -2247,6 +3307,18 @@ export function CadEditorClient({
           return next;
         });
         return;
+      }
+      if (e.key === "F2" && selectedIds.size === 1 && !isInputFocused) {
+        const onlyId = Array.from(selectedIds)[0];
+        const ent = doc.entities.find((item) => item.id === onlyId);
+        if (ent && ent.type === "text") {
+          const lyr = doc.layers.find((l) => l.id === ent.layerId);
+          if (!lyr?.locked) {
+            e.preventDefault();
+            openInlineTextForEntity(ent);
+            return;
+          }
+        }
       }
 
       const activeEl = document.activeElement;
@@ -2514,7 +3586,9 @@ export function CadEditorClient({
     dynAngleLocked,
     dynActiveField,
     activeLayer?.id,
+    doc.entities,
     doc.layers,
+    openInlineTextForEntity,
     commitDocUpdate,
     completeOperationAndReturnToSelect,
     commitCanvasPoint,
@@ -4119,7 +5193,6 @@ export function CadEditorClient({
               type="number"
               step="0.1"
               min="0.01"
-              data-cad-control-input="true"
               value={jwwScaleFactor}
               onChange={(e) => setJwwScaleFactor(e.target.value)}
               className="w-16 rounded border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 font-mono"
@@ -4132,7 +5205,6 @@ export function CadEditorClient({
             <input
               type="number"
               step="1"
-              data-cad-control-input="true"
               value={jwwAngleDeg}
               onChange={(e) => setJwwAngleDeg(e.target.value)}
               className="w-16 rounded border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 font-mono"
@@ -4145,7 +5217,6 @@ export function CadEditorClient({
             <input
               type="number"
               step="10"
-              data-cad-control-input="true"
               value={offsetDistText}
               onChange={(e) => handleOffsetDistChange(e.target.value)}
               className="w-20 rounded border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 font-mono"
@@ -4200,9 +5271,46 @@ export function CadEditorClient({
             onContextMenu={(e) => {
               e.preventDefault();
             }}
+            onDoubleClick={(e) => {
+              if (isViewMode || pinAddMode) return;
+              if (inlineTextSessionRef.current) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const sx = e.clientX - rect.left;
+              const sy = e.clientY - rect.top;
+              const rawWorld = screenToWorld({ x: sx, y: sy }, vp);
+              const hitEnt = pickEntityFromIndex(
+                spatialIndex,
+                rawWorld,
+                16 / vp.zoom
+              );
+              if (hitEnt && hitEnt.type === "text") {
+                const lyr = doc.layers.find((l) => l.id === hitEnt.layerId);
+                if (lyr?.locked) {
+                  setStatusNotice(
+                    `レイヤー「${lyr.name}」がロックされています。`
+                  );
+                  return;
+                }
+                e.preventDefault();
+                marqueeRef.current.active = false;
+                setSelectedIds(new Set([hitEnt.id]));
+                openInlineTextForEntity(hitEnt);
+              }
+            }}
             onMouseDown={(e) => {
               // Ignore synthetic mouse events emitted by mobile browsers right after touch gestures
               if (Date.now() - lastTouchTimestampRef.current < 450) return;
+
+              // Outside click while inline text editor is active commits (left click) or cancels (right click)
+              if (inlineTextSessionRef.current) {
+                e.preventDefault();
+                if (e.button === 2) {
+                  cancelInlineTextSession();
+                } else if (e.button === 0) {
+                  commitInlineTextSession();
+                }
+                return;
+              }
 
               // JWW-style both-button drag -> zoom (vertical) & pan (horizontal)
               if (isJwwStyle && (e.buttons & 3) === 3) {
@@ -4390,12 +5498,15 @@ export function CadEditorClient({
                 const sx = e.clientX - rect.left;
                 const sy = e.clientY - rect.top;
 
-                // In Select mode (or Move/Copy before entities are selected), empty-area drag starts Window/Crossing selection
+                // In Select mode (or Move/Copy/Mirror/Array before entities are selected), empty-area drag starts Window/Crossing selection
                 const inSelectionPhase =
                   !placingCustomQrPos &&
                   !awaitingCopyBasePoint &&
                   (tool === "select" ||
-                    ((tool === "move" || tool === "copy") &&
+                    ((tool === "move" ||
+                      tool === "copy" ||
+                      tool === "mirror" ||
+                      tool === "array") &&
                       selectedIds.size === 0));
 
                 if (inSelectionPhase) {
@@ -4734,6 +5845,10 @@ export function CadEditorClient({
             // Multi-Touch: 2-Finger Midpoint Pinch Zoom & Pan (handled by non-passive listener), 2-Finger Tap Undo, Offset Loupe + Lift-to-Commit
             onTouchStart={(e) => {
               lastTouchTimestampRef.current = Date.now();
+              if (inlineTextSessionRef.current && e.touches.length === 1) {
+                commitInlineTextSession();
+                return;
+              }
               const rect = e.currentTarget.getBoundingClientRect();
               if (e.touches.length >= 2) {
                 setLoupeActive(false);
@@ -4921,6 +6036,27 @@ export function CadEditorClient({
             style={{ touchAction: "none" }}
             className="pointer-events-none absolute inset-0 block"
           />
+
+          {/* Inline Text Input & Floating Format Bar (New text & Double-click / F2 edit) */}
+          {!isViewMode && (
+            <FloatingTextEditorOverlay
+              session={inlineTextSession}
+              vp={vp}
+              canvasWidth={canvasCssSize.w}
+              canvasHeight={canvasCssSize.h}
+              activeLayerColor={
+                activeLayer?.color || (resolvedDark ? "#e2e8f0" : "#0f172a")
+              }
+              darkCanvas={resolvedDark}
+              onChange={(patch) =>
+                setInlineTextSession((prev) =>
+                  prev ? { ...prev, ...patch } : null
+                )
+              }
+              onCommit={commitInlineTextSession}
+              onCancel={cancelInlineTextSession}
+            />
+          )}
 
           {/* Cursor-following Offset Distance Input Overlay (reusable component, bidirectional sync with bottom status bar) */}
           <CursorDynamicInputOverlay
@@ -6341,13 +7477,113 @@ export function CadEditorClient({
                 </button>
               )}
 
-              {/* Dynamic active-tool parameter inputs */}
+              {/* Quick Edit Text button when a single TextEntity is selected */}
+              {tool === "select" &&
+                selectedIds.size === 1 &&
+                (() => {
+                  const selId = Array.from(selectedIds)[0];
+                  const selEnt = doc.entities.find((item) => item.id === selId);
+                  if (!selEnt || selEnt.type !== "text") return null;
+                  return (
+                    <button
+                      type="button"
+                      data-testid="status-edit-selected-text-btn"
+                      onClick={() => openInlineTextForEntity(selEnt)}
+                      className="shrink-0 rounded bg-sky-600 hover:bg-sky-500 text-white px-2 py-0.5 font-bold"
+                    >
+                      文字編集 [F2]
+                    </button>
+                  );
+                })()}
+
+              {/* Dynamic active-tool parameter & sub-mode inputs (zero data-cad-control-input so typing works naturally) */}
+              {tool === "circle" && (
+                <div className="shrink-0 flex items-center gap-1 text-slate-300">
+                  <select
+                    data-testid="status-circle-submode"
+                    value={circleMode}
+                    onChange={(e) => {
+                      setCircleMode(e.target.value as CircleSubMode);
+                      setDraftPoints([]);
+                      setTangentPicks([]);
+                    }}
+                    className="rounded border border-slate-600 bg-slate-950 px-1.5 py-0.5 text-white"
+                  >
+                    <option value="center_radius">中心と半径</option>
+                    <option value="center_diameter">中心と直径</option>
+                    <option value="two_point">2点直径</option>
+                    <option value="three_point">3点通過</option>
+                    <option value="ttr">2接線と半径</option>
+                    <option value="ttt">3接線</option>
+                  </select>
+                  {circleMode === "ttr" && (
+                    <label className="flex items-center gap-1">
+                      R(mm):
+                      <input
+                        type="number"
+                        data-testid="status-circle-ttr-radius"
+                        min={1}
+                        value={ttrRadiusMm}
+                        onChange={(e) =>
+                          setTtrRadiusMm(Math.max(1, Number(e.target.value)))
+                        }
+                        className="w-16 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+              {tool === "arc" && (
+                <div className="shrink-0 flex items-center gap-1 text-slate-300">
+                  <select
+                    data-testid="status-arc-submode"
+                    value={arcMode}
+                    onChange={(e) => {
+                      setArcMode(e.target.value as ArcSubMode);
+                      setDraftPoints([]);
+                    }}
+                    className="rounded border border-slate-600 bg-slate-950 px-1.5 py-0.5 text-white"
+                  >
+                    <option value="three_point">3点通過</option>
+                    <option value="start_center_end">始点と中心と終点</option>
+                    <option value="start_end_radius">始点と終点と半径</option>
+                  </select>
+                  {arcMode === "start_end_radius" && (
+                    <label className="flex items-center gap-1">
+                      R(mm):
+                      <input
+                        type="number"
+                        data-testid="status-arc-radius"
+                        min={1}
+                        value={arcRadiusMm}
+                        onChange={(e) =>
+                          setArcRadiusMm(Math.max(1, Number(e.target.value)))
+                        }
+                        className="w-16 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+              {tool === "rect" && (
+                <select
+                  data-testid="status-rect-submode"
+                  value={rectMode}
+                  onChange={(e) => {
+                    setRectMode(e.target.value as RectSubMode);
+                    setDraftPoints([]);
+                  }}
+                  className="shrink-0 rounded border border-slate-600 bg-slate-950 px-1.5 py-0.5 text-white"
+                >
+                  <option value="two_point">2点指定</option>
+                  <option value="rotated">回転矩形</option>
+                </select>
+              )}
               {tool === "offset" && (
                 <label className="shrink-0 flex items-center gap-1 text-slate-300">
                   距離(mm):
                   <input
                     type="number"
-                    data-cad-control-input="true"
                     data-testid="status-offset-distance-input"
                     value={offsetDistText}
                     onChange={(e) => handleOffsetDistChange(e.target.value)}
@@ -6360,7 +7596,6 @@ export function CadEditorClient({
                   R(mm):
                   <input
                     type="number"
-                    data-cad-control-input="true"
                     min={0}
                     value={filletRadiusMm}
                     onChange={(e) => setFilletRadiusMm(Number(e.target.value))}
@@ -6368,26 +7603,219 @@ export function CadEditorClient({
                   />
                 </label>
               )}
-              {tool === "polygon" && (
-                <label className="shrink-0 flex items-center gap-1 text-slate-300">
-                  角数:
+              {tool === "chamfer" && (
+                <div className="shrink-0 flex items-center gap-1.5 text-slate-300">
+                  <label className="flex items-center gap-1">
+                    C1(mm):
+                    <input
+                      type="number"
+                      data-testid="status-chamfer-c1"
+                      min={0}
+                      value={chamferDistAMm}
+                      onChange={(e) =>
+                        setChamferDistAMm(Math.max(0, Number(e.target.value)))
+                      }
+                      className="w-14 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1">
+                    C2(mm):
+                    <input
+                      type="number"
+                      data-testid="status-chamfer-c2"
+                      min={0}
+                      value={chamferDistBMm}
+                      onChange={(e) =>
+                        setChamferDistBMm(Math.max(0, Number(e.target.value)))
+                      }
+                      className="w-14 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                    />
+                  </label>
+                </div>
+              )}
+              {tool === "mirror" && (
+                <label className="shrink-0 inline-flex items-center gap-1 text-slate-200 cursor-pointer">
                   <input
-                    type="number"
-                    data-cad-control-input="true"
-                    min={3}
-                    max={24}
-                    value={polygonSides}
-                    onChange={(e) => setPolygonSides(Number(e.target.value))}
-                    className="w-12 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                    type="checkbox"
+                    data-testid="status-mirror-keep-source"
+                    checked={mirrorKeepSource}
+                    onChange={(e) => setMirrorKeepSource(e.target.checked)}
                   />
+                  <span>元図形を残す</span>
                 </label>
+              )}
+              {tool === "array" && (
+                <div className="shrink-0 flex items-center gap-1.5 text-slate-300">
+                  <select
+                    data-testid="status-array-submode"
+                    value={arrayMode}
+                    onChange={(e) =>
+                      setArrayMode(e.target.value as ArraySubMode)
+                    }
+                    className="rounded border border-slate-600 bg-slate-950 px-1.5 py-0.5 text-white"
+                  >
+                    <option value="rectangular">矩形配列</option>
+                    <option value="polar">円形配列</option>
+                  </select>
+                  {arrayMode === "rectangular" ? (
+                    <>
+                      <label className="flex items-center gap-0.5">
+                        行:
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          value={arrayRows}
+                          onChange={(e) =>
+                            setArrayRows(Math.max(1, Number(e.target.value)))
+                          }
+                          className="w-10 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                        />
+                      </label>
+                      <label className="flex items-center gap-0.5">
+                        列:
+                        <input
+                          type="number"
+                          min={1}
+                          max={50}
+                          value={arrayCols}
+                          onChange={(e) =>
+                            setArrayCols(Math.max(1, Number(e.target.value)))
+                          }
+                          className="w-10 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                        />
+                      </label>
+                      <label className="flex items-center gap-0.5">
+                        行ピッチ:
+                        <input
+                          type="number"
+                          value={arrayRowSpacingMm}
+                          onChange={(e) =>
+                            setArrayRowSpacingMm(Number(e.target.value))
+                          }
+                          className="w-16 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                        />
+                      </label>
+                      <label className="flex items-center gap-0.5">
+                        列ピッチ:
+                        <input
+                          type="number"
+                          value={arrayColSpacingMm}
+                          onChange={(e) =>
+                            setArrayColSpacingMm(Number(e.target.value))
+                          }
+                          className="w-16 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        data-testid="status-array-exec-btn"
+                        disabled={selectedIds.size === 0}
+                        onClick={() => executeRectangularArraySelected()}
+                        className="rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white px-2 py-0.5 font-bold"
+                      >
+                        配列実行
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <label className="flex items-center gap-0.5">
+                        個数:
+                        <input
+                          type="number"
+                          min={2}
+                          max={360}
+                          value={arrayPolarCount}
+                          onChange={(e) =>
+                            setArrayPolarCount(
+                              Math.max(2, Number(e.target.value))
+                            )
+                          }
+                          className="w-12 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                        />
+                      </label>
+                      <label className="flex items-center gap-0.5">
+                        角度(°):
+                        <input
+                          type="number"
+                          value={arrayPolarAngleDeg}
+                          onChange={(e) =>
+                            setArrayPolarAngleDeg(Number(e.target.value))
+                          }
+                          className="w-14 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                        />
+                      </label>
+                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={arrayPolarRotate}
+                          onChange={(e) =>
+                            setArrayPolarRotate(e.target.checked)
+                          }
+                        />
+                        <span>回転連動</span>
+                      </label>
+                    </>
+                  )}
+                </div>
+              )}
+              {tool === "explode" && selectedIds.size > 0 && (
+                <button
+                  type="button"
+                  data-testid="status-explode-exec-btn"
+                  onClick={() => executeExplodeForIds(selectedIds)}
+                  className="shrink-0 rounded bg-emerald-600 hover:bg-emerald-500 text-white px-2 py-0.5 font-bold"
+                >
+                  分解実行 ({selectedIds.size})
+                </button>
+              )}
+              {tool === "join" && selectedIds.size >= 2 && (
+                <button
+                  type="button"
+                  data-testid="status-join-exec-btn"
+                  onClick={() => {
+                    if (!executeJoinForIds(selectedIds)) {
+                      setStatusNotice(
+                        "選択された線分の中に端点が一致するペアがありません。"
+                      );
+                    }
+                  }}
+                  className="shrink-0 rounded bg-emerald-600 hover:bg-emerald-500 text-white px-2 py-0.5 font-bold"
+                >
+                  結合実行 ({selectedIds.size}本)
+                </button>
+              )}
+              {tool === "polygon" && (
+                <div className="shrink-0 flex items-center gap-1.5 text-slate-300">
+                  <label className="flex items-center gap-1">
+                    角数:
+                    <input
+                      type="number"
+                      min={3}
+                      max={24}
+                      value={polygonSides}
+                      onChange={(e) => setPolygonSides(Number(e.target.value))}
+                      className="w-12 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                    />
+                  </label>
+                  <select
+                    data-testid="status-polygon-mode"
+                    value={polygonMode}
+                    onChange={(e) =>
+                      setPolygonMode(e.target.value as PolygonRadiusMode)
+                    }
+                    className="rounded border border-slate-600 bg-slate-950 px-1.5 py-0.5 text-white"
+                  >
+                    <option value="circumscribed">外接</option>
+                    <option value="inscribed">内接</option>
+                  </select>
+                </div>
               )}
               {tool === "gridAxis" && (
                 <label className="shrink-0 flex items-center gap-1 text-slate-300">
                   芯:
                   <input
                     type="text"
-                    data-cad-control-input="true"
                     value={axisLabelInput}
                     onChange={(e) => setAxisLabelInput(e.target.value)}
                     className="w-12 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
@@ -6409,26 +7837,31 @@ export function CadEditorClient({
                   <option value="aligned">平行寸法</option>
                 </select>
               )}
-              {(tool === "text" || tool === "leader") && (
+              {tool === "leader" && (
                 <div className="shrink-0 flex items-center gap-1">
                   <input
                     type="text"
-                    data-cad-control-input="true"
                     value={textContentInput}
                     onChange={(e) => setTextContentInput(e.target.value)}
-                    placeholder="文字・記号(⌀/±/㎡)"
+                    placeholder="注記文字 (⌀ / ± / ㎡)"
                     className="w-32 rounded border border-slate-600 bg-slate-950 px-1.5 py-0.5 text-white"
                   />
-                  {tool === "text" && (
-                    <input
-                      type="number"
-                      data-cad-control-input="true"
-                      value={textSizeInput}
-                      onChange={(e) => setTextSizeInput(Number(e.target.value))}
-                      className="w-14 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
-                    />
-                  )}
                 </div>
+              )}
+              {tool === "text" && (
+                <label className="shrink-0 flex items-center gap-1 text-slate-300">
+                  既定高さ(mm):
+                  <input
+                    type="number"
+                    min={10}
+                    step={10}
+                    value={textSizeInput}
+                    onChange={(e) =>
+                      setTextSizeInput(Math.max(10, Number(e.target.value)))
+                    }
+                    className="w-16 rounded border border-slate-600 bg-slate-950 px-1 py-0.5 text-white font-mono"
+                  />
+                </label>
               )}
               {tool === "hatch" && (
                 <select
@@ -6483,7 +7916,6 @@ export function CadEditorClient({
                 <input
                   type="text"
                   data-testid="editor-numeric-input"
-                  data-cad-control-input="true"
                   aria-label="数値ダイレクト入力"
                   value={numericBuffer}
                   onChange={(e) => setNumericBuffer(e.target.value)}

@@ -134,6 +134,22 @@ export function CadToolIcon({
         </svg>
       );
 
+    case "extend":
+      return (
+        <svg {...common}>
+          <line x1="15.8" y1="3.5" x2="15.8" y2="16.5" />
+          <line x1="3.2" y1="10" x2="10.2" y2="10" />
+          <line
+            x1="10.8"
+            y1="10"
+            x2="15.4"
+            y2="10"
+            strokeDasharray="1.8 1.8"
+          />
+          <path d="M12.8 7.8L15.2 10L12.8 12.2" strokeWidth={1.5} />
+        </svg>
+      );
+
     case "fillet":
       return (
         <svg {...common}>
@@ -144,6 +160,64 @@ export function CadToolIcon({
             strokeWidth={1.3}
             opacity={0.55}
           />
+        </svg>
+      );
+
+    case "chamfer":
+      return (
+        <svg {...common}>
+          <path d="M4 16V9.5L9.5 4H16" />
+          <path
+            d="M4 7V4H7"
+            strokeDasharray="1.6 1.8"
+            strokeWidth={1.3}
+            opacity={0.55}
+          />
+        </svg>
+      );
+
+    case "mirror":
+      return (
+        <svg {...common}>
+          <line
+            x1="10"
+            y1="2.8"
+            x2="10"
+            y2="17.2"
+            strokeDasharray="2 1.8"
+            strokeWidth={1.4}
+          />
+          <polygon points="3.2,14.8 7.6,5.2 7.6,14.8" />
+          <polygon points="16.8,14.8 12.4,5.2 12.4,14.8" opacity={0.65} />
+        </svg>
+      );
+
+    case "array":
+      return (
+        <svg {...common}>
+          <rect x="3.2" y="3.5" width="4.8" height="4.8" rx="0.7" />
+          <rect x="12" y="3.5" width="4.8" height="4.8" rx="0.7" />
+          <rect x="3.2" y="11.7" width="4.8" height="4.8" rx="0.7" />
+          <rect x="12" y="11.7" width="4.8" height="4.8" rx="0.7" />
+        </svg>
+      );
+
+    case "explode":
+      return (
+        <svg {...common}>
+          <line x1="5.5" y1="4" x2="14.5" y2="4" />
+          <line x1="16" y1="6" x2="16" y2="14" />
+          <line x1="5.5" y1="16" x2="14.5" y2="16" />
+          <line x1="4" y1="6" x2="4" y2="14" />
+        </svg>
+      );
+
+    case "join":
+      return (
+        <svg {...common}>
+          <line x1="2.8" y1="10" x2="8.2" y2="10" />
+          <line x1="11.8" y1="10" x2="17.2" y2="10" />
+          <circle cx="10" cy="10" r="2.1" />
         </svg>
       );
 

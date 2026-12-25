@@ -121,6 +121,29 @@ export function segmentIntersection(
   };
 }
 
+export function getPolygonVertices(ent: {
+  center: Point2D;
+  radius: number;
+  sides: number;
+  polygonMode?: "inscribed" | "circumscribed";
+  rotation?: number;
+}): Point2D[] {
+  const n = Math.max(3, Math.floor(ent.sides || 6));
+  const baseRad = ((ent.rotation || 0) * Math.PI) / 180;
+  const vertexRadius =
+    ent.polygonMode === "circumscribed"
+      ? ent.radius / Math.max(0.2, Math.cos(Math.PI / n))
+      : ent.radius;
+  const pts: Point2D[] = [];
+  for (let i = 0; i < n; i++) {
+    const ang = baseRad + (Math.PI * 2 * i) / n;
+    pts.push({
+      x: ent.center.x + Math.cos(ang) * vertexRadius,
+      y: ent.center.y + Math.sin(ang) * vertexRadius,
+    });
+  }
+  return pts;
+}
 export function extractEntitySegments(
   ent: CadEntity
 ): Array<{ a: Point2D; b: Point2D; isAxis?: boolean; axisLabel?: string }> {
@@ -158,14 +181,7 @@ export function extractEntitySegments(
     return segs;
   }
   if (ent.type === "polygon") {
-    const pts: Point2D[] = [];
-    for (let i = 0; i < ent.sides; i++) {
-      const ang = (Math.PI * 2 * i) / ent.sides;
-      pts.push({
-        x: ent.center.x + Math.cos(ang) * ent.radius,
-        y: ent.center.y + Math.sin(ang) * ent.radius,
-      });
-    }
+    const pts = getPolygonVertices(ent);
     return pts.map((pt, idx) => ({
       a: pt,
       b: pts[(idx + 1) % pts.length],
@@ -260,12 +276,23 @@ export function getEntityBoundingBox(ent: CadEntity): BoundingBox2D {
     }
     return { minX, minY, maxX, maxY };
   }
-  if (ent.type === "circle" || ent.type === "polygon") {
+  if (ent.type === "circle") {
     return {
       minX: ent.center.x - ent.radius,
       minY: ent.center.y - ent.radius,
       maxX: ent.center.x + ent.radius,
       maxY: ent.center.y + ent.radius,
+    };
+  }
+  if (ent.type === "polygon") {
+    const pts = getPolygonVertices(ent);
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    return {
+      minX: Math.min(...xs),
+      minY: Math.min(...ys),
+      maxX: Math.max(...xs),
+      maxY: Math.max(...ys),
     };
   }
   if (ent.type === "polyline") {
@@ -289,13 +316,58 @@ export function getEntityBoundingBox(ent: CadEntity): BoundingBox2D {
     };
   }
   const textLines = ent.text.split(/\r?\n/);
-  const maxLineLen = textLines.reduce((m, line) => Math.max(m, line.length), 1);
+  const estimateUnits = (s: string) => {
+    let u = 0;
+    for (let i = 0; i < s.length; i++) {
+      u += s.charCodeAt(i) > 0xff ? 1.05 : 0.62;
+    }
+    return Math.max(0.8, u);
+  };
+  const maxUnits = textLines.reduce((m, line) => Math.max(m, estimateUnits(line)), 1);
   const lineCount = Math.max(1, textLines.length);
+  const boxW = maxUnits * ent.fontSize;
+  const boxH = ent.fontSize * (1 + (lineCount - 1) * 1.3);
+
+  const alignH = ent.alignH || "left";
+  const localMinX =
+    alignH === "center" ? -boxW / 2 : alignH === "right" ? -boxW : 0;
+  const localMaxX = localMinX + boxW;
+
+  // World +Y is UP; canvas +Y is DOWN:
+  // alignV === "top" -> hangs below position.y => [ -boxH, 0 ]
+  // alignV === "middle" -> centered => [ -boxH/2, +boxH/2 ]
+  // alignV === "bottom" -> sits above position.y => [ 0, +boxH ]
+  // undefined (legacy baseline) -> line 0 sits above position.y, extra lines grow downward
+  let localMinY: number;
+  let localMaxY: number;
+  if (ent.alignV === "top") {
+    localMinY = -boxH;
+    localMaxY = 0;
+  } else if (ent.alignV === "middle") {
+    localMinY = -boxH / 2;
+    localMaxY = boxH / 2;
+  } else if (ent.alignV === "bottom") {
+    localMinY = -ent.fontSize * 0.15;
+    localMaxY = boxH;
+  } else {
+    localMinY = -ent.fontSize * ((lineCount - 1) * 1.3 + 0.25);
+    localMaxY = ent.fontSize * 1.05;
+  }
+
+  const corners: Point2D[] = [
+    { x: ent.position.x + localMinX, y: ent.position.y + localMinY },
+    { x: ent.position.x + localMaxX, y: ent.position.y + localMinY },
+    { x: ent.position.x + localMaxX, y: ent.position.y + localMaxY },
+    { x: ent.position.x + localMinX, y: ent.position.y + localMaxY },
+  ].map((c) =>
+    ent.rotation ? rotatePointAround(c, ent.position, ent.rotation) : c
+  );
+
   return {
-    minX: ent.position.x,
-    minY: ent.position.y - ent.fontSize * (1 + (lineCount - 1) * 1.3),
-    maxX: ent.position.x + maxLineLen * ent.fontSize * 0.75,
-    maxY: ent.position.y + ent.fontSize * 0.3,
+    minX: Math.min(...corners.map((c) => c.x)),
+    minY: Math.min(...corners.map((c) => c.y)),
+    maxX: Math.max(...corners.map((c) => c.x)),
+    maxY: Math.max(...corners.map((c) => c.y)),
   };
 }
 

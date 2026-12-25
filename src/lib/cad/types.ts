@@ -78,11 +78,14 @@ export interface ArcEntity extends CadEntityBase {
   endAngle: number; // radians
 }
 
+export type PolygonRadiusMode = "inscribed" | "circumscribed";
+
 export interface PolygonEntity extends CadEntityBase {
   type: "polygon";
   center: Point2D;
   radius: number;
   sides: number;
+  polygonMode?: PolygonRadiusMode;
 }
 
 export interface GridAxisEntity extends CadEntityBase {
@@ -128,14 +131,23 @@ export interface HatchEntity extends CadEntityBase {
   pitch: number;
 }
 
+export type TextFontFamily = "sans" | "serif" | "mono";
+export type TextAlignH = "left" | "center" | "right";
+export type TextAlignV = "top" | "middle" | "bottom";
+
 export interface TextEntity extends CadEntityBase {
   type: "text";
   position: Point2D;
   text: string;
   fontSize: number;
+  fontFamily?: TextFontFamily;
   lang?: string;
   italic?: boolean;
   bold?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  alignH?: TextAlignH;
+  alignV?: TextAlignV;
 }
 
 export type CadEntity =
