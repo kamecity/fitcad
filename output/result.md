@@ -3935,3 +3935,65 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 75. 全デバイス対応：縦・横スクロールバー廃止とカテゴリー別ツールバー刷新（2026-12-27）
+
+### デプロイ情報
+- 実装コミット: `a020d14`（`main`）
+- Cloud Build: `89da3384-580e-4d96-85e5-48d4cbbbd8ec`（`asia-northeast1` / `SUCCESS` / `2026-12-27T00:23:36Z` → `00:30:19Z`）
+- Cloud Run リビジョン: `fitcad-00046-8q9`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション / 環境変数追加: なし
+
+### 改修内容
+1. **カテゴリー別ツールバー刷新（`src/lib/cad/tools-catalog.ts` / `src/components/CadCategoryToolbar.tsx`）**
+   - `CAD_TOOLBAR_CATEGORY_GROUPS`（`作図` / `編集` / `注釈`）と `getToolbarCategoryForTool` を追加し、横一列のスクロールバー付きツールバーを **`選択` / `作図`（ドロップダウン7ツール） / `編集`（ドロップダウン12ツール） / `注釈`（ドロップダウン5ツール） / `計測`** のコンパクトな5項目構成へ集約。
+   - 各カテゴリーは直前に使用したツールを代表ボタンとして表示し、矢印ボタン（タブレットで選択済みボタンの再タップにも対応）からポップオーバーを開閉して切替可能（`Esc`・枠外クリック自動クローズ、画面端はみ出し回避）。
+   - `lg` 以上ではカテゴリー名＋代表ツール名、`md`〜`lg` ではアイコン＋代表ツール名、`sm` 未満ではアイコン中心で表示し、狭い画面幅や最大文字サイズ（`135%`）時のみ `flex-wrap` で自動折り返し。
+2. **横スクロールバー廃止と `flex-wrap` 統一**
+   - `CadEditorClient.tsx`（メインツールバー・JWWスタイル操作バー・下部ステータスバーおよび各サブパラメータ群）、`PublicQrViewerClient.tsx`（ヘッダー）、`PublicSiteShell.tsx`（モバイル公開ナビゲーション）から `overflow-x-auto` と不要な `whitespace-nowrap` を撤去し、`flex-wrap` による自動折り返しへ統一。
+   - `pricing` / `admin` / `device-settings` / `manual` / `settings` / `sysadmin` / `tasks` / `projects` のデータテーブルコンテナのみに `overflow-x-auto` を限定し、すべて控えめな細スクロールバー（`fitcad-table-scroll`）を適用。
+3. **縦スクロールバー抑制・`100dvh` / `max-h-[90dvh]` 統一・セーフエリア対応**
+   - `CadEditorClient.tsx`・`PublicQrViewerClient.tsx`・`ClashCheckClient.tsx` のルートを **`h-[100dvh]`**（縦フレックス・`overflow-hidden`）へ移行し、ワークスペース・キャンバス領域に **`flex-1 min-h-0 min-w-0`** を適用。上部・下部バーが折り返して高さが増えても中央キャンバスが自動で縮み、ページ全体の縦スクロールやはみ出しを防止。
+   - `PublicModelViewerClient.tsx`・`DrawingViewExtractorModal.tsx`・`ProjectsClient.tsx`・`SysadminClient.tsx`・`EditorCommentsAndModals.tsx`・`CadEditorClient.tsx`・`ClashCheckClient.tsx` の各モーダルおよびドロワーを **`max-h-[90dvh]`** と `fitcad-table-scroll` に統一し、下部セーフエリア（`env(safe-area-inset-bottom)`）を併用。
+   - `FloatingTextEditorOverlay.tsx` のフローティング書式バーを `ResizeObserver` で実測し、画面端・モバイル幅でもキャンバス領域内に収まるようクランプ表示を強化。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 23: カテゴリー定義の網羅・重複ゼロ確認、`overflow-x-auto` / `h-screen` / `max-h-[92vh]` / `max-h-[88vh]` / `max-h-[90vh]` 静的監査、`ResizeObserver` 実測クランプ確認を追加）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 54キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS（Ver.600 / Ver.803 / DXF / 公式サンプル15件 22,564要素）
+- `npm run build`: PASS（全73ルート生成、マニュアル自動更新）
+- `git grep -n "overflow-x-auto" src/`: データテーブル14箇所（全件 `fitcad-table-scroll` 付き）のみ
+- 知財クリーンルーム・表記監査: UI追加行の中黒（`・`）**0件**、他社製品名・登録商標 **0件**
+- 本番疎通確認（`fitcad-00046-8q9`）:
+  - `https://fitcad.app/` → HTTP `200`（`56999 bytes`）
+  - `https://fitcad.app/pricing` → HTTP `200`（`104990 bytes`）
+  - 未認証保護ルート・未定義パス → HTTP `404`（`0 bytes`, `Content-Length: 0`, `x-robots-tag: noindex, nofollow, noarchive`）
+
+### 変更ファイル
+- `src/lib/cad/tools-catalog.ts`
+- `src/components/CadCategoryToolbar.tsx`（新規）
+- `src/components/FloatingTextEditorOverlay.tsx`
+- `src/components/PublicSiteShell.tsx`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/components/EditorCommentsAndModals.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `src/app/v/model/[token]/PublicModelViewerClient.tsx`
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/sysadmin/SysadminClient.tsx`
+- `src/app/admin/AdminClient.tsx`
+- `src/app/device-settings/DeviceSettingsClient.tsx`
+- `src/app/manual/ManualClient.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/tasks/TasksClient.tsx`
+- `src/app/(public)/pricing/page.tsx`
+- `src/generated/manual-data.json`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
