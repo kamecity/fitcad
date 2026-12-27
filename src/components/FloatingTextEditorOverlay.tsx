@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, X } from "lucide-react";
 import type {
   Point2D,
@@ -72,11 +72,38 @@ export function FloatingTextEditorOverlay({
   onCancel: () => void;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const [barSize, setBarSize] = useState<{ w: number; h: number }>({
+    w: 560,
+    h: 80,
+  });
   const openedKeyRef = useRef<string>("");
 
   const sessionKey = session
     ? `${session.mode}:${session.entityId || ""}:${session.position.x}:${session.position.y}`
     : "";
+
+  const isSessionOpen = Boolean(session);
+  useLayoutEffect(() => {
+    if (!isSessionOpen) return;
+    const el = barRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const nw = Math.round(rect.width);
+        const nh = Math.round(rect.height);
+        setBarSize((prev) =>
+          prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }
+        );
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isSessionOpen, sessionKey, canvasWidth, canvasHeight]);
 
   useEffect(() => {
     if (!session || !sessionKey) {
@@ -102,34 +129,43 @@ export function FloatingTextEditorOverlay({
   if (!session) return null;
 
   const anchor = worldToScreen(session.position, vp);
-  const safeW = Math.max(320, canvasWidth || 960);
-  const safeH = Math.max(240, canvasHeight || 640);
+  const safeW = Math.max(240, canvasWidth || 960);
+  const safeH = Math.max(200, canvasHeight || 640);
 
   const previewFontPx = Math.min(
     56,
     Math.max(14, Math.round(session.fontSize * vp.zoom))
   );
   const linesCount = Math.max(1, session.text.split(/\r?\n/).length);
-  const minInputW = Math.min(440, Math.max(200, previewFontPx * 8));
-  const inputLeft = Math.max(10, Math.min(safeW - minInputW - 14, anchor.x));
+  const maxAvailableInputW = Math.max(160, safeW - 20);
+  const minInputW = Math.min(
+    maxAvailableInputW,
+    Math.max(180, previewFontPx * 8)
+  );
+  const inputLeft = Math.max(
+    10,
+    Math.min(safeW - minInputW - 10, anchor.x)
+  );
+  const estInputH = Math.min(
+    safeH - 24,
+    Math.max(46, linesCount * (previewFontPx + 8) + 18)
+  );
   const inputTop = Math.max(
     10,
-    Math.min(safeH - 96, anchor.y - Math.round(previewFontPx * 0.85))
+    Math.min(safeH - Math.min(estInputH, 96) - 10, anchor.y - Math.round(previewFontPx * 0.85))
   );
 
-  const barApproxW = Math.min(safeW - 16, 620);
-  const barApproxH = 74;
+  const maxBarW = Math.max(200, safeW - 16);
+  const actualBarW = Math.min(maxBarW, Math.max(160, barSize.w));
+  const actualBarH = Math.min(safeH - 16, Math.max(40, barSize.h));
   const barLeft = Math.max(
     8,
-    Math.min(safeW - barApproxW - 8, inputLeft - 12)
+    Math.min(safeW - actualBarW - 8, inputLeft - 12)
   );
-  const placeBarBelow = inputTop < barApproxH + 16;
+  const placeBarBelow = inputTop < actualBarH + 16;
   const barTop = placeBarBelow
-    ? Math.min(
-        safeH - barApproxH - 8,
-        inputTop + Math.max(46, linesCount * (previewFontPx + 8) + 18)
-      )
-    : Math.max(8, inputTop - barApproxH - 8);
+    ? Math.max(8, Math.min(safeH - actualBarH - 8, inputTop + estInputH + 8))
+    : Math.max(8, Math.min(safeH - actualBarH - 8, inputTop - actualBarH - 8));
 
   const isByLayer =
     !session.color || session.color.toUpperCase() === "BYLAYER";
@@ -172,17 +208,18 @@ export function FloatingTextEditorOverlay({
     <>
       {/* Floating Format Bar */}
       <div
+        ref={barRef}
         data-testid="floating-text-format-bar"
         style={{
           left: `${barLeft}px`,
           top: `${barTop}px`,
-          maxWidth: `${safeW - 16}px`,
+          maxWidth: `${maxBarW}px`,
         }}
         onMouseDown={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
         onTouchStart={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
-        className="absolute z-40 rounded-xl border border-slate-700 bg-slate-900/95 p-2 text-[11px] text-slate-100 shadow-2xl backdrop-blur select-none space-y-1.5"
+        className="absolute z-40 max-h-[calc(100%-16px)] overflow-y-auto fitcad-table-scroll rounded-xl border border-slate-700 bg-slate-900/95 p-2 text-[11px] text-slate-100 shadow-2xl backdrop-blur select-none space-y-1.5"
       >
         {/* Row 1: Font family, Height(mm), Bold/Italic/Underline/Strike, Confirm & Cancel */}
         <div className="flex flex-wrap items-center gap-1.5">
@@ -538,8 +575,9 @@ export function FloatingTextEditorOverlay({
             textAlign: session.alignH,
             color: resolvedColor,
             lineHeight: 1.25,
+            maxWidth: `${maxAvailableInputW}px`,
           }}
-          className={`w-full min-w-[200px] max-w-[520px] resize rounded-lg border-2 border-sky-400 px-2.5 py-1.5 shadow-xl focus:outline-none focus:ring-2 focus:ring-sky-400/50 ${
+          className={`w-full min-w-[160px] resize rounded-lg border-2 border-sky-400 px-2.5 py-1.5 shadow-xl focus:outline-none focus:ring-2 focus:ring-sky-400/50 ${
             darkCanvas
               ? "bg-slate-900/90 placeholder:text-slate-500"
               : "bg-white/95 placeholder:text-slate-400"

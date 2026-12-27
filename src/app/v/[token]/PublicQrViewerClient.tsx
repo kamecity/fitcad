@@ -753,7 +753,7 @@ export function PublicQrViewerClient({
 
   if (!unlocked || !drawing || !doc) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-4">
+      <div className="min-h-[100dvh] flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-4">
         <form
           onSubmit={handleUnlock}
           className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 shadow-lg"
@@ -786,9 +786,9 @@ export function PublicQrViewerClient({
   return (
     <div
       ref={rootRef}
-      className="h-screen w-screen overflow-hidden flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 select-none"
+      className="h-[100dvh] w-full max-w-full overflow-hidden flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 select-none"
     >
-      <header className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1.5 flex items-center justify-between gap-2 whitespace-nowrap">
+      <header className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <div className="flex items-center gap-1.5 min-w-0">
           <Link
             href={isAuthenticated ? "/projects" : "/guest"}
@@ -1114,10 +1114,10 @@ export function PublicQrViewerClient({
         </div>
       )}
 
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden">
         {/* Interactive Read-Only Canvas (Canvas-Only Pinch-Zoom, Pan, Measure Pin Drag, Comment Pins) */}
         <div
-          className={`flex-1 relative bg-white dark:bg-slate-950 ${
+          className={`flex-1 min-h-0 min-w-0 overflow-hidden relative bg-white dark:bg-slate-950 ${
             subtoolMode === "docked" && commentsPanelOpen
               ? subtoolPos === "left"
                 ? "md:ml-96"
@@ -1337,7 +1337,7 @@ export function PublicQrViewerClient({
                   : subtoolMode === "docked"
                     ? "right-0 md:-right-56 border-l"
                     : "right-0 border-l"
-              } z-30 w-56 border-slate-200 dark:border-slate-800 bg-white/98 dark:bg-slate-900/98 backdrop-blur shadow-xl p-2.5 overflow-y-auto space-y-1 text-xs select-auto`}
+              } z-30 w-56 border-slate-200 dark:border-slate-800 bg-white/98 dark:bg-slate-900/98 backdrop-blur shadow-xl p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] overflow-y-auto fitcad-table-scroll space-y-1 text-xs select-auto`}
             >
               <div className="flex items-center justify-between mb-1">
                 <div className="font-bold text-[11px] text-slate-500 uppercase tracking-wider">

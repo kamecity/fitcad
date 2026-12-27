@@ -111,7 +111,12 @@ import {
   mirrorEntityAcrossAxis,
   trimLineEntityAtClick,
 } from "../src/lib/cad/operations";
-import { resolveCommandAlias } from "../src/lib/cad/tools-catalog";
+import {
+  CAD_TOOL_DEFINITIONS,
+  CAD_TOOLBAR_CATEGORY_GROUPS,
+  getToolbarCategoryForTool,
+  resolveCommandAlias,
+} from "../src/lib/cad/tools-catalog";
 import { CadSpatialIndex } from "../src/lib/cad/spatial-index";
 import { parseImportedCadBuffer } from "../src/lib/cad/jww-dxf";
 import type { CadDocument, CadEntity, LineEntity, TextEntity } from "../src/lib/cad/types";
@@ -2831,6 +2836,71 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     false,
     "FloatingTextEditorOverlay inputs must never carry data-cad-control-input"
   );
+}
+
+// 23. All-Device Responsive Layout: Category Toolbar, Zero Horizontal Scrollbars, & 100dvh / max-h-[90dvh]
+{
+  // 23a. Category groups + select + measure cover 100% of CAD_TOOL_DEFINITIONS without duplicates
+  const groupedIds: string[] = [];
+  for (const grp of CAD_TOOLBAR_CATEGORY_GROUPS) {
+    assert.ok(grp.tools.includes(grp.defaultTool), `category ${grp.id} defaultTool must belong to its group`);
+    for (const tId of grp.tools) {
+      groupedIds.push(tId);
+      assert.equal(
+        getToolbarCategoryForTool(tId),
+        grp.id,
+        `getToolbarCategoryForTool(${tId}) must return ${grp.id}`
+      );
+    }
+  }
+  assert.equal(
+    new Set(groupedIds).size,
+    groupedIds.length,
+    "toolbar category groups must not duplicate any tool"
+  );
+  assert.equal(getToolbarCategoryForTool("select"), null);
+  assert.equal(getToolbarCategoryForTool("measure"), null);
+  assert.equal(getToolbarCategoryForTool("pasteBase"), null);
+
+  const allCovered = new Set(["select", "measure", ...groupedIds]);
+  const definedIds = CAD_TOOL_DEFINITIONS.map((d) => d.id);
+  assert.equal(allCovered.size, definedIds.length, "category toolbar must cover every defined tool");
+  for (const id of definedIds) {
+    assert.ok(allCovered.has(id), `tool ${id} must be reachable from CadCategoryToolbar`);
+  }
+
+  // 23b. Static layout & scrollbar audit
+  const readSrc = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+  const editorSrc = readSrc("src/app/editor/[drawingId]/CadEditorClient.tsx");
+  const toolbarSrc = readSrc("src/components/CadCategoryToolbar.tsx");
+  const qrSrc = readSrc("src/app/v/[token]/PublicQrViewerClient.tsx");
+  const publicShellSrc = readSrc("src/components/PublicSiteShell.tsx");
+  const clashSrc = readSrc("src/app/clash-check/ClashCheckClient.tsx");
+  const projectsSrc = readSrc("src/app/projects/ProjectsClient.tsx");
+  const overlaySrc = readSrc("src/components/FloatingTextEditorOverlay.tsx");
+
+  assert.equal(editorSrc.includes("overflow-x-auto"), false, "CadEditorClient must not use overflow-x-auto");
+  assert.equal(toolbarSrc.includes("overflow-x-auto"), false, "CadCategoryToolbar must not use overflow-x-auto");
+  assert.equal(qrSrc.includes("overflow-x-auto"), false, "PublicQrViewerClient must not use overflow-x-auto");
+  assert.equal(publicShellSrc.includes("overflow-x-auto"), false, "PublicSiteShell must not use overflow-x-auto");
+
+  assert.ok(editorSrc.includes("h-[100dvh]"), "CadEditorClient root must use h-[100dvh]");
+  assert.equal(editorSrc.includes("h-screen"), false, "CadEditorClient must not use h-screen");
+  assert.ok(editorSrc.includes("flex-1 min-h-0"), "CadEditorClient workspace must use flex-1 min-h-0");
+  assert.ok(editorSrc.includes("<CadCategoryToolbar"), "CadEditorClient must mount CadCategoryToolbar");
+  assert.equal(editorSrc.includes("max-h-[92vh]"), false, "CadEditorClient modals must use max-h-[90dvh]");
+
+  assert.ok(qrSrc.includes("h-[100dvh]"), "PublicQrViewerClient root must use h-[100dvh]");
+  assert.equal(qrSrc.includes("h-screen"), false, "PublicQrViewerClient must not use h-screen");
+
+  assert.ok(clashSrc.includes("h-[100dvh]"), "ClashCheckClient root must use h-[100dvh]");
+  assert.equal(clashSrc.includes("h-screen"), false, "ClashCheckClient must not use h-screen");
+  assert.equal(clashSrc.includes("max-h-[88vh]"), false, "ClashCheckClient must use max-h-[90dvh]");
+
+  assert.equal(projectsSrc.includes("max-h-[88vh]"), false, "ProjectsClient must use max-h-[90dvh]");
+  assert.equal(projectsSrc.includes("max-h-[90vh]"), false, "ProjectsClient must use max-h-[90dvh]");
+
+  assert.ok(overlaySrc.includes("ResizeObserver") && overlaySrc.includes("barRef"), "FloatingTextEditorOverlay must measure bar size via ResizeObserver");
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

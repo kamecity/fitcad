@@ -707,3 +707,57 @@ export function resolveToolStatusGuide(
   }
   return def.guideIdle;
 }
+
+export type CadToolbarCategoryId = "draw" | "edit" | "annotate";
+
+export interface CadToolbarCategoryGroup {
+  id: CadToolbarCategoryId;
+  label: string;
+  defaultTool: Exclude<CadTool, "pasteBase">;
+  tools: readonly Exclude<CadTool, "pasteBase">[];
+}
+
+export const CAD_TOOLBAR_CATEGORY_GROUPS: readonly CadToolbarCategoryGroup[] = [
+  {
+    id: "draw",
+    label: "作図",
+    defaultTool: "line",
+    tools: ["line", "polyline", "rect", "circle", "arc", "polygon", "gridAxis"],
+  },
+  {
+    id: "edit",
+    label: "編集",
+    defaultTool: "move",
+    tools: [
+      "move",
+      "copy",
+      "offset",
+      "trim",
+      "extend",
+      "fillet",
+      "chamfer",
+      "mirror",
+      "array",
+      "explode",
+      "join",
+      "envelope",
+    ],
+  },
+  {
+    id: "annotate",
+    label: "注釈",
+    defaultTool: "text",
+    tools: ["text", "dimension", "leader", "cloud", "hatch"],
+  },
+] as const;
+
+export function getToolbarCategoryForTool(
+  tool: CadTool
+): CadToolbarCategoryId | null {
+  for (const group of CAD_TOOLBAR_CATEGORY_GROUPS) {
+    if (group.tools.includes(tool as Exclude<CadTool, "pasteBase">)) {
+      return group.id;
+    }
+  }
+  return null;
+}

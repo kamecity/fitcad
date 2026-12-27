@@ -2404,7 +2404,7 @@ export function DrawingViewExtractorModal({
   return (
     <div
       data-testid="drawing-view-extractor-modal"
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex flex-col p-2 sm:p-3"
+      className="fixed inset-0 z-50 h-[100dvh] overflow-hidden bg-black/70 backdrop-blur-sm flex flex-col p-2 sm:p-3 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
     >
       <div className="flex-1 min-h-0 flex flex-col rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 shadow-2xl overflow-hidden">
         {/* Top Bar */}
@@ -2653,7 +2653,7 @@ export function DrawingViewExtractorModal({
                 )}
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2">
+              <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 space-y-2">
                 {allModelParts.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-slate-700 p-3 text-[11px] text-slate-400 space-y-2">
                     <p>まだモデルパーツがありません。</p>
@@ -3301,7 +3301,7 @@ export function DrawingViewExtractorModal({
                         </button>
                       </div>
                     </div>
-                    <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1">
+                    <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 space-y-1">
                       {(selectedView.excludedEntityIds || []).length === 0 ? (
                         <div className="text-[10px] text-slate-400 py-2 text-center">
                           個別除外された要素はありません。
@@ -3879,7 +3879,7 @@ export function DrawingViewExtractorModal({
                 </button>
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+              <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-3 space-y-3">
                 {selectedView && !isPlanLikeViewKind(selectedView.kind) && (() => {
                   const cbMinY = Math.min(
                     selectedView.cropBounds.y,

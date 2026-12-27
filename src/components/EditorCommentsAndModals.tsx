@@ -239,7 +239,7 @@ export function NewPinCommentDialog({
             isGuestViewer ? guestTitle.trim() : undefined
           );
         }}
-        className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3 text-xs shadow-2xl"
+        className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-3 text-xs shadow-2xl"
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 font-bold text-sm">
@@ -615,7 +615,7 @@ export function CommentsListDrawer({
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+      <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2.5">
         {filtered.length === 0 ? (
           <div className="py-10 text-center text-slate-500">
             {filterMode === "all"
@@ -1004,7 +1004,7 @@ export function InEditorDrawingSwitcher({
             </div>
           </div>
 
-          <div className="max-h-80 overflow-y-auto p-2 space-y-3">
+          <div className="max-h-80 overflow-y-auto fitcad-table-scroll p-2 space-y-3">
             {/* Same Project Prioritized */}
             <div>
               <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300 flex items-center gap-1">
@@ -1142,7 +1142,7 @@ export function UnsavedSwitchConfirmDialog({
 }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 select-auto">
-      <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 text-xs shadow-2xl">
         <h2 className="font-bold text-base">未保存の変更があります</h2>
         <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
           現在の図面に保存されていない編集内容があります。変更を保存してから別の図面へ切り替えますか？（現在の編集/閲覧モードとコメント一覧パネルの表示状態はそのまま引き継がれます）
@@ -1207,7 +1207,7 @@ export function EditorJwwExportDialog({
           e.preventDefault();
           onExported(paper, scale);
         }}
-        className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl"
+        className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 text-xs shadow-2xl"
       >
         <div>
           <h2 className="font-bold text-base">

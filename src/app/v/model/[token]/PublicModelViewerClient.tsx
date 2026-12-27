@@ -285,7 +285,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
+    <div className="min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden flex flex-col bg-slate-950 text-slate-100">
       <header className="border-b border-slate-800 bg-slate-900 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2">
           <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-blue-600 text-white font-bold text-xs">
@@ -366,7 +366,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
         </div>
       </header>
 
-      <div className="flex-1 grid lg:grid-cols-12 min-h-[calc(100vh-52px)]">
+      <div className="flex-1 min-h-0 grid lg:grid-cols-12">
         <main className="lg:col-span-9 relative min-h-[420px]">
           {loading ? (
             <div className="flex h-full items-center justify-center text-sm text-slate-400">
@@ -403,7 +403,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
           )}
         </main>
 
-        <aside className="lg:col-span-3 border-l border-slate-800 bg-slate-900 flex flex-col max-h-[calc(100vh-52px)] text-xs">
+        <aside className="lg:col-span-3 border-l border-slate-800 bg-slate-900 flex flex-col min-h-0 max-h-[55dvh] lg:max-h-none overflow-hidden pb-[env(safe-area-inset-bottom)] text-xs">
           <div className="grid grid-cols-2 border-b border-slate-800 font-bold">
             <button
               type="button"
@@ -430,7 +430,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
           </div>
 
           {rightTab === "clashes" ? (
-            <div className="flex-1 overflow-y-auto p-2 space-y-2">
+            <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 space-y-2">
               {clashes.map((cl) => (
                 <button
                   key={cl.id}
@@ -532,7 +532,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
                   </div>
                 )}
               </div>
-              <div className="flex-1 overflow-y-auto p-2 space-y-2">
+              <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 space-y-2">
                 {filteredComments.map((c) => (
                   <div
                     key={c.id}
@@ -596,7 +596,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <form
             onSubmit={submitPublicComment}
-            className="w-full max-w-md rounded-xl bg-slate-900 border border-slate-700 p-4 space-y-3 text-xs"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-xl bg-slate-900 border border-slate-700 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-3 text-xs"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-sm flex items-center gap-1.5">

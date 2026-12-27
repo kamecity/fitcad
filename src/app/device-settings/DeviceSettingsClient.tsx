@@ -257,7 +257,7 @@ export function DeviceSettingsClient({
         </div>
 
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xs">
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto fitcad-table-scroll">
             <table
               data-testid="device-settings-matrix"
               className="w-full text-left border-collapse text-xs"

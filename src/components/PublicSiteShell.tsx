@@ -70,7 +70,7 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
 
         <nav
           aria-label="モバイル公開ナビゲーション"
-          className="lg:hidden border-t border-slate-100 dark:border-slate-800 px-4 py-2 flex items-center gap-2 overflow-x-auto text-xs"
+          className="lg:hidden border-t border-slate-100 dark:border-slate-800 px-4 py-2 flex flex-wrap items-center gap-1.5 text-xs"
         >
           {NAV_LINKS.map((item) => {
             const active = pathname === item.href;

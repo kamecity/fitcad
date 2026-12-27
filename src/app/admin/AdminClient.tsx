@@ -578,7 +578,7 @@ export function AdminClient({
           </form>
 
           {invitations.length > 0 && (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto fitcad-table-scroll">
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
@@ -668,7 +668,7 @@ export function AdminClient({
             </p>
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto fitcad-table-scroll">
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">

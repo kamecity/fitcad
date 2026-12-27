@@ -193,7 +193,7 @@ export default function PricingPage() {
         {/* PC (>=1024px) & Tablet (768px-1023px) */}
         <div
           data-testid="pricing-table-wrapper"
-          className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+          className="hidden md:block overflow-x-auto fitcad-table-scroll rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
         >
           <table className="table-fixed w-full min-w-[720px] text-xs border-collapse">
             <colgroup>

@@ -2608,7 +2608,7 @@ export function ProjectsClient({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
             onSubmit={handleSubmitProjectForm}
-            className="w-full max-w-lg max-h-[88vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl"
+            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 text-xs shadow-2xl"
           >
             {(() => {
               const locked = Boolean(
@@ -2849,7 +2849,7 @@ export function ProjectsClient({
       {/* Modal: Delete Project Confirmation */}
       {projectDeleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 text-xs shadow-2xl">
             <h2 className="font-bold text-base text-red-600 dark:text-red-400">
               プロジェクトの削除確認 — {projectDeleteTarget.name}
             </h2>
@@ -2895,7 +2895,7 @@ export function ProjectsClient({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
             onSubmit={handleSubmitCreateFolder}
-            className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl"
+            className="w-full max-w-sm max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 text-xs shadow-2xl"
           >
             <div>
               <h2 className="font-bold text-base flex items-center gap-1.5">
@@ -2945,7 +2945,7 @@ export function ProjectsClient({
           data-testid="folder-edit-modal"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
-          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+          <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 text-xs shadow-2xl">
             <h2 className="font-bold text-base flex items-center gap-1.5">
               <Folder className="h-4 w-4 text-amber-500" />
               <span>フォルダの編集</span>
@@ -2996,7 +2996,7 @@ export function ProjectsClient({
       {/* Modal: Delete Folder Confirmation (Safe move to parent project root folderId = null) */}
       {folderDeleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 text-xs shadow-2xl">
             <h2 className="font-bold text-base text-red-600 dark:text-red-400">
               フォルダの削除確認 — {folderDeleteTarget.name}
             </h2>
@@ -3045,7 +3045,7 @@ export function ProjectsClient({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
             onSubmit={handleCreateDrawing}
-            className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-2xl"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl"
           >
             <div>
               <h2 className="font-bold text-lg">新規2D図面の作成（1:1実寸）</h2>
@@ -3192,7 +3192,7 @@ export function ProjectsClient({
           data-testid="drawing-edit-modal"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
-          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 text-xs shadow-2xl">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="font-bold text-base">図面の編集と管理</h2>
@@ -3436,7 +3436,7 @@ export function ProjectsClient({
           data-testid="drawing-share-modal"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
-          <div className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+          <div className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 text-xs shadow-2xl">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h2 className="font-bold text-base flex items-center gap-1.5">
@@ -3735,7 +3735,7 @@ export function ProjectsClient({
           >
             <form
               onSubmit={(e) => void handleConfirmCapacityAction(e)}
-              className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl"
+              className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 text-xs shadow-2xl"
             >
               <div>
                 <h2 className="font-bold text-base flex items-center gap-1.5">
@@ -3883,7 +3883,7 @@ export function ProjectsClient({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
             onSubmit={handleConfirmJwwDownload}
-            className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 text-xs shadow-2xl"
           >
             <div>
               <h2 className="font-bold text-base">
@@ -3952,7 +3952,7 @@ export function ProjectsClient({
       {/* Modal: Single / Bulk Delete Confirmation */}
       {deleteConfirm && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs shadow-2xl">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 text-xs shadow-2xl">
             <h2 className="font-bold text-base text-red-600 dark:text-red-400">
               {deleteConfirm.mode === "bulk"
                 ? `選択図面の一括削除（${deleteConfirm.ids.length}件）`

@@ -1123,7 +1123,7 @@ export function SysadminClient({
                 </div>
 
                 {/* Tenant-Centric Accordion Table */}
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto fitcad-table-scroll">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 bg-slate-50/70 dark:bg-slate-950/50">
@@ -1258,7 +1258,7 @@ export function SysadminClient({
                                   className="bg-slate-50/90 dark:bg-slate-950/60"
                                 >
                                   <td colSpan={7} className="p-3 pl-10">
-                                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+                                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto fitcad-table-scroll">
                                       <table className="w-full text-left text-xs border-collapse">
                                         <thead>
                                           <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 text-[11px]">
@@ -1467,7 +1467,7 @@ export function SysadminClient({
                 </div>
 
                 {/* Per-Tenant API Access Table */}
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto fitcad-table-scroll">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
@@ -1626,7 +1626,7 @@ export function SysadminClient({
                   <div className="font-bold text-sm">
                     第1層：システム全体デフォルトクォータ
                   </div>
-                  <div className="overflow-x-auto">
+                  <div className="overflow-x-auto fitcad-table-scroll">
                     <table className="w-full text-left text-xs border-collapse">
                       <thead>
                         <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
@@ -2383,7 +2383,7 @@ export function SysadminClient({
                         該当するお問い合わせはありません
                       </div>
                     ) : (
-                      <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[640px] overflow-y-auto">
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[640px] overflow-y-auto fitcad-table-scroll">
                         {inquiriesData.inquiries.map((inq) => {
                           const isSelected = inq.id === selectedInquiryId;
                           return (
@@ -2631,7 +2631,7 @@ export function SysadminClient({
         return (
           <div
             data-testid="sysadmin-quota-modal"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
             role="dialog"
             aria-modal="true"
             aria-labelledby="sysadmin-quota-modal-title"
@@ -2640,7 +2640,7 @@ export function SysadminClient({
             }}
           >
             <div
-              className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4 text-xs my-8"
+              className="w-full max-w-lg max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl space-y-4 text-xs"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-3">
@@ -2812,7 +2812,7 @@ export function SysadminClient({
       {showCreateTenantModal && (
         <div
           data-testid="sysadmin-create-tenant-modal"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="sysadmin-create-tenant-modal-title"
@@ -2821,7 +2821,7 @@ export function SysadminClient({
           }}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4 text-xs my-8"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl space-y-4 text-xs"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
@@ -2948,7 +2948,7 @@ export function SysadminClient({
         return (
           <div
             data-testid="sysadmin-add-user-modal"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
             role="dialog"
             aria-modal="true"
             aria-labelledby="sysadmin-add-user-modal-title"
@@ -2957,7 +2957,7 @@ export function SysadminClient({
             }}
           >
             <div
-              className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4 text-xs my-8"
+              className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl space-y-4 text-xs"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-3">
@@ -3103,7 +3103,7 @@ export function SysadminClient({
 
         return (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
             role="dialog"
             aria-modal="true"
             aria-labelledby="sysadmin-contract-modal-title"
@@ -3112,7 +3112,7 @@ export function SysadminClient({
             }}
           >
             <div
-              className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-5 text-xs my-8"
+              className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl space-y-5 text-xs"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-3">

@@ -328,7 +328,7 @@ export function TasksClient({ user }: { user: NavUserSummary }) {
         )}
 
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xs">
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto fitcad-table-scroll">
             <table className="w-full text-xs text-left border-collapse">
               <thead className="bg-slate-100 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">
                 <tr>

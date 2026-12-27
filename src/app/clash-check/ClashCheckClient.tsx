@@ -1057,7 +1057,7 @@ export function ClashCheckClient({
   };
 
   return (
-    <div className="h-screen w-full max-w-full overflow-hidden flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="h-[100dvh] w-full max-w-full overflow-hidden flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <div className="shrink-0 w-full">
         <MemberHeader user={user} activeRoute="clash-check" />
       </div>
@@ -1388,7 +1388,7 @@ export function ClashCheckClient({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+            <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 space-y-1.5">
               {loading ? (
                 <div className="py-8 text-center text-slate-400 text-[11px]">読み込み中...</div>
               ) : modelSets.length === 0 ? (
@@ -1674,7 +1674,7 @@ export function ClashCheckClient({
             </div>
 
             {rightTab === "clashes" ? (
-              <div className="flex-1 overflow-y-auto p-2.5 space-y-2">
+              <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2.5 space-y-2">
                 {clashes.length === 0 ? (
                   <div className="py-6 text-center text-slate-400 text-[11px]">
                     現在の表示条件で検出された異区分間の干渉候補はありません。
@@ -1879,7 +1879,7 @@ export function ClashCheckClient({
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-2 space-y-2">
+              <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 space-y-2">
                 {filteredComments.length === 0 ? (
                   <div className="py-10 text-center text-slate-400 text-[11px]">
                     該当する空間コメントはありません。
@@ -1997,7 +1997,7 @@ export function ClashCheckClient({
         >
           <form
             onSubmit={handleCreateModelSet}
-            className="w-full max-w-lg rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4 space-y-3 text-xs shadow-2xl"
+            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-3 text-xs shadow-2xl"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-sm">新規モデル作成</h2>
@@ -2065,7 +2065,7 @@ export function ClashCheckClient({
                   className="w-40 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 text-[11px]"
                 />
               </div>
-              <div className="max-h-48 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded p-2 space-y-1">
+              <div className="max-h-48 overflow-y-auto fitcad-table-scroll border border-slate-200 dark:border-slate-800 rounded p-2 space-y-1">
                 {filteredCreateDrawings.length === 0 ? (
                   <div className="py-4 text-center text-slate-400 text-[11px]">
                     該当する図面がありません。
@@ -2124,7 +2124,7 @@ export function ClashCheckClient({
         >
           <form
             onSubmit={handleSaveEditDrawings}
-            className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4 space-y-3 text-xs shadow-2xl"
+            className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-3 text-xs shadow-2xl"
           >
             <div className="flex items-center justify-between shrink-0">
               <h2 className="font-bold text-sm flex items-center gap-1.5">
@@ -2175,7 +2175,7 @@ export function ClashCheckClient({
               />
             </div>
 
-            <div className="flex-1 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg p-2 space-y-1.5">
+            <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll border border-slate-200 dark:border-slate-800 rounded-lg p-2 space-y-1.5">
               {filteredEditDrawings.length === 0 ? (
                 <div className="py-6 text-center text-slate-400 text-[11px]">
                   該当する図面がありません。
@@ -2414,7 +2414,7 @@ export function ClashCheckClient({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
             onSubmit={submitSpatialComment}
-            className="w-full max-w-md rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4 space-y-3 text-xs shadow-2xl"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-3 text-xs shadow-2xl"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-sm flex items-center gap-1.5">
@@ -2461,7 +2461,7 @@ export function ClashCheckClient({
       {/* QR Share Modal */}
       {showShareModal && activeModel && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4 space-y-3 text-xs shadow-2xl">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-3 text-xs shadow-2xl">
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-sm flex items-center gap-1.5">
                 <QrCode className="h-4 w-4 text-blue-600" />

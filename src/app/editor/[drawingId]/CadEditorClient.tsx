@@ -40,7 +40,7 @@ import {
   type UserDeviceSettingsMatrix,
 } from "@/components/AppPreferencesProvider";
 import { EditorWideSideAdColumn } from "@/components/AdSlot";
-import { CadToolIcon } from "@/components/CadToolIcon";
+import { CadCategoryToolbar } from "@/components/CadCategoryToolbar";
 import { CursorDynamicInputOverlay } from "@/components/CursorDynamicInputOverlay";
 import {
   FloatingTextEditorOverlay,
@@ -60,7 +60,6 @@ import {
 import { analyzePaperAndScale } from "@/lib/cad/paper-scale-calc";
 import {
   CAD_TOOL_DEFINITIONS,
-  formatToolTooltip,
   resolveCommandAlias,
   resolveToolStatusGuide,
   type CadTool,
@@ -4693,58 +4692,18 @@ export function CadEditorClient({
 
   const mainDraftingToolbar =
     !isViewMode && mainToolbarPos !== "hidden" ? (
-      <nav
-        aria-label="作図ツールバー"
-        data-testid="editor-main-toolbar"
-        data-toolbar-position={mainToolbarPos}
-        className={`shrink-0 ${
-          mainToolbarPos === "bottom" ? "border-t" : "border-b"
-        } border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1 flex items-center gap-1 overflow-x-auto whitespace-nowrap`}
-      >
-        {CAD_TOOL_DEFINITIONS.map((item, idx) => {
-          const prevCategory =
-            idx > 0 ? CAD_TOOL_DEFINITIONS[idx - 1].category : item.category;
-          const showDivider = idx > 0 && prevCategory !== item.category;
-          const isActive = tool === item.id;
-
-          return (
-            <React.Fragment key={item.id}>
-              {showDivider && (
-                <span
-                  aria-hidden="true"
-                  className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700 shrink-0"
-                />
-              )}
-              <button
-                type="button"
-                data-tool-id={item.id}
-                aria-pressed={isActive}
-                aria-label={`${item.label} (${item.shortcut})`}
-                title={formatToolTooltip(item)}
-                onClick={() => activateToolOrCommand(item.id, false)}
-                className={`shrink-0 inline-flex items-center gap-1 rounded-md border ${
-                  effectiveMode === "tablet"
-                    ? "px-2.5 py-1.5 text-xs"
-                    : "px-2 py-1 text-[11px]"
-                } font-semibold transition ${
-                  isActive
-                    ? "border-blue-600 bg-blue-600 text-white shadow-sm"
-                    : "border-transparent text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                }`}
-              >
-                <CadToolIcon tool={item.id} className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden sm:inline">{item.shortLabel}</span>
-              </button>
-            </React.Fragment>
-          );
-        })}
-      </nav>
+      <CadCategoryToolbar
+        activeTool={tool}
+        position={mainToolbarPos}
+        effectiveMode={effectiveMode}
+        onSelectTool={(id) => activateToolOrCommand(id, false)}
+      />
     ) : null;
 
   return (
     <div
       ref={editorRootRef}
-      className="h-screen w-screen overflow-hidden flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 select-none"
+      className="h-[100dvh] w-full max-w-full overflow-hidden flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 select-none"
     >
       {/* Top CAD Header Bar */}
       <header className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -5152,11 +5111,11 @@ export function CadEditorClient({
         </div>
       </header>
 
-      {/* Optional JWW-Style Slim 1-Row Control Bar (Shown only when operationMode === "jww_style" in Edit Mode) */}
+      {/* Optional JWW-Style Slim Control Bar (Shown only when operationMode === "jww_style" in Edit Mode) */}
       {!isViewMode && isJwwStyle && (
         <div
           data-testid="jww-style-control-bar"
-          className="shrink-0 border-b border-indigo-200 dark:border-indigo-900 bg-indigo-50/90 dark:bg-indigo-950/60 px-3 py-1 flex items-center gap-3 overflow-x-auto whitespace-nowrap text-[11px]"
+          className="shrink-0 border-b border-indigo-200 dark:border-indigo-900 bg-indigo-50/90 dark:bg-indigo-950/60 px-3 py-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]"
         >
           <span className="rounded bg-indigo-600 text-white px-2 py-0.5 font-bold text-[10px]">
             JWWスタイル
@@ -5232,7 +5191,7 @@ export function CadEditorClient({
       {mainToolbarPos === "top" && mainDraftingToolbar}
 
       {/* Main Full-Width CAD Workspace (Wide-PC free-plan outer ad sits opposite to subtool side) */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden">
         {adSide === "left" && (
           <EditorWideSideAdColumn
             side="left"
@@ -5242,7 +5201,7 @@ export function CadEditorClient({
         )}
         {/* Center 2D CAD Canvas (Maximized full width; subtool drawer respects Left/Right and Docked/Overlay) */}
         <div
-          className={`flex-1 relative bg-white dark:bg-slate-950 ${
+          className={`flex-1 min-h-0 min-w-0 overflow-hidden relative bg-white dark:bg-slate-950 ${
             subtoolMode === "docked" && commentsPanelOpen
               ? subtoolPos === "left"
                 ? "md:ml-96"
@@ -6423,7 +6382,7 @@ export function CadEditorClient({
                 </button>
               </div>
 
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] space-y-4">
             {/* Tab 1: Compact 1-Row Layer Management */}
             {rightTab === "layers" && (
               <div className="space-y-2">
@@ -7394,12 +7353,12 @@ export function CadEditorClient({
       {/* Main Drafting Toolbar (Bottom position) */}
       {mainToolbarPos === "bottom" && mainDraftingToolbar}
 
-      {/* Slim 1-Line Bottom Canvas Status Bar (Snap / Ortho / Frame / Base Copy / Direct Numeric / Command / Guide / Coords) */}
+      {/* Bottom Canvas Status Bar (Wraps cleanly on narrow screens / max font scale; shrinks central canvas via flex-1 min-h-0) */}
       <footer
         data-testid="editor-bottom-status-bar"
-        className="shrink-0 min-h-8 py-1 border-t border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100 px-2.5 flex items-center justify-between gap-2 text-[11px] overflow-x-auto whitespace-nowrap"
+        className="shrink-0 min-h-8 py-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] border-t border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100 px-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]"
       >
-        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
           {!isViewMode && (
             <>
               <button
@@ -7498,7 +7457,7 @@ export function CadEditorClient({
 
               {/* Dynamic active-tool parameter & sub-mode inputs (zero data-cad-control-input so typing works naturally) */}
               {tool === "circle" && (
-                <div className="shrink-0 flex items-center gap-1 text-slate-300">
+                <div className="flex flex-wrap items-center gap-1 text-slate-300">
                   <select
                     data-testid="status-circle-submode"
                     value={circleMode}
@@ -7534,7 +7493,7 @@ export function CadEditorClient({
                 </div>
               )}
               {tool === "arc" && (
-                <div className="shrink-0 flex items-center gap-1 text-slate-300">
+                <div className="flex flex-wrap items-center gap-1 text-slate-300">
                   <select
                     data-testid="status-arc-submode"
                     value={arcMode}
@@ -7604,7 +7563,7 @@ export function CadEditorClient({
                 </label>
               )}
               {tool === "chamfer" && (
-                <div className="shrink-0 flex items-center gap-1.5 text-slate-300">
+                <div className="flex flex-wrap items-center gap-1.5 text-slate-300">
                   <label className="flex items-center gap-1">
                     C1(mm):
                     <input
@@ -7645,7 +7604,7 @@ export function CadEditorClient({
                 </label>
               )}
               {tool === "array" && (
-                <div className="shrink-0 flex items-center gap-1.5 text-slate-300">
+                <div className="flex flex-wrap items-center gap-1.5 text-slate-300">
                   <select
                     data-testid="status-array-submode"
                     value={arrayMode}
@@ -7786,7 +7745,7 @@ export function CadEditorClient({
                 </button>
               )}
               {tool === "polygon" && (
-                <div className="shrink-0 flex items-center gap-1.5 text-slate-300">
+                <div className="flex flex-wrap items-center gap-1.5 text-slate-300">
                   <label className="flex items-center gap-1">
                     角数:
                     <input
@@ -7985,7 +7944,7 @@ export function CadEditorClient({
             {isViewMode ? "閲覧ガイド" : "操作ガイド"}
           </span>
           <span
-            className="truncate font-medium text-slate-200 max-w-[260px]"
+            className="hidden sm:inline truncate font-medium text-slate-200 max-w-full sm:max-w-[260px]"
             title={statusGuideText}
           >
             {statusGuideText}
@@ -8011,7 +7970,7 @@ export function CadEditorClient({
       {/* Modal: Independent Print & PDF Output Settings with Bidirectional Paper ⇔ Scale Recommendation */}
       {showPrintModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 select-auto">
-          <div className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3.5 text-xs shadow-2xl">
+          <div className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-3.5 text-xs shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="font-bold text-base">
@@ -8403,7 +8362,7 @@ export function CadEditorClient({
           data-testid="editor-share-qr-modal"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 select-auto"
         >
-          <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5 text-xs shadow-2xl">
+          <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto fitcad-table-scroll rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-5 text-xs shadow-2xl">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="font-bold text-base flex items-center gap-1.5">
