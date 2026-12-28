@@ -4040,3 +4040,48 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 77. 柱と基礎の3D認識改善 ＋ 地中梁マージ整理 ＋ ペイン開閉ボタン一本化（2026-12-28）
+
+### デプロイ情報
+- 実装コミット: `1a6e76c`（`main`）
+- Cloud Build: `f699cf61-1971-4aee-8ec6-821f32fadb38`（`asia-northeast1` / `SUCCESS` / `2026-12-28T04:01:39Z` → `04:07:09Z`）
+- Cloud Run リビジョン: `fitcad-00048-b2h`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション / 環境変数追加: なし
+
+### 改修内容
+1. **柱と独立基礎の3D認識改善（ハッチング任意）（`src/lib/cad/model-25d.ts` / `src/lib/cad/model-viewer-3d.ts`）**
+   - `Box3DPrimitive` に `memberKind?: "column" | "footing" | "beam" | "wall" | "other"` と `hasHatching?: boolean` を追加。
+   - `extractColumnAndFootingFootprints2D` を新規実装し、`rect`・閉じた矩形 `polyline`・軸平行4辺構成矩形から柱および独立基礎候補を抽出（主判定: 幾何形状と通り芯交点近傍・寸法比、補助判定: ハッチングエンティティや内部斜線群は任意目印として優先採用）。
+   - ハッチングなしの柱や基礎も主判定を満たせば3Dソリッド化し、確認済み柱・基礎の外枠線分と内部斜線は `consumedSegmentIds` で消費して中空帯や不要な斜め壁化を防止。
+   - 大基礎に内包された柱型（面積比 2.0 以上）は双方を保持したまま基礎側を段階高さ（下端〜45%）に調整し、`model-viewer-3d.ts` で柱と基礎の不透明度・輪郭線幅を微調整（`alpha = 0.84`, `lineWidth = 1.05`）。
+2. **地中梁の統合と重複ソリッド除去（`src/lib/cad/model-25d.ts`）**
+   - `mergeAndCleanPlanBeams2D` を新規実装。同一直線上の分割線分マージ（角度差 `<= 2.5°`、法線差 `<= 35mm`、隙間 `<= 60mm`）、構造および地盤区分での平行2本線梁の一本化（間隔 `120〜750mm`、中心線＋実幅化、長い張り出しは保持）、および柱面・直交梁中心線への端部スナップ（`<= 80mm`）で段差と不自然な継手を解消。
+   - `deduplicateBoxes3D` を新規実装し、同一図面・同一区分内の重複ソリッドと内包された端面片を除去（内包された柱は保持）。
+3. **左右ペインの開閉ボタンを上部のメニューに一本化（`src/app/clash-check/ClashCheckClient.tsx`）**
+   - 左ペイン見出し内の `btn-collapse-left-pane` と右ペイン見出し内の `btn-collapse-right-pane` を撤去し、上部ツールバーのトグルボタン（`toggle-left-pane-btn` / `toggle-right-pane-btn`）のみに統一。
+   - 右ペインタブを均等2列（`grid-cols-2`）へ整え、スリム幅（`220px` / `240px`）・`h-[100dvh] overflow-hidden`・`flex-1 min-h-0`・横スクロールなしを維持。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 25: ハッチングなし柱3種・ハッチング付き基礎・入れ子基礎と柱・5本分割重複梁の1本化と柱面スナップ・重複ソリッド除去・交差配管との干渉1件および自己干渉0件・ペイン開閉ボタン一本化を追加検証）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 54キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS（Ver.600 / Ver.803 / DXF / 公式サンプル15件 22,564要素）
+- `npm run build`: PASS（全73ルート生成、マニュアル最新）
+- 差分ポリシー監査（`git diff src/`）: UI追加行の中黒（`・`）**0件**（内部JSDocコメント2行のみ）、他社製品名・登録商標 **0件**、生URLパス **0件**
+- 本番疎通確認（`fitcad-00048-b2h`）:
+  - `https://fitcad.app/` → HTTP `200`（`Content-Length: 56999`）
+  - `https://fitcad.app/pricing` → HTTP `200`（`Content-Length: 104990`）
+  - `/projects` / `/clash-check` / `/nonexistent-stealth-check-77` → HTTP `404`（`Content-Length: 0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`）
+
+### 変更ファイル
+- `src/lib/cad/model-25d.ts`
+- `src/lib/cad/model-viewer-3d.ts`
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
