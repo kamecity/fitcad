@@ -1,9 +1,14 @@
-import type { CadDocument } from "./types";
+import type { CadDocument, CadEntity, CadLayer } from "./types";
 import {
+  analyzeNonStructuralEntities,
+  classifyEntityWithContext,
   DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM,
   DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM,
   extractCroppedSegmentsAndCircles,
+  getEntityEffectiveAttributes,
   isPlanLikeViewKind,
+  normalizeColorKey,
+  normalizeEntityFilter,
   resolveSectionGlY,
   type DrawingViewDefinition,
   type GridAnchorSide,
@@ -179,6 +184,8 @@ export interface Box3DPrimitive {
   zMax: number;
   isCylinder?: boolean;
   radius?: number;
+  memberKind?: "column" | "footing" | "beam" | "wall" | "other";
+  hasHatching?: boolean;
   isUpperPlanWall?: boolean;
   isInterpolated?: boolean;
   source?: PrimitiveGeometrySource;
@@ -319,6 +326,1115 @@ export interface ModelClashItem {
 
 const MAX_PRIMITIVES_PER_DRAWING = 320;
 const MAX_VERTICAL_SEGMENTS_PER_DRAWING = 240;
+
+export interface ColumnFootingFootprint2D {
+  id: string;
+  cx: number;
+  cy: number;
+  width: number;
+  height: number;
+  angleRad: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  memberKind: "column" | "footing";
+  hasHatching: boolean;
+  nearGridIntersection: boolean;
+  consumedSegmentIds: string[];
+}
+
+export interface MergedBeamSegment2D {
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  widthMm: number;
+}
+
+interface WorldGridLine2D {
+  orientation: "vertical" | "horizontal" | "oblique";
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+function getBaseEntityId(segId: string): string {
+  const idx = segId.indexOf(":");
+  return idx >= 0 ? segId.slice(0, idx) : segId;
+}
+
+function normalizeAnglePi(rad: number): number {
+  let a = rad % Math.PI;
+  if (a < 0) a += Math.PI;
+  return a;
+}
+
+function angleDiffModPi(a: number, b: number): number {
+  const d = Math.abs(normalizeAnglePi(a) - normalizeAnglePi(b));
+  return Math.min(d, Math.PI - d);
+}
+
+function angleDiffModHalfPi(a: number, b: number): number {
+  const na = ((a % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2);
+  const nb = ((b % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2);
+  const d = Math.abs(na - nb);
+  return Math.min(d, Math.PI / 2 - d);
+}
+
+function aabbIntersectionArea2D(
+  a: { minX: number; maxX: number; minY: number; maxY: number },
+  b: { minX: number; maxX: number; minY: number; maxY: number }
+): number {
+  const ox = Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX));
+  const oy = Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+  return ox * oy;
+}
+
+function aabbArea2D(a: { minX: number; maxX: number; minY: number; maxY: number }): number {
+  return Math.max(0, a.maxX - a.minX) * Math.max(0, a.maxY - a.minY);
+}
+
+function aabbIoU2D(
+  a: { minX: number; maxX: number; minY: number; maxY: number },
+  b: { minX: number; maxX: number; minY: number; maxY: number }
+): number {
+  const inter = aabbIntersectionArea2D(a, b);
+  if (inter <= 0) return 0;
+  const union = aabbArea2D(a) + aabbArea2D(b) - inter;
+  return union > 0 ? inter / union : 0;
+}
+
+function pointInOrientedRect(
+  px: number,
+  py: number,
+  rect: { cx: number; cy: number; width: number; height: number; angleRad: number },
+  margin: number
+): boolean {
+  const dx = px - rect.cx;
+  const dy = py - rect.cy;
+  const c = Math.cos(-rect.angleRad);
+  const s = Math.sin(-rect.angleRad);
+  const lx = dx * c - dy * s;
+  const ly = dx * s + dy * c;
+  return (
+    Math.abs(lx) <= rect.width / 2 + margin &&
+    Math.abs(ly) <= rect.height / 2 + margin
+  );
+}
+
+function getOrientedRectCorners2D(rect: {
+  cx: number;
+  cy: number;
+  width: number;
+  height: number;
+  angleRad: number;
+}): { x: number; y: number }[] {
+  const hw = rect.width / 2;
+  const hh = rect.height / 2;
+  const c = Math.cos(rect.angleRad);
+  const s = Math.sin(rect.angleRad);
+  return [
+    { x: rect.cx + (-hw * c + hh * s), y: rect.cy + (-hw * s - hh * c) },
+    { x: rect.cx + (hw * c + hh * s), y: rect.cy + (hw * s - hh * c) },
+    { x: rect.cx + (hw * c - hh * s), y: rect.cy + (hw * s + hh * c) },
+    { x: rect.cx + (-hw * c - hh * s), y: rect.cy + (-hw * s + hh * c) },
+  ];
+}
+
+function pointToEdgeDistance(
+  px: number,
+  py: number,
+  a: { x: number; y: number },
+  b: { x: number; y: number }
+): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(px - a.x, py - a.y);
+  const t = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / lenSq));
+  return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+}
+
+function parseRectangleFromPolylinePoints(
+  pts: { x: number; y: number }[],
+  closedFlag: boolean,
+  closeTol: number
+): { cx: number; cy: number; width: number; height: number; angleRad: number } | null {
+  if (pts.length < 4) return null;
+  let unique = pts;
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  const isLoopClosed = closedFlag || Math.hypot(first.x - last.x, first.y - last.y) <= closeTol;
+  if (!isLoopClosed) return null;
+  if (pts.length === 5 && Math.hypot(first.x - last.x, first.y - last.y) <= closeTol) {
+    unique = pts.slice(0, 4);
+  }
+  if (unique.length !== 4) return null;
+
+  const edges: { dx: number; dy: number; len: number }[] = [];
+  for (let i = 0; i < 4; i++) {
+    const a = unique[i];
+    const b = unique[(i + 1) % 4];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return null;
+    edges.push({ dx, dy, len });
+  }
+  const cos84 = Math.cos((84 * Math.PI) / 180);
+  for (let i = 0; i < 4; i++) {
+    const e1 = edges[i];
+    const e2 = edges[(i + 1) % 4];
+    const dot = Math.abs((e1.dx * e2.dx + e1.dy * e2.dy) / (e1.len * e2.len));
+    if (dot > cos84) return null;
+  }
+  const wLen = (edges[0].len + edges[2].len) / 2;
+  const hLen = (edges[1].len + edges[3].len) / 2;
+  if (Math.abs(edges[0].len - edges[2].len) > Math.max(40, wLen * 0.1)) return null;
+  if (Math.abs(edges[1].len - edges[3].len) > Math.max(40, hLen * 0.1)) return null;
+
+  const cx = unique.reduce((s, p) => s + p.x, 0) / 4;
+  const cy = unique.reduce((s, p) => s + p.y, 0) / 4;
+  const ang = Math.atan2(edges[0].dy, edges[0].dx);
+  return { cx, cy, width: wLen, height: hLen, angleRad: ang };
+}
+
+/**
+ * 柱・柱型・独立基礎の2Dフットプリントを認識（主判定: 幾何形状、補助判定: ハッチング任意）
+ */
+export function extractColumnAndFootingFootprints2D(
+  cadData: CadDocument,
+  view: DrawingViewDefinition,
+  rawWorldSegments: Segment2DInput[],
+  gridLinesWorld: WorldGridLine2D[]
+): ColumnFootingFootprint2D[] {
+  const ax = view.planAnchor?.x ?? view.cropBounds.x;
+  const ay = view.planAnchor?.y ?? view.cropBounds.y;
+  const factor =
+    Number.isFinite(view.scale?.calibrationFactor) &&
+    view.scale.calibrationFactor > 0
+      ? view.scale.calibrationFactor
+      : 1;
+  const cropMinX = Math.min(view.cropBounds.x, view.cropBounds.x + view.cropBounds.width);
+  const cropMaxX = Math.max(view.cropBounds.x, view.cropBounds.x + view.cropBounds.width);
+  const cropMinY = Math.min(view.cropBounds.y, view.cropBounds.y + view.cropBounds.height);
+  const cropMaxY = Math.max(view.cropBounds.y, view.cropBounds.y + view.cropBounds.height);
+  const worldCropMinX = (cropMinX - ax) * factor;
+  const worldCropMaxX = (cropMaxX - ax) * factor;
+  const worldCropMinY = (cropMinY - ay) * factor;
+  const worldCropMaxY = (cropMaxY - ay) * factor;
+
+  const f = normalizeEntityFilter(view.entityFilter);
+  const manualExcludedSet = new Set(view.excludedEntityIds || []);
+  const promotedGridSet = new Set(view.promotedGridEntityIds || []);
+  const excludedLayerSet = new Set(f.excludedLayerIds);
+  const excludedColorSet = new Set(f.excludedColors.map((c) => normalizeColorKey(c)));
+  const excludedStyleSet = new Set(f.excludedLineStyles.map((s) => s.toLowerCase()));
+  const layerMap = new Map<string, CadLayer>();
+  for (const l of cadData?.layers || []) {
+    layerMap.set(l.id, l);
+  }
+  const nonStructAnalysis = analyzeNonStructuralEntities(cadData);
+
+  const isEntityActive = (ent: CadEntity): boolean => {
+    if (manualExcludedSet.has(ent.id)) return false;
+    if (excludedLayerSet.has(ent.layerId)) return false;
+    const attrs = getEntityEffectiveAttributes(ent, layerMap);
+    if (
+      excludedColorSet.has(attrs.color) ||
+      excludedStyleSet.has(attrs.lineStyle)
+    ) {
+      return false;
+    }
+    const category = promotedGridSet.has(ent.id)
+      ? "gridAxis"
+      : classifyEntityWithContext(ent, layerMap, nonStructAnalysis);
+    if (category === "gridAxis" && !f.includeGridAxes) return false;
+    if (category === "annotation") return false;
+    return true;
+  };
+
+  // Compute grid intersections in world space
+  const gridIntersections: { x: number; y: number }[] = [];
+  const hGrids = gridLinesWorld.filter((g) => g.orientation === "horizontal");
+  const vGrids = gridLinesWorld.filter((g) => g.orientation === "vertical");
+  for (const hg of hGrids) {
+    const gy = (hg.y1 + hg.y2) / 2;
+    for (const vg of vGrids) {
+      const gx = (vg.x1 + vg.x2) / 2;
+      if (
+        gx >= worldCropMinX - 500 &&
+        gx <= worldCropMaxX + 500 &&
+        gy >= worldCropMinY - 500 &&
+        gy <= worldCropMaxY + 500
+      ) {
+        gridIntersections.push({ x: gx, y: gy });
+      }
+    }
+  }
+
+  // Collect hatch entities in world space
+  const hatchBoxes: { minX: number; maxX: number; minY: number; maxY: number }[] = [];
+  for (const ent of cadData?.entities || []) {
+    if (ent.type !== "hatch") continue;
+    if (manualExcludedSet.has(ent.id) || excludedLayerSet.has(ent.layerId)) continue;
+    const x0 = Math.min(ent.x, ent.x + ent.width);
+    const x1 = Math.max(ent.x, ent.x + ent.width);
+    const y0 = Math.min(ent.y, ent.y + ent.height);
+    const y1 = Math.max(ent.y, ent.y + ent.height);
+    if (x1 < cropMinX || x0 > cropMaxX || y1 < cropMinY || y0 > cropMaxY) continue;
+    hatchBoxes.push({
+      minX: (x0 - ax) * factor,
+      maxX: (x1 - ax) * factor,
+      minY: (y0 - ay) * factor,
+      maxY: (y1 - ay) * factor,
+    });
+  }
+
+  // Diagonal hatch/cross segments in world space
+  const diagSegments: Segment2DInput[] = [];
+  for (const seg of rawWorldSegments) {
+    const len = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1);
+    if (len < 15) continue;
+    const baseId = getBaseEntityId(seg.id);
+    if (
+      nonStructAnalysis.hatchingIds.has(baseId) ||
+      nonStructAnalysis.crossDiagIds.has(baseId)
+    ) {
+      diagSegments.push(seg);
+      continue;
+    }
+    const deg = (normalizeAnglePi(Math.atan2(seg.y2 - seg.y1, seg.x2 - seg.x1)) * 180) / Math.PI;
+    if ((deg >= 8 && deg <= 82) || (deg >= 98 && deg <= 172)) {
+      diagSegments.push(seg);
+    }
+  }
+
+  type RawCandidate = {
+    id: string;
+    cx: number;
+    cy: number;
+    width: number;
+    height: number;
+    angleRad: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    consumedSegmentIds: Set<string>;
+  };
+
+  const makeCandidate = (
+    id: string,
+    cx: number,
+    cy: number,
+    width: number,
+    height: number,
+    angleRad: number,
+    initialConsumed: string[]
+  ): RawCandidate => {
+    const corners = getOrientedRectCorners2D({ cx, cy, width, height, angleRad });
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const pt of corners) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    return {
+      id,
+      cx,
+      cy,
+      width,
+      height,
+      angleRad,
+      minX,
+      maxX,
+      minY,
+      maxY,
+      consumedSegmentIds: new Set(initialConsumed),
+    };
+  };
+
+  const candidates: RawCandidate[] = [];
+
+  // Source 1 & 2: rect and closed rectangular polyline entities
+  for (const ent of cadData?.entities || []) {
+    if (ent.type !== "rect" && ent.type !== "polyline") continue;
+    if (!isEntityActive(ent)) continue;
+    if (ent.type === "rect") {
+      const rx0 = Math.min(ent.x, ent.x + ent.width);
+      const rx1 = Math.max(ent.x, ent.x + ent.width);
+      const ry0 = Math.min(ent.y, ent.y + ent.height);
+      const ry1 = Math.max(ent.y, ent.y + ent.height);
+      if (rx1 < cropMinX || rx0 > cropMaxX || ry1 < cropMinY || ry0 > cropMaxY) continue;
+      const wx0 = (rx0 - ax) * factor;
+      const wx1 = (rx1 - ax) * factor;
+      const wy0 = (ry0 - ay) * factor;
+      const wy1 = (ry1 - ay) * factor;
+      candidates.push(
+        makeCandidate(
+          `col-${ent.id}`,
+          (wx0 + wx1) / 2,
+          (wy0 + wy1) / 2,
+          wx1 - wx0,
+          wy1 - wy0,
+          0,
+          [`${ent.id}:0`, `${ent.id}:1`, `${ent.id}:2`, `${ent.id}:3`]
+        )
+      );
+    } else if (ent.type === "polyline") {
+      const worldPts = ent.points.map((p) => ({
+        x: (p.x - ax) * factor,
+        y: (p.y - ay) * factor,
+      }));
+      const parsed = parseRectangleFromPolylinePoints(worldPts, Boolean(ent.closed), 20);
+      if (!parsed) continue;
+      const corners = getOrientedRectCorners2D(parsed);
+      const pMinX = Math.min(...corners.map((c) => c.x));
+      const pMaxX = Math.max(...corners.map((c) => c.x));
+      const pMinY = Math.min(...corners.map((c) => c.y));
+      const pMaxY = Math.max(...corners.map((c) => c.y));
+      if (
+        pMaxX < worldCropMinX ||
+        pMinX > worldCropMaxX ||
+        pMaxY < worldCropMinY ||
+        pMinY > worldCropMaxY
+      ) {
+        continue;
+      }
+      const ids: string[] = [];
+      for (let i = 1; i < ent.points.length; i++) ids.push(`${ent.id}:${i}`);
+      if (ent.closed) ids.push(`${ent.id}:close`);
+      candidates.push(
+        makeCandidate(
+          `col-${ent.id}`,
+          parsed.cx,
+          parsed.cy,
+          parsed.width,
+          parsed.height,
+          parsed.angleRad,
+          ids
+        )
+      );
+    }
+  }
+
+  // Source 3: Reconstruct axis-aligned 4-edge rectangles from rawWorldSegments
+  interface AxisHSeg {
+    id: string;
+    y: number;
+    minX: number;
+    maxX: number;
+    len: number;
+  }
+  interface AxisVSeg {
+    id: string;
+    x: number;
+    minY: number;
+    maxY: number;
+    len: number;
+  }
+  const hSegs: AxisHSeg[] = [];
+  const vSegs: AxisVSeg[] = [];
+  for (const s of rawWorldSegments) {
+    const dx = Math.abs(s.x2 - s.x1);
+    const dy = Math.abs(s.y2 - s.y1);
+    const len = Math.hypot(dx, dy);
+    if (len < 150 || len > 2600) continue;
+    const tol = Math.max(5, len * 0.05);
+    if (dy <= tol) {
+      hSegs.push({
+        id: s.id,
+        y: (s.y1 + s.y2) / 2,
+        minX: Math.min(s.x1, s.x2),
+        maxX: Math.max(s.x1, s.x2),
+        len,
+      });
+    } else if (dx <= tol) {
+      vSegs.push({
+        id: s.id,
+        x: (s.x1 + s.x2) / 2,
+        minY: Math.min(s.y1, s.y2),
+        maxY: Math.max(s.y1, s.y2),
+        len,
+      });
+    }
+  }
+
+  hSegs.sort((a, b) => a.y - b.y);
+  for (let i = 0; i < hSegs.length && candidates.length < 400; i++) {
+    const hBot = hSegs[i];
+    for (let j = i + 1; j < hSegs.length; j++) {
+      const hTop = hSegs[j];
+      const h = hTop.y - hBot.y;
+      if (h < 180) continue;
+      if (h > 2600) break;
+      if (Math.abs(hBot.minX - hTop.minX) > 45) continue;
+      if (Math.abs(hBot.maxX - hTop.maxX) > 45) continue;
+      const x0 = (hBot.minX + hTop.minX) / 2;
+      const x1 = (hBot.maxX + hTop.maxX) / 2;
+      const w = x1 - x0;
+      if (w < 180 || w > 2600) continue;
+
+      let vLeft: AxisVSeg | null = null;
+      let vRight: AxisVSeg | null = null;
+      for (const vs of vSegs) {
+        if (vs.minY > hBot.y + 45 || vs.maxY < hTop.y - 45) continue;
+        if (!vLeft && Math.abs(vs.x - x0) <= 45) {
+          vLeft = vs;
+        } else if (!vRight && Math.abs(vs.x - x1) <= 45) {
+          vRight = vs;
+        }
+        if (vLeft && vRight) break;
+      }
+      if (!vLeft || !vRight) continue;
+
+      const consumed: string[] = [];
+      if (hBot.len <= w + 80) consumed.push(hBot.id);
+      if (hTop.len <= w + 80) consumed.push(hTop.id);
+      if (vLeft.len <= h + 80) consumed.push(vLeft.id);
+      if (vRight.len <= h + 80) consumed.push(vRight.id);
+
+      candidates.push(
+        makeCandidate(
+          `col-rect-${hBot.id}-${hTop.id}`,
+          (x0 + x1) / 2,
+          (hBot.y + hTop.y) / 2,
+          w,
+          h,
+          0,
+          consumed
+        )
+      );
+    }
+  }
+
+  // Evaluate acceptance (primary geometry + optional hatching)
+  const accepted: ColumnFootingFootprint2D[] = [];
+  for (const cand of candidates) {
+    const minSide = Math.min(cand.width, cand.height);
+    const maxSide = Math.max(cand.width, cand.height);
+    const aspect = maxSide / Math.max(1, minSide);
+    if (minSide < 180 || maxSide > 2500) continue;
+
+    // Auxiliary hatching signal
+    const hasHatchEntity = hatchBoxes.some(
+      (hb) => aabbIntersectionArea2D(hb, cand) > aabbArea2D(cand) * 0.25
+    );
+    const insideDiags: Segment2DInput[] = [];
+    for (const ds of diagSegments) {
+      if (
+        pointInOrientedRect(ds.x1, ds.y1, cand, 30) &&
+        pointInOrientedRect(ds.x2, ds.y2, cand, 30)
+      ) {
+        insideDiags.push(ds);
+      }
+    }
+    const hasHatching = hasHatchEntity || insideDiags.length >= 2;
+
+    // Grid intersection proximity
+    const gridMargin = Math.max(maxSide * 0.45, 350);
+    const nearGridIntersection = gridIntersections.some((gi) =>
+      pointInOrientedRect(gi.x, gi.y, cand, gridMargin)
+    );
+
+    const isValid = hasHatching
+      ? minSide >= 180 && maxSide <= 2500 && aspect <= 3.0
+      : nearGridIntersection
+        ? minSide >= 180 && maxSide <= 2100 && aspect <= 2.5
+        : minSide >= 200 && maxSide <= 2000 && aspect <= 2.2;
+
+    if (!isValid) continue;
+
+    for (const ds of insideDiags) {
+      cand.consumedSegmentIds.add(ds.id);
+    }
+
+    accepted.push({
+      id: cand.id,
+      cx: cand.cx,
+      cy: cand.cy,
+      width: cand.width,
+      height: cand.height,
+      angleRad: cand.angleRad,
+      minX: cand.minX,
+      maxX: cand.maxX,
+      minY: cand.minY,
+      maxY: cand.maxY,
+      memberKind: maxSide >= 1100 ? "footing" : "column",
+      hasHatching,
+      nearGridIntersection,
+      consumedSegmentIds: Array.from(cand.consumedSegmentIds),
+    });
+  }
+
+  // Deduplicate near-identical candidate footprints (keep nested concentric footing + column pairs!)
+  accepted.sort((a, b) => {
+    if (a.hasHatching !== b.hasHatching) return a.hasHatching ? -1 : 1;
+    if (a.nearGridIntersection !== b.nearGridIntersection) {
+      return a.nearGridIntersection ? -1 : 1;
+    }
+    return aabbArea2D(b) - aabbArea2D(a);
+  });
+
+  const uniqueFootprints: ColumnFootingFootprint2D[] = [];
+  for (const fp of accepted) {
+    const dup = uniqueFootprints.find((ex) => {
+      const areaEx = aabbArea2D(ex);
+      const areaFp = aabbArea2D(fp);
+      const larger = Math.max(areaEx, areaFp);
+      const smaller = Math.max(1, Math.min(areaEx, areaFp));
+      // Preserve nested concentric footing + pedestal pairs
+      if (larger >= smaller * 2.0) return false;
+      return aabbIoU2D(ex, fp) >= 0.85;
+    });
+    if (dup) {
+      const mergedIds = new Set([...dup.consumedSegmentIds, ...fp.consumedSegmentIds]);
+      dup.consumedSegmentIds = Array.from(mergedIds);
+      if (fp.hasHatching) dup.hasHatching = true;
+      if (fp.nearGridIntersection) dup.nearGridIntersection = true;
+      continue;
+    }
+    uniqueFootprints.push(fp);
+  }
+
+  // Consume any rawWorldSegments lying cleanly along confirmed column/footing edges or interior diagonals
+  for (const fp of uniqueFootprints) {
+    const corners = getOrientedRectCorners2D(fp);
+    const edges: [{ x: number; y: number }, { x: number; y: number }, number][] = [
+      [corners[0], corners[1], fp.width],
+      [corners[1], corners[2], fp.height],
+      [corners[2], corners[3], fp.width],
+      [corners[3], corners[0], fp.height],
+    ];
+    const consumedSet = new Set(fp.consumedSegmentIds);
+    for (const seg of rawWorldSegments) {
+      if (consumedSet.has(seg.id)) continue;
+      const len = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1);
+      if (len < 1) continue;
+      let matchedEdge = false;
+      for (const [ea, eb, edgeLen] of edges) {
+        if (len > edgeLen + 80) continue;
+        if (
+          pointToEdgeDistance(seg.x1, seg.y1, ea, eb) <= 35 &&
+          pointToEdgeDistance(seg.x2, seg.y2, ea, eb) <= 35
+        ) {
+          matchedEdge = true;
+          break;
+        }
+      }
+      if (matchedEdge) {
+        consumedSet.add(seg.id);
+        continue;
+      }
+      const deg = (normalizeAnglePi(Math.atan2(seg.y2 - seg.y1, seg.x2 - seg.x1)) * 180) / Math.PI;
+      if (
+        ((deg >= 8 && deg <= 82) || (deg >= 98 && deg <= 172)) &&
+        pointInOrientedRect(seg.x1, seg.y1, fp, 30) &&
+        pointInOrientedRect(seg.x2, seg.y2, fp, 30)
+      ) {
+        consumedSet.add(seg.id);
+      }
+    }
+    fp.consumedSegmentIds = Array.from(consumedSet);
+  }
+
+  return uniqueFootprints;
+}
+
+/**
+ * 分割された地中梁線分のマージ、2本線梁の一本化、柱面/直交梁への端部揃え
+ */
+export function mergeAndCleanPlanBeams2D(
+  segments: Segment2DInput[],
+  columns: ColumnFootingFootprint2D[],
+  options: { discipline: DrawingDiscipline; defaultWidthMm: number }
+): MergedBeamSegment2D[] {
+  const defaultWidthMm = Math.max(80, options.defaultWidthMm);
+  if (segments.length === 0) return [];
+
+  interface SegEntry {
+    id: string;
+    angle: number;
+    ux: number;
+    uy: number;
+    nx: number;
+    ny: number;
+    nOff: number;
+    t0: number;
+    t1: number;
+    len: number;
+  }
+
+  const entries: SegEntry[] = [];
+  for (const s of segments) {
+    const dx = s.x2 - s.x1;
+    const dy = s.y2 - s.y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) continue;
+    const angle = normalizeAnglePi(Math.atan2(dy, dx));
+    const ux = Math.cos(angle);
+    const uy = Math.sin(angle);
+    const nx = -uy;
+    const ny = ux;
+    const nOff = ((s.x1 + s.x2) / 2) * nx + ((s.y1 + s.y2) / 2) * ny;
+    const pA = s.x1 * ux + s.y1 * uy;
+    const pB = s.x2 * ux + s.y2 * uy;
+    entries.push({
+      id: s.id,
+      angle,
+      ux,
+      uy,
+      nx,
+      ny,
+      nOff,
+      t0: Math.min(pA, pB),
+      t1: Math.max(pA, pB),
+      len,
+    });
+  }
+
+  const angleTolRad = (2.5 * Math.PI) / 180;
+  const normalTolMm = 35;
+  const gapTolMm = 60;
+
+  const groups: {
+    angle: number;
+    ux: number;
+    uy: number;
+    nx: number;
+    ny: number;
+    weightedN: number;
+    totalLen: number;
+    items: SegEntry[];
+  }[] = [];
+
+  for (const e of entries) {
+    let targetGroup: typeof groups[number] | null = null;
+    for (const g of groups) {
+      if (angleDiffModPi(g.angle, e.angle) > angleTolRad) continue;
+      const midX = e.ux * ((e.t0 + e.t1) / 2) + e.nx * e.nOff;
+      const midY = e.uy * ((e.t0 + e.t1) / 2) + e.ny * e.nOff;
+      const projN = midX * g.nx + midY * g.ny;
+      const avgN = g.weightedN / g.totalLen;
+      if (Math.abs(projN - avgN) <= normalTolMm) {
+        targetGroup = g;
+        break;
+      }
+    }
+    if (!targetGroup) {
+      groups.push({
+        angle: e.angle,
+        ux: e.ux,
+        uy: e.uy,
+        nx: e.nx,
+        ny: e.ny,
+        weightedN: e.nOff * e.len,
+        totalLen: e.len,
+        items: [e],
+      });
+    } else {
+      const midX = e.ux * ((e.t0 + e.t1) / 2) + e.nx * e.nOff;
+      const midY = e.uy * ((e.t0 + e.t1) / 2) + e.ny * e.nOff;
+      const projN = midX * targetGroup.nx + midY * targetGroup.ny;
+      const pA =
+        (e.ux * e.t0 + e.nx * e.nOff) * targetGroup.ux +
+        (e.uy * e.t0 + e.ny * e.nOff) * targetGroup.uy;
+      const pB =
+        (e.ux * e.t1 + e.nx * e.nOff) * targetGroup.ux +
+        (e.uy * e.t1 + e.ny * e.nOff) * targetGroup.uy;
+      targetGroup.weightedN += projN * e.len;
+      targetGroup.totalLen += e.len;
+      targetGroup.items.push({
+        ...e,
+        ux: targetGroup.ux,
+        uy: targetGroup.uy,
+        nx: targetGroup.nx,
+        ny: targetGroup.ny,
+        nOff: projN,
+        t0: Math.min(pA, pB),
+        t1: Math.max(pA, pB),
+      });
+    }
+  }
+
+  interface MergedLine {
+    id: string;
+    angle: number;
+    ux: number;
+    uy: number;
+    nx: number;
+    ny: number;
+    nOff: number;
+    t0: number;
+    t1: number;
+    len: number;
+    widthMm: number;
+  }
+
+  const stageA: MergedLine[] = [];
+  for (const g of groups) {
+    g.items.sort((a, b) => a.t0 - b.t0);
+    let curT0 = g.items[0].t0;
+    let curT1 = g.items[0].t1;
+    let curNWeight = g.items[0].nOff * g.items[0].len;
+    let curLenSum = g.items[0].len;
+    let curId = g.items[0].id;
+
+    const flush = () => {
+      const avgN = curNWeight / Math.max(1, curLenSum);
+      const len = curT1 - curT0;
+      if (len >= 1) {
+        stageA.push({
+          id: curId,
+          angle: g.angle,
+          ux: g.ux,
+          uy: g.uy,
+          nx: g.nx,
+          ny: g.ny,
+          nOff: avgN,
+          t0: curT0,
+          t1: curT1,
+          len,
+          widthMm: defaultWidthMm,
+        });
+      }
+    };
+
+    for (let k = 1; k < g.items.length; k++) {
+      const item = g.items[k];
+      if (item.t0 <= curT1 + gapTolMm) {
+        curT1 = Math.max(curT1, item.t1);
+        curNWeight += item.nOff * item.len;
+        curLenSum += item.len;
+      } else {
+        flush();
+        curT0 = item.t0;
+        curT1 = item.t1;
+        curNWeight = item.nOff * item.len;
+        curLenSum = item.len;
+        curId = item.id;
+      }
+    }
+    flush();
+  }
+
+  // Stage B: Parallel double-line beam collapse (only for GROUND / STRUCTURAL)
+  let stageB: MergedLine[] = [];
+  if (options.discipline === "GROUND" || options.discipline === "STRUCTURAL") {
+    const sorted = [...stageA].sort((a, b) => b.len - a.len);
+    const used = new Set<number>();
+    const extras: MergedLine[] = [];
+
+    for (let i = 0; i < sorted.length; i++) {
+      if (used.has(i)) continue;
+      const a = sorted[i];
+      let bestJ = -1;
+      let bestDist = Infinity;
+      let bestOverlapStart = 0;
+      let bestOverlapEnd = 0;
+      let bestBN = 0;
+      let bestBT0 = 0;
+      let bestBT1 = 0;
+
+      for (let j = i + 1; j < sorted.length; j++) {
+        if (used.has(j)) continue;
+        const b = sorted[j];
+        if (angleDiffModPi(a.angle, b.angle) > angleTolRad) continue;
+        const bMidX = b.ux * ((b.t0 + b.t1) / 2) + b.nx * b.nOff;
+        const bMidY = b.uy * ((b.t0 + b.t1) / 2) + b.ny * b.nOff;
+        const bNInA = bMidX * a.nx + bMidY * a.ny;
+        const d = Math.abs(bNInA - a.nOff);
+        if (d < 120 || d > 750) continue;
+
+        const p0 =
+          (b.ux * b.t0 + b.nx * b.nOff) * a.ux +
+          (b.uy * b.t0 + b.ny * b.nOff) * a.uy;
+        const p1 =
+          (b.ux * b.t1 + b.nx * b.nOff) * a.ux +
+          (b.uy * b.t1 + b.ny * b.nOff) * a.uy;
+        const bT0 = Math.min(p0, p1);
+        const bT1 = Math.max(p0, p1);
+        const ovStart = Math.max(a.t0, bT0);
+        const ovEnd = Math.min(a.t1, bT1);
+        const ovLen = ovEnd - ovStart;
+        const minLen = Math.min(a.len, b.len);
+        if (ovLen < Math.max(600, d * 2.2)) continue;
+        if (ovLen / Math.max(1, minLen) < 0.65) continue;
+
+        if (d < bestDist) {
+          bestDist = d;
+          bestJ = j;
+          bestOverlapStart = ovStart;
+          bestOverlapEnd = ovEnd;
+          bestBN = bNInA;
+          bestBT0 = bT0;
+          bestBT1 = bT1;
+        }
+      }
+
+      if (bestJ >= 0) {
+        used.add(i);
+        used.add(bestJ);
+        const avgN = (a.nOff + bestBN) / 2;
+        const minStart = Math.min(a.t0, bestBT0);
+        const maxEnd = Math.max(a.t1, bestBT1);
+        const leftOverhang = bestOverlapStart - minStart;
+        const rightOverhang = maxEnd - bestOverlapEnd;
+
+        const finalT0 = leftOverhang <= 250 ? minStart : bestOverlapStart;
+        const finalT1 = rightOverhang <= 250 ? maxEnd : bestOverlapEnd;
+        stageB.push({
+          ...a,
+          id: `${a.id}-bm`,
+          nOff: avgN,
+          t0: finalT0,
+          t1: finalT1,
+          len: finalT1 - finalT0,
+          widthMm: Math.round(bestDist),
+        });
+
+        const keepTail = (src: MergedLine, nOff: number, tStart: number, tEnd: number, tag: string) => {
+          if (tEnd - tStart >= 250) {
+            extras.push({
+              ...src,
+              id: `${src.id}-${tag}`,
+              nOff,
+              t0: tStart,
+              t1: tEnd,
+              len: tEnd - tStart,
+              ux: a.ux,
+              uy: a.uy,
+              nx: a.nx,
+              ny: a.ny,
+              angle: a.angle,
+            });
+          }
+        };
+        if (leftOverhang > 250) {
+          if (a.t0 < bestBT0) keepTail(a, a.nOff, a.t0, bestOverlapStart, "tlA");
+          else keepTail(sorted[bestJ], bestBN, bestBT0, bestOverlapStart, "tlB");
+        }
+        if (rightOverhang > 250) {
+          if (a.t1 > bestBT1) keepTail(a, a.nOff, bestOverlapEnd, a.t1, "trA");
+          else keepTail(sorted[bestJ], bestBN, bestOverlapEnd, bestBT1, "trB");
+        }
+      }
+    }
+
+    for (let i = 0; i < sorted.length; i++) {
+      if (!used.has(i)) stageB.push(sorted[i]);
+    }
+    stageB = [...stageB, ...extras];
+  } else {
+    stageB = stageA;
+  }
+
+  const beamSegs: MergedBeamSegment2D[] = stageB.map((m) => ({
+    id: m.id,
+    x1: m.ux * m.t0 + m.nx * m.nOff,
+    y1: m.uy * m.t0 + m.ny * m.nOff,
+    x2: m.ux * m.t1 + m.nx * m.nOff,
+    y2: m.uy * m.t1 + m.ny * m.nOff,
+    widthMm: m.widthMm,
+  }));
+
+  // Stage C: Column-face & orthogonal-beam endpoint cleanup
+  const snapEndToColumnFace = (
+    end: { x: number; y: number },
+    other: { x: number; y: number },
+    dirX: number,
+    dirY: number
+  ): { x: number; y: number } => {
+    let best = end;
+    let bestMove = Infinity;
+    for (const col of columns) {
+      const halfMin = Math.min(col.width, col.height) / 2;
+      const otherInside = pointInOrientedRect(other.x, other.y, col, -10);
+      if (otherInside) continue;
+      const cc = Math.cos(-col.angleRad);
+      const ss = Math.sin(-col.angleRad);
+      const ex = (end.x - col.cx) * cc - (end.y - col.cy) * ss;
+      const ey = (end.x - col.cx) * ss + (end.y - col.cy) * cc;
+      const dxL = dirX * cc - dirY * ss;
+      const dyL = dirX * ss + dirY * cc;
+      const hw = col.width / 2;
+      const hh = col.height / 2;
+      const endInside = Math.abs(ex) < hw && Math.abs(ey) < hh;
+
+      let candidateT: number | null = null;
+      if (Math.abs(dxL) >= Math.abs(dyL) && Math.abs(ey) <= hh + 60) {
+        const faceX = endInside ? (dxL > 0 ? hw : -hw) : ex < 0 ? -hw : hw;
+        const t = (faceX - ex) / (Math.abs(dxL) > 1e-5 ? dxL : 1);
+        const penDepth = endInside ? Math.min(Math.abs(ex - -hw), Math.abs(hw - ex)) : Math.abs(t);
+        if (
+          (endInside && penDepth < halfMin * 0.9) ||
+          (!endInside && Math.abs(t) <= 80 && Math.abs(ex) <= hw + 80)
+        ) {
+          candidateT = t;
+        }
+      } else if (Math.abs(dyL) > Math.abs(dxL) && Math.abs(ex) <= hw + 60) {
+        const faceY = endInside ? (dyL > 0 ? hh : -hh) : ey < 0 ? -hh : hh;
+        const t = (faceY - ey) / (Math.abs(dyL) > 1e-5 ? dyL : 1);
+        const penDepth = endInside ? Math.min(Math.abs(ey - -hh), Math.abs(hh - ey)) : Math.abs(t);
+        if (
+          (endInside && penDepth < halfMin * 0.9) ||
+          (!endInside && Math.abs(t) <= 80 && Math.abs(ey) <= hh + 80)
+        ) {
+          candidateT = t;
+        }
+      }
+
+      if (candidateT !== null && Math.abs(candidateT) < bestMove) {
+        bestMove = Math.abs(candidateT);
+        best = {
+          x: end.x + dirX * candidateT,
+          y: end.y + dirY * candidateT,
+        };
+      }
+    }
+    return best;
+  };
+
+  for (let i = 0; i < beamSegs.length; i++) {
+    const s = beamSegs[i];
+    const len = Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
+    if (len < 1) continue;
+    const ux = (s.x2 - s.x1) / len;
+    const uy = (s.y2 - s.y1) / len;
+    const p1 = snapEndToColumnFace({ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }, ux, uy);
+    const p2 = snapEndToColumnFace({ x: s.x2, y: s.y2 }, p1, -ux, -uy);
+    s.x1 = p1.x;
+    s.y1 = p1.y;
+    s.x2 = p2.x;
+    s.y2 = p2.y;
+  }
+
+  const snapEndToPerpBeam = (
+    selfIdx: number,
+    end: { x: number; y: number },
+    dirX: number,
+    dirY: number
+  ): { x: number; y: number } => {
+    let best = end;
+    let bestAbsT = 80.01;
+    for (let j = 0; j < beamSegs.length; j++) {
+      if (j === selfIdx) continue;
+      const other = beamSegs[j];
+      const oLen = Math.hypot(other.x2 - other.x1, other.y2 - other.y1);
+      if (oLen < 120) continue;
+      const ox = (other.x2 - other.x1) / oLen;
+      const oy = (other.y2 - other.y1) / oLen;
+      if (Math.abs(dirX * ox + dirY * oy) > 0.2) continue;
+      const denom = dirX * oy - dirY * ox;
+      if (Math.abs(denom) < 1e-4) continue;
+      const rx = other.x1 - end.x;
+      const ry = other.y1 - end.y;
+      const t = (rx * oy - ry * ox) / denom;
+      const u = (rx * dirY - ry * dirX) / denom;
+      if (u < -80 || u > oLen + 80) continue;
+      if (Math.abs(t) <= 80 && Math.abs(t) < bestAbsT) {
+        bestAbsT = Math.abs(t);
+        best = { x: end.x + dirX * t, y: end.y + dirY * t };
+      }
+    }
+    return best;
+  };
+
+  for (let i = 0; i < beamSegs.length; i++) {
+    const s = beamSegs[i];
+    const len = Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
+    if (len < 1) continue;
+    const ux = (s.x2 - s.x1) / len;
+    const uy = (s.y2 - s.y1) / len;
+    const p1 = snapEndToPerpBeam(i, { x: s.x1, y: s.y1 }, ux, uy);
+    const p2 = snapEndToPerpBeam(i, { x: s.x2, y: s.y2 }, -ux, -uy);
+    s.x1 = p1.x;
+    s.y1 = p1.y;
+    s.x2 = p2.x;
+    s.y2 = p2.y;
+  }
+
+  return beamSegs.filter((s) => Math.hypot(s.x2 - s.x1, s.y2 - s.y1) >= 60);
+}
+
+/**
+ * 同一図面・同一区分内の重複ソリッドおよび内包された端面片を除去
+ */
+export function deduplicateBoxes3D(boxes: Box3DPrimitive[]): Box3DPrimitive[] {
+  const priority = (k?: Box3DPrimitive["memberKind"]): number => {
+    if (k === "column") return 0;
+    if (k === "footing") return 1;
+    if (k === "beam") return 2;
+    if (k === "wall") return 3;
+    return 4;
+  };
+
+  const buckets = new Map<string, Box3DPrimitive[]>();
+  for (const b of boxes) {
+    const key = `${b.drawingId}|${b.discipline}|${b.isUpperPlanWall ? 1 : 0}|${b.isInterpolated ? 1 : 0}`;
+    const list = buckets.get(key) || [];
+    list.push(b);
+    buckets.set(key, list);
+  }
+
+  const kept: Box3DPrimitive[] = [];
+  for (const list of buckets.values()) {
+    list.sort((a, b) => {
+      const pa = priority(a.memberKind);
+      const pb = priority(b.memberKind);
+      if (pa !== pb) return pa - pb;
+      return b.length * b.width - a.length * a.width;
+    });
+
+    const bucketKept: Box3DPrimitive[] = [];
+    for (const cand of list) {
+      let isDup = false;
+      for (const ex of bucketKept) {
+        const zClose =
+          (Math.abs(ex.zMin - cand.zMin) <= 40 && Math.abs(ex.zMax - cand.zMax) <= 40) ||
+          (cand.zMin >= ex.zMin - 20 && cand.zMax <= ex.zMax + 20);
+        if (!zClose) continue;
+
+        if (cand.isCylinder && ex.isCylinder) {
+          const dist = Math.hypot(cand.cx - ex.cx, cand.cy - ex.cy);
+          const rDiff = Math.abs((cand.radius || cand.width / 2) - (ex.radius || ex.width / 2));
+          if (dist <= 40 && rDiff <= 40) {
+            isDup = true;
+            break;
+          }
+          continue;
+        }
+        if (cand.isCylinder || ex.isCylinder) continue;
+
+        const iou = aabbIoU2D(ex.aabb2D, cand.aabb2D);
+        if (iou >= 0.8 && angleDiffModHalfPi(ex.angleRad, cand.angleRad) <= (5 * Math.PI) / 180) {
+          isDup = true;
+          break;
+        }
+        // Drop redundant sliver/end-cap contained inside another solid (never drop inner column inside footing!)
+        if (cand.memberKind !== "column" && cand.memberKind !== "footing") {
+          const candArea = Math.max(1, aabbArea2D(cand.aabb2D));
+          const contRatio = aabbIntersectionArea2D(ex.aabb2D, cand.aabb2D) / candArea;
+          if (contRatio >= 0.88) {
+            isDup = true;
+            break;
+          }
+        }
+      }
+      if (!isDup) bucketKept.push(cand);
+    }
+    kept.push(...bucketKept);
+  }
+  return kept;
+}
 
 function makeSegmentBox(
   id: string,
@@ -1167,7 +2283,7 @@ export function build25DScene(
       d.cadData,
       view.cropBounds,
       {
-        maxSegments: MAX_PRIMITIVES_PER_DRAWING,
+        maxSegments: 2400,
         maxCircles: 80,
         filter: view.entityFilter,
         excludedEntityIds: view.excludedEntityIds,
@@ -1213,6 +2329,7 @@ export function build25DScene(
 
     const confirmedPlanSegs2D: Segment2DInput[] = [];
     const sheetSegs2D: PlanSheetSegment3D[] = [];
+    const rawWorldSegments: Segment2DInput[] = [];
     let sheetMinX = Infinity;
     let sheetMaxX = -Infinity;
     let sheetMinY = Infinity;
@@ -1229,6 +2346,7 @@ export function build25DScene(
       const wy1 = (seg.y1 - ay) * factor;
       const wx2 = (seg.x2 - ax) * factor;
       const wy2 = (seg.y2 - ay) * factor;
+      rawWorldSegments.push({ id: seg.id, x1: wx1, y1: wy1, x2: wx2, y2: wy2 });
       if (sheetSegs2D.length < 240) {
         sheetSegs2D.push({ x1: wx1, y1: wy1, x2: wx2, y2: wy2 });
       }
@@ -1236,23 +2354,151 @@ export function build25DScene(
       sheetMaxX = Math.max(sheetMaxX, wx1, wx2);
       sheetMinY = Math.min(sheetMinY, wy1, wy2);
       sheetMaxY = Math.max(sheetMaxY, wy1, wy2);
-      const confirmed = findConfirmedHeight(wx1, wy1, wx2, wy2);
-      if (confirmed) {
-        confirmedPlanSegs2D.push({ id: seg.id, x1: wx1, y1: wy1, x2: wx2, y2: wy2 });
+    }
+
+    if (confirmedRegions.length > 0) {
+      const planMinX = Math.min(view.cropBounds.x, view.cropBounds.x + view.cropBounds.width);
+      const planMinY = Math.min(view.cropBounds.y, view.cropBounds.y + view.cropBounds.height);
+      const planGeo = geometryByViewId.get(view.id);
+      const gridLinesWorld: WorldGridLine2D[] = (planGeo?.gridLines || []).map((gl) => ({
+        orientation: gl.orientation,
+        x1: (planMinX + gl.x1 - ax) * factor,
+        y1: (planMinY + gl.y1 - ay) * factor,
+        x2: (planMinX + gl.x2 - ax) * factor,
+        y2: (planMinY + gl.y2 - ay) * factor,
+      }));
+
+      const allCols = extractColumnAndFootingFootprints2D(
+        d.cadData,
+        view,
+        rawWorldSegments,
+        gridLinesWorld
+      );
+      const confirmedCols: { fp: ColumnFootingFootprint2D; zMin: number; zMax: number }[] = [];
+      const consumedSet = new Set<string>();
+      for (const fp of allCols) {
+        const confirmed = findConfirmedHeight(fp.minX, fp.minY, fp.maxX, fp.maxY);
+        if (!confirmed) continue;
+        confirmedCols.push({ fp, zMin: confirmed.zMin, zMax: confirmed.zMax });
+        for (const sid of fp.consumedSegmentIds) consumedSet.add(sid);
+      }
+
+      const resolvedColBoxes: Box3DPrimitive[] = [];
+      for (const item of confirmedCols) {
+        const { fp } = item;
+        const fpArea = aabbArea2D(fp);
+        const hasInnerColumn = confirmedCols.some((other) => {
+          if (other.fp.id === fp.id) return false;
+          const otherArea = aabbArea2D(other.fp);
+          return (
+            fpArea >= otherArea * 2.0 &&
+            aabbIntersectionArea2D(fp, other.fp) / Math.max(1, otherArea) >= 0.8
+          );
+        });
+        const zSpan = item.zMax - item.zMin;
+        const boxZMin = item.zMin;
+        const boxZMax =
+          hasInnerColumn && zSpan >= 500
+            ? Math.round(item.zMin + zSpan * 0.45)
+            : item.zMax;
+        const cos = Math.abs(Math.cos(fp.angleRad));
+        const sin = Math.abs(Math.sin(fp.angleRad));
+        const halfX = (fp.width * cos + fp.height * sin) / 2;
+        const halfY = (fp.width * sin + fp.height * cos) / 2;
+        const colBox: Box3DPrimitive = {
+          id: `${d.id}:${view.id}:${fp.id}`,
+          drawingId: viewInput.id,
+          drawingTitle: viewInput.title,
+          drawingKind: viewInput.drawingKind,
+          discipline: viewInput.discipline,
+          floorLabel: viewInput.floorLabel,
+          color: vDiscMeta.color,
+          cx: fp.cx,
+          cy: fp.cy,
+          length: fp.width,
+          width: fp.height,
+          angleRad: fp.angleRad,
+          zMin: boxZMin,
+          zMax: boxZMax,
+          memberKind: hasInnerColumn ? "footing" : fp.memberKind,
+          hasHatching: fp.hasHatching,
+          source: "drawing",
+          isInterpolated: false,
+          aabb2D: {
+            minX: fp.cx - halfX,
+            maxX: fp.cx + halfX,
+            minY: fp.cy - halfY,
+            maxY: fp.cy + halfY,
+          },
+        };
+        resolvedColBoxes.push(colBox);
+        if (resolvedColBoxes.length <= MAX_PRIMITIVES_PER_DRAWING) {
+          boxes.push(colBox);
+          expandBounds(
+            colBox.aabb2D.minX,
+            colBox.aabb2D.maxX,
+            colBox.aabb2D.minY,
+            colBox.aabb2D.maxY,
+            colBox.zMin,
+            colBox.zMax
+          );
+        }
+      }
+
+      const confirmedRawSegs: Segment2DInput[] = [];
+      for (const seg of rawWorldSegments) {
+        if (consumedSet.has(seg.id)) continue;
+        const confirmed = findConfirmedHeight(seg.x1, seg.y1, seg.x2, seg.y2);
+        if (confirmed) {
+          confirmedRawSegs.push(seg);
+        } else {
+          groundLines.push({
+            id: `gnd-${d.id}-${view.id}-${seg.id}`,
+            drawingId: partOwnerId,
+            drawingTitle: viewInput.title,
+            discipline: view.discipline,
+            color: vDiscMeta.color,
+            a: { x: seg.x1, y: seg.y1, z: 0 },
+            b: { x: seg.x2, y: seg.y2, z: 0 },
+          });
+          expandBounds(
+            Math.min(seg.x1, seg.x2),
+            Math.max(seg.x1, seg.x2),
+            Math.min(seg.y1, seg.y2),
+            Math.max(seg.y1, seg.y2),
+            0,
+            0
+          );
+        }
+      }
+
+      const mergedBeams = mergeAndCleanPlanBeams2D(
+        confirmedRawSegs,
+        confirmedCols.map((c) => c.fp),
+        { discipline: view.discipline, defaultWidthMm: lineW }
+      );
+      const beamBudget = Math.max(0, MAX_PRIMITIVES_PER_DRAWING - resolvedColBoxes.length);
+      for (const bm of mergedBeams.slice(0, beamBudget)) {
+        const confirmed = findConfirmedHeight(bm.x1, bm.y1, bm.x2, bm.y2) || {
+          zMin: defaultConfirmedZMin,
+          zMax: defaultConfirmedZMax,
+        };
+        confirmedPlanSegs2D.push({ id: bm.id, x1: bm.x1, y1: bm.y1, x2: bm.x2, y2: bm.y2 });
         const box = makeSegmentBox(
-          `${d.id}:${view.id}:${seg.id}`,
+          `${d.id}:${view.id}:${bm.id}`,
           viewInput,
           vDiscMeta.color,
-          wx1,
-          wy1,
-          wx2,
-          wy2,
-          lineW,
+          bm.x1,
+          bm.y1,
+          bm.x2,
+          bm.y2,
+          bm.widthMm,
           confirmed.zMin,
           confirmed.zMax,
           { source: "drawing", isInterpolated: false }
         );
         if (box) {
+          box.memberKind = "beam";
           boxes.push(box);
           expandBounds(
             box.aabb2D.minX,
@@ -1263,22 +2509,23 @@ export function build25DScene(
             confirmed.zMax
           );
         }
-      } else {
-        // No section/elevation height backing -> keep flat on z=0 ground plane (no fake extrusion)
+      }
+    } else {
+      for (const seg of rawWorldSegments) {
         groundLines.push({
           id: `gnd-${d.id}-${view.id}-${seg.id}`,
           drawingId: partOwnerId,
           drawingTitle: viewInput.title,
           discipline: view.discipline,
           color: vDiscMeta.color,
-          a: { x: wx1, y: wy1, z: 0 },
-          b: { x: wx2, y: wy2, z: 0 },
+          a: { x: seg.x1, y: seg.y1, z: 0 },
+          b: { x: seg.x2, y: seg.y2, z: 0 },
         });
         expandBounds(
-          Math.min(wx1, wx2),
-          Math.max(wx1, wx2),
-          Math.min(wy1, wy2),
-          Math.max(wy1, wy2),
+          Math.min(seg.x1, seg.x2),
+          Math.max(seg.x1, seg.x2),
+          Math.min(seg.y1, seg.y2),
+          Math.max(seg.y1, seg.y2),
           0,
           0
         );
@@ -1598,6 +2845,11 @@ export function build25DScene(
       });
     }
   }
+
+  // Deduplicate redundant / double-generated solids within the same drawing & discipline
+  const dedupedBoxes = deduplicateBoxes3D(boxes);
+  boxes.length = 0;
+  boxes.push(...dedupedBoxes);
 
   // Pass 4: Offset 2D reference drawing sheets OUTSIDE the core 3D model volume with dashed guide lines
   // (core scene.bounds intentionally kept strictly on building geometry)

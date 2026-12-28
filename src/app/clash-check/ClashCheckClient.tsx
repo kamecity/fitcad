@@ -1372,37 +1372,26 @@ export function ClashCheckClient({
             className="w-full lg:w-[220px] lg:shrink-0 max-h-[30dvh] lg:max-h-none min-h-0 min-w-0 overflow-hidden border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col text-[11px]"
           >
             <div className="shrink-0 p-2 border-b border-slate-200 dark:border-slate-800 space-y-1.5">
-              <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center justify-between gap-1.5">
                 <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
                   モデル一覧 ({modelSets.length})
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    data-testid="btn-open-create-model"
-                    onClick={() => {
-                      setNewSetName("");
-                      setNewSetProjectId(initialProjectId || "");
-                      setNewSetFolderId(initialFolderId || "");
-                      setNewSetDrawingIds(new Set());
-                      setCreateDrawingSearch("");
-                      setShowCreateModal(true);
-                    }}
-                    className="inline-flex items-center gap-0.5 rounded-md bg-blue-600 hover:bg-blue-700 px-1.5 py-0.5 text-[10px] font-bold text-white shrink-0"
-                  >
-                    <Plus className="h-3 w-3" />
-                    <span>新規</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="btn-collapse-left-pane"
-                    onClick={() => setLeftPaneOpen(false)}
-                    className="rounded p-0.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200"
-                    title="モデル一覧ペインを閉じる"
-                  >
-                    <PanelLeftClose className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  data-testid="btn-open-create-model"
+                  onClick={() => {
+                    setNewSetName("");
+                    setNewSetProjectId(initialProjectId || "");
+                    setNewSetFolderId(initialFolderId || "");
+                    setNewSetDrawingIds(new Set());
+                    setCreateDrawingSearch("");
+                    setShowCreateModal(true);
+                  }}
+                  className="inline-flex items-center gap-0.5 rounded-md bg-blue-600 hover:bg-blue-700 px-1.5 py-0.5 text-[10px] font-bold text-white shrink-0"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>新規</span>
+                </button>
               </div>
               <div className="grid grid-cols-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-[10px] font-bold">
                 <button
@@ -1660,12 +1649,12 @@ export function ClashCheckClient({
             data-testid="clash-right-pane"
             className="w-full lg:w-[240px] lg:shrink-0 max-h-[32dvh] lg:max-h-none min-h-0 min-w-0 overflow-hidden border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col text-[11px]"
           >
-            <div className="shrink-0 flex items-stretch border-b border-slate-200 dark:border-slate-800 font-bold">
+            <div className="shrink-0 grid grid-cols-2 border-b border-slate-200 dark:border-slate-800 font-bold">
               <button
                 type="button"
                 data-testid="tab-clashes"
                 onClick={() => setRightTab("clashes")}
-                className={`flex-1 min-w-0 py-1.5 px-1 text-center text-[11px] border-b-2 transition whitespace-nowrap ${
+                className={`py-1.5 px-2 text-center text-[11px] border-b-2 transition whitespace-nowrap ${
                   rightTab === "clashes"
                     ? "border-red-600 text-red-700 dark:text-red-400"
                     : "border-transparent text-slate-500"
@@ -1677,22 +1666,13 @@ export function ClashCheckClient({
                 type="button"
                 data-testid="tab-spatial-comments"
                 onClick={() => setRightTab("comments")}
-                className={`flex-1 min-w-0 py-1.5 px-1 text-center text-[11px] border-b-2 transition whitespace-nowrap ${
+                className={`py-1.5 px-2 text-center text-[11px] border-b-2 transition whitespace-nowrap ${
                   rightTab === "comments"
                     ? "border-rose-600 text-rose-700 dark:text-rose-400"
                     : "border-transparent text-slate-500"
                 }`}
               >
                 コメント ({comments.length})
-              </button>
-              <button
-                type="button"
-                data-testid="btn-collapse-right-pane"
-                onClick={() => setRightPaneOpen(false)}
-                className="shrink-0 px-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 border-b-2 border-transparent"
-                title="右ペインを閉じる"
-              >
-                <PanelRightClose className="h-3.5 w-3.5" />
               </button>
             </div>
 

@@ -746,17 +746,21 @@ export function renderScene3D(
     const isUnderground = box.zMin < -10;
     const isInferred = Boolean(box.isInterpolated);
     const isUpperWall = Boolean(box.isUpperPlanWall);
+    const isColumnOrFooting =
+      box.memberKind === "column" || box.memberKind === "footing";
     const alpha = isUpperWall
       ? opts.darkCanvas
         ? 0.22
         : 0.28
       : isInferred
         ? 0.36
-        : box.isCylinder
-          ? 0.85
-          : isUnderground
-            ? 0.68
-            : 0.78;
+        : isColumnOrFooting
+          ? 0.84
+          : box.isCylinder
+            ? 0.85
+            : isUnderground
+              ? 0.68
+              : 0.78;
     for (const f of BOX_FACES) {
       const p0 = projected[f.indices[0]];
       const p1 = projected[f.indices[1]];
@@ -776,7 +780,13 @@ export function renderScene3D(
           : isInferred
             ? "#3b82f6"
             : shadeHex(box.color, 0.45, 0.85),
-        lineWidth: isUpperWall ? 1.25 : isInferred ? 1.8 : 0.9,
+        lineWidth: isUpperWall
+          ? 1.25
+          : isInferred
+            ? 1.8
+            : isColumnOrFooting
+              ? 1.05
+              : 0.9,
       });
     }
   }

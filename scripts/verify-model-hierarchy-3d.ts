@@ -3,13 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   build25DScene,
+  deduplicateBoxes3D,
   detectModelClashes,
   detectNonOrthogonalJunctions2D,
   DISCIPLINE_OPTIONS,
   DRAWING_SHEET_2D_COLOR,
+  extractColumnAndFootingFootprints2D,
   generateInterpolatedSegments2D,
   INTERPOLATED_LINE_COLOR,
   isModelPartPlaced,
+  mergeAndCleanPlanBeams2D,
   UPPER_PLAN_WALL_COLOR,
   type DrawingDiscipline,
   type ModelDrawingInput,
@@ -2932,6 +2935,219 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(viewerSrc.includes("青: 図面確認線"), "Legend must include 青: 図面確認線");
   assert.ok(viewerSrc.includes("黄: 非直交注記"), "Legend must include 黄: 非直交注記");
   assert.equal(viewerSrc.includes("overflow-x-auto"), false, "ModelViewer3DCanvas must not use overflow-x-auto");
+}
+
+// 25. Column/Footing 3D Recognition (Hatching Optional), Beam Merge/Dedup, & Pane Toggle Unification
+{
+  const makeLine25 = (id: string, x1: number, y1: number, x2: number, y2: number, layerId = "l-str"): CadEntity => ({
+    id,
+    type: "line",
+    layerId,
+    color: "#f59e0b",
+    lineWidth: 1,
+    lineStyle: "solid",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+
+  // 25a & 25b: Columns without hatching (rect, 4-line square, closed polyline) + hatched footing + nested footing/pedestal
+  const planEntities25: CadEntity[] = [
+    // Column A: rect entity at grid intersection (1000, 1000), NO hatching
+    { id: "col-a-rect", type: "rect", layerId: "l-str", color: "#f59e0b", lineWidth: 1, lineStyle: "solid", x: 700, y: 700, width: 600, height: 600 },
+    // Column B: 4 individual lines at grid intersection (5000, 1000), NO hatching
+    makeLine25("col-b-0", 4700, 700, 5300, 700),
+    makeLine25("col-b-1", 5300, 700, 5300, 1300),
+    makeLine25("col-b-2", 5300, 1300, 4700, 1300),
+    makeLine25("col-b-3", 4700, 1300, 4700, 700),
+    // Column C: closed polyline away from grid intersection (3000, 3000), NO hatching
+    {
+      id: "col-c-poly",
+      type: "polyline",
+      layerId: "l-str",
+      color: "#f59e0b",
+      lineWidth: 1,
+      lineStyle: "solid",
+      closed: true,
+      points: [
+        { x: 2700, y: 2700 },
+        { x: 3300, y: 2700 },
+        { x: 3300, y: 3300 },
+        { x: 2700, y: 3300 },
+      ],
+    },
+    // Footing D: 4-line 1400x1400 at (1000, 5000) WITH 6 diagonal 45° hatch lines
+    makeLine25("ftg-d-0", 300, 4300, 1700, 4300),
+    makeLine25("ftg-d-1", 1700, 4300, 1700, 5700),
+    makeLine25("ftg-d-2", 1700, 5700, 300, 5700),
+    makeLine25("ftg-d-3", 300, 5700, 300, 4300),
+    makeLine25("ftg-d-h0", 400, 4400, 800, 4800),
+    makeLine25("ftg-d-h1", 400, 4700, 1100, 5400),
+    makeLine25("ftg-d-h2", 600, 4400, 1600, 5400),
+    makeLine25("ftg-d-h3", 900, 4400, 1600, 5100),
+    makeLine25("ftg-d-h4", 1200, 4400, 1600, 4800),
+    makeLine25("ftg-d-h5", 400, 5000, 1000, 5600),
+    // Nested E: 1600x1600 outer footing + 600x600 inner column pedestal at (5000, 5000)
+    { id: "nest-e-ftg", type: "rect", layerId: "l-str", color: "#f59e0b", lineWidth: 1, lineStyle: "solid", x: 4200, y: 4200, width: 1600, height: 1600 },
+    { id: "nest-e-col", type: "rect", layerId: "l-str", color: "#f59e0b", lineWidth: 1, lineStyle: "solid", x: 4700, y: 4700, width: 600, height: 600 },
+    // 25c: Underground beam along Y1 (y=1000, 400mm wide: y=800 & y=1200) between Col A (x=1300) and Col B (x=4700)
+    // Intentionally fragmented & duplicated (5 segments across top/bottom rails) + slight penetration into columns
+    makeLine25("bm-top-1", 1260, 1200, 2900, 1200),
+    makeLine25("bm-top-2", 2880, 1200, 4740, 1200),
+    makeLine25("bm-top-dup", 1300, 1200, 4700, 1200),
+    makeLine25("bm-bot-1", 1280, 800, 3050, 800),
+    makeLine25("bm-bot-2", 3070, 800, 4730, 800),
+  ];
+
+  const planDoc25 = {
+    ...makeDoc(planEntities25),
+    layers: [
+      { id: "l-str", name: "01_構造", color: "#f59e0b", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+      { id: "l-grid", name: "02_通り芯", color: "#00ffff", visible: true, locked: false, lineWidth: 1, lineStyle: "center" },
+    ],
+  } as unknown as CadDocument;
+
+  const planView25: DrawingViewDefinition = {
+    id: "vp-plan-25",
+    label: "基礎伏図25",
+    sourceDrawingId: "d-plan-25",
+    kind: "plan",
+    discipline: "GROUND",
+    cropBounds: { x: 0, y: 0, width: 6500, height: 6500 },
+    scale: { scaleDenominator: 100, sourceSheetScaleDenominator: 100, calibrationFactor: 1, calibrationMode: "scale" },
+    canvasPosition: { x: 400, y: 300, order: 0 },
+    planAnchor: { x: 0, y: 0, gridLabelX: "X1", gridLabelY: "Y1", elevationMm: -1200, extrusionHeightMm: 1200 },
+    savedGridLines: [
+      { id: "g25-x1", orientation: "vertical", posOnAxis: 1000, x1: 1000, y1: 0, x2: 1000, y2: 6500, midX: 1000, midY: 3250, label: "X1" },
+      { id: "g25-x2", orientation: "vertical", posOnAxis: 5000, x1: 5000, y1: 0, x2: 5000, y2: 6500, midX: 5000, midY: 3250, label: "X2" },
+      { id: "g25-y1", orientation: "horizontal", posOnAxis: 1000, x1: 0, y1: 1000, x2: 6500, y2: 1000, midX: 3250, midY: 1000, label: "Y1" },
+      { id: "g25-y2", orientation: "horizontal", posOnAxis: 5000, x1: 0, y1: 5000, x2: 6500, y2: 5000, midX: 3250, midY: 5000, label: "Y2" },
+    ],
+    gridConnections: [
+      { id: "c25-x1", fromViewId: "vp-plan-25", fromGridId: "g25-x1", toViewId: "vp-sec-25", toGridId: "gs25-x1" },
+      { id: "c25-x2", fromViewId: "vp-plan-25", fromGridId: "g25-x2", toViewId: "vp-sec-25", toGridId: "gs25-x2" },
+    ],
+  };
+
+  const secDoc25 = {
+    ...makeDoc([
+      makeLine25("s25-bot", 0, 0, 6500, 0),
+      makeLine25("s25-top", 0, 1200, 6500, 1200),
+    ]),
+    layers: planDoc25.layers,
+  } as unknown as CadDocument;
+
+  const secView25: DrawingViewDefinition = {
+    id: "vp-sec-25",
+    label: "基礎断面25",
+    sourceDrawingId: "d-sec-25",
+    kind: "section",
+    discipline: "GROUND",
+    cropBounds: { x: 0, y: 0, width: 6500, height: 1500 },
+    scale: { scaleDenominator: 100, sourceSheetScaleDenominator: 100, calibrationFactor: 1, calibrationMode: "scale" },
+    canvasPosition: { x: 400, y: 560, order: 1 },
+    sectionAnchor: { x: 0, y: 1200, gridLabel: "X1", levelLabel: "GL", elevationMm: 0, orientationAxis: "X", planeOffsetMm: 0 },
+    savedGridLines: [
+      { id: "gs25-x1", orientation: "vertical", posOnAxis: 1000, x1: 1000, y1: 0, x2: 1000, y2: 1500, midX: 1000, midY: 750, label: "X1" },
+      { id: "gs25-x2", orientation: "vertical", posOnAxis: 5000, x1: 5000, y1: 0, x2: 5000, y2: 1500, midX: 5000, midY: 750, label: "X2" },
+    ],
+  };
+
+  // Crossing MECHANICAL pipe intersecting the merged beam at (3000, 1000)
+  const mechDoc25 = {
+    ...makeDoc([makeLine25("mp-25", 3000, 0, 3000, 2000, "l-mech")]),
+    layers: [
+      { id: "l-mech", name: "03_設備", color: "#10b981", visible: true, locked: false, lineWidth: 1, lineStyle: "solid" },
+    ],
+  } as unknown as CadDocument;
+
+  const mechPlan25: DrawingViewDefinition = {
+    ...planView25,
+    id: "vp-mech-25",
+    label: "配管平面25",
+    sourceDrawingId: "d-mech-25",
+    discipline: "MECHANICAL",
+    gridConnections: [
+      { id: "cm25-x1", fromViewId: "vp-mech-25", fromGridId: "g25-x1", toViewId: "vp-msec-25", toGridId: "gs25-x1" },
+      { id: "cm25-x2", fromViewId: "vp-mech-25", fromGridId: "g25-x2", toViewId: "vp-msec-25", toGridId: "gs25-x2" },
+    ],
+  };
+  const mechSec25: DrawingViewDefinition = {
+    ...secView25,
+    id: "vp-msec-25",
+    label: "配管断面25",
+    sourceDrawingId: "d-msec-25",
+    discipline: "MECHANICAL",
+  };
+
+  const scene25 = build25DScene(
+    [
+      { ...makeDrawing("d-plan-25", "基礎伏図", "GROUND", planEntities25, [planView25]), cadData: planDoc25 },
+      { ...makeDrawing("d-sec-25", "基礎断面", "GROUND", secDoc25.entities, [secView25]), cadData: secDoc25 },
+      { ...makeDrawing("d-mech-25", "配管図", "MECHANICAL", mechDoc25.entities, [mechPlan25]), cadData: mechDoc25 },
+      { ...makeDrawing("d-msec-25", "配管断面", "MECHANICAL", secDoc25.entities, [mechSec25]), cadData: secDoc25 },
+    ],
+    ALL_DISC,
+    new Set()
+  );
+
+  const groundBoxes = scene25.boxes.filter((b) => b.drawingId === "d-plan-25:vp-plan-25" && !b.isInterpolated);
+  const cols25 = groundBoxes.filter((b) => b.memberKind === "column");
+  const footings25 = groundBoxes.filter((b) => b.memberKind === "footing");
+  const beams25 = groundBoxes.filter((b) => b.memberKind === "beam");
+
+  // 4 columns: A (rect, no hatch), B (4 lines, no hatch), C (polyline, no hatch), E-inner (pedestal inside footing)
+  assert.equal(cols25.length, 4, `expected 4 columns, got ${cols25.length}`);
+  assert.equal(cols25.filter((c) => c.hasHatching === false).length, 4, "columns without hatching must still be recognized");
+  for (const col of cols25) {
+    assert.equal(col.zMin, -1200);
+    assert.equal(col.zMax, 0);
+  }
+
+  // 2 footings: D (4 lines + 6 diagonal hatch lines, hasHatching=true) & E-outer (1600x1600 stepped footing)
+  assert.equal(footings25.length, 2, `expected 2 footings, got ${footings25.length}`);
+  const ftgD = footings25.find((f) => Math.abs(f.cx - 1000) < 50 && Math.abs(f.cy - 5000) < 50);
+  assert.ok(ftgD, "hatched 1400x1400 footing D must be recognized");
+  assert.equal(ftgD.hasHatching, true);
+  assert.equal(ftgD.zMin, -1200);
+  assert.equal(ftgD.zMax, 0);
+  const ftgE = footings25.find((f) => Math.abs(f.cx - 5000) < 50 && Math.abs(f.cy - 5000) < 50);
+  assert.ok(ftgE, "nested 1600x1600 footing E must be preserved alongside inner column");
+  assert.ok(ftgE.zMax < 0 && ftgE.zMin === -1200, "outer footing enclosing inner column gets stepped height");
+
+  // 0 diagonal hatch lines should survive as beams!
+  assert.equal(beams25.length, 1, `5 fragmented/duplicate beam lines must merge into exactly 1 continuous beam, got ${beams25.length}`);
+  assert.ok(Math.abs(beams25[0].width - 400) <= 5, `merged beam width should be 400mm, got ${beams25[0].width}`);
+  assert.ok(Math.abs(beams25[0].aabb2D.minX - 1300) <= 5, `beam left end must snap flush to column face 1300, got ${beams25[0].aabb2D.minX}`);
+  assert.ok(Math.abs(beams25[0].aabb2D.maxX - 4700) <= 5, `beam right end must snap flush to column face 4700, got ${beams25[0].aabb2D.maxX}`);
+
+  // Direct unit check on pure helpers (extractColumnAndFootingFootprints2D, mergeAndCleanPlanBeams2D, deduplicateBoxes3D)
+  assert.equal(typeof extractColumnAndFootingFootprints2D, "function");
+  assert.equal(typeof mergeAndCleanPlanBeams2D, "function");
+  const dupTestBoxes = deduplicateBoxes3D([
+    beams25[0],
+    { ...beams25[0], id: `${beams25[0].id}-dup` },
+  ]);
+  assert.equal(dupTestBoxes.length, 1, "deduplicateBoxes3D must drop near-identical duplicate solids");
+
+  // Exactly 1 clash (merged beam vs crossing pipe), 0 self-clashes
+  const clashes25 = detectModelClashes(scene25);
+  assert.equal(clashes25.length, 1, `expected exactly 1 clash, got ${clashes25.length}`);
+  assert.ok(Math.abs(clashes25[0].x - 3000) < 50);
+
+  // 25d. Left & right pane collapse buttons unified into top header bar only
+  const clashSrc25 = fs.readFileSync(
+    path.join(process.cwd(), "src/app/clash-check/ClashCheckClient.tsx"),
+    "utf8"
+  );
+  assert.ok(clashSrc25.includes("toggle-left-pane-btn"), "top header left pane toggle must remain");
+  assert.ok(clashSrc25.includes("toggle-right-pane-btn"), "top header right pane toggle must remain");
+  assert.equal(clashSrc25.includes("btn-collapse-left-pane"), false, "duplicate left pane close button must be removed");
+  assert.equal(clashSrc25.includes("btn-collapse-right-pane"), false, "duplicate right pane close button must be removed");
+  assert.ok(clashSrc25.includes("lg:w-[220px]"), "left pane must stay 220px");
+  assert.ok(clashSrc25.includes("lg:w-[240px]"), "right pane must stay 240px");
+  assert.ok(clashSrc25.includes("h-[100dvh]"), "ClashCheckClient root must stay h-[100dvh]");
+  assert.ok(clashSrc25.includes("flex-1 min-h-0"), "ClashCheckClient must stay flex-1 min-h-0");
+  assert.equal(clashSrc25.includes("overflow-x-auto"), false, "ClashCheckClient must have zero overflow-x-auto");
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");
