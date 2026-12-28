@@ -3997,3 +3997,46 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 76. 3Dビューの分類フィルター撤去と左右ペイン幅のスリム化（2026-12-28）
+
+### デプロイ情報
+- 実装コミット: `12c2ad4`（`main`）
+- Cloud Build: `04518d84-3982-4690-a744-ed733450a7a3`（`asia-northeast1` / `SUCCESS` / `2026-12-28T02:52:34Z` → `02:58:17Z`）
+- Cloud Run リビジョン: `fitcad-00047-h7f`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション / 環境変数追加: なし
+
+### 改修内容
+1. **3Dビュー内の分類系フィルター撤去とバー圧縮（`src/app/clash-check/ClashCheckClient.tsx` / `src/components/ModelViewer3DCanvas.tsx`）**
+   - 干渉チェック画面中央3Dビュー上部の分類フィルター行（`意匠` / `構造` / `電気` / `機械` / `地中基礎` / `その他`）を撤去し、`ALL_DISCIPLINES` により全区分を常時表示へ統一（`visibleDisciplines` / `toggleDiscipline` を削除）。
+   - `ModelViewer3DCanvas.tsx` を縦フレックス構成（`flex flex-col w-full h-full min-h-0 overflow-hidden`）へ整理し、視点切替（`鳥瞰` / `平面` / `正面` / `側面` / `全体`）・`上層階表示`・`2D図面シート`・`図面切替` と凡例（`赤: 干渉箇所` / `青: 図面確認線` / `黄: 非直交注記`）を `shrink-0` の1バー（`model-3d-topbar`、`flex-wrap`、横スクロールバーなし）へ統合。
+   - 下部ガイド／統計バーをコンパクト化し、3Dキャンバス本体（`flex-1 min-h-0`）の表示面積を最大化。
+   - `sheet-visibility-panel` に `max-w-[calc(100vw-24px)] max-h-[70dvh]` と `fitcad-table-scroll` を付与し、狭い画面でのはみ出しを防止。
+2. **左右ペイン幅のスリム化と1クリック開閉トグル（`src/app/clash-check/ClashCheckClient.tsx`）**
+   - 中央エリアのレイアウトを `grid lg:grid-cols-12` から `flex flex-col lg:flex-row` へ変更。
+   - PC幅で左ペイン（`モデル一覧`：`model-list-pane`）を **`lg:w-[220px] lg:shrink-0`**、右ペイン（`干渉` / `コメント`：`clash-right-pane`）を **`lg:w-[240px] lg:shrink-0`** に固定し、中央3Dビューを `flex-1 min-h-0 min-w-0` で最大化。
+   - 上部バーおよび各ペイン見出しに1クリックの開閉トグル（`toggle-left-pane-btn` / `btn-collapse-left-pane` / `toggle-right-pane-btn` / `btn-collapse-right-pane`、初期状態は両方展開）を配置。3D上の干渉箇所・非直交注記・コメントピン選択時は右ペインを自動展開。
+   - スリム幅に合わせて余白・文字サイズ・バッジ表記・ボタン配置を最適化（カード折り返し、`なし` / `ピン` / `吹出` 短縮、`grid-cols-2` ステータスフィルタ、`pb-[max(0.5rem,env(safe-area-inset-bottom))]`）。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 24: `ALL_DISCIPLINES`、`lg:w-[220px]`、`lg:w-[240px]`、左右ペイントグル、`model-3d-topbar`、統合ラベル、`overflow-x-auto` / 分類フィルター残存ゼロ確認を追加）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 54キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS（Ver.600 / Ver.803 / DXF / 公式サンプル15件 22,564要素）
+- `npm run build`: PASS（全73ルート生成、マニュアル最新）
+- 差分ポリシー監査（`git diff src/`）: 中黒（`・`）**0件**、他社製品名・登録商標 **0件**、生URLパス **0件**
+- 本番疎通確認（`fitcad-00047-h7f`）:
+  - `https://fitcad.app/` → HTTP `200`（`Content-Length: 56999`）
+  - `https://fitcad.app/pricing` → HTTP `200`（`Content-Length: 104990`）
+  - `/projects` / `/clash-check` / `/nonexistent-stealth-check-76` → HTTP `404`（`Content-Length: 0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`）
+
+### 変更ファイル
+- `src/components/ModelViewer3DCanvas.tsx`
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
