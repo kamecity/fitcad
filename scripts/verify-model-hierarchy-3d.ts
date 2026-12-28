@@ -2903,4 +2903,35 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(overlaySrc.includes("ResizeObserver") && overlaySrc.includes("barRef"), "FloatingTextEditorOverlay must measure bar size via ResizeObserver");
 }
 
+// 24. 3D View Discipline Filter Removal & Slim Side Panes (220px / 240px)
+{
+  const readSrc = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+  const clashSrc = readSrc("src/app/clash-check/ClashCheckClient.tsx");
+  const viewerSrc = readSrc("src/components/ModelViewer3DCanvas.tsx");
+
+  assert.ok(clashSrc.includes("ALL_DISCIPLINES"), "ClashCheckClient must use ALL_DISCIPLINES");
+  assert.ok(clashSrc.includes("lg:w-[220px]"), "Left model list pane must be 220px on desktop");
+  assert.ok(clashSrc.includes("lg:w-[240px]"), "Right clash/comment pane must be 240px on desktop");
+  assert.ok(clashSrc.includes("toggle-left-pane-btn"), "Left pane toggle button must exist");
+  assert.ok(clashSrc.includes("toggle-right-pane-btn"), "Right pane toggle button must exist");
+  assert.ok(clashSrc.includes("h-[100dvh]"), "ClashCheckClient root must keep h-[100dvh]");
+  assert.ok(clashSrc.includes("flex-1 min-h-0"), "ClashCheckClient layout must keep flex-1 min-h-0");
+  assert.equal(clashSrc.includes("discipline-toggle-"), false, "Discipline filter buttons must be removed");
+  assert.equal(clashSrc.includes("visibleDisciplines"), false, "visibleDisciplines state must be removed");
+  assert.equal(clashSrc.includes("toggleDiscipline"), false, "toggleDiscipline handler must be removed");
+  assert.equal(clashSrc.includes("lg:col-span-3"), false, "Old 3-col side panes must be replaced");
+  assert.equal(clashSrc.includes("lg:col-span-6"), false, "Old 6-col center pane must be replaced");
+  assert.equal(clashSrc.includes("overflow-x-auto"), false, "ClashCheckClient must not use overflow-x-auto");
+
+  assert.ok(viewerSrc.includes("model-3d-topbar"), "ModelViewer3DCanvas must render consolidated top bar");
+  assert.ok(viewerSrc.includes("flex-wrap"), "ModelViewer3DCanvas top bar must wrap cleanly");
+  assert.ok(viewerSrc.includes("上層階表示"), "Upper floor toggle label must be 上層階表示");
+  assert.ok(viewerSrc.includes("2D図面シート"), "2D sheet toggle must be present in top bar");
+  assert.ok(viewerSrc.includes("図面切替"), "Sheet panel toggle must be present in top bar");
+  assert.ok(viewerSrc.includes("赤: 干渉箇所"), "Legend must include 赤: 干渉箇所");
+  assert.ok(viewerSrc.includes("青: 図面確認線"), "Legend must include 青: 図面確認線");
+  assert.ok(viewerSrc.includes("黄: 非直交注記"), "Legend must include 黄: 非直交注記");
+  assert.equal(viewerSrc.includes("overflow-x-auto"), false, "ModelViewer3DCanvas must not use overflow-x-auto");
+}
+
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

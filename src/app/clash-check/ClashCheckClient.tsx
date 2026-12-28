@@ -18,6 +18,10 @@ import {
   Lock,
   MapPin,
   MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Pencil,
   Plus,
   QrCode,
@@ -142,6 +146,10 @@ const STATUS_META: Record<CommentStatus, { label: string; badgeClass: string }> 
   },
 };
 
+const ALL_DISCIPLINES = new Set<DrawingDiscipline>(
+  DISCIPLINE_OPTIONS.map((d) => d.value)
+);
+
 export function ClashCheckClient({
   user,
   currentUserId,
@@ -171,10 +179,9 @@ export function ClashCheckClient({
   const [loading, setLoading] = useState(true);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  const [visibleDisciplines, setVisibleDisciplines] = useState<Set<DrawingDiscipline>>(
-    () => new Set(DISCIPLINE_OPTIONS.map((d) => d.value))
-  );
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
+  const [leftPaneOpen, setLeftPaneOpen] = useState(true);
+  const [rightPaneOpen, setRightPaneOpen] = useState(true);
   // 3-tier navigation: "models" = Tier 1 (model list + 3D clash check), "builder" = Tier 2 (free-placement canvas), Tier 3 = DrawingViewExtractorModal
   const [activeTier, setActiveTier] = useState<"models" | "builder">(() =>
     initialView === "layout" || initialView === "parts" ? "builder" : "models"
@@ -405,7 +412,7 @@ export function ClashCheckClient({
 
       const sc = build25DScene(
         nextDrawings,
-        new Set(DISCIPLINE_OPTIONS.map((o) => o.value)),
+        ALL_DISCIPLINES,
         new Set(json.modelSet.excludedDrawingIds || [])
       );
       setCamera(computeFitCamera3D(sc.bounds));
@@ -534,8 +541,8 @@ export function ClashCheckClient({
   }, [selectedModelId, loadModelDetail]);
 
   const scene = useMemo(
-    () => build25DScene(loadedDrawings, visibleDisciplines, excludedIds),
-    [loadedDrawings, visibleDisciplines, excludedIds]
+    () => build25DScene(loadedDrawings, ALL_DISCIPLINES, excludedIds),
+    [loadedDrawings, excludedIds]
   );
 
   // Client-side Web Worker Clash Check (zero server CPU/memory)
@@ -627,15 +634,6 @@ export function ClashCheckClient({
     }
     return { all: comments.length, open, answered, resolved };
   }, [comments]);
-
-  const toggleDiscipline = (disc: DrawingDiscipline) => {
-    setVisibleDisciplines((prev) => {
-      const next = new Set(prev);
-      if (next.has(disc)) next.delete(disc);
-      else next.add(disc);
-      return next;
-    });
-  };
 
   const toggleExcludeDrawing = async (drawingId: string) => {
     if (!activeModel || activeModel.isProtected) return;
@@ -1064,8 +1062,26 @@ export function ClashCheckClient({
 
       {/* Tier-specific Header Toolbar */}
       {activeTier === "models" ? (
-        <div className="shrink-0 w-full border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
+        <div className="shrink-0 w-full border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              data-testid="toggle-left-pane-btn"
+              aria-expanded={leftPaneOpen}
+              onClick={() => setLeftPaneOpen((v) => !v)}
+              className={`inline-flex items-center justify-center rounded-md border p-1 transition shrink-0 ${
+                leftPaneOpen
+                  ? "border-blue-400 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+                  : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              }`}
+              title={leftPaneOpen ? "モデル一覧ペインを閉じる" : "モデル一覧ペインを開く"}
+            >
+              {leftPaneOpen ? (
+                <PanelLeftClose className="h-3.5 w-3.5" />
+              ) : (
+                <PanelLeftOpen className="h-3.5 w-3.5" />
+              )}
+            </button>
             <div className="inline-flex items-center gap-1.5 font-bold text-sm text-slate-900 dark:text-white shrink-0">
               <Box className="h-4 w-4 text-amber-600" />
               <span>干渉チェック</span>
@@ -1073,13 +1089,14 @@ export function ClashCheckClient({
             {activeModel && (
               <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-0.5 text-[11px] font-bold">
                 {activeModel.isProtected && <Lock className="h-3 w-3 text-amber-500" />}
-                <span className="max-w-[220px] truncate">{activeModel.name}</span>
+                <span className="max-w-[200px] truncate">{activeModel.name}</span>
               </span>
             )}
           </div>
 
-          {activeModel && (
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {activeModel && (
+              <>
               <button
                 type="button"
                 data-testid="btn-enter-model-builder"
@@ -1183,8 +1200,27 @@ export function ClashCheckClient({
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               )}
-            </div>
-          )}
+              </>
+            )}
+            <button
+              type="button"
+              data-testid="toggle-right-pane-btn"
+              aria-expanded={rightPaneOpen}
+              onClick={() => setRightPaneOpen((v) => !v)}
+              className={`inline-flex items-center justify-center rounded-md border p-1 transition shrink-0 ${
+                rightPaneOpen
+                  ? "border-blue-400 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+                  : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              }`}
+              title={rightPaneOpen ? "右ペインを閉じる" : "右ペインを開く"}
+            >
+              {rightPaneOpen ? (
+                <PanelRightClose className="h-3.5 w-3.5" />
+              ) : (
+                <PanelRightOpen className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </div>
         </div>
       ) : (
         <div
@@ -1328,73 +1364,85 @@ export function ClashCheckClient({
           </div>
         )
       ) : (
-        <div className="flex-1 min-h-0 min-w-0 w-full overflow-hidden grid lg:grid-cols-12">
-          {/* Left: Persistent Model List (Card / List Toggle) */}
+        <div className="flex-1 min-h-0 min-w-0 w-full overflow-hidden flex flex-col lg:flex-row">
+          {/* Left: Slim Persistent Model List (Card / List Toggle) */}
+          {leftPaneOpen && (
           <aside
             data-testid="model-list-pane"
-            className="lg:col-span-3 min-h-0 min-w-0 overflow-hidden border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col text-xs"
+            className="w-full lg:w-[220px] lg:shrink-0 max-h-[30dvh] lg:max-h-none min-h-0 min-w-0 overflow-hidden border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col text-[11px]"
           >
-            <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="font-bold text-slate-800 dark:text-slate-100">
+            <div className="shrink-0 p-2 border-b border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
                   モデル一覧 ({modelSets.length})
                 </div>
-                <button
-                  type="button"
-                  data-testid="btn-open-create-model"
-                  onClick={() => {
-                    setNewSetName("");
-                    setNewSetProjectId(initialProjectId || "");
-                    setNewSetFolderId(initialFolderId || "");
-                    setNewSetDrawingIds(new Set());
-                    setCreateDrawingSearch("");
-                    setShowCreateModal(true);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-md bg-blue-600 hover:bg-blue-700 px-2.5 py-1 text-[11px] font-bold text-white shrink-0"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>新規モデル作成</span>
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="btn-open-create-model"
+                    onClick={() => {
+                      setNewSetName("");
+                      setNewSetProjectId(initialProjectId || "");
+                      setNewSetFolderId(initialFolderId || "");
+                      setNewSetDrawingIds(new Set());
+                      setCreateDrawingSearch("");
+                      setShowCreateModal(true);
+                    }}
+                    className="inline-flex items-center gap-0.5 rounded-md bg-blue-600 hover:bg-blue-700 px-1.5 py-0.5 text-[10px] font-bold text-white shrink-0"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>新規</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-collapse-left-pane"
+                    onClick={() => setLeftPaneOpen(false)}
+                    className="rounded p-0.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200"
+                    title="モデル一覧ペインを閉じる"
+                  >
+                    <PanelLeftClose className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
-              <div className="inline-flex rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-[10px] font-bold">
+              <div className="grid grid-cols-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-[10px] font-bold">
                 <button
                   type="button"
                   data-testid="model-view-mode-card"
                   aria-pressed={modelListViewMode === "card"}
                   onClick={() => setModelListViewMode("card")}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
+                  className={`inline-flex items-center justify-center gap-1 rounded px-1.5 py-0.5 transition ${
                     modelListViewMode === "card"
                       ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
                       : "text-slate-500 dark:text-slate-400"
                   }`}
                 >
                   <LayoutGrid className="h-3 w-3" />
-                  <span>カード表示</span>
+                  <span>カード</span>
                 </button>
                 <button
                   type="button"
                   data-testid="model-view-mode-list"
                   aria-pressed={modelListViewMode === "list"}
                   onClick={() => setModelListViewMode("list")}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
+                  className={`inline-flex items-center justify-center gap-1 rounded px-1.5 py-0.5 transition ${
                     modelListViewMode === "list"
                       ? "bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm"
                       : "text-slate-500 dark:text-slate-400"
                   }`}
                 >
                   <List className="h-3 w-3" />
-                  <span>一覧表示</span>
+                  <span>一覧</span>
                 </button>
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 space-y-1.5">
+            <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] space-y-1.5">
               {loading ? (
-                <div className="py-8 text-center text-slate-400 text-[11px]">読み込み中...</div>
+                <div className="py-6 text-center text-slate-400 text-[11px]">読み込み中...</div>
               ) : modelSets.length === 0 ? (
-                <div className="py-10 px-3 text-center text-slate-400 text-[11px] space-y-2">
+                <div className="py-8 px-2 text-center text-slate-400 text-[10px] space-y-1.5">
                   <p>モデルがまだ作成されていません。</p>
-                  <p>右上の「新規モデル作成」から対象図面を選んで作成してください。</p>
+                  <p>上の「新規」から対象図面を選んで作成してください。</p>
                 </div>
               ) : modelListViewMode === "card" ? (
                 modelSets.map((m) => {
@@ -1407,50 +1455,50 @@ export function ClashCheckClient({
                       key={m.id}
                       data-testid={`model-item-${m.id}`}
                       onClick={() => selectModelFromList(m.id)}
-                      className={`rounded-lg border p-2.5 cursor-pointer transition space-y-2 ${
+                      className={`rounded-lg border p-2 cursor-pointer transition space-y-1.5 ${
                         isSelected
                           ? "border-blue-500 bg-blue-50/70 dark:bg-blue-950/40"
                           : "border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 hover:border-blue-300 dark:hover:border-blue-700"
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-1.5">
-                        <div className="min-w-0 font-bold text-slate-900 dark:text-white flex items-center gap-1">
-                          {m.isProtected && <Lock className="h-3 w-3 text-amber-500 shrink-0" />}
-                          <span className="truncate">{m.name}</span>
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="min-w-0 font-bold text-[11px] leading-snug text-slate-900 dark:text-white flex items-start gap-1">
+                          {m.isProtected && <Lock className="h-3 w-3 mt-0.5 text-amber-500 shrink-0" />}
+                          <span className="break-words">{m.name}</span>
                         </div>
-                        <span className="text-[10px] text-slate-400 shrink-0">
+                        <div className="text-[9px] text-slate-400">
                           {new Date(m.updatedAt).toLocaleDateString("ja-JP")}
-                        </span>
+                        </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1 text-[10px] font-bold">
-                        <span className="rounded bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 px-1.5 py-0.5">
-                          図面 {dCount}件
+                      <div className="flex flex-wrap items-center gap-1 text-[9px] font-bold">
+                        <span className="rounded bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 px-1 py-0.5">
+                          図面{dCount}
                         </span>
-                        <span className="rounded bg-cyan-100 dark:bg-cyan-950/70 text-cyan-800 dark:text-cyan-300 px-1.5 py-0.5">
-                          パーツ {pCount}件
+                        <span className="rounded bg-cyan-100 dark:bg-cyan-950/70 text-cyan-800 dark:text-cyan-300 px-1 py-0.5">
+                          パーツ{pCount}
                         </span>
                         <span
-                          className={`rounded px-1.5 py-0.5 ${
+                          className={`rounded px-1 py-0.5 ${
                             cCount > 0
                               ? "bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300"
                               : "bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300"
                           }`}
                         >
-                          干渉 {cCount}件
+                          干渉{cCount}
                         </span>
                       </div>
                       {isSelected && (
-                        <div className="flex items-center gap-1.5 pt-0.5">
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               navigateToBuilder();
                             }}
-                            className="inline-flex items-center gap-1 rounded bg-cyan-600 hover:bg-cyan-700 text-white px-2 py-0.5 text-[10px] font-bold"
+                            className="inline-flex items-center gap-1 rounded bg-cyan-600 hover:bg-cyan-700 text-white px-1.5 py-0.5 text-[9px] font-bold"
                           >
-                            <LayoutGrid className="h-3 w-3" />
-                            <span>モデル編集</span>
+                            <LayoutGrid className="h-2.5 w-2.5" />
+                            <span>編集</span>
                           </button>
                           <button
                             type="button"
@@ -1459,10 +1507,10 @@ export function ClashCheckClient({
                               e.stopPropagation();
                               openEditDrawingsModal();
                             }}
-                            className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 px-2 py-0.5 text-[10px] font-bold disabled:opacity-40"
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold disabled:opacity-40"
                           >
-                            <Pencil className="h-3 w-3" />
-                            <span>紐づけ図面</span>
+                            <Pencil className="h-2.5 w-2.5" />
+                            <span>図面変更</span>
                           </button>
                         </div>
                       )}
@@ -1482,18 +1530,18 @@ export function ClashCheckClient({
                         type="button"
                         data-testid={`model-item-${m.id}`}
                         onClick={() => selectModelFromList(m.id)}
-                        className={`w-full text-left px-2.5 py-2 flex items-center justify-between gap-2 transition ${
+                        className={`w-full text-left px-2 py-1.5 flex flex-col gap-0.5 transition ${
                           isSelected
                             ? "bg-blue-50 dark:bg-blue-950/50 text-blue-900 dark:text-blue-100"
                             : "bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60"
                         }`}
                       >
-                        <div className="min-w-0 flex items-center gap-1 font-bold">
-                          {m.isProtected && <Lock className="h-3 w-3 text-amber-500 shrink-0" />}
+                        <div className="min-w-0 flex items-center gap-1 font-bold text-[10px]">
+                          {m.isProtected && <Lock className="h-2.5 w-2.5 text-amber-500 shrink-0" />}
                           <span className="truncate">{m.name}</span>
                         </div>
-                        <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
-                          図{dCount} / パ{pCount} / 干渉{cCount}
+                        <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400">
+                          図{dCount} パ{pCount} 干{cCount}
                         </span>
                       </button>
                     );
@@ -1502,52 +1550,10 @@ export function ClashCheckClient({
               )}
             </div>
           </aside>
+          )}
 
-          {/* Center: Compact Visual Legend + Discipline Strip + Interactive 3D Viewport */}
-          <main className="lg:col-span-6 min-h-0 min-w-0 overflow-hidden flex flex-col bg-slate-900">
-            {activeModel && placedPartsCount > 0 && (
-              <div className="shrink-0 border-b border-slate-800 bg-slate-950/95 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]">
-                <div className="flex flex-wrap items-center gap-1">
-                  {DISCIPLINE_OPTIONS.map((opt) => {
-                    const active = visibleDisciplines.has(opt.value);
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        data-testid={`discipline-toggle-${opt.value}`}
-                        aria-pressed={active}
-                        onClick={() => toggleDiscipline(opt.value)}
-                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-bold transition ${
-                          active
-                            ? "border-slate-600 bg-slate-800 text-slate-100"
-                            : "border-slate-800 text-slate-500 opacity-45"
-                        }`}
-                      >
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: opt.color }}
-                        />
-                        <span>{opt.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5 text-slate-300 font-semibold">
-                  <span className="inline-flex items-center gap-1">
-                    <span className="inline-block h-2.5 w-2.5 rounded-sm bg-red-500 border border-red-300" />
-                    <span>赤: 干渉箇所</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="inline-block h-2.5 w-2.5 rounded-sm bg-blue-600 border border-blue-300" />
-                    <span>青: 図面補完線 ({scene.stats.interpolatedCount})</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="inline-block h-2.5 w-2.5 rounded-sm bg-amber-500 border border-amber-200" />
-                    <span>黄: 非直交注記 ({scene.nonOrthoAnnotations.length})</span>
-                  </span>
-                </div>
-              </div>
-            )}
+          {/* Center: Maximized Interactive 3D Viewport */}
+          <main className="flex-1 min-h-0 min-w-0 overflow-hidden flex flex-col bg-slate-900">
             <div className="relative flex-1 min-h-0 overflow-hidden">
               {loading ? (
                 <div className="flex h-full items-center justify-center text-sm text-slate-300">
@@ -1615,6 +1621,7 @@ export function ClashCheckClient({
                   darkCanvas
                   showClashes={showClashes}
                   showNonOrthoAnnotations={showNonOrthoAnnotations}
+                  showLegend
                   activeClashId={activeClashId}
                   activeNonOrthoId={activeNonOrthoId}
                   commentDisplayMode={commentDisplayMode}
@@ -1625,14 +1632,17 @@ export function ClashCheckClient({
                     setActiveNonOrthoId(null);
                     focusClash(cl);
                     setRightTab("clashes");
+                    setRightPaneOpen(true);
                   }}
                   onSelectNonOrtho={(ann) => {
                     focusNonOrtho(ann);
                     setRightTab("clashes");
+                    setRightPaneOpen(true);
                   }}
                   onSelectComment={(c) => {
                     restoreCommentCamera(c);
                     setRightTab("comments");
+                    setRightPaneOpen(true);
                   }}
                   onPickCommentPoint={(pt, cam) => {
                     setPendingComment({ point: pt, camera: cam, defaultBody: "" });
@@ -1644,39 +1654,52 @@ export function ClashCheckClient({
             </div>
           </main>
 
-          {/* Right: Clash List (+ Angle Check List) & Spatial Comments Drawer */}
-          <aside className="lg:col-span-3 min-h-0 min-w-0 overflow-hidden border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col text-xs">
-            <div className="grid grid-cols-2 border-b border-slate-200 dark:border-slate-800 font-bold">
+          {/* Right: Slim Clash List (+ Angle Check List) & Spatial Comments Drawer */}
+          {rightPaneOpen && (
+          <aside
+            data-testid="clash-right-pane"
+            className="w-full lg:w-[240px] lg:shrink-0 max-h-[32dvh] lg:max-h-none min-h-0 min-w-0 overflow-hidden border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col text-[11px]"
+          >
+            <div className="shrink-0 flex items-stretch border-b border-slate-200 dark:border-slate-800 font-bold">
               <button
                 type="button"
                 data-testid="tab-clashes"
                 onClick={() => setRightTab("clashes")}
-                className={`py-2 text-center border-b-2 transition ${
+                className={`flex-1 min-w-0 py-1.5 px-1 text-center text-[11px] border-b-2 transition whitespace-nowrap ${
                   rightTab === "clashes"
                     ? "border-red-600 text-red-700 dark:text-red-400"
                     : "border-transparent text-slate-500"
                 }`}
               >
-                干渉候補 ({clashes.length})
+                干渉 ({clashes.length})
               </button>
               <button
                 type="button"
                 data-testid="tab-spatial-comments"
                 onClick={() => setRightTab("comments")}
-                className={`py-2 text-center border-b-2 transition ${
+                className={`flex-1 min-w-0 py-1.5 px-1 text-center text-[11px] border-b-2 transition whitespace-nowrap ${
                   rightTab === "comments"
                     ? "border-rose-600 text-rose-700 dark:text-rose-400"
                     : "border-transparent text-slate-500"
                 }`}
               >
-                空間コメント ({comments.length})
+                コメント ({comments.length})
+              </button>
+              <button
+                type="button"
+                data-testid="btn-collapse-right-pane"
+                onClick={() => setRightPaneOpen(false)}
+                className="shrink-0 px-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 border-b-2 border-transparent"
+                title="右ペインを閉じる"
+              >
+                <PanelRightClose className="h-3.5 w-3.5" />
               </button>
             </div>
 
             {rightTab === "clashes" ? (
-              <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2.5 space-y-2">
+              <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] space-y-1.5">
                 {clashes.length === 0 ? (
-                  <div className="py-6 text-center text-slate-400 text-[11px]">
+                  <div className="py-6 text-center text-slate-400 text-[10px]">
                     現在の表示条件で検出された異区分間の干渉候補はありません。
                   </div>
                 ) : (
@@ -1688,7 +1711,7 @@ export function ClashCheckClient({
                       <div
                         key={cl.id}
                         data-testid={`clash-item-${cl.index}`}
-                        className={`rounded-lg border p-2 space-y-1.5 cursor-pointer transition ${
+                        className={`rounded-lg border p-2 space-y-1 cursor-pointer transition ${
                           isActive
                             ? "border-red-500 bg-red-50 dark:bg-red-950/40"
                             : "border-slate-200 dark:border-slate-800 hover:border-red-300"
@@ -1700,36 +1723,36 @@ export function ClashCheckClient({
                       >
                         <div className="flex items-center justify-between gap-1">
                           <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${
+                            className={`rounded px-1.5 py-0.5 text-[9px] font-bold text-white ${
                               cl.severity === "HIGH" ? "bg-red-600" : "bg-orange-500"
                             }`}
                           >
                             干渉 {cl.index}
                           </span>
-                          <span className="font-mono text-[10px] text-slate-500">
+                          <span className="font-mono text-[9px] text-slate-500">
                             Z重複 {cl.overlapZMm}mm
                           </span>
                         </div>
-                        <div className="flex items-center gap-1 flex-wrap text-[10px]">
+                        <div className="flex items-center gap-1 flex-wrap text-[9px]">
                           <span
-                            className="rounded px-1.5 py-0.5 font-bold text-white"
+                            className="rounded px-1 py-0.5 font-bold text-white"
                             style={{ backgroundColor: metaA.color }}
                           >
                             {metaA.label}
                           </span>
                           <span>×</span>
                           <span
-                            className="rounded px-1.5 py-0.5 font-bold text-white"
+                            className="rounded px-1 py-0.5 font-bold text-white"
                             style={{ backgroundColor: metaB.color }}
                           >
                             {metaB.label}
                           </span>
                         </div>
-                        <div className="text-[11px] text-slate-700 dark:text-slate-200">
+                        <div className="text-[10px] leading-snug text-slate-700 dark:text-slate-200 break-words">
                           {cl.drawingTitleA} ({cl.floorLabelA}) / {cl.drawingTitleB} ({cl.floorLabelB})
                         </div>
-                        <div className="flex items-center justify-between gap-1 pt-0.5">
-                          <span className="font-mono text-[10px] text-slate-500">
+                        <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5">
+                          <span className="font-mono text-[9px] text-slate-500">
                             X:{cl.x} Y:{cl.y} Z:{cl.z}
                           </span>
                           <button
@@ -1754,9 +1777,9 @@ export function ClashCheckClient({
                                 `干渉${cl.index}（${metaA.label}×${metaB.label}）の納まりを確認してください`
                               );
                             }}
-                            className="inline-flex items-center gap-0.5 rounded bg-rose-600 hover:bg-rose-700 px-2 py-0.5 text-[10px] font-bold text-white"
+                            className="inline-flex items-center gap-0.5 rounded bg-rose-600 hover:bg-rose-700 px-1.5 py-0.5 text-[9px] font-bold text-white shrink-0"
                           >
-                            <MessageSquare className="h-3 w-3" />
+                            <MessageSquare className="h-2.5 w-2.5" />
                             <span>コメント</span>
                           </button>
                         </div>
@@ -1766,15 +1789,15 @@ export function ClashCheckClient({
                 )}
 
                 {scene.nonOrthoAnnotations.length > 0 && (
-                  <div className="border-t border-slate-200 dark:border-slate-800 pt-2.5 space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] font-bold text-amber-700 dark:text-amber-300">
-                      <span>角度確認（非直交 {scene.nonOrthoAnnotations.length}件）</span>
+                  <div className="border-t border-slate-200 dark:border-slate-800 pt-2 space-y-1.5">
+                    <div className="flex items-center justify-between gap-1 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                      <span>角度確認 ({scene.nonOrthoAnnotations.length}件)</span>
                       <button
                         type="button"
                         onClick={() => setShowNonOrthoAnnotations((v) => !v)}
-                        className="text-[10px] underline"
+                        className="text-[9px] underline shrink-0"
                       >
-                        {showNonOrthoAnnotations ? "バッジ非表示" : "バッジ表示"}
+                        {showNonOrthoAnnotations ? "非表示" : "表示"}
                       </button>
                     </div>
                     <div className="space-y-1">
@@ -1785,21 +1808,21 @@ export function ClashCheckClient({
                             key={ann.id}
                             type="button"
                             onClick={() => focusNonOrtho(ann)}
-                            className={`w-full text-left rounded-md border px-2 py-1.5 transition ${
+                            className={`w-full text-left rounded-md border px-2 py-1 transition ${
                               isActive
                                 ? "border-amber-500 bg-amber-50 dark:bg-amber-950/50"
                                 : "border-slate-200 dark:border-slate-800 hover:border-amber-300"
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1">
-                              <span className="font-bold text-amber-800 dark:text-amber-200 text-[11px]">
+                              <span className="font-bold text-amber-800 dark:text-amber-200 text-[10px]">
                                 {ann.label}
                               </span>
-                              <span className="font-mono text-[10px] text-slate-500">
+                              <span className="font-mono text-[9px] text-slate-500">
                                 ずれ {ann.deviationDeg.toFixed(1)}°
                               </span>
                             </div>
-                            <div className="text-[10px] text-slate-500 truncate">
+                            <div className="text-[9px] text-slate-500 truncate">
                               {ann.drawingTitle} | X:{ann.x} Y:{ann.y}
                             </div>
                           </button>
@@ -1812,27 +1835,27 @@ export function ClashCheckClient({
             ) : (
             <div className="flex-1 flex flex-col min-h-0">
               {/* Sub-header: Add Comment + 3-stage display */}
-              <div className="p-2 border-b border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div className="shrink-0 p-2 border-b border-slate-200 dark:border-slate-800 space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <button
                     type="button"
                     data-testid="model-comment-add-btn"
                     onClick={() => setCommentAddMode((v) => !v)}
-                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-bold ${
+                    className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
                       commentAddMode
                         ? "border-rose-600 bg-rose-600 text-white"
                         : "border-rose-300 bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
                     }`}
                   >
-                    <MapPin className="h-3.5 w-3.5" />
+                    <MapPin className="h-3 w-3" />
                     <span>{commentAddMode ? "モデル上をクリック" : "コメント追加"}</span>
                   </button>
-                  <div className="inline-flex rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-[10px] font-bold">
+                  <div className="inline-flex rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-[9px] font-bold">
                     {(
                       [
-                        { mode: "none", label: "表示なし" },
-                        { mode: "pins", label: "ピン表示" },
-                        { mode: "balloons", label: "吹き出し表示" },
+                        { mode: "none", label: "なし" },
+                        { mode: "pins", label: "ピン" },
+                        { mode: "balloons", label: "吹出" },
                       ] as { mode: CommentDisplayMode; label: string }[]
                     ).map((opt) => (
                       <button
@@ -1853,7 +1876,7 @@ export function ClashCheckClient({
                 </div>
 
                 {/* 3-Status strict filter tabs */}
-                <div className="grid grid-cols-4 gap-1 text-[10px] font-bold">
+                <div className="grid grid-cols-2 gap-1 text-[9px] font-bold">
                   {(
                     [
                       { key: "all", label: "すべて", count: counts.all },
@@ -1867,7 +1890,7 @@ export function ClashCheckClient({
                       type="button"
                       data-testid={`model-filter-${t.key}`}
                       onClick={() => setCommentFilter(t.key)}
-                      className={`rounded py-1 border transition ${
+                      className={`rounded py-1 border transition whitespace-nowrap ${
                         commentFilter === t.key
                           ? "bg-slate-800 text-white border-slate-800 dark:bg-blue-600 dark:border-blue-600"
                           : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
@@ -1879,7 +1902,7 @@ export function ClashCheckClient({
                 </div>
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 space-y-2">
+              <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] space-y-2">
                 {filteredComments.length === 0 ? (
                   <div className="py-10 text-center text-slate-400 text-[11px]">
                     該当する空間コメントはありません。
@@ -1986,6 +2009,7 @@ export function ClashCheckClient({
             </div>
           )}
         </aside>
+        )}
       </div>
       )}
 

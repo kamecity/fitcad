@@ -31,6 +31,7 @@ export function ModelViewer3DCanvas({
   showClashes = true,
   showViewLabels = true,
   showNonOrthoAnnotations = true,
+  showLegend = true,
   showUpperPlanWalls,
   onToggleUpperPlanWalls,
   activeClashId = null,
@@ -54,6 +55,7 @@ export function ModelViewer3DCanvas({
   showClashes?: boolean;
   showViewLabels?: boolean;
   showNonOrthoAnnotations?: boolean;
+  showLegend?: boolean;
   showUpperPlanWalls?: boolean;
   onToggleUpperPlanWalls?: (next: boolean) => void;
   activeClashId?: string | null;
@@ -249,11 +251,240 @@ export function ModelViewer3DCanvas({
   };
 
   return (
-    <div
-      ref={containerRef}
-      className={`relative w-full h-full overflow-hidden select-none touch-none ${
-        commentAddMode ? "cursor-crosshair" : "cursor-grab active:cursor-grabbing"
-      }`}
+    <div className="flex flex-col w-full h-full min-h-0 min-w-0 overflow-hidden bg-slate-900">
+      {/* Consolidated 3D View Top Bar (Viewpoints + Toggles + Legend) */}
+      <div
+        data-testid="model-3d-topbar"
+        className="shrink-0 z-20 relative border-b border-slate-700/80 bg-slate-950/95 px-2.5 py-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] font-bold text-slate-200"
+      >
+        <div className="flex flex-wrap items-center gap-1 min-w-0">
+          <span className="inline-flex items-center gap-1 pr-0.5 text-slate-400 shrink-0">
+            <Compass className="h-3 w-3" />
+            <span>視点</span>
+          </span>
+          {(
+            [
+              ["iso", "鳥瞰"],
+              ["top", "平面"],
+              ["front", "正面"],
+              ["side", "側面"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                applyPreset(key);
+              }}
+              className="rounded px-1.5 py-0.5 hover:bg-blue-600 hover:text-white text-slate-200 transition whitespace-nowrap"
+            >
+              {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              applyPreset("fit");
+            }}
+            className="inline-flex items-center gap-1 rounded border-l border-slate-700 pl-2 pr-1.5 py-0.5 hover:text-blue-400 text-slate-300 whitespace-nowrap"
+            title="全体フィット"
+          >
+            <RotateCcw className="h-3 w-3" />
+            <span>全体</span>
+          </button>
+          {hasUpperPlanWalls && (
+            <button
+              type="button"
+              data-testid="toggle-upper-plan-walls-btn"
+              aria-pressed={effectiveShowUpperWalls}
+              onClick={(e) => {
+                e.stopPropagation();
+                const next = !effectiveShowUpperWalls;
+                if (onToggleUpperPlanWalls) onToggleUpperPlanWalls(next);
+                else setInternalShowUpperWalls(next);
+              }}
+              className={`inline-flex items-center gap-1 rounded border-l border-slate-700 pl-2 pr-1.5 py-0.5 transition whitespace-nowrap ${
+                effectiveShowUpperWalls
+                  ? "text-teal-300 bg-teal-950/70"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+              title="平面図(上階)由来の半透明壁の表示を切替"
+            >
+              <Layers className="h-3 w-3" />
+              <span>上層階表示</span>
+            </button>
+          )}
+          {totalSheetCount > 0 && (
+            <div className="relative inline-flex items-center border-l border-slate-700 pl-1.5 gap-1">
+              <button
+                type="button"
+                data-testid="toggle-2d-sheets-btn"
+                aria-pressed={showDrawingSheets}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowDrawingSheets((v) => !v);
+                }}
+                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition whitespace-nowrap ${
+                  showDrawingSheets
+                    ? "text-emerald-300 bg-emerald-950/70"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+                title="浮かせた2D図面シートの一括表示切替"
+              >
+                <Layers className="h-3 w-3" />
+                <span>2D図面シート</span>
+              </button>
+              <button
+                type="button"
+                data-testid="toggle-sheet-panel-btn"
+                aria-expanded={sheetPanelOpen}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSheetPanelOpen((v) => !v);
+                }}
+                className={`rounded px-1.5 py-0.5 transition whitespace-nowrap ${
+                  sheetPanelOpen
+                    ? "bg-blue-600 text-white"
+                    : "text-slate-300 hover:bg-slate-800"
+                }`}
+                title="2D図面シートの種別ごと、個別パーツごとの表示切替"
+              >
+                図面切替
+              </button>
+
+              {sheetPanelOpen && (
+                <div
+                  data-testid="sheet-visibility-panel"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute left-0 top-full mt-1.5 z-30 w-64 max-w-[calc(100vw-24px)] max-h-[70dvh] flex flex-col rounded-xl border border-slate-700 bg-slate-900/95 p-3 shadow-2xl space-y-2.5 text-[11px] font-normal text-slate-200 backdrop-blur"
+                >
+                  <div className="shrink-0 flex items-center justify-between gap-2 pb-1.5 border-b border-slate-800">
+                    <span className="font-bold text-xs">2D図面シート表示</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowDrawingSheets((v) => !v)}
+                      className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                        showDrawingSheets
+                          ? "bg-emerald-600 text-white"
+                          : "bg-slate-800 text-slate-400"
+                      }`}
+                    >
+                      一括表示: {showDrawingSheets ? "ON" : "OFF"}
+                    </button>
+                  </div>
+
+                  <div className="shrink-0 grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="toggle-section-sheets-btn"
+                      aria-pressed={showSectionSheets}
+                      disabled={!showDrawingSheets}
+                      onClick={() => setShowSectionSheets((v) => !v)}
+                      className={`rounded border px-2 py-1 text-[10px] font-bold transition disabled:opacity-40 ${
+                        showSectionSheets
+                          ? "border-emerald-500 bg-emerald-950/60 text-emerald-200"
+                          : "border-slate-700 text-slate-400"
+                      }`}
+                    >
+                      断面図 ({sectionSheets.length})
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="toggle-plan-sheets-btn"
+                      aria-pressed={showPlanSheets}
+                      disabled={!showDrawingSheets}
+                      onClick={() => setShowPlanSheets((v) => !v)}
+                      className={`rounded border px-2 py-1 text-[10px] font-bold transition disabled:opacity-40 ${
+                        showPlanSheets
+                          ? "border-emerald-500 bg-emerald-950/60 text-emerald-200"
+                          : "border-slate-700 text-slate-400"
+                      }`}
+                    >
+                      平面図と伏図 ({planSheets.length})
+                    </button>
+                  </div>
+
+                  <div className="flex-1 min-h-0 max-h-48 overflow-y-auto fitcad-table-scroll space-y-1 pt-1 border-t border-slate-800">
+                    {sectionSheets.map((vp) => {
+                      const checked = showDrawingSheets && showSectionSheets && !hiddenSheetIds.has(vp.id);
+                      return (
+                        <label
+                          key={vp.id}
+                          className="flex items-center justify-between gap-2 rounded px-1.5 py-1 hover:bg-slate-800 cursor-pointer"
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={!showDrawingSheets || !showSectionSheets}
+                              onChange={() => toggleSingleSheetId(vp.id)}
+                            />
+                            <span className="truncate">{vp.drawingTitle}</span>
+                          </span>
+                          <span className="shrink-0 rounded bg-emerald-950 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                            断面
+                          </span>
+                        </label>
+                      );
+                    })}
+                    {planSheets.map((ps) => {
+                      const checked = showDrawingSheets && showPlanSheets && !hiddenSheetIds.has(ps.id);
+                      return (
+                        <label
+                          key={ps.id}
+                          className="flex items-center justify-between gap-2 rounded px-1.5 py-1 hover:bg-slate-800 cursor-pointer"
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={!showDrawingSheets || !showPlanSheets}
+                              onChange={() => toggleSingleSheetId(ps.id)}
+                            />
+                            <span className="truncate">{ps.drawingTitle}</span>
+                          </span>
+                          <span className="shrink-0 rounded bg-emerald-950 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                            {ps.placement === "sky" ? "上空" : "地中"}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {showLegend && (
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-semibold text-slate-300 shrink-0">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <span className="inline-block h-2 w-2 rounded-sm bg-red-500 border border-red-300" />
+              <span>赤: 干渉箇所</span>
+            </span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <span className="inline-block h-2 w-2 rounded-sm bg-blue-600 border border-blue-300" />
+              <span>青: 図面確認線 ({scene.stats.interpolatedCount})</span>
+            </span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <span className="inline-block h-2 w-2 rounded-sm bg-amber-500 border border-amber-200" />
+              <span>黄: 非直交注記 ({scene.nonOrthoAnnotations.length})</span>
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Interactive 3D Canvas Viewport */}
+      <div
+        ref={containerRef}
+        className={`relative flex-1 min-h-0 w-full overflow-hidden select-none touch-none ${
+          commentAddMode ? "cursor-crosshair" : "cursor-grab active:cursor-grabbing"
+        }`}
       onContextMenu={(e) => e.preventDefault()}
       onMouseDown={(e) => {
         const rect = e.currentTarget.getBoundingClientRect();
@@ -489,225 +720,21 @@ export function ModelViewer3DCanvas({
         className="block w-full h-full"
       />
 
-      {/* Preset Camera Toolbar */}
-      <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1 rounded-lg border border-slate-300/80 dark:border-slate-700/80 bg-white/90 dark:bg-slate-900/90 backdrop-blur px-1.5 py-1 text-[11px] font-bold shadow">
-        <span className="inline-flex items-center gap-1 px-1 text-slate-500 dark:text-slate-400">
-          <Compass className="h-3.5 w-3.5" />
-          視点
-        </span>
-        {(
-          [
-            ["iso", "鳥瞰"],
-            ["top", "平面"],
-            ["front", "正面"],
-            ["side", "側面"],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              applyPreset(key);
-            }}
-            className="rounded px-2 py-0.5 hover:bg-blue-600 hover:text-white text-slate-700 dark:text-slate-200 transition"
-          >
-            {label}
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            applyPreset("fit");
-          }}
-          className="inline-flex items-center gap-1 rounded border-l border-slate-200 dark:border-slate-700 pl-2 pr-1.5 py-0.5 hover:text-blue-600 text-slate-600 dark:text-slate-300"
-          title="全体フィット"
-        >
-          <RotateCcw className="h-3 w-3" />
-          <span>全体</span>
-        </button>
-        {hasUpperPlanWalls && (
-          <button
-            type="button"
-            data-testid="toggle-upper-plan-walls-btn"
-            aria-pressed={effectiveShowUpperWalls}
-            onClick={(e) => {
-              e.stopPropagation();
-              const next = !effectiveShowUpperWalls;
-              if (onToggleUpperPlanWalls) onToggleUpperPlanWalls(next);
-              else setInternalShowUpperWalls(next);
-            }}
-            className={`inline-flex items-center gap-1 rounded border-l border-slate-200 dark:border-slate-700 pl-2 pr-2 py-0.5 transition ${
-              effectiveShowUpperWalls
-                ? "text-teal-700 dark:text-teal-300 bg-teal-50/80 dark:bg-teal-950/60"
-                : "text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
-            }`}
-            title="平面図(上階)由来の半透明壁の表示を切替"
-          >
-            <Layers className="h-3 w-3" />
-            <span>上階壁を表示</span>
-          </button>
-        )}
-        {totalSheetCount > 0 && (
-          <div className="relative inline-flex items-center border-l border-slate-200 dark:border-slate-700 pl-1.5 gap-1">
-            <button
-              type="button"
-              data-testid="toggle-2d-sheets-btn"
-              aria-pressed={showDrawingSheets}
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowDrawingSheets((v) => !v);
-              }}
-              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
-                showDrawingSheets
-                  ? "text-emerald-700 dark:text-emerald-300 bg-emerald-50/80 dark:bg-emerald-950/60"
-                  : "text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
-              }`}
-              title="浮かせた2D図面シートの一括表示切替"
-            >
-              <Layers className="h-3 w-3" />
-              <span>2D図面シート</span>
-            </button>
-            <button
-              type="button"
-              data-testid="toggle-sheet-panel-btn"
-              aria-expanded={sheetPanelOpen}
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation();
-                setSheetPanelOpen((v) => !v);
-              }}
-              className={`rounded px-1.5 py-0.5 transition ${
-                sheetPanelOpen
-                  ? "bg-blue-600 text-white"
-                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-800"
-              }`}
-              title="2D図面シートの種別ごと、個別パーツごとの表示切替"
-            >
-              図面切替
-            </button>
-
-            {sheetPanelOpen && (
-              <div
-                data-testid="sheet-visibility-panel"
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => e.stopPropagation()}
-                className="absolute left-0 top-full mt-2 z-30 w-64 rounded-xl border border-slate-300 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 p-3 shadow-2xl space-y-2.5 text-[11px] font-normal text-slate-700 dark:text-slate-200 backdrop-blur"
-              >
-                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200 dark:border-slate-800">
-                  <span className="font-bold text-xs">2D図面シート表示</span>
-                  <button
-                    type="button"
-                    onClick={() => setShowDrawingSheets((v) => !v)}
-                    className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                      showDrawingSheets
-                        ? "bg-emerald-600 text-white"
-                        : "bg-slate-200 dark:bg-slate-800 text-slate-500"
-                    }`}
-                  >
-                    一括表示: {showDrawingSheets ? "ON" : "OFF"}
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    data-testid="toggle-section-sheets-btn"
-                    aria-pressed={showSectionSheets}
-                    disabled={!showDrawingSheets}
-                    onClick={() => setShowSectionSheets((v) => !v)}
-                    className={`rounded border px-2 py-1 text-[10px] font-bold transition disabled:opacity-40 ${
-                      showSectionSheets
-                        ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200"
-                        : "border-slate-300 dark:border-slate-700 text-slate-500"
-                    }`}
-                  >
-                    断面図 ({sectionSheets.length})
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="toggle-plan-sheets-btn"
-                    aria-pressed={showPlanSheets}
-                    disabled={!showDrawingSheets}
-                    onClick={() => setShowPlanSheets((v) => !v)}
-                    className={`rounded border px-2 py-1 text-[10px] font-bold transition disabled:opacity-40 ${
-                      showPlanSheets
-                        ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200"
-                        : "border-slate-300 dark:border-slate-700 text-slate-500"
-                    }`}
-                  >
-                    平面図と伏図 ({planSheets.length})
-                  </button>
-                </div>
-
-                <div className="max-h-48 overflow-y-auto space-y-1 pt-1 border-t border-slate-200 dark:border-slate-800">
-                  {sectionSheets.map((vp) => {
-                    const checked = showDrawingSheets && showSectionSheets && !hiddenSheetIds.has(vp.id);
-                    return (
-                      <label
-                        key={vp.id}
-                        className="flex items-center justify-between gap-2 rounded px-1.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        <span className="flex items-center gap-1.5 min-w-0">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            disabled={!showDrawingSheets || !showSectionSheets}
-                            onChange={() => toggleSingleSheetId(vp.id)}
-                          />
-                          <span className="truncate">{vp.drawingTitle}</span>
-                        </span>
-                        <span className="shrink-0 rounded bg-emerald-100 dark:bg-emerald-950 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800 dark:text-emerald-300">
-                          断面
-                        </span>
-                      </label>
-                    );
-                  })}
-                  {planSheets.map((ps) => {
-                    const checked = showDrawingSheets && showPlanSheets && !hiddenSheetIds.has(ps.id);
-                    return (
-                      <label
-                        key={ps.id}
-                        className="flex items-center justify-between gap-2 rounded px-1.5 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        <span className="flex items-center gap-1.5 min-w-0">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            disabled={!showDrawingSheets || !showPlanSheets}
-                            onChange={() => toggleSingleSheetId(ps.id)}
-                          />
-                          <span className="truncate">{ps.drawingTitle}</span>
-                        </span>
-                        <span className="shrink-0 rounded bg-emerald-100 dark:bg-emerald-950 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800 dark:text-emerald-300">
-                          {ps.placement === "sky" ? "上空" : "地中"}
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Subtle bottom control guide */}
-      <div className="pointer-events-none absolute bottom-2 left-3 right-3 flex items-center justify-between gap-2 text-[10px]">
-        <span className="rounded bg-slate-900/75 text-slate-100 px-2 py-0.5 backdrop-blur">
-          {commentAddMode
-            ? "空間コメント追加ON: モデルまたは干渉箇所をクリックして座標と視点を保存"
-            : "左ドラッグ: 回転 / 右ドラッグ / Shift+ドラッグ: パン / ホイール: ズーム / ピンドラッグ: 移動"}
-        </span>
-        <span className="rounded bg-slate-900/75 text-slate-200 px-2 py-0.5 font-mono backdrop-blur hidden sm:inline">
-          要素:{scene.stats.primitiveCount} | 干渉:{clashes.length}
-          {scene.stats.interpolatedCount > 0 ? ` | 補完線:${scene.stats.interpolatedCount}` : ""}
-          {scene.nonOrthoAnnotations.length > 0 ? ` | 非直交:${scene.nonOrthoAnnotations.length}` : ""}
-          {" | 距離:"}
-          {Math.round(camera.dist)}mm
-        </span>
+        {/* Compact bottom control guide & stats */}
+        <div className="pointer-events-none absolute bottom-1 left-2 right-2 flex flex-wrap items-center justify-between gap-1 text-[9px] leading-tight">
+          <span className="rounded bg-slate-900/75 text-slate-100 px-1.5 py-0.5 backdrop-blur">
+            {commentAddMode
+              ? "空間コメント追加ON: モデルまたは干渉箇所をクリック"
+              : "左:回転 右/Shift:パン ホイール:ズーム ピン:移動"}
+          </span>
+          <span className="rounded bg-slate-900/75 text-slate-200 px-1.5 py-0.5 font-mono backdrop-blur hidden sm:inline">
+            要素:{scene.stats.primitiveCount} | 干渉:{clashes.length}
+            {scene.stats.interpolatedCount > 0 ? ` | 補完線:${scene.stats.interpolatedCount}` : ""}
+            {scene.nonOrthoAnnotations.length > 0 ? ` | 非直交:${scene.nonOrthoAnnotations.length}` : ""}
+            {" | 距離:"}
+            {Math.round(camera.dist)}mm
+          </span>
+        </div>
       </div>
     </div>
   );
