@@ -34,7 +34,12 @@ import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
 import { ModelViewer3DCanvas } from "@/components/ModelViewer3DCanvas";
 import { DrawingViewExtractorModal } from "@/components/DrawingViewExtractorModal";
 import { PreModelLayoutCanvas } from "@/components/PreModelLayoutCanvas";
-import type { DrawingViewDefinition } from "@/lib/cad/drawing-views";
+import type { DrawingViewDefinition, DrawingViewKind } from "@/lib/cad/drawing-views";
+import { getDrawingViewKindMeta } from "@/lib/cad/drawing-views";
+import {
+  appendUniqueLibraryTemplates,
+  buildLibraryTemplateFromPart,
+} from "@/lib/cad/model-parts-isolation";
 import {
   build25DScene,
   DISCIPLINE_OPTIONS,
@@ -97,6 +102,13 @@ interface DrawingCatalogItem {
   originY: number;
   isProtected: boolean;
   partCount?: number;
+  libraryParts?: {
+    id: string;
+    label: string;
+    kind: DrawingViewKind;
+    discipline: DrawingDiscipline;
+    partStatus?: string;
+  }[];
   updatedAt: string;
 }
 
@@ -245,6 +257,7 @@ export function ClashCheckClient({
   const [newSetProjectId, setNewSetProjectId] = useState(initialProjectId || "");
   const [newSetFolderId, setNewSetFolderId] = useState(initialFolderId || "");
   const [newSetDrawingIds, setNewSetDrawingIds] = useState<Set<string>>(new Set());
+  const [newSetSelectedParts, setNewSetSelectedParts] = useState<Set<string>>(new Set());
   const [createDrawingSearch, setCreateDrawingSearch] = useState("");
 
   // Edit Linked Drawings modal
@@ -679,6 +692,17 @@ export function ClashCheckClient({
   const handleCreateModelSet = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSetName.trim()) return;
+    const selectedParts = Array.from(newSetSelectedParts)
+      .map((key) => {
+        const sep = key.indexOf("::");
+        if (sep < 0) return null;
+        const drawingId = key.slice(0, sep);
+        const partId = key.slice(sep + 2);
+        return newSetDrawingIds.has(drawingId) && partId
+          ? { drawingId, partId }
+          : null;
+      })
+      .filter((item): item is { drawingId: string; partId: string } => item !== null);
     const res = await fetch("/api/models", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -687,6 +711,7 @@ export function ClashCheckClient({
         projectId: newSetProjectId || null,
         folderId: newSetFolderId || null,
         drawingIds: Array.from(newSetDrawingIds),
+        selectedParts,
       }),
     });
     const out = (await res.json()) as {
@@ -701,6 +726,7 @@ export function ClashCheckClient({
     setShowCreateModal(false);
     setNewSetName("");
     setNewSetDrawingIds(new Set());
+    setNewSetSelectedParts(new Set());
     setCreateDrawingSearch("");
     await loadCatalog();
     setSelectedModelId(out.modelSet.id);
@@ -708,7 +734,11 @@ export function ClashCheckClient({
     tier2PushedRef.current = false;
     tier3PushedRef.current = false;
     syncHistoryUrl({ modelId: out.modelSet.id, view: "models" }, "replace");
-    setStatusNotice(`モデル「${out.modelSet.name}」を作成しました。`);
+    setStatusNotice(
+      selectedParts.length > 0
+        ? `モデル「${out.modelSet.name}」を作成し、選択パーツ${selectedParts.length}件を取り込みました。`
+        : `モデル「${out.modelSet.name}」を作成しました（パーツ未選択の白紙状態）。`
+    );
   };
 
   const openEditDrawingsModal = () => {
@@ -1312,6 +1342,7 @@ export function ClashCheckClient({
                 drawingTitle: d.title,
                 cadData: d.cadData,
                 views: d.drawingViews || [],
+                libraryViews: d.libraryViews || [],
               }))}
               onChangeSources={(updates) => {
                 const map = new Map(updates.map((u) => [u.drawingId, u.views]));
@@ -1333,24 +1364,37 @@ export function ClashCheckClient({
                 void (async () => {
                   setSavingPreModel(true);
                   try {
-                    const results = await Promise.all(
-                      loadedDrawings.map((d) =>
-                        fetch(`/api/drawings/${d.id}`, {
-                          method: "PATCH",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({
-                            drawingViews: d.drawingViews || [],
-                          }),
-                        })
-                      )
-                    );
-                    if (results.some((r) => !r.ok)) {
-                      setStatusNotice("一部のモデルパーツ保存に失敗しました。");
+                    const partsByDrawing: Record<string, DrawingViewDefinition[]> = {};
+                    for (const d of loadedDrawings) {
+                      partsByDrawing[d.id] = d.drawingViews || [];
+                    }
+                    const res = await fetch(`/api/models/${activeModel.id}`, {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ partsByDrawing }),
+                    });
+                    const out = (await res.json().catch(() => ({}))) as {
+                      ok?: boolean;
+                      error?: string;
+                      savedPartsByDrawing?: Record<string, DrawingViewDefinition[]>;
+                    };
+                    if (!res.ok || !out.ok) {
+                      setStatusNotice(out.error || "モデルパーツの保存に失敗しました。");
                       return;
+                    }
+                    if (out.savedPartsByDrawing) {
+                      const savedMap = out.savedPartsByDrawing;
+                      setLoadedDrawings((prev) =>
+                        prev.map((item) =>
+                          savedMap[item.id]
+                            ? { ...item, drawingViews: savedMap[item.id] }
+                            : item
+                        )
+                      );
                     }
                     void loadCatalog();
                     setStatusNotice(
-                      "モデルパーツの配置と通り芯接続を保存し、3Dモデルへ反映しました。"
+                      "モデル専用のパーツ構成と通り芯接続を保存し、3Dモデルへ反映しました。"
                     );
                   } finally {
                     setSavingPreModel(false);
@@ -1384,6 +1428,7 @@ export function ClashCheckClient({
                     setNewSetProjectId(initialProjectId || "");
                     setNewSetFolderId(initialFolderId || "");
                     setNewSetDrawingIds(new Set());
+                    setNewSetSelectedParts(new Set());
                     setCreateDrawingSearch("");
                     setShowCreateModal(true);
                   }}
@@ -1564,6 +1609,7 @@ export function ClashCheckClient({
                       setNewSetProjectId(initialProjectId || "");
                       setNewSetFolderId(initialFolderId || "");
                       setNewSetDrawingIds(new Set());
+                      setNewSetSelectedParts(new Set());
                       setCreateDrawingSearch("");
                       setShowCreateModal(true);
                     }}
@@ -1582,11 +1628,13 @@ export function ClashCheckClient({
                       <Crop className="h-6 w-6" />
                     </div>
                     <p className="text-sm font-bold text-white leading-relaxed">
-                      「モデル編集」機能で、モデルパーツを図面から切り出してください。
+                      {totalPartsCount === 0
+                        ? "「モデル編集」画面で図面パーツ候補から必要なパーツを選択して取り込むか、新規に切り出してください。"
+                        : "「モデル編集」機能で、モデルパーツを図面から切り出して配置してください。"}
                     </p>
                     {totalPartsCount > 0 && (
                       <p className="text-xs text-slate-400 leading-relaxed">
-                        切り出し済みのモデルパーツ（{totalPartsCount}件）が未配置です。モデル編集画面で自由配置キャンバスへ配置すると3Dモデルが生成されます。
+                        取り込み済みのモデルパーツ（{totalPartsCount}件）が未配置です。モデル編集画面で自由配置キャンバスへ配置すると3Dモデルが生成されます。
                       </p>
                     )}
                     <button
@@ -2081,25 +2129,115 @@ export function ClashCheckClient({
                         <input
                           type="checkbox"
                           checked={newSetDrawingIds.has(d.id)}
-                          onChange={() =>
+                          onChange={() => {
+                            const removing = newSetDrawingIds.has(d.id);
                             setNewSetDrawingIds((prev) => {
                               const next = new Set(prev);
-                              if (next.has(d.id)) next.delete(d.id);
+                              if (removing) next.delete(d.id);
                               else next.add(d.id);
                               return next;
-                            })
-                          }
+                            });
+                            if (removing) {
+                              setNewSetSelectedParts((prev) => {
+                                const next = new Set(prev);
+                                for (const k of prev) {
+                                  if (k.startsWith(`${d.id}::`)) next.delete(k);
+                                }
+                                return next;
+                              });
+                            }
+                          }}
                         />
                         <span className="truncate font-medium">{d.title}</span>
                       </span>
                       <span className="text-[10px] text-slate-400 shrink-0">
-                        {getDisciplineMeta(d.discipline).label} / {d.floorLabel} / パーツ{d.partCount ?? 0}
+                        {getDisciplineMeta(d.discipline).label} / {d.floorLabel} / 候補{d.partCount ?? 0}
                       </span>
                     </label>
                   ))
                 )}
               </div>
             </div>
+            {(() => {
+              const drawingsWithLib = catalogDrawings.filter(
+                (d) => newSetDrawingIds.has(d.id) && (d.libraryParts?.length || 0) > 0
+              );
+              if (drawingsWithLib.length === 0) return null;
+              return (
+                <div
+                  data-testid="create-model-parts-picker"
+                  className="space-y-1.5 rounded-lg border border-sky-200 dark:border-sky-800/70 bg-sky-50/40 dark:bg-sky-950/20 p-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800 dark:text-slate-100">
+                      取り込むモデルパーツ（任意 / 選択中 {newSetSelectedParts.size}件）
+                    </span>
+                    {newSetSelectedParts.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setNewSetSelectedParts(new Set())}
+                        className="text-[10px] text-sky-700 dark:text-sky-300 underline"
+                      >
+                        選択解除
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                    未チェックのまま作成すると白紙のモデルになり、後から必要なパーツだけを取り込めます。
+                  </p>
+                  <div className="max-h-40 overflow-y-auto fitcad-table-scroll space-y-1.5">
+                    {drawingsWithLib.map((d) => (
+                      <div
+                        key={d.id}
+                        className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden"
+                      >
+                        <div className="flex items-center justify-between gap-2 bg-slate-100 dark:bg-slate-800 px-2 py-1 text-[10px] font-bold">
+                          <span className="truncate">{d.title}</span>
+                          <span className="shrink-0 text-slate-500 dark:text-slate-400">
+                            {d.libraryParts?.length || 0}件
+                          </span>
+                        </div>
+                        <div className="p-1.5 space-y-0.5">
+                          {(d.libraryParts || []).map((p) => {
+                            const key = `${d.id}::${p.id}`;
+                            const kindMeta = getDrawingViewKindMeta(p.kind);
+                            return (
+                              <label
+                                key={key}
+                                className="flex items-center justify-between gap-2 cursor-pointer rounded px-1.5 py-0.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-[11px]"
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    data-testid={`create-model-part-checkbox-${p.id}`}
+                                    checked={newSetSelectedParts.has(key)}
+                                    onChange={() =>
+                                      setNewSetSelectedParts((prev) => {
+                                        const next = new Set(prev);
+                                        if (next.has(key)) next.delete(key);
+                                        else next.add(key);
+                                        return next;
+                                      })
+                                    }
+                                  />
+                                  <span className="truncate">{p.label}</span>
+                                </span>
+                                <span
+                                  className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold text-slate-950"
+                                  style={{ backgroundColor: kindMeta.color }}
+                                >
+                                  {kindMeta.label}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
@@ -2608,6 +2746,70 @@ export function ClashCheckClient({
               setStatusNotice(
                 `モデルパーツ（計${totalSaved}件）を保存し、モデルへ反映しました。`
               );
+            }}
+            onPersistModelParts={async (allByDrawing, newPartsByDrawing) => {
+              if (!activeModel) {
+                return { ok: false, error: "対象モデルが見つかりません。" };
+              }
+              const res = await fetch(`/api/models/${activeModel.id}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  partsByDrawing: allByDrawing,
+                  registerLibraryPartsByDrawing: newPartsByDrawing,
+                }),
+              });
+              const out = (await res.json().catch(() => ({}))) as {
+                ok?: boolean;
+                error?: string;
+                savedPartsByDrawing?: Record<string, DrawingViewDefinition[]>;
+              };
+              if (!res.ok || !out.ok) {
+                return {
+                  ok: false,
+                  error: out.error || "モデルパーツの保存に失敗しました。",
+                };
+              }
+              const savedMap = out.savedPartsByDrawing || allByDrawing;
+              setLoadedDrawings((prev) => {
+                const next = prev.map((item) => {
+                  const nextViews = savedMap[item.id] ?? item.drawingViews ?? [];
+                  const newAdditions = newPartsByDrawing[item.id] || [];
+                  const nextLib =
+                    newAdditions.length > 0
+                      ? appendUniqueLibraryTemplates(
+                          item.libraryViews || [],
+                          newAdditions.map((p) =>
+                            buildLibraryTemplateFromPart(p, activeModel.id)
+                          )
+                        )
+                      : item.libraryViews || [];
+                  return {
+                    ...item,
+                    drawingViews: nextViews,
+                    libraryViews: nextLib,
+                  };
+                });
+                const nextParts = next.reduce(
+                  (acc, item) => acc + (item.drawingViews?.length || 0),
+                  0
+                );
+                setModelSets((ms) =>
+                  ms.map((m) =>
+                    m.id === activeModel.id ? { ...m, partCount: nextParts } : m
+                  )
+                );
+                return next;
+              });
+              void loadCatalog();
+              const totalSaved = Object.values(savedMap).reduce(
+                (acc, list) => acc + list.length,
+                0
+              );
+              setStatusNotice(
+                `モデル専用パーツ（計${totalSaved}件）を保存しました。`
+              );
+              return { ok: true, savedByDrawing: savedMap };
             }}
             onClose={closePartsManager}
           />

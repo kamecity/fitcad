@@ -8,6 +8,10 @@ import {
   type ModelDrawingInput,
 } from "@/lib/cad/model-25d";
 import { normalizeDrawingViews } from "@/lib/cad/drawing-views";
+import {
+  parseModelSetPartsPayload,
+  resolveModelDrawingViews,
+} from "@/lib/cad/model-parts-isolation";
 import type { CadDocument } from "@/lib/cad/types";
 
 export function resolveModelPublicOrigin(request: NextRequest): string {
@@ -84,7 +88,8 @@ export function computeModelSetMetrics(
   clashCount: number;
 } {
   const byId = new Map(catalogDrawings.map((d) => [d.id, d] as const));
-  const explicitIds = normalizeStringArray(modelSet.drawingIdsJson);
+  const payload = parseModelSetPartsPayload(modelSet.drawingIdsJson);
+  const explicitIds = payload.drawingIds;
   let matched: { id: string; partCount: number }[];
   if (explicitIds.length > 0) {
     const seen = new Set<string>();
@@ -110,8 +115,14 @@ export function computeModelSetMetrics(
   }
 
   let partCount = 0;
-  for (const d of matched) {
-    partCount += Number.isFinite(d.partCount) ? d.partCount : 0;
+  if (payload.mode === "scoped") {
+    for (const d of matched) {
+      partCount += (payload.partsByDrawing[d.id] || []).length;
+    }
+  } else {
+    for (const d of matched) {
+      partCount += Number.isFinite(d.partCount) ? d.partCount : 0;
+    }
   }
   const clashCount = Array.isArray(modelSet.clashSummaryJson)
     ? modelSet.clashSummaryJson.length
@@ -128,12 +139,14 @@ export function computeModelSetMetrics(
 export async function loadModelDrawingsForSet(
   tenantId: string,
   modelSet: {
+    id?: string;
     projectId: string | null;
     folderId: string | null;
     drawingIdsJson: unknown;
   }
 ): Promise<ModelDrawingInput[]> {
-  const explicitIds = normalizeStringArray(modelSet.drawingIdsJson);
+  const payload = parseModelSetPartsPayload(modelSet.drawingIdsJson);
+  const explicitIds = payload.drawingIds;
   const rows =
     explicitIds.length > 0
       ? await prisma.drawing.findMany({
@@ -160,29 +173,40 @@ export async function loadModelDrawingsForSet(
           take: 80,
         });
 
-  return rows.map((r) => ({
-    id: r.id,
-    title: r.title,
-    drawingNumber: r.drawingNumber,
-    folderId: r.folderId,
-    folderName: r.folder?.name || "直下",
-    drawingKind: (isValidDrawingKind(r.drawingKind)
-      ? r.drawingKind
-      : "PLAN") as DrawingKind,
-    discipline: (isValidDiscipline(r.discipline)
-      ? r.discipline
-      : "ARCHITECTURAL") as DrawingDiscipline,
-    floorLabel: r.floorLabel || "1F",
-    baseElevationMm: Number.isFinite(r.baseElevationMm) ? r.baseElevationMm : 0,
-    extrusionHeightMm: Number.isFinite(r.extrusionHeightMm)
-      ? r.extrusionHeightMm
-      : 2800,
-    originX: Number.isFinite(r.originX) ? r.originX : 0,
-    originY: Number.isFinite(r.originY) ? r.originY : 0,
-    sheetScale: r.scale || "1:100",
-    drawingViews: normalizeDrawingViews(r.drawingViewsJson, r.id, r.scale),
-    cadData: r.cadData as unknown as CadDocument,
-  }));
+  return rows.map((r) => {
+    const libraryViews = normalizeDrawingViews(r.drawingViewsJson, r.id, r.scale);
+    const drawingViews = resolveModelDrawingViews({
+      modelSetId: modelSet.id || "",
+      payload,
+      drawingId: r.id,
+      drawingLibraryViews: libraryViews,
+      sheetScale: r.scale,
+    });
+    return {
+      id: r.id,
+      title: r.title,
+      drawingNumber: r.drawingNumber,
+      folderId: r.folderId,
+      folderName: r.folder?.name || "直下",
+      drawingKind: (isValidDrawingKind(r.drawingKind)
+        ? r.drawingKind
+        : "PLAN") as DrawingKind,
+      discipline: (isValidDiscipline(r.discipline)
+        ? r.discipline
+        : "ARCHITECTURAL") as DrawingDiscipline,
+      floorLabel: r.floorLabel || "1F",
+      baseElevationMm: Number.isFinite(r.baseElevationMm) ? r.baseElevationMm : 0,
+      extrusionHeightMm: Number.isFinite(r.extrusionHeightMm)
+        ? r.extrusionHeightMm
+        : 2800,
+      originX: Number.isFinite(r.originX) ? r.originX : 0,
+      originY: Number.isFinite(r.originY) ? r.originY : 0,
+      sheetScale: r.scale || "1:100",
+      drawingViews,
+      libraryViews,
+      cadData: r.cadData as unknown as CadDocument,
+    };
+  });
 }
 
 export function serializeModelComment(c: {

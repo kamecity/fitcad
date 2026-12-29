@@ -3,7 +3,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
-  Crop,
   LayoutGrid,
   Link2,
   Pencil,
@@ -53,12 +52,14 @@ import {
   type SnapGuide,
   type ViewGridLine,
 } from "@/lib/cad/premodel-layout";
+import { cloneLibraryPartForModel } from "@/lib/cad/model-parts-isolation";
 
 export interface PreModelPartSource {
   drawingId: string;
   drawingTitle: string;
   cadData: CadDocument;
   views: DrawingViewDefinition[];
+  libraryViews?: DrawingViewDefinition[];
 }
 
 interface FlattenedPart {
@@ -294,6 +295,9 @@ export function PreModelLayoutCanvas({
   } | null>(null);
 
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
+  const [selectedCandidateKeys, setSelectedCandidateKeys] = useState<Set<string>>(
+    () => new Set()
+  );
 
   // Flatten all model parts across all drawings
   const { allParts, allViews, viewOwnerMap } = useMemo(() => {
@@ -751,6 +755,80 @@ export function PreModelLayoutCanvas({
     },
     [readOnly, placedParts, getNextOrder, updateSingleView, setNotice]
   );
+
+  const removePartFromModel = useCallback(
+    (drawingId: string, viewId: string, label: string) => {
+      if (readOnly) return;
+      const nextViews = allViews
+        .filter((v) => v.id !== viewId)
+        .map((v) =>
+          v.gridConnections && v.gridConnections.length > 0
+            ? {
+                ...v,
+                gridConnections: v.gridConnections.filter(
+                  (c) => c.fromViewId !== viewId && c.toViewId !== viewId
+                ),
+              }
+            : v
+        );
+      commitAllViews(nextViews);
+      setPendingGrid((prev) => (prev?.viewId === viewId ? null : prev));
+      setNotice(`「${label}」をこのモデルから外しました（元図面の候補は残ります）。`);
+    },
+    [readOnly, allViews, commitAllViews, setNotice]
+  );
+
+  const candidateGroups = useMemo(
+    () =>
+      sources
+        .filter((s) => (s.libraryViews?.length || 0) > 0)
+        .map((s) => ({
+          drawingId: s.drawingId,
+          drawingTitle: s.drawingTitle,
+          parts: s.libraryViews || [],
+        })),
+    [sources]
+  );
+
+  const importedSourceIdSet = useMemo(() => {
+    const ids = new Set<string>();
+    for (const p of allParts) {
+      ids.add(p.view.id);
+      if (p.view.sourceLibraryPartId) ids.add(p.view.sourceLibraryPartId);
+    }
+    return ids;
+  }, [allParts]);
+
+  const handleImportSelectedCandidates = useCallback(() => {
+    if (readOnly || selectedCandidateKeys.size === 0) return;
+    const byDrawing = new Map<string, DrawingViewDefinition[]>();
+    for (const src of sources) {
+      byDrawing.set(src.drawingId, [...(src.views || [])]);
+    }
+    let importedCount = 0;
+    for (const src of sources) {
+      const libList = src.libraryViews || [];
+      if (libList.length === 0) continue;
+      const targetList = byDrawing.get(src.drawingId) || [];
+      for (const libPart of libList) {
+        const key = `${src.drawingId}::${libPart.id}`;
+        if (!selectedCandidateKeys.has(key)) continue;
+        targetList.push(cloneLibraryPartForModel(libPart));
+        importedCount += 1;
+      }
+      byDrawing.set(src.drawingId, targetList);
+    }
+    if (importedCount === 0) return;
+    const updates = sources.map((src) => ({
+      drawingId: src.drawingId,
+      views: byDrawing.get(src.drawingId) || [],
+    }));
+    onChangeSources(updates);
+    setSelectedCandidateKeys(new Set());
+    setNotice(
+      `選択した${importedCount}件をこのモデル専用として取り込みました（元図面と他モデルには影響しません）。`
+    );
+  }, [readOnly, selectedCandidateKeys, sources, onChangeSources, setNotice]);
 
   const toggleViewAttrFilter = useCallback(
     (
@@ -1389,12 +1467,12 @@ export function PreModelLayoutCanvas({
 
       {/* Main Split: Left Model Parts Sidebar + Center Free-Placement Canvas */}
       <div className="flex-1 min-h-0 min-w-0 w-full flex overflow-hidden">
-        {/* Left Sidebar: Cross-Drawing Model Parts List */}
+        {/* Left Sidebar: Drawing-Grouped Active Parts & Flat Candidate Picker */}
         <aside
           data-testid="premodel-parts-sidebar"
-          className="w-[256px] shrink-0 min-w-0 border-r border-slate-800 bg-slate-900 flex flex-col min-h-0 overflow-hidden"
+          className="w-[276px] shrink-0 min-w-0 border-r border-slate-800 bg-slate-900 flex flex-col min-h-0 overflow-hidden"
         >
-          <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 px-3.5 py-2">
+          <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
             <span className="font-bold text-xs text-slate-100">
               モデルパーツ ({allParts.length})
             </span>
@@ -1411,137 +1489,249 @@ export function PreModelLayoutCanvas({
             )}
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2.5 space-y-1.5">
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden fitcad-table-scroll p-2 space-y-2.5">
             {allParts.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-slate-700 p-3 text-[11px] text-slate-400 space-y-2">
-                <p>まだモデルパーツがありません。</p>
-                {!readOnly && onCreatePart && (
-                  <button
-                    type="button"
-                    onClick={() => onCreatePart()}
-                    className="w-full inline-flex items-center justify-center gap-1 rounded bg-sky-600 hover:bg-sky-500 px-2 py-1.5 text-[11px] font-bold text-white"
-                  >
-                    <Crop className="h-3.5 w-3.5" />
-                    <span>パーツを切り出す</span>
-                  </button>
-                )}
+              <div className="rounded-lg border border-dashed border-slate-700 p-2.5 text-[10px] text-slate-400 space-y-1.5">
+                <p>このモデルに取り込まれたパーツはまだありません。</p>
+                <p className="text-slate-500">
+                  下の候補一覧から必要なパーツを選んで取り込むか、「パーツを切り出す」から新規作成してください。
+                </p>
               </div>
             ) : (
-              allParts.map((part) => {
-                const isPlaced = part.pos !== null;
-                const kindMeta = getDrawingViewKindMeta(part.view.kind);
-                const geo = geometryByViewId.get(part.view.id);
-                const manualCount = part.view.excludedEntityIds?.length || 0;
-
+              sources.map((src) => {
+                const dParts = allParts.filter((p) => p.drawingId === src.drawingId);
+                if (dParts.length === 0) return null;
                 return (
                   <div
-                    key={part.view.id}
-                    data-testid={`part-card-${part.view.id}`}
-                    draggable={!readOnly}
-                    onDragStart={(e) => {
-                      if (readOnly) return;
-                      draggingSidebarViewIdRef.current = part.view.id;
-                      e.dataTransfer.setData("text/plain", part.view.id);
-                      e.dataTransfer.effectAllowed = "move";
-                    }}
-                    onDragEnd={() => {
-                      draggingSidebarViewIdRef.current = null;
-                      setDropGhost(null);
-                      setSnapGuides([]);
-                    }}
-                    onClick={() => onEditPart?.(part.drawingId, part.view.id)}
-                    className={`group rounded-lg border p-2 cursor-grab active:cursor-grabbing transition ${
-                      isPlaced
-                        ? "border-emerald-800/70 bg-slate-950/70 hover:border-emerald-500"
-                        : "border-slate-700 bg-slate-950/40 hover:border-sky-500"
-                    }`}
-                    title="ドラッグしてキャンバスへ配置（クリックで拡大クリーンアップを編集）"
+                    key={src.drawingId}
+                    data-testid={`premodel-drawing-group-${src.drawingId}`}
+                    className="rounded-lg border border-slate-800 bg-slate-950/50 overflow-hidden"
                   >
-                    <div className="flex items-start gap-2">
-                      <PartThumbnailSvg
-                        geo={geo}
-                        isPlan={part.view.kind === "plan"}
-                        isUpperPlan={part.view.kind === "upper_plan"}
-                      />
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-bold text-[11px] text-slate-100 truncate">
-                            {part.view.label}
-                          </span>
-                          <span
-                            className={`shrink-0 rounded px-1.5 py-0.2 text-[9px] font-bold ${
-                              isPlaced
-                                ? "bg-emerald-950 text-emerald-300 border border-emerald-700/70"
-                                : "bg-slate-800 text-slate-400"
-                            }`}
-                          >
-                            {isPlaced ? "配置済み" : "未配置"}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1 text-[9px] text-slate-400">
-                          <span
-                            className="rounded px-1 py-0.2 font-bold text-slate-950"
-                            style={{ backgroundColor: kindMeta.color }}
-                          >
-                            {kindMeta.label}
-                          </span>
-                          <span>1/{part.view.scale.scaleDenominator}</span>
-                          {part.view.kind === "upper_plan" && (
-                            <span className="text-teal-300 font-mono">
-                              H:{part.view.baseHeightMm ?? DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM}〜
-                              {(part.view.baseHeightMm ?? DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM) +
-                                (part.view.wallHeightMm ?? DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM)}
-                            </span>
-                          )}
-                          {manualCount > 0 && (
-                            <span className="text-rose-300">除外{manualCount}</span>
-                          )}
-                        </div>
-                        <div className="text-[9px] text-slate-500 truncate">
-                          {part.drawingTitle}
-                        </div>
-                      </div>
+                    <div className="flex items-center justify-between gap-1 bg-slate-800/75 px-2 py-1">
+                      <span className="text-[10px] font-bold text-slate-200 truncate">
+                        {src.drawingTitle}
+                      </span>
+                      <span className="shrink-0 rounded bg-slate-700 px-1.5 py-0.5 text-[9px] font-bold text-slate-200">
+                        {dParts.length}件
+                      </span>
                     </div>
+                    <div className="p-1.5 space-y-1.5">
+                      {dParts.map((part) => {
+                        const isPlaced = part.pos !== null;
+                        const kindMeta = getDrawingViewKindMeta(part.view.kind);
+                        const geo = geometryByViewId.get(part.view.id);
+                        const manualCount = part.view.excludedEntityIds?.length || 0;
 
-                    <div className="mt-1.5 flex items-center justify-end gap-1 pt-1 border-t border-slate-800/70">
-                      {onEditPart && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onEditPart(part.drawingId, part.view.id);
-                          }}
-                          className="inline-flex items-center gap-0.5 rounded bg-slate-800 hover:bg-slate-700 px-1.5 py-0.5 text-[9px] font-semibold text-slate-200"
-                        >
-                          <Pencil className="h-2.5 w-2.5" />
-                          <span>編集</span>
-                        </button>
-                      )}
-                      {!readOnly && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (isPlaced) unplacePart(part.view.id);
-                            else quickPlacePart(part);
-                          }}
-                          className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
-                            isPlaced
-                              ? "bg-slate-800 hover:bg-rose-950 text-slate-300 hover:text-rose-300"
-                              : "bg-sky-900/80 hover:bg-sky-700 text-sky-200"
-                          }`}
-                        >
-                          {isPlaced ? "配置解除" : "配置する"}
-                        </button>
-                      )}
+                        return (
+                          <div
+                            key={part.view.id}
+                            data-testid={`part-card-${part.view.id}`}
+                            draggable={!readOnly}
+                            onDragStart={(e) => {
+                              if (readOnly) return;
+                              draggingSidebarViewIdRef.current = part.view.id;
+                              e.dataTransfer.setData("text/plain", part.view.id);
+                              e.dataTransfer.effectAllowed = "move";
+                            }}
+                            onDragEnd={() => {
+                              draggingSidebarViewIdRef.current = null;
+                              setDropGhost(null);
+                              setSnapGuides([]);
+                            }}
+                            onClick={() => onEditPart?.(part.drawingId, part.view.id)}
+                            className={`group rounded-lg border p-1.5 cursor-grab active:cursor-grabbing transition ${
+                              isPlaced
+                                ? "border-emerald-800/70 bg-slate-950/80 hover:border-emerald-500"
+                                : "border-slate-700 bg-slate-950/40 hover:border-sky-500"
+                            }`}
+                            title="ドラッグしてキャンバスへ配置（クリックで編集）"
+                          >
+                            <div className="flex items-start gap-2">
+                              <PartThumbnailSvg
+                                geo={geo}
+                                isPlan={part.view.kind === "plan"}
+                                isUpperPlan={part.view.kind === "upper_plan"}
+                              />
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="font-bold text-[11px] text-slate-100 truncate">
+                                    {part.view.label}
+                                  </span>
+                                  <span
+                                    className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-bold ${
+                                      isPlaced
+                                        ? "bg-emerald-950 text-emerald-300 border border-emerald-700/70"
+                                        : "bg-slate-800 text-slate-400"
+                                    }`}
+                                  >
+                                    {isPlaced ? "配置済" : "未配置"}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1 text-[9px] text-slate-400">
+                                  <span
+                                    className="rounded px-1 py-0.5 font-bold text-slate-950"
+                                    style={{ backgroundColor: kindMeta.color }}
+                                  >
+                                    {kindMeta.label}
+                                  </span>
+                                  <span>1/{part.view.scale.scaleDenominator}</span>
+                                  {part.view.kind === "upper_plan" && (
+                                    <span className="text-teal-300 font-mono">
+                                      H:{part.view.baseHeightMm ?? DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM}〜
+                                      {(part.view.baseHeightMm ?? DEFAULT_UPPER_PLAN_BASE_HEIGHT_MM) +
+                                        (part.view.wallHeightMm ?? DEFAULT_UPPER_PLAN_WALL_HEIGHT_MM)}
+                                    </span>
+                                  )}
+                                  {manualCount > 0 && (
+                                    <span className="text-rose-300">除外{manualCount}</span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="mt-1 flex items-center justify-end gap-1 pt-1 border-t border-slate-800/70">
+                              {onEditPart && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onEditPart(part.drawingId, part.view.id);
+                                  }}
+                                  className="inline-flex items-center gap-0.5 rounded bg-slate-800 hover:bg-slate-700 px-1.5 py-0.5 text-[9px] font-semibold text-slate-200"
+                                >
+                                  <Pencil className="h-2.5 w-2.5" />
+                                  <span>編集</span>
+                                </button>
+                              )}
+                              {!readOnly && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (isPlaced) unplacePart(part.view.id);
+                                      else quickPlacePart(part);
+                                    }}
+                                    className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                      isPlaced
+                                        ? "bg-slate-800 hover:bg-amber-950 text-slate-300 hover:text-amber-300"
+                                        : "bg-sky-900/80 hover:bg-sky-700 text-sky-200"
+                                    }`}
+                                  >
+                                    {isPlaced ? "配置解除" : "配置する"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`premodel-remove-part-${part.view.id}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      removePartFromModel(
+                                        part.drawingId,
+                                        part.view.id,
+                                        part.view.label
+                                      );
+                                    }}
+                                    className="rounded bg-slate-800 hover:bg-rose-950 px-1.5 py-0.5 text-[9px] font-semibold text-slate-400 hover:text-rose-300"
+                                    title="このモデルから外す（他モデルには影響しません）"
+                                  >
+                                    外す
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 );
               })
             )}
+
+            {/* Flat Candidate Selection Picker from Linked Drawings */}
+            {!readOnly && candidateGroups.length > 0 && (
+              <div
+                data-testid="premodel-candidate-picker"
+                className="rounded-lg border border-sky-800/70 bg-slate-950/70 p-2 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-bold text-sky-300">
+                    図面パーツ候補から取り込む
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {candidateGroups.map((grp) => (
+                    <div
+                      key={grp.drawingId}
+                      data-testid={`premodel-candidate-group-${grp.drawingId}`}
+                      className="rounded border border-slate-800 bg-slate-900/70 overflow-hidden"
+                    >
+                      <div className="flex items-center justify-between gap-1 bg-slate-800/60 px-2 py-1 text-[9px] font-bold text-slate-300">
+                        <span className="truncate">{grp.drawingTitle}</span>
+                        <span className="shrink-0">{grp.parts.length}件</span>
+                      </div>
+                      <div className="p-1 space-y-0.5">
+                        {grp.parts.map((libPart) => {
+                          const key = `${grp.drawingId}::${libPart.id}`;
+                          const checked = selectedCandidateKeys.has(key);
+                          const alreadyImported = importedSourceIdSet.has(libPart.id);
+                          const kindMeta = getDrawingViewKindMeta(libPart.kind);
+                          return (
+                            <label
+                              key={key}
+                              className="flex items-center justify-between gap-1.5 rounded px-1.5 py-1 text-[10px] hover:bg-slate-800/80 cursor-pointer"
+                            >
+                              <span className="flex items-center gap-1.5 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  data-testid={`premodel-candidate-checkbox-${libPart.id}`}
+                                  checked={checked}
+                                  onChange={() => {
+                                    setSelectedCandidateKeys((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(key)) next.delete(key);
+                                      else next.add(key);
+                                      return next;
+                                    });
+                                  }}
+                                />
+                                <span className="truncate text-slate-200">{libPart.label}</span>
+                              </span>
+                              <span className="flex items-center gap-1 shrink-0">
+                                <span
+                                  className="rounded px-1 py-0.5 text-[8px] font-bold text-slate-950"
+                                  style={{ backgroundColor: kindMeta.color }}
+                                >
+                                  {kindMeta.label}
+                                </span>
+                                {alreadyImported && (
+                                  <span className="rounded bg-emerald-950 text-emerald-300 border border-emerald-800 px-1 py-0.5 text-[8px] font-bold">
+                                    取込済
+                                  </span>
+                                )}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  data-testid="premodel-import-candidates-btn"
+                  disabled={selectedCandidateKeys.size === 0}
+                  onClick={handleImportSelectedCandidates}
+                  className="w-full inline-flex items-center justify-center gap-1 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-40 px-2 py-1 text-[10px] font-bold text-white"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>選択パーツを取り込む ({selectedCandidateKeys.size})</span>
+                </button>
+              </div>
+            )}
           </div>
           <div className="shrink-0 border-t border-slate-800 px-3 py-1.5 text-[9px] text-slate-500">
-            左カードをキャンバスへドラッグ配置。クリックで拡大クリーンアップ編集。
+            左カードをキャンバスへドラッグ配置。選択取込はモデル別に独立保存されます。
           </div>
         </aside>
 

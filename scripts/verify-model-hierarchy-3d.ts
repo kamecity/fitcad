@@ -82,6 +82,16 @@ import {
   resolveLinkedDrawingIds,
 } from "../src/lib/model-set-helper";
 import {
+  appendUniqueLibraryTemplates,
+  buildLibraryTemplateFromPart,
+  buildNextUniquePartLabel,
+  cloneLibraryPartForModel,
+  groupPartsByDrawing,
+  parseModelSetPartsPayload,
+  resolveModelDrawingViews,
+  serializeModelSetPartsPayload,
+} from "../src/lib/cad/model-parts-isolation";
+import {
   buildClashCheckHistoryUrl,
   parseClashCheckHistorySearch,
 } from "../src/lib/clash-history-url";
@@ -3148,6 +3158,152 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(clashSrc25.includes("h-[100dvh]"), "ClashCheckClient root must stay h-[100dvh]");
   assert.ok(clashSrc25.includes("flex-1 min-h-0"), "ClashCheckClient must stay flex-1 min-h-0");
   assert.equal(clashSrc25.includes("overflow-x-auto"), false, "ClashCheckClient must have zero overflow-x-auto");
+}
+
+// 26. Drawing-Grouped Model Parts, Multi-Cutout, Flat Model Creation & Cross-Model Isolation
+{
+  const makePart26 = (id: string, drawingId: string, label: string, placed = true): DrawingViewDefinition => ({
+    id,
+    label,
+    sourceDrawingId: drawingId,
+    kind: label.includes("断面") ? "section" : "plan",
+    discipline: "GROUND",
+    cropBounds: { x: 0, y: 0, width: 4000, height: 3000 },
+    scale: { scaleDenominator: 100, sourceSheetScaleDenominator: 100, calibrationFactor: 1, calibrationMode: "scale" },
+    partStatus: "done",
+    canvasPosition: placed ? { x: 300, y: 200, order: 0 } : null,
+    gridConnections: placed
+      ? [{ id: `gc-${id}`, fromViewId: id, fromGridId: "g1", toViewId: "other-v", toGridId: "g2" }]
+      : [],
+    planAnchor: { x: 0, y: 0, gridLabelX: "X1", gridLabelY: "Y1", elevationMm: -500, extrusionHeightMm: 500 },
+  });
+
+  // 26a. Drawing-grouped parts list & multi-cutout unique naming from same drawing
+  const pA1 = makePart26("p-a1", "d-a", "基礎伏図", true);
+  const pA2 = makePart26("p-a2", "d-a", "基礎伏図 2", true);
+  const pA3 = makePart26("p-a3", "d-a", "断面図 X1", true);
+  const pB1 = makePart26("p-b1", "d-b", "設備平面", true);
+  const drawings26 = [
+    { id: "d-a", title: "構造図A" },
+    { id: "d-b", title: "設備図B" },
+    { id: "d-c", title: "未切出図C" },
+  ];
+  const grouped26 = groupPartsByDrawing(drawings26, {
+    "d-a": [pA1, pA2, pA3],
+    "d-b": [pB1],
+  });
+  assert.equal(grouped26.length, 3, "must preserve 0-part drawing group C");
+  assert.equal(grouped26[0].drawing.title, "構造図A");
+  assert.equal(grouped26[0].parts.length, 3, "same drawing multiple cutouts stay grouped together");
+  assert.equal(grouped26[1].parts.length, 1);
+  assert.equal(grouped26[2].parts.length, 0);
+
+  assert.equal(buildNextUniquePartLabel([], "基礎伏図"), "基礎伏図");
+  assert.equal(buildNextUniquePartLabel([pA1], "基礎伏図"), "基礎伏図 2");
+  assert.equal(buildNextUniquePartLabel([pA1, pA2], "基礎伏図"), "基礎伏図 3");
+
+  // 26b. New V2 model with NO checked parts resolves to 0 parts & 0 3D boxes (NO auto-placement)
+  const libA = [pA1, pA2, pA3];
+  const emptyModelBPayload = serializeModelSetPartsPayload(["d-a"], {});
+  const parsedEmptyB = parseModelSetPartsPayload(emptyModelBPayload);
+  assert.equal(parsedEmptyB.mode, "scoped");
+  const resolvedEmptyB = resolveModelDrawingViews({
+    modelSetId: "model-b",
+    payload: parsedEmptyB,
+    drawingId: "d-a",
+    drawingLibraryViews: libA,
+    sheetScale: "1:100",
+  });
+  assert.equal(resolvedEmptyB.length, 0, "new V2 model must NOT auto-import or auto-place drawing parts");
+
+  const metricsEmptyB = computeModelSetMetrics(
+    { projectId: null, folderId: null, drawingIdsJson: emptyModelBPayload },
+    [{ id: "d-a", projectId: null, folderId: null, partCount: libA.length }]
+  );
+  assert.equal(metricsEmptyB.drawingCount, 1);
+  assert.equal(metricsEmptyB.partCount, 0, "new V2 model with no selected parts reports partCount=0");
+
+  const emptyBScene = build25DScene(
+    [{ ...makeDrawing("d-a", "構造図A", "GROUND", [makeLine("l-26", 0, 0, 2000, 0)], resolvedEmptyB) }],
+    ALL_DISC,
+    new Set()
+  );
+  assert.equal(emptyBScene.boxes.length, 0);
+  assert.equal(emptyBScene.stats.totalPartCount, 0);
+
+  // 26c. Selective clone import + cross-model isolation + non-polluting library registration
+  const clonedForB = cloneLibraryPartForModel(pA1, { newId: "mp-b-copy-1" });
+  assert.equal(clonedForB.id, "mp-b-copy-1");
+  assert.equal(clonedForB.sourceLibraryPartId, "p-a1");
+  assert.equal(clonedForB.canvasPosition, null, "cloned candidate must start unplaced");
+  assert.deepEqual(clonedForB.gridConnections, [], "cloned candidate must not copy legacy connections");
+
+  // Mutating Model B's copy must NOT affect Model A or Drawing A's library
+  clonedForB.label = "案B 基礎伏図";
+  clonedForB.excludedEntityIds = ["ent-x"];
+  clonedForB.canvasPosition = { x: 500, y: 400, order: 1 };
+  assert.equal(pA1.label, "基礎伏図");
+  assert.equal(pA1.excludedEntityIds, undefined);
+  assert.equal(pA1.canvasPosition?.x, 300);
+
+  // Model B creates a brand-new part and appends it to Drawing A's library
+  const newFromB = makePart26("p-b-new", "d-a", "別案 断面", true);
+  const tplFromB = buildLibraryTemplateFromPart(newFromB, "model-b");
+  assert.equal(tplFromB.createdFromModelId, "model-b");
+  assert.equal(tplFromB.canvasPosition, null);
+  assert.deepEqual(tplFromB.gridConnections, []);
+  const nextLibA = appendUniqueLibraryTemplates(libA, [tplFromB]);
+  assert.equal(nextLibA.length, 4);
+  assert.equal(appendUniqueLibraryTemplates(nextLibA, [tplFromB]).length, 4, "no duplicate library entries");
+
+  // Legacy Model A (drawingIdsJson = ["d-a"]) retains ALL 3 original placed parts & ignores Model B's new part
+  const legacyAPayload = parseModelSetPartsPayload(["d-a"]);
+  assert.equal(legacyAPayload.mode, "legacy");
+  const resolvedLegacyA = resolveModelDrawingViews({
+    modelSetId: "model-a",
+    payload: legacyAPayload,
+    drawingId: "d-a",
+    drawingLibraryViews: nextLibA,
+    sheetScale: "1:100",
+  });
+  assert.deepEqual(
+    resolvedLegacyA.map((v) => v.id),
+    ["p-a1", "p-a2", "p-a3"],
+    "legacy Model A must keep its 3 original parts without pollution from Model B"
+  );
+  assert.equal(resolvedLegacyA[0].gridConnections?.length, 1);
+
+  const metricsModelB = computeModelSetMetrics(
+    {
+      projectId: null,
+      folderId: null,
+      drawingIdsJson: serializeModelSetPartsPayload(["d-a"], { "d-a": [clonedForB, newFromB] }),
+    },
+    [{ id: "d-a", projectId: null, folderId: null, partCount: nextLibA.length }]
+  );
+  assert.equal(metricsModelB.partCount, 2, "scoped model metrics count only its own parts");
+
+  // 26d. Static UI checks across Parts Manager, Builder, and Model Creation Modal
+  const readSrc26 = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+  const extSrc26 = readSrc26("src/components/DrawingViewExtractorModal.tsx");
+  const preSrc26 = readSrc26("src/components/PreModelLayoutCanvas.tsx");
+  const clashSrc26 = readSrc26("src/app/clash-check/ClashCheckClient.tsx");
+
+  assert.ok(extSrc26.includes("extractor-drawing-group-"), "Parts manager must group by drawing");
+  assert.ok(extSrc26.includes("extractor-group-add-part-"), "Each drawing group must allow adding cutouts");
+  assert.ok(extSrc26.includes("groupPartsByDrawing"));
+  assert.ok(extSrc26.includes("buildNextUniquePartLabel"));
+  assert.ok(extSrc26.includes("onPersistModelParts"));
+
+  assert.ok(preSrc26.includes("premodel-drawing-group-"), "Builder sidebar must group active parts by drawing");
+  assert.ok(preSrc26.includes("premodel-candidate-picker"), "Builder sidebar must show flat candidate picker");
+  assert.ok(preSrc26.includes("premodel-import-candidates-btn"));
+  assert.ok(preSrc26.includes("cloneLibraryPartForModel"));
+
+  assert.ok(clashSrc26.includes("create-model-parts-picker"), "Create model modal must show optional flat parts picker");
+  assert.ok(clashSrc26.includes("selectedParts"));
+  assert.ok(clashSrc26.includes("partsByDrawing"));
+  assert.ok(clashSrc26.includes("onPersistModelParts"));
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

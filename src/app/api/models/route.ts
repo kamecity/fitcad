@@ -8,6 +8,15 @@ import {
   normalizeStringArray,
   resolveLinkedDrawingIds,
 } from "@/lib/model-set-helper";
+import {
+  normalizeDrawingViews,
+  type DrawingViewDefinition,
+} from "@/lib/cad/drawing-views";
+import {
+  cloneLibraryPartForModel,
+  parseModelSetPartsPayload,
+  serializeModelSetPartsPayload,
+} from "@/lib/cad/model-parts-isolation";
 import { getCurrentJstMonthKey } from "@/lib/plans";
 
 export async function GET() {
@@ -40,6 +49,7 @@ export async function GET() {
         extrusionHeightMm: true,
         originX: true,
         originY: true,
+        scale: true,
         isProtected: true,
         drawingViewsJson: true,
         updatedAt: true,
@@ -61,23 +71,37 @@ export async function GET() {
       ? ctx.tenant.clashCheckUsedCount
       : 0;
 
-  const catalogDrawings = drawings.map((d) => ({
-    id: d.id,
-    title: d.title,
-    drawingNumber: d.drawingNumber,
-    projectId: d.projectId,
-    folderId: d.folderId,
-    drawingKind: d.drawingKind,
-    discipline: d.discipline,
-    floorLabel: d.floorLabel,
-    baseElevationMm: d.baseElevationMm,
-    extrusionHeightMm: d.extrusionHeightMm,
-    originX: d.originX,
-    originY: d.originY,
-    isProtected: d.isProtected,
-    partCount: Array.isArray(d.drawingViewsJson) ? d.drawingViewsJson.length : 0,
-    updatedAt: d.updatedAt,
-  }));
+  const catalogDrawings = drawings.map((d) => {
+    const normalizedViews = normalizeDrawingViews(
+      d.drawingViewsJson,
+      d.id,
+      d.scale
+    );
+    return {
+      id: d.id,
+      title: d.title,
+      drawingNumber: d.drawingNumber,
+      projectId: d.projectId,
+      folderId: d.folderId,
+      drawingKind: d.drawingKind,
+      discipline: d.discipline,
+      floorLabel: d.floorLabel,
+      baseElevationMm: d.baseElevationMm,
+      extrusionHeightMm: d.extrusionHeightMm,
+      originX: d.originX,
+      originY: d.originY,
+      isProtected: d.isProtected,
+      partCount: normalizedViews.length,
+      libraryParts: normalizedViews.map((v) => ({
+        id: v.id,
+        label: v.label,
+        kind: v.kind,
+        discipline: v.discipline,
+        partStatus: v.partStatus,
+      })),
+      updatedAt: d.updatedAt,
+    };
+  });
 
   return NextResponse.json({
     clashQuota: {
@@ -90,12 +114,13 @@ export async function GET() {
     drawings: catalogDrawings,
     modelSets: modelSets.map((m) => {
       const metrics = computeModelSetMetrics(m, catalogDrawings);
+      const payload = parseModelSetPartsPayload(m.drawingIdsJson);
       return {
         id: m.id,
         name: m.name,
         projectId: m.projectId,
         folderId: m.folderId,
-        drawingIds: normalizeStringArray(m.drawingIdsJson),
+        drawingIds: payload.drawingIds,
         excludedDrawingIds: normalizeStringArray(m.excludedDrawingIdsJson),
         drawingCount: metrics.drawingCount,
         partCount: metrics.partCount,
@@ -121,6 +146,7 @@ export async function POST(request: NextRequest) {
     projectId?: string | null;
     folderId?: string | null;
     drawingIds?: unknown;
+    selectedParts?: unknown;
   };
 
   const name = typeof body.name === "string" ? body.name.trim() : "";
@@ -152,23 +178,54 @@ export async function POST(request: NextRequest) {
   }
 
   const rawIds = normalizeStringArray(body.drawingIds);
+  const rawSelectedParts = Array.isArray(body.selectedParts)
+    ? body.selectedParts
+        .filter(
+          (item): item is { drawingId: string; partId: string } =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            typeof (item as { drawingId?: unknown }).drawingId === "string" &&
+            typeof (item as { partId?: unknown }).partId === "string"
+        )
+        .map((item) => ({
+          drawingId: item.drawingId.trim(),
+          partId: item.partId.trim(),
+        }))
+        .filter((item) => item.drawingId.length > 0 && item.partId.length > 0)
+    : [];
+
   let drawingIds: string[] = [];
-  let partCount = 0;
   let drawingCount = 0;
+  const initialPartsByDrawing: Record<string, DrawingViewDefinition[]> = {};
+
   if (rawIds.length > 0) {
     const found = await prisma.drawing.findMany({
       where: { tenantId: ctx.tenant.id, deletedAt: null, id: { in: rawIds } },
-      select: { id: true, drawingViewsJson: true },
+      select: { id: true, scale: true, drawingViewsJson: true },
     });
     const validSet = new Set(found.map((d) => d.id));
     drawingIds = resolveLinkedDrawingIds(rawIds, validSet);
     const byId = new Map(found.map((d) => [d.id, d] as const));
     drawingCount = drawingIds.length;
-    for (const id of drawingIds) {
-      const row = byId.get(id);
-      if (row && Array.isArray(row.drawingViewsJson)) {
-        partCount += row.drawingViewsJson.length;
-      }
+
+    const seenPartKeys = new Set<string>();
+    for (const sel of rawSelectedParts) {
+      if (!validSet.has(sel.drawingId)) continue;
+      const key = `${sel.drawingId}::${sel.partId}`;
+      if (seenPartKeys.has(key)) continue;
+      seenPartKeys.add(key);
+      const row = byId.get(sel.drawingId);
+      if (!row) continue;
+      const libViews = normalizeDrawingViews(
+        row.drawingViewsJson,
+        row.id,
+        row.scale
+      );
+      const sourcePart = libViews.find((v) => v.id === sel.partId);
+      if (!sourcePart) continue;
+      const bucket = initialPartsByDrawing[sel.drawingId] || [];
+      bucket.push(cloneLibraryPartForModel(sourcePart));
+      initialPartsByDrawing[sel.drawingId] = bucket;
     }
   } else if (validFolderId || validProjectId) {
     const scoped = await prisma.drawing.findMany({
@@ -177,16 +234,21 @@ export async function POST(request: NextRequest) {
         deletedAt: null,
         ...(validFolderId ? { folderId: validFolderId } : { projectId: validProjectId }),
       },
-      select: { id: true, drawingViewsJson: true },
+      select: { id: true },
       take: 80,
     });
     drawingCount = scoped.length;
-    for (const row of scoped) {
-      if (Array.isArray(row.drawingViewsJson)) {
-        partCount += row.drawingViewsJson.length;
-      }
-    }
   }
+
+  let partCount = 0;
+  for (const list of Object.values(initialPartsByDrawing)) {
+    partCount += list.length;
+  }
+
+  const scopedPayload = serializeModelSetPartsPayload(
+    drawingIds,
+    initialPartsByDrawing
+  );
 
   const created = await prisma.modelSet.create({
     data: {
@@ -194,7 +256,7 @@ export async function POST(request: NextRequest) {
       projectId: validProjectId,
       folderId: validFolderId,
       name: name.slice(0, 120),
-      drawingIdsJson: drawingIds,
+      drawingIdsJson: scopedPayload as unknown as object,
       excludedDrawingIdsJson: [],
       createdByUserId: ctx.user.id,
     },

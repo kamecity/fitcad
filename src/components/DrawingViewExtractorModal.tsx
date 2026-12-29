@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Box,
   Check,
+  ChevronDown,
+  ChevronRight,
   Crop,
   Crosshair,
   Eraser,
@@ -86,6 +88,10 @@ import {
   toggleGridEntityInView,
   toggleStarredGridInView,
 } from "@/lib/cad/premodel-layout";
+import {
+  buildNextUniquePartLabel,
+  groupPartsByDrawing,
+} from "@/lib/cad/model-parts-isolation";
 import { PreModelLayoutCanvas } from "@/components/PreModelLayoutCanvas";
 import {
   renderCadBaseScene,
@@ -306,6 +312,7 @@ export function DrawingViewExtractorModal({
   readOnly = false,
   onSaved,
   onSavedAll,
+  onPersistModelParts,
   onClose,
 }: {
   drawing: ModelDrawingInput;
@@ -316,6 +323,14 @@ export function DrawingViewExtractorModal({
   readOnly?: boolean;
   onSaved: (drawingId: string, views: DrawingViewDefinition[]) => void;
   onSavedAll?: (updates: { drawingId: string; views: DrawingViewDefinition[] }[]) => void;
+  onPersistModelParts?: (
+    allByDrawing: Record<string, DrawingViewDefinition[]>,
+    newPartsByDrawing: Record<string, DrawingViewDefinition[]>
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    savedByDrawing?: Record<string, DrawingViewDefinition[]>;
+  }>;
   onClose: () => void;
 }) {
   const defaultSheetDenom = useMemo(
@@ -341,6 +356,15 @@ export function DrawingViewExtractorModal({
     }
   );
   const [dirtyDrawingIds, setDirtyDrawingIds] = useState<string[]>([]);
+  const [collapsedDrawingIds, setCollapsedDrawingIds] = useState<Set<string>>(() => new Set());
+  const createdPartIdsRef = useRef<Set<string>>(new Set());
+  const pendingStartCropForDrawingRef = useRef<string | null>(null);
+
+  // Grouped model parts list by source drawing
+  const groupedModelParts = useMemo(
+    () => groupPartsByDrawing(modelDrawings, viewsByDrawing),
+    [modelDrawings, viewsByDrawing]
+  );
 
   // Unified model-wide parts list across all linked drawings
   const allModelParts = useMemo(() => {
@@ -823,6 +847,21 @@ export function DrawingViewExtractorModal({
 
   // Fit viewport automatically when a part selection triggers a source drawing switch
   useEffect(() => {
+    const startCropTarget = pendingStartCropForDrawingRef.current;
+    if (startCropTarget && startCropTarget === drawing.id) {
+      if (canvasSize.w <= 40 || canvasSize.h <= 40) return;
+      const nextVp = computeFitBoundsVp(canvasSize.w, canvasSize.h, computeDocBounds(drawing));
+      pendingStartCropForDrawingRef.current = null;
+      queueMicrotask(() => {
+        setVp(nextVp);
+        setToolMode("crop_new");
+        setPendingFitTarget(null);
+        setNotice(
+          `「${drawing.title}」から新しいモデルパーツを切り出す範囲をドラッグで指定してください。`
+        );
+      });
+      return;
+    }
     if (!pendingFitTarget || pendingFitTarget.drawingId !== drawing.id) return;
     if (canvasSize.w <= 40 || canvasSize.h <= 40) return;
     const nextVp = pendingFitTarget.bounds
@@ -1526,10 +1565,10 @@ export function DrawingViewExtractorModal({
       return;
     }
 
-    const nextIdx = views.length + 1;
     const isFirstPlan = !views.some((v) => v.kind === "plan");
     const kind: DrawingViewKind = isFirstPlan ? "plan" : "section";
-    const label = isFirstPlan ? `基礎伏図` : `断面図 ${nextIdx}`;
+    const baseLabel = isFirstPlan ? "基礎伏図" : "断面図";
+    const label = buildNextUniquePartLabel(views, baseLabel);
     const draftCreated: DrawingViewDefinition = {
       id: makeViewId(),
       label,
@@ -1580,6 +1619,13 @@ export function DrawingViewExtractorModal({
       ...draftCreated,
       savedGridLines: buildSavedGridLinesSnapshot(initialGeo.allGridLines),
     };
+    createdPartIdsRef.current.add(created.id);
+    setCollapsedDrawingIds((prev) => {
+      if (!prev.has(drawing.id)) return prev;
+      const next = new Set(prev);
+      next.delete(drawing.id);
+      return next;
+    });
     setViews((prev) => [...prev, created]);
     setSelectedViewId(created.id);
     setPendingCropBounds(null);
@@ -2187,6 +2233,45 @@ export function DrawingViewExtractorModal({
     setSaving(true);
     setNotice(null);
     try {
+      if (onPersistModelParts) {
+        const allByDrawing: Record<string, DrawingViewDefinition[]> = {};
+        const newPartsByDrawing: Record<string, DrawingViewDefinition[]> = {};
+        for (const d of modelDrawings) {
+          const dViews =
+            preparedByDrawing.get(d.id) ??
+            viewsByDrawing[d.id] ??
+            d.drawingViews ??
+            [];
+          allByDrawing[d.id] = dViews;
+          const newlyCreated = dViews.filter((v) =>
+            createdPartIdsRef.current.has(v.id)
+          );
+          if (newlyCreated.length > 0) {
+            newPartsByDrawing[d.id] = newlyCreated;
+          }
+        }
+        const persistRes = await onPersistModelParts(
+          allByDrawing,
+          newPartsByDrawing
+        );
+        if (!persistRes.ok) {
+          setNotice(persistRes.error || "モデルパーツの保存に失敗しました。");
+          return;
+        }
+        const resolvedMap = persistRes.savedByDrawing || allByDrawing;
+        setViewsByDrawing((prev) => ({ ...prev, ...resolvedMap }));
+        createdPartIdsRef.current.clear();
+        setDirtyDrawingIds([]);
+        const totalSaved = Object.values(resolvedMap).reduce(
+          (acc, list) => acc + list.length,
+          0
+        );
+        setNotice(
+          `他モデルへ影響させず、このモデル専用のパーツ計${totalSaved}件を保存しました。`
+        );
+        return;
+      }
+
       const savedUpdates: { drawingId: string; views: DrawingViewDefinition[] }[] = [];
 
       for (const dId of targetIds) {
@@ -2353,16 +2438,31 @@ export function DrawingViewExtractorModal({
     }
   };
 
-  const startAddPart = () => {
+  const startAddPart = (targetDrawingId?: string) => {
     setSelectedViewId(null);
     setCleanupMode(false);
     setCleanupSelectedIds(new Set());
     setPickedEntity(null);
     setPendingCropBounds(null);
     setHoverCropHandle(null);
+    if (targetDrawingId && targetDrawingId !== drawing.id && onSelectDrawing) {
+      pendingStartCropForDrawingRef.current = targetDrawingId;
+      setPendingFitTarget({ drawingId: targetDrawingId, bounds: null });
+      onSelectDrawing(targetDrawingId);
+      return;
+    }
     setToolMode("crop_new");
     setVp(computeFitBoundsVp(canvasSize.w, canvasSize.h, computeDocBounds(drawing)));
-    setNotice("モデルパーツ切り出しモード：元図面をドラッグして範囲を指定し、ハンドルで微調整して確定してください。");
+    setNotice(`「${drawing.title}」から切り出す範囲をドラッグで指定し、ハンドルで微調整して確定してください。`);
+  };
+
+  const toggleDrawingGroupCollapse = (drawingId: string) => {
+    setCollapsedDrawingIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(drawingId)) next.delete(drawingId);
+      else next.add(drawingId);
+      return next;
+    });
   };
 
   const handleCursorForCrop = (h: CropHandleKind | null): string | null => {
@@ -2640,7 +2740,7 @@ export function DrawingViewExtractorModal({
                   <button
                     type="button"
                     data-testid="extractor-add-part-btn"
-                    onClick={startAddPart}
+                    onClick={() => startAddPart()}
                     className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-bold transition ${
                       toolMode === "crop_new"
                         ? "bg-sky-500 text-white ring-1 ring-white/70"
@@ -2653,16 +2753,65 @@ export function DrawingViewExtractorModal({
                 )}
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 space-y-2">
-                {allModelParts.length === 0 ? (
+              <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 space-y-2.5">
+                {groupedModelParts.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-slate-700 p-3 text-[11px] text-slate-400 space-y-2">
-                    <p>まだモデルパーツがありません。</p>
-                    <p className="text-[10px] text-slate-500">
-                      右上の「+ パーツを追加」を押して、必要な範囲を切り出してください。
-                    </p>
+                    <p>紐づけ図面がありません。</p>
                   </div>
                 ) : (
-                  allModelParts.map(({ drawing: ownerDrawing, view: v }) => {
+                  groupedModelParts.map(({ drawing: ownerDrawing, parts: dParts }) => {
+                    const isCollapsed = collapsedDrawingIds.has(ownerDrawing.id);
+                    const isCurrentSource = ownerDrawing.id === drawing.id;
+                    return (
+                      <div
+                        key={ownerDrawing.id}
+                        data-testid={`extractor-drawing-group-${ownerDrawing.id}`}
+                        className={`rounded-xl border overflow-hidden ${
+                          isCurrentSource
+                            ? "border-sky-700/70 bg-slate-950/70"
+                            : "border-slate-800 bg-slate-950/40"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 bg-slate-800/80 px-2 py-1.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleDrawingGroupCollapse(ownerDrawing.id)}
+                            className="flex items-center gap-1 min-w-0 flex-1 text-left"
+                          >
+                            {isCollapsed ? (
+                              <ChevronRight className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                            )}
+                            <span className="text-[11px] font-bold text-slate-100 truncate">
+                              {ownerDrawing.title}
+                            </span>
+                            <span className="shrink-0 rounded bg-slate-700/90 px-1.5 py-0.5 text-[9px] font-bold text-slate-200">
+                              {dParts.length}件
+                            </span>
+                          </button>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              data-testid={`extractor-group-add-part-${ownerDrawing.id}`}
+                              onClick={() => startAddPart(ownerDrawing.id)}
+                              className="shrink-0 inline-flex items-center gap-0.5 rounded bg-sky-700/90 hover:bg-sky-600 px-1.5 py-0.5 text-[9px] font-bold text-white"
+                              title="この図面から別範囲や別パターンのパーツを追加切り出し"
+                            >
+                              <Plus className="h-2.5 w-2.5" />
+                              <span>切り出す</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {!isCollapsed && (
+                          <div className="p-1.5 space-y-1.5">
+                            {dParts.length === 0 ? (
+                              <div className="rounded-lg border border-dashed border-slate-800 px-2 py-2 text-[10px] text-slate-500 text-center">
+                                切り出し済みパーツなし
+                              </div>
+                            ) : (
+                              dParts.map((v) => {
                     const kindMeta = getDrawingViewKindMeta(v.kind);
                     const discMeta = getDisciplineMeta(v.discipline);
                     const isSel = v.id === selectedViewId;
@@ -3013,6 +3162,12 @@ export function DrawingViewExtractorModal({
                               )}
                             </div>
                           </>
+                        )}
+                      </div>
+                    );
+                  })
+                            )}
+                          </div>
                         )}
                       </div>
                     );

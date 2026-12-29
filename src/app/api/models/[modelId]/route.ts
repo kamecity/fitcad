@@ -10,6 +10,16 @@ import {
   resolveLinkedDrawingIds,
   serializeModelComment,
 } from "@/lib/model-set-helper";
+import {
+  normalizeDrawingViews,
+  type DrawingViewDefinition,
+} from "@/lib/cad/drawing-views";
+import {
+  appendUniqueLibraryTemplates,
+  buildLibraryTemplateFromPart,
+  parseModelSetPartsPayload,
+  serializeModelSetPartsPayload,
+} from "@/lib/cad/model-parts-isolation";
 
 export async function GET(
   _request: NextRequest,
@@ -31,6 +41,7 @@ export async function GET(
   if (!modelSet) return createStealth404Response();
 
   const drawings = await loadModelDrawingsForSet(ctx.tenant.id, modelSet);
+  const payload = parseModelSetPartsPayload(modelSet.drawingIdsJson);
 
   return NextResponse.json({
     modelSet: {
@@ -38,7 +49,8 @@ export async function GET(
       name: modelSet.name,
       projectId: modelSet.projectId,
       folderId: modelSet.folderId,
-      drawingIds: normalizeStringArray(modelSet.drawingIdsJson),
+      drawingIds: payload.drawingIds,
+      isScopedParts: payload.mode === "scoped",
       excludedDrawingIds: normalizeStringArray(modelSet.excludedDrawingIdsJson),
       clashCount: Array.isArray(modelSet.clashSummaryJson)
         ? modelSet.clashSummaryJson.length
@@ -74,13 +86,17 @@ export async function PATCH(
     excludedDrawingIds?: unknown;
     isProtected?: boolean;
     allowComments?: boolean;
+    partsByDrawing?: unknown;
+    registerLibraryPartsByDrawing?: unknown;
   };
 
   const hasNonProtectEdit =
     body.name !== undefined ||
     body.drawingIds !== undefined ||
     body.excludedDrawingIds !== undefined ||
-    body.allowComments !== undefined;
+    body.allowComments !== undefined ||
+    body.partsByDrawing !== undefined ||
+    body.registerLibraryPartsByDrawing !== undefined;
 
   if (modelSet.isProtected && hasNonProtectEdit) {
     return NextResponse.json(
@@ -89,9 +105,12 @@ export async function PATCH(
     );
   }
 
+  const prevPayload = parseModelSetPartsPayload(modelSet.drawingIdsJson);
+  let nextDrawingIds = prevPayload.drawingIds;
+
   const nextData: {
     name?: string;
-    drawingIdsJson?: string[];
+    drawingIdsJson?: string[] | object;
     excludedDrawingIdsJson?: string[];
     isProtected?: boolean;
     allowComments?: boolean;
@@ -100,6 +119,7 @@ export async function PATCH(
   if (typeof body.name === "string" && body.name.trim()) {
     nextData.name = body.name.trim().slice(0, 120);
   }
+
   if (Array.isArray(body.drawingIds)) {
     const raw = normalizeStringArray(body.drawingIds);
     const valid =
@@ -109,23 +129,118 @@ export async function PATCH(
             select: { id: true },
           })
         : [];
-    const linkedIds = resolveLinkedDrawingIds(
+    nextDrawingIds = resolveLinkedDrawingIds(
       raw,
       new Set(valid.map((d) => d.id))
     );
-    nextData.drawingIdsJson = linkedIds;
     const baseExcluded = Array.isArray(body.excludedDrawingIds)
       ? body.excludedDrawingIds
       : modelSet.excludedDrawingIdsJson;
     nextData.excludedDrawingIdsJson = reconcileExcludedDrawingIds(
       baseExcluded,
-      linkedIds
+      nextDrawingIds
     );
+    if (body.partsByDrawing === undefined) {
+      nextData.drawingIdsJson =
+        prevPayload.mode === "scoped"
+          ? (serializeModelSetPartsPayload(
+              nextDrawingIds,
+              prevPayload.partsByDrawing
+            ) as unknown as object)
+          : nextDrawingIds;
+    }
   } else if (Array.isArray(body.excludedDrawingIds)) {
     nextData.excludedDrawingIdsJson = normalizeStringArray(
       body.excludedDrawingIds
     );
   }
+
+  let savedPartsByDrawing: Record<string, DrawingViewDefinition[]> | undefined;
+  if (
+    body.partsByDrawing &&
+    typeof body.partsByDrawing === "object" &&
+    !Array.isArray(body.partsByDrawing)
+  ) {
+    const rawMap = body.partsByDrawing as Record<string, unknown>;
+    const candidateIds = Array.from(
+      new Set([...nextDrawingIds, ...Object.keys(rawMap)])
+    ).filter((id) => id.trim().length > 0);
+    const rows =
+      candidateIds.length > 0
+        ? await prisma.drawing.findMany({
+            where: {
+              tenantId: ctx.tenant.id,
+              deletedAt: null,
+              id: { in: candidateIds },
+            },
+            select: { id: true, scale: true },
+          })
+        : [];
+    const scaleById = new Map(rows.map((r) => [r.id, r.scale] as const));
+    const normalizedMap: Record<string, DrawingViewDefinition[]> = {};
+    for (const [dId, rawList] of Object.entries(rawMap)) {
+      if (!scaleById.has(dId)) continue;
+      normalizedMap[dId] = normalizeDrawingViews(
+        rawList,
+        dId,
+        scaleById.get(dId)
+      );
+    }
+    const mergedDrawingIds =
+      nextDrawingIds.length > 0
+        ? nextDrawingIds
+        : Object.keys(normalizedMap);
+    nextData.drawingIdsJson = serializeModelSetPartsPayload(
+      mergedDrawingIds,
+      normalizedMap
+    ) as unknown as object;
+    savedPartsByDrawing = normalizedMap;
+  }
+
+  if (
+    body.registerLibraryPartsByDrawing &&
+    typeof body.registerLibraryPartsByDrawing === "object" &&
+    !Array.isArray(body.registerLibraryPartsByDrawing)
+  ) {
+    const regMap = body.registerLibraryPartsByDrawing as Record<string, unknown>;
+    const regIds = Object.keys(regMap).filter((id) => id.trim().length > 0);
+    if (regIds.length > 0) {
+      const regRows = await prisma.drawing.findMany({
+        where: {
+          tenantId: ctx.tenant.id,
+          deletedAt: null,
+          id: { in: regIds },
+        },
+        select: { id: true, scale: true, drawingViewsJson: true },
+      });
+      for (const row of regRows) {
+        const rawAdditions = regMap[row.id];
+        if (!Array.isArray(rawAdditions) || rawAdditions.length === 0) continue;
+        const normalizedNew = normalizeDrawingViews(
+          rawAdditions,
+          row.id,
+          row.scale
+        );
+        if (normalizedNew.length === 0) continue;
+        const existingLib = normalizeDrawingViews(
+          row.drawingViewsJson,
+          row.id,
+          row.scale
+        );
+        const templates = normalizedNew.map((p) =>
+          buildLibraryTemplateFromPart(p, modelSet.id)
+        );
+        const mergedLib = appendUniqueLibraryTemplates(existingLib, templates);
+        if (mergedLib.length > existingLib.length) {
+          await prisma.drawing.update({
+            where: { id: row.id },
+            data: { drawingViewsJson: mergedLib as unknown as object },
+          });
+        }
+      }
+    }
+  }
+
   if (typeof body.isProtected === "boolean") {
     nextData.isProtected = body.isProtected;
   }
@@ -137,6 +252,7 @@ export async function PATCH(
     where: { id: modelSet.id },
     data: nextData,
   });
+  const updatedPayload = parseModelSetPartsPayload(updated.drawingIdsJson);
 
   return NextResponse.json({
     ok: true,
@@ -145,7 +261,8 @@ export async function PATCH(
       name: updated.name,
       projectId: updated.projectId,
       folderId: updated.folderId,
-      drawingIds: normalizeStringArray(updated.drawingIdsJson),
+      drawingIds: updatedPayload.drawingIds,
+      isScopedParts: updatedPayload.mode === "scoped",
       excludedDrawingIds: normalizeStringArray(updated.excludedDrawingIdsJson),
       clashCount: Array.isArray(updated.clashSummaryJson)
         ? updated.clashSummaryJson.length
@@ -157,6 +274,7 @@ export async function PATCH(
       allowComments: updated.allowComments,
       updatedAt: updated.updatedAt,
     },
+    ...(savedPartsByDrawing ? { savedPartsByDrawing } : {}),
   });
 }
 

@@ -115,6 +115,7 @@ export interface ModelDrawingInput {
   originY: number;
   sheetScale?: string;
   drawingViews?: DrawingViewDefinition[];
+  libraryViews?: DrawingViewDefinition[];
   cadData: CadDocument;
 }
 

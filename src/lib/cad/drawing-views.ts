@@ -280,6 +280,10 @@ export interface DrawingViewDefinition {
   baseHeightMm?: number;
   /** 平面図(上階) 用の壁高さ (mm)（既定: 2400） */
   wallHeightMm?: number;
+  /** モデル専用コピー元ライブラリパーツID */
+  sourceLibraryPartId?: string;
+  /** どのモデルからライブラリ登録されたかの識別子 */
+  createdFromModelId?: string;
 }
 
 export const DRAWING_VIEW_KIND_OPTIONS: {
@@ -837,6 +841,15 @@ export function normalizeDrawingViews(
         ? rawStatus
         : undefined;
 
+    const sourceLibraryPartId =
+      typeof obj.sourceLibraryPartId === "string" && obj.sourceLibraryPartId.trim()
+        ? obj.sourceLibraryPartId.trim().slice(0, 120)
+        : undefined;
+    const createdFromModelId =
+      typeof obj.createdFromModelId === "string" && obj.createdFromModelId.trim()
+        ? obj.createdFromModelId.trim().slice(0, 120)
+        : undefined;
+
     out.push({
       id: viewId,
       label,
@@ -869,6 +882,8 @@ export function normalizeDrawingViews(
       ...(sectionAnchor ? { sectionAnchor } : {}),
       ...(baseHeightMm !== undefined ? { baseHeightMm } : {}),
       ...(wallHeightMm !== undefined ? { wallHeightMm } : {}),
+      ...(sourceLibraryPartId ? { sourceLibraryPartId } : {}),
+      ...(createdFromModelId ? { createdFromModelId } : {}),
     });
   }
 
