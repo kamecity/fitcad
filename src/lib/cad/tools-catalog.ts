@@ -85,7 +85,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideIdle:
       "選択 [V]: 左クリックで選択（文字はダブルクリックまたはF2で編集） / 左→右ドラッグ=窓選択(青) / 右→左ドラッグ=交差選択(緑破線) / F3:スナップ F8:直交",
     manualSummary:
-      "図形のクリック選択に加え、空領域から左→右ドラッグで窓選択（青色実線枠で完全包含のみ）、右→左ドラッグで交差選択（緑色破線枠で接触図形を含む）を行えます。文字要素をダブルクリックまたはF2キーで直接再編集できます。",
+      "図形を左クリックして選択します。空領域を左から右へドラッグすると枠内の図形のみ（窓選択）、右から左へドラッグすると枠に触れた図形も含めて（交差選択）選択します。文字はダブルクリックまたはF2キーで編集します。",
   },
   {
     id: "line",
@@ -99,7 +99,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "線分 [始点確定済]: 終点を左クリック または 距離(mm)/角度(°)を入力し Tab:距離⇄角度切替 → Enterで確定 / Escか右クリックでキャンセル",
     manualSummary:
-      "始点確定後、カーソル横に距離（mm）と角度（°）のダイナミック入力が表示されます。Tabキーで距離と角度を切り替えてロックでき、1本作図完了後は自動的に「選択」モードへ復帰します（待機時のEnterで即再実行）。",
+      "始点と終点を順にクリックして線分を作図します。始点指定後はカーソル横に距離(mm)と角度(度)の入力欄が表示され、Tabキーで切替と固定ができます。作図後は選択モードに戻り、Enterキーで直前のコマンドを再実行します。",
   },
   {
     id: "polyline",
@@ -113,7 +113,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "ポリライン [作図中]: 次の頂点を左クリック（Tab:距離/角度切替 → Enterで頂点確定 / 2点以上で右クリックかEscを押すと完了）",
     manualSummary:
-      "複数の頂点を連続指定して折れ線を作図します。2点以上指定後に右クリックやEnterやEscで確定すると、自動的に「選択」モードへ復帰します。",
+      "頂点を順にクリックして連続する折れ線を作図します。2点以上指定したあとに右クリック、Enterキー、またはEscキーで確定します。",
   },
   {
     id: "rect",
@@ -129,7 +129,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep2:
       "矩形 [回転矩形 底辺確定済]: 底辺に直交する高さ位置を左クリックして確定 / Escか右クリックでキャンセル",
     manualSummary:
-      "対角2点指定の水平垂直矩形に加え、底辺2点と高さ方向を指定する回転矩形の作図に対応しています。",
+      "下部バーで2点指定または回転矩形を選び、頂点を順にクリックして矩形を作図します。",
   },
   {
     id: "circle",
@@ -145,7 +145,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep2:
       "円 [2点確定済]: 3点目の通過位置を左クリックして外接円を確定 / Escか右クリックでキャンセル",
     manualSummary:
-      "中心と半径、中心と直径、直径2点指定、3点通過円、2本の線分に接する指定半径円（2接線と半径）、3本の線分に接する円（3接線）の6方式を切り替えて作図できます。",
+      "下部バーで6方式（中心と半径、中心と直径、2点直径、3点通過、2接線と半径、3接線）を選び、画面上で点または線分を指定して円を作図します。",
   },
   {
     id: "arc",
@@ -161,7 +161,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep2:
       "円弧 [2点目確定]: 3点目（終点または膨らみ方向）を左クリックして円弧を確定 / Escか右クリックでキャンセル",
     manualSummary:
-      "3点通過（始点→通過点→終点）、始点と中心と終点、始点と終点と半径の3方式から用途に合わせて円弧を作図できます。",
+      "下部バーで3方式（3点通過、始点と中心と終点、始点と終点と半径）を選び、3点を順にクリックして円弧を作図します。",
   },
   {
     id: "polygon",
@@ -175,7 +175,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "多角形 [中心確定済]: 半径(mm)を入力してEnter または クリック（Tab:距離/角度切替） / Escでキャンセル",
     manualSummary:
-      "角数（3〜24角形）および円に対する内接/外接モードを指定し、中心点と半径の2点指定で正多角形を作図します。",
+      "下部バーで角数（3から24）と内接または外接を指定し、中心点と半径位置をクリックして正多角形を作図します。",
   },
   {
     id: "gridAxis",
@@ -189,7 +189,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "通り芯 [始点確定済]: 終点を左クリック（F8またはShift:直交 / Tab:距離/角度切替 → Enter可） / Escでキャンセル",
     manualSummary:
-      "一点鎖線の基準通り芯と丸番号ラベルを一括配置します。通り芯同士の交点は優先スナップ対象になります。",
+      "下部バーで通り芯記号を指定し、始点と終点をクリックして一点鎖線の通り芯と丸ラベルを配置します。",
   },
   {
     id: "move",
@@ -203,7 +203,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "移動 [基準点確定済]: 移動先を左クリック または 距離(mm)/角度(°)を入力（Tab:距離⇄角度切替 → Enterで確定） / Escでキャンセル",
     manualSummary:
-      "選択した図形を基準点から目的点へ移動します。基準点指定後はダイナミック入力（距離と角度のTab切替）で正確な数値移動が行えます。",
+      "図形を選択し、基準点と移動先をクリックして図形を移動します。基準点指定後は距離(mm)と角度(度)の数値入力にも対応します。",
   },
   {
     id: "copy",
@@ -217,7 +217,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "複写 [基準点確定済]: 複写先を左クリック（または Tab:距離/角度切替 → Enter）で確定し選択へ復帰 / Escでキャンセル",
     manualSummary:
-      "選択した図形を基準点から指定位置へ複写し、完了後は「選択」モードへ戻ります（待機時のEnterで連続再実行可能）。",
+      "図形を選択し、基準点と複写先をクリックして図形を複製します。完了後は選択モードに戻り、Enterキーで再実行します。",
   },
   {
     id: "offset",
@@ -231,7 +231,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "オフセット [元図形選択済]: 平行複写する側（内側/外側/左右）を左クリックまたは距離を入力してEnter / Escでキャンセル",
     manualSummary:
-      "指定した距離（mm）だけ離れた位置に線分、ポリライン、矩形、円、円弧の平行複写（複線）を生成します。壁厚や逃げ墨の作成に最適です。",
+      "下部バーで距離(mm)を指定し、元図形と複写方向をクリックして線分、ポリライン、矩形、円、円弧の平行複写を作成します。",
   },
   {
     id: "trim",
@@ -243,7 +243,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideIdle:
       "トリム [TR]: 交差している線分の「切り取りたい区間」を左クリック（選択図形がある場合は選択図形を境界として使用）",
     manualSummary:
-      "交差する図形（または事前選択した境界図形）を基準として、クリックした側の不要区間を自動切断します。",
+      "交差している線分の不要区間をクリックして切断します。事前に図形を選択しておくと、選択図形を境界として使用します。",
   },
   {
     id: "extend",
@@ -255,7 +255,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideIdle:
       "延長 [EX]: 延長したい線分の端点近くを左クリック（選択図形がある場合は選択図形を境界として使用） / 右クリックかEscで終了",
     manualSummary:
-      "他の図形（または事前選択した境界図形）に向かって、クリックした側の線分端点を最も手前の交点まで自動延長します。",
+      "延長したい線分の端点近くをクリックして手前の交点まで延長します。事前に図形を選択しておくと、選択図形を境界として使用します。",
   },
   {
     id: "fillet",
@@ -269,7 +269,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "フィレット [1本目選択済]: 接続する2本目の線分を左クリック / Escか右クリックでキャンセル",
     manualSummary:
-      "2本の線分の交差角を指定半径Rの円弧で滑らかに接続（R付け）します。半径R=0を指定するとコーナー伸縮（角結び）として動作します。",
+      "下部バーで半径R(mm)を指定し、2本の線分を順にクリックして円弧で接続します。R=0を指定するとコーナーで角結びします。",
   },
   {
     id: "chamfer",
@@ -283,7 +283,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "面取り [1本目選択済]: 接続する2本目の線分を左クリック / Escか右クリックでキャンセル",
     manualSummary:
-      "2本の線分の交差角を指定した面取り距離（C付け）の直線で斜めに接続します。距離0の場合は角結びになります。",
+      "下部バーで面取り距離C1とC2(mm)を指定し、2本の線分を順にクリックして斜線で接続します。距離0の場合は角結びします。",
   },
   {
     id: "mirror",
@@ -297,7 +297,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "ミラー [軸1点目確定]: 対称軸の2点目を左クリックして鏡像を確定（F8またはShiftで水平垂直軸固定） / Escでキャンセル",
     manualSummary:
-      "選択した図形を2点で指定する対称軸に対して鏡像反転します。元の図形を残す鏡像複写と、元図形を置き換える鏡像移動を切り替えられます。",
+      "図形を選択し、対称軸の2点をクリックして鏡像反転します。下部バーで元図形を残すかどうかを切り替えられます。",
   },
   {
     id: "array",
@@ -309,7 +309,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideIdle:
       "配列複写 [AR]: 下部バーで矩形配列（行数/列数/間隔）または円形配列（個数/角度 → 中心点クリック）を指定して複写",
     manualSummary:
-      "選択した図形を行数と列数とピッチで並べる矩形配列、または中心点まわりに均等配置する円形配列で一括複写します。",
+      "図形を選択し、下部バーで矩形配列（行数、列数、間隔）または円形配列（個数、角度、中心点）を指定して複写します。",
   },
   {
     id: "explode",
@@ -319,9 +319,9 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     shortcut: "XP",
     aliases: ["XP", "EXP"],
     guideIdle:
-      "分解 [XP]: 分解したい矩形やポリラインや正多角形を左クリック（選択済みの状態で起動すると即時分解）",
+      "分解 [XP]: 分解したい矩形やポリラインや正多角形を左クリック（選択済みの状態で起動すると分解）",
     manualSummary:
-      "矩形、ポリライン、正多角形を個別の線分要素へ一括分解します。",
+      "矩形、ポリライン、正多角形をクリックして個別の線分要素へ分解します。",
   },
   {
     id: "join",
@@ -331,9 +331,9 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     shortcut: "J",
     aliases: ["J", "JOIN"],
     guideIdle:
-      "結合 [J]: 端点が一致する複数の線分を選択し、下部バーの「結合実行」を押すか線分を追加クリック（選択済み起動で即時結合）",
+      "結合 [J]: 端点が一致する複数の線分を選択し、下部バーの「結合実行」を押すか線分を追加クリック（選択済み起動で結合）",
     manualSummary:
-      "端点が接続している複数の線分や開いたポリラインを連結し、1つのポリライン要素へ結合します。",
+      "端点が一致する複数の線分や開いたポリラインを選択し、結合実行ボタンまたは追加クリックで1つのポリラインに連結します。",
   },
   {
     id: "envelope",
@@ -345,7 +345,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideIdle:
       "包絡処理 [E]: 交差する平行壁線（4本以上）を選択してから包絡ボタンまたはキャンバスを左クリック",
     manualSummary:
-      "十字やT字に交差する躯体壁線の内部交差線を一括で中抜き整理します。",
+      "交差する平行壁線（4本以上）を選択し、包絡実行またはキャンバスクリックで内部の交差線を中抜きします。",
   },
   {
     id: "dimension",
@@ -361,7 +361,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep2:
       "寸法線 [2/2 終点確定]: 寸法線の引き出し位置を左クリックして確定",
     manualSummary:
-      "2点間の実寸距離（mm）を自動計測し、補助線と寸法値付きの寸法線（JWW形式出力時は寸法図形レコードとして保存）を配置します。",
+      "下部バーで種別（水平、垂直、平行）を選び、始点、終点、引き出し位置の3点をクリックして寸法線を配置します。",
   },
   {
     id: "leader",
@@ -377,7 +377,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep2:
       "引出線 [2/2 折れ点確定]: 水平棚線の終端を左クリックして注記を確定",
     manualSummary:
-      "矢印先端と折れ点と棚線終端の3点クリックで施工注記の引き出し線を配置します。",
+      "下部バーで注記文字を入力し、矢印先端、折れ点、棚線終端の3点をクリックして引出線を配置します。",
   },
   {
     id: "cloud",
@@ -391,7 +391,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "雲マーク [始点確定済]: 対角位置を左クリック（Tab:距離/角度切替可） / Escか右クリックでキャンセル",
     manualSummary:
-      "設計変更箇所や現場実測確認箇所を目立たせる連続円弧の雲マークを作図します。",
+      "始点角と対角の2点をクリックして連続円弧の雲マークを作図します。",
   },
   {
     id: "hatch",
@@ -405,7 +405,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "ハッチング [始点確定済]: 対角位置を左クリック（Tab:距離/角度切替可） / Escか右クリックでキャンセル",
     manualSummary:
-      "斜線やクロスやRC躯体パターンの矩形ハッチング領域を作図します。",
+      "下部バーでパターンを選び、始点角と対角の2点をクリックして矩形領域へハッチングを配置します。",
   },
   {
     id: "text",
@@ -417,7 +417,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideIdle:
       "文字配置 [TX]: キャンバス上の配置位置を左クリックして直接文字を入力（既存文字のクリックで再編集 / Enterで確定 / Shift+Enterで改行）",
     manualSummary:
-      "クリック位置にインライン文字入力欄と書式バーが開き、フォント（ゴシック/明朝/等幅）、文字高さ、色、太字、斜体、下線、取消線、位置揃え、回転角度を指定して配置や再編集が行えます。",
+      "キャンバス上の配置位置をクリックして文字を入力します。書式バーでフォント、文字高さ、色、太字、斜体、下線、取消線、位置揃え、回転角度を設定できます。",
   },
   {
     id: "measure",
@@ -431,7 +431,7 @@ export const CAD_TOOL_DEFINITIONS: readonly CadToolDefinition[] = [
     guideStep1:
       "距離計測 [1点目確定]: 2点目を左クリックして距離とΔX/ΔYを計測",
     manualSummary:
-      "図面データを変更せずに2点間の実寸距離（mm）およびΔXとΔYをスナップ付きで計測します。",
+      "2点を順にクリックして直線距離(mm)、ΔX、ΔYを計測します。図面データは変更されません。",
   },
 ] as const;
 
@@ -454,8 +454,8 @@ export const CAD_COMMAND_ALIASES: readonly CadCommandAliasEntry[] = [
   { alias: "TX", label: "文字配置", target: "text", description: "キャンバス上でのインライン文字入力と書式編集" },
   { alias: "M", label: "移動", target: "move", description: "選択図形の基準点→目的点移動（距離と角度指定可）" },
   { alias: "CO", label: "複写", target: "copy", description: "選択図形の基準点→目的点複写" },
-  { alias: "F", label: "全体表示", target: "ZOOM_FIT", description: "Fキー（または Z → Enter）で図面全体の外接矩形を画面に余白付きでズームフィット" },
-  { alias: "Z", label: "全体表示", target: "ZOOM_FIT", description: "Z → Enter で図面枠または全図形を画面全体にフィット表示" },
+  { alias: "F", label: "全体表示", target: "ZOOM_FIT", description: "Fキー（またはZ→Enter）で図面全体を画面に収めます" },
+  { alias: "Z", label: "全体表示", target: "ZOOM_FIT", description: "Z→Enterで図面枠または全図形を画面に収めます" },
 ] as const;
 
 export function resolveCommandAlias(
@@ -531,12 +531,12 @@ export const CAD_GLOBAL_SHORTCUTS = [
   {
     keys: "F（またはホイールダブルクリック / Z → Enter）",
     scope: "全体表示",
-    action: "全体表示（ズームフィット：図面全体の外接矩形が画面に余白付きで収まる倍率へ即時復帰）",
+    action: "図面全体を画面に収める倍率へ変更",
   },
   {
     keys: "Enter / Space（選択モード待機時）",
     scope: "コマンド再実行",
-    action: "各作図や編集は1回完了ごとに自動で「選択」モードへ戻り、待機時に Enter（または Space）を押すと直前コマンド（lastTool）を即座に再実行",
+    action: "選択モード待機時にEnterまたはSpaceを押すと、直前に使用したコマンドを再実行します。",
   },
   {
     keys: "右クリック / Esc",

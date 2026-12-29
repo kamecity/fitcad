@@ -3438,4 +3438,58 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(clashSrc28.includes("flex-1 min-h-0"), "3D model flex-1 min-h-0 invariant must be preserved");
 }
 
+// 29. Manual copy audit: zero promotional/evaluative/internal-architecture phrases and zero middle dots
+{
+  const readSrc29 = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+  const manualRaw29 = readSrc29("src/generated/manual-data.json");
+  const manualClient29 = readSrc29("src/app/manual/ManualClient.tsx");
+
+  const bannedManualPhrases = [
+    "快適",
+    "滑らか",
+    "手早く",
+    "便利",
+    "完備",
+    "最適",
+    "直感的",
+    "2層キャンバス",
+    "空間インデックス",
+    "自動生成マニュアル",
+    "定義署名",
+    "常に最新の単一版",
+    "lastTool",
+    "Web Worker",
+    "サーバー負荷",
+    "横スクロールを抑えた",
+    "見通しよく",
+    "素早く",
+    "ひと目で",
+    "迷わず",
+    "自在に",
+    "的確に",
+    "1画面で行えます",
+    "視認性",
+  ];
+
+  for (const phrase of bannedManualPhrases) {
+    assert.ok(
+      !manualRaw29.includes(phrase),
+      `manual-data.json must not contain promotional/internal phrase: ${phrase}`
+    );
+    assert.ok(
+      !manualClient29.includes(phrase),
+      `ManualClient.tsx must not contain promotional/internal phrase: ${phrase}`
+    );
+  }
+
+  assert.ok(
+    !manualRaw29.includes("・"),
+    "manual-data.json must not contain middle dots (・)"
+  );
+  assert.ok(
+    !manualClient29.includes("・"),
+    "ManualClient.tsx must not contain middle dots (・)"
+  );
+}
+
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

@@ -293,19 +293,12 @@ export function ManualClient({
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 shadow-xs">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 dark:bg-blue-950 px-2.5 py-0.5 text-xs font-bold text-blue-700 dark:text-blue-300">
-                <BookOpen className="h-3.5 w-3.5" />
-                <span>{manual.editionNote}</span>
-              </div>
-              <h1 className="text-xl font-bold">
-                {manual.productName} 操作マニュアル
+              <h1 className="text-xl font-bold flex items-center gap-2">
+                <BookOpen className="h-5 w-5 text-blue-600 shrink-0" />
+                <span>{manual.productName} 操作マニュアル</span>
               </h1>
-              <p className="text-slate-500 dark:text-slate-400">
-                コマンド定義、ショートカット、用紙設定、クオータ定義から自動生成された最新の操作リファレンスです（定義署名:{" "}
-                <code className="font-mono font-semibold">
-                  {manual.sourceSignature}
-                </code>
-                ）。
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                各画面の操作手順、コマンド、設定項目をカテゴリ別に掲載しています。
               </p>
             </div>
 
@@ -487,7 +480,7 @@ export function ManualClient({
                           <th className="py-2 px-3 whitespace-nowrap">分類</th>
                           <th className="py-2 px-3 whitespace-nowrap">コマンド</th>
                           <th className="py-2 px-3 whitespace-nowrap">キー</th>
-                          <th className="py-2 px-3">操作手順と機能概要</th>
+                          <th className="py-2 px-3">操作手順と内容</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -762,7 +755,7 @@ export function ManualClient({
                           <th className="py-2.5 px-3 whitespace-nowrap">分類</th>
                           <th className="py-2.5 px-3 whitespace-nowrap">コマンド</th>
                           <th className="py-2.5 px-3 whitespace-nowrap">キー</th>
-                          <th className="py-2.5 px-3">操作手順と機能概要</th>
+                          <th className="py-2.5 px-3">操作手順と内容</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -916,7 +909,7 @@ export function ManualClient({
                     <thead>
                       <tr className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
                         <th className="py-2.5 px-3 w-24">形式</th>
-                        <th className="py-2.5 px-3">対応仕様と互換性</th>
+                        <th className="py-2.5 px-3">出力内容</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -999,7 +992,7 @@ export function ManualClient({
 
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-3">
                   <h3 className="text-sm font-bold">
-                    対応9言語（契約設定およびテナント規定言語で切替可能）
+                    対応言語（契約設定で切替）
                   </h3>
                   <div className="flex flex-wrap gap-2">
                     {manual.supportedLanguages.map((lang) => (
