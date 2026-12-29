@@ -4269,3 +4269,48 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 81. マニュアル文面の全面整理（アピール文と内部動作説明の削除）（2026-12-29）
+
+### デプロイ情報
+- 実装コミット: `f5a920d`（`main`）
+- Cloud Build: `1bf1d820-0640-4772-b6cf-5ef167854d91`（`asia-northeast1` / `SUCCESS` / `2026-12-29T06:36:21Z` → `06:41:54Z`）
+- Cloud Run リビジョン: `fitcad-00052-98s`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション / 環境変数追加: なし
+
+### 改修内容
+1. **マニュアル全5タブ・全26コマンドの文面を事実ベースへ全面書き換え（`scripts/generate-manual.ts` / `src/lib/cad/tools-catalog.ts` / `src/generated/manual-data.json`）**
+   - 宣伝・評価表現（「快適」「滑らか」「手早く」「便利」「完備」「最適」「直感的」「横スクロールを抑えた」「見通しよく」「素早く」「ひと目で」「迷わず」「自在に」「的確に」「1画面で行えます」「視認性」等）および内部実装・自動生成の説明（「2層キャンバス分離」「空間インデックス」「自動生成マニュアル」「定義署名」「常に最新の単一版」「Web Worker」「サーバー負荷」「lastTool」「CP932」「AC1009」「Ver.600バイナリ」「16×16レイヤグループ」「多言語辞書キー」等）を全面削除。
+   - 全項目を **「操作（どう操作するか）→ 結果（何ができるか）」** の事実のみで構成し、語尾を体言止めまたは「〜します。」へ統一。
+   - `guideIdle` に残っていた `即時分解` / `即時結合` も `分解` / `結合` へ簡潔化し、`src/generated/manual-data.json` を再生成（`sig=510c1e7a64c3`, `tabs=5`, `tools=26`, `langs=9`）。
+2. **マニュアルヘッダー・表見出しの整理（`src/app/manual/ManualClient.tsx`）**
+   - ヘッダーの自動生成バッジ（`editionNote`）および定義署名（`sourceSignature`）入りサブタイトルを削除し、「各画面の操作手順、コマンド、設定項目をカテゴリ別に掲載しています。」へ整理。
+   - 表見出しを `操作手順と内容` / `出力内容` / `対応言語（契約設定で切替）` へ簡潔化。
+   - 既存の5内部タブ構成、全タブ横断検索、最小 `12px`（`text-xs` 以上）のフォント下限、中黒（`・`）不使用を維持。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 29: `manual-data.json` および `ManualClient.tsx` に対して宣伝・評価・内部実装の禁止語24種 **0件** および中黒（`・`）**0件** を検証）
+- `git grep` 全文走査（`src/generated/manual-data.json` / `src/app/manual/ManualClient.tsx`）: 宣伝・評価・内部動作語 **0件**
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 55キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS（Ver.600 / Ver.803 / DXF / 公式サンプル15件 22,564要素）
+- `npm run build`: PASS（全73ルート生成、マニュアル `sig=510c1e7a64c3` 最新）
+- 差分ポリシー監査（`git diff src/ scripts/generate-manual.ts`）: UI中黒（`・`）追加 **0件**、他社製品名・登録商標 **0件**、本文中の生URLパス **0件**
+- 本番疎通確認（`fitcad-00052-98s`）:
+  - `https://fitcad.app/` → HTTP `200`（`57012` bytes）
+  - `https://fitcad.app/pricing` → HTTP `200`（`104653` bytes）
+  - `https://fitcad.app/faq` → HTTP `200`（`32393` bytes）
+  - `/projects` / `/clash-check` / `/manual` / `/nonexistent-stealth-check-81` → HTTP `404`（`Content-Length: 0`, `cache-control: no-store`, `x-robots-tag: noindex, nofollow, noarchive`）
+
+### 変更ファイル
+- `scripts/generate-manual.ts`
+- `src/lib/cad/tools-catalog.ts`
+- `src/app/manual/ManualClient.tsx`
+- `src/generated/manual-data.json`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
