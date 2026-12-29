@@ -4138,3 +4138,65 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 79. マニュアルの5内部タブ刷新 ＋「干渉チェック」から「3Dモデル」への全体名称統一（2026-12-29）
+
+### デプロイ情報
+- 実装コミット: `0d7cb6b`（`main`）
+- Cloud Build: `9bfdc19d-e092-4653-95b2-7c1c36c18f36`（`asia-northeast1` / `SUCCESS` / `2026-12-29T05:44:27Z` → `05:49:44Z`）
+- Cloud Run リビジョン: `fitcad-00050-5q7`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション / 環境変数追加: なし
+
+### 改修内容
+1. **マニュアル自動生成データと5内部タブ構成への刷新（`scripts/generate-manual.ts` / `src/generated/manual-data.json` / `src/app/manual/ManualClient.tsx` / `src/app/manual/page.tsx`）**
+   - 従来の1〜5章アンカー縦長表示を廃止し、選択中タブの内容のみを表示する5内部タブ構成（順番固定・中黒なし）へ刷新：
+     1. `CAD機能`（カテゴリー別ツールバー、文字インライン編集と書式バー、動的フレームと表題欄連動、印刷とPDFとQR共有、全26コマンド、エイリアス、共通ショートカット）
+     2. `図面管理`（2階層ツリー、一覧ソートと絞り込み、共有リンクと保護ロック、DXF形式とJWW形式入出力、複製運用と所有区分）
+     3. `タスク管理`（全図面横断タスク一覧、座標ピン登録とドラッグ移動、進捗ステータスと表示切替、担当者表示とスレッド返信）
+     4. `3Dモデル`（モデルパーツ管理の図面別グループ化、通り芯と設計実線の選別、新規モデル作成時のフラット選択と配置組立、3D表示操作と構造認識、干渉チェック実行と空間コメント）
+     5. `設定`（契約設定と法人ユーザー管理、表示言語と既定用紙と文字サイズ、クオータと法人3ロール、端末設定と3デバイス連動、線幅表示モード、対応9言語）
+   - タブ列を `flex-wrap` 構成とし、`overflow-x-auto` を排除（データテーブルのみ `fitcad-table-scroll` を維持）。
+   - 絞り込み検索バーは全5タブ横断検索に対応し、タブ別のヒット件数バッジと横断結果一覧・タブジャンプを提供。
+   - `scripts/generate-manual.ts` の `sourceSignature` にスクリプト自身を追加し、`src/generated/manual-data.json` を再生成（`sig=00000aaaec47`, `tabs=5`, `tools=26`, `langs=9`）。
+2. **「干渉チェック」→「3Dモデル」への全体名称統一**
+   - `src/i18n/dictionaries.ts` に `nav.model3d` を全9言語で追加（`ja: "3Dモデル"` ほか全言語同期）。
+   - `src/components/MemberHeader.tsx`（ナビ・プレビュー文言）、`src/app/clash-check/page.tsx`（メタタイトル）、`src/app/clash-check/ClashCheckClient.tsx`（見出し・空状態見出し・QR共有モーダル・更新通知）、`src/app/v/model/[token]/PublicModelViewerClient.tsx`、`src/app/settings/SettingsClient.tsx`、`src/app/sysadmin/SysadminClient.tsx`、`src/app/layout.tsx`、`src/components/PublicSiteShell.tsx`、`src/app/(public)/page.tsx`、`src/app/(public)/faq/page.tsx`、`src/app/(public)/privacy/page.tsx` のメニュー名／画面名／機能名称を「3Dモデル」へ統一。
+   - 検査処理そのものを指すラベル（`干渉チェック実行`、`干渉ハイライト`、`干渉 ({clashes.length})`、`今月の干渉チェック`、回数制限FAQ等）および既存URLルート（`/clash-check`、`/api/models/...`）は維持。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 27: マニュアル5タブ順序・ID・各カテゴリ充実度・中黒0件・横断検索・`flex-wrap`／`overflow-x-auto`排除・ヘッダー `nav.model3d` と `/clash-check` ルート維持・`3Dモデル` 見出しと `干渉チェック実行` / `干渉 ({clashes.length})` 維持を検証）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 55キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS（Ver.600 / Ver.803 / DXF / 公式サンプル15件 22,564要素）
+- `npm run build`: PASS（全73ルート生成、マニュアル `sig=00000aaaec47` 最新）
+- 差分ポリシー監査（`git diff src/ scripts/generate-manual.ts`）: UI中黒（`・`）追加 **0件**（置換正規表現1行のみ）、他社製品名・登録商標 **0件**、本文中の生URLパス **0件**
+- 本番疎通確認（`fitcad-00050-5q7`）:
+  - `https://fitcad.app/` → HTTP `200`（`57080` bytes、`3Dモデル` および `ブラウザ完結の高速3Dモデルと干渉チェック` 反映確認済み）
+  - `https://fitcad.app/pricing` → HTTP `200`（`104977` bytes）
+  - `https://fitcad.app/faq` → HTTP `200`（`32397` bytes）
+  - `/projects` / `/clash-check` / `/manual` / `/nonexistent-stealth-check-79` → HTTP `404`（`Content-Length: 0`, `cache-control: no-store`, `x-robots-tag: noindex, nofollow, noarchive`）
+
+### 変更ファイル
+- `scripts/generate-manual.ts`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `src/generated/manual-data.json`
+- `src/app/manual/ManualClient.tsx`
+- `src/app/manual/page.tsx`
+- `src/i18n/dictionaries.ts`
+- `src/components/MemberHeader.tsx`
+- `src/app/clash-check/page.tsx`
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `src/app/v/model/[token]/PublicModelViewerClient.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/sysadmin/SysadminClient.tsx`
+- `src/app/layout.tsx`
+- `src/components/PublicSiteShell.tsx`
+- `src/app/(public)/page.tsx`
+- `src/app/(public)/faq/page.tsx`
+- `src/app/(public)/privacy/page.tsx`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
