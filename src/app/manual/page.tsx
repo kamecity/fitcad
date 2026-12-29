@@ -1,7 +1,12 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import manualData from "@/generated/manual-data.json";
 import { ManualClient } from "./ManualClient";
+
+export const metadata: Metadata = {
+  title: "操作マニュアル | FitCAD",
+};
 
 export default async function ManualPage() {
   const ctx = await getAuthenticatedContext();

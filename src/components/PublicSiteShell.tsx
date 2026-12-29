@@ -104,7 +104,7 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
                 <span>FitCAD（fitcad.app）</span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl">
-                ブラウザ完結の 2D 作図、干渉チェック機能、座標ピン連携、QR 図面共有を備えた建築現場での実務特化クラウド CAD サービスです。
+                ブラウザ完結の 2D 作図、3Dモデル、座標ピン連携、QR 図面共有を備えた建築現場での実務特化クラウド CAD サービスです。
               </p>
             </div>
 

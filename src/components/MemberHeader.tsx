@@ -240,7 +240,7 @@ export function MemberHeader({
             </Link>
             <Link
               href="/clash-check"
-              title="干渉チェック"
+              title={t("nav.model3d")}
               data-testid="nav-clash-check"
               className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
                 activeRoute === "clash-check"
@@ -249,7 +249,7 @@ export function MemberHeader({
               }`}
             >
               <Box className="h-3.5 w-3.5 shrink-0" />
-              <span>干渉チェック</span>
+              <span>{t("nav.model3d")}</span>
             </Link>
             {isCorpAdmin && (
               <Link
@@ -565,7 +565,7 @@ export function MemberHeader({
                   図面管理ダッシュボード
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  建築現場の施工図や干渉チェックの表示文字を読みやすいサイズに調整できます。
+                  建築現場の施工図や3Dモデルの表示文字を読みやすいサイズに調整できます。
                 </p>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <span className="inline-flex items-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200">

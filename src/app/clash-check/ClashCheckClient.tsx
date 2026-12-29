@@ -686,7 +686,7 @@ export function ClashCheckClient({
     setLoadedDrawings((prev) =>
       prev.map((d) => (d.id === drawingId ? { ...d, ...payload } : d))
     );
-    setStatusNotice("図面の種別、区分、高さ、基準点を保存し、干渉チェックモデルを更新しました。");
+    setStatusNotice("図面の種別、区分、高さ、基準点を保存し、3Dモデルを更新しました。");
   };
 
   const handleCreateModelSet = async (e: React.FormEvent) => {
@@ -1114,7 +1114,7 @@ export function ClashCheckClient({
             </button>
             <div className="inline-flex items-center gap-1.5 font-bold text-sm text-slate-900 dark:text-white shrink-0">
               <Box className="h-4 w-4 text-amber-600" />
-              <span>干渉チェック</span>
+              <span>3Dモデル</span>
             </div>
             {activeModel && (
               <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-0.5 text-[11px] font-bold">
@@ -1597,7 +1597,7 @@ export function ClashCheckClient({
                 <div className="flex flex-col h-full items-center justify-center gap-3 text-slate-300 p-6 text-center">
                   <Box className="h-10 w-10 text-amber-500" />
                   <div className="font-bold text-base text-white">
-                    モデルを作成して干渉チェックを開始
+                    モデルを作成して3Dモデル確認を開始
                   </div>
                   <p className="text-xs text-slate-400 max-w-md">
                     左ペインの「新規モデル作成」から対象図面を選ぶと、モデル配置や立体表示と干渉チェックを行えます。
@@ -2607,7 +2607,7 @@ export function ClashCheckClient({
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-sm flex items-center gap-1.5">
                 <QrCode className="h-4 w-4 text-blue-600" />
-                <span>干渉チェックモデルのQR共有</span>
+                <span>3DモデルのQR共有</span>
               </h2>
               <button type="button" onClick={() => setShowShareModal(false)}>
                 <X className="h-4 w-4" />
@@ -2639,7 +2639,7 @@ export function ClashCheckClient({
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={shareState.qrDataUrl}
-                    alt="干渉チェックモデル共有QRコード"
+                    alt="3Dモデル共有QRコード"
                     data-testid="model-share-qr-img"
                     className="h-48 w-48"
                   />

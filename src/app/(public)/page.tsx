@@ -21,7 +21,7 @@ const FEATURE_CARDS = [
   },
   {
     icon: Box,
-    title: "ブラウザ完結の高速干渉チェック機能",
+    title: "ブラウザ完結の高速3Dモデルと干渉チェック",
     desc: "意匠、構造、電気、機械、地盤基礎の2D図面から階高や基準高さ（FL/GL）をもとに立体モデルをブラウザ内で即座に構築。梁とダクト、杭と地下埋設物などの空間干渉を自動抽出します。",
   },
   {
@@ -48,11 +48,11 @@ export default function PublicLandingPage() {
           </span>
 
           <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-tight">
-            現場の納まり検討、干渉チェック、QR図面共有をブラウザひとつに集約
+            現場の納まり検討、3Dモデル確認、QR図面共有をブラウザひとつに集約
           </h1>
 
           <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed">
-            FitCAD は、プラン図や施工図の作成から通り芯基準の干渉チェック機能、ピン留め質疑応答、協力会社へのQRコード図面共有までをシームレスにつなぐ建設実務向けクラウド CAD です。個人の Google アカウントですぐに無料プラン（10図面 / 10MB）から始められます。
+            FitCAD は、プラン図や施工図の作成から通り芯基準の3Dモデルと干渉チェック、ピン留め質疑応答、協力会社へのQRコード図面共有までをシームレスにつなぐ建設実務向けクラウド CAD です。個人の Google アカウントですぐに無料プラン（10図面 / 10MB）から始められます。
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -248,7 +248,7 @@ export default function PublicLandingPage() {
               施工管理の現場課題を解決する主な機能
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-300">
-              図面作成から干渉チェック、現場指示の記録、協力会社との図面共有まで、外注や高額専用ライセンスに頼らず一気通貫で運用できます。
+              図面作成から3Dモデル確認と干渉チェック、現場指示の記録、協力会社との図面共有まで、外注や高額専用ライセンスに頼らず一気通貫で運用できます。
             </p>
           </div>
 

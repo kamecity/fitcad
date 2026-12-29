@@ -3306,4 +3306,75 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(clashSrc26.includes("onPersistModelParts"));
 }
 
+// 27. Manual 5 internal tabs refresh & global menu rename (干渉チェック -> 3Dモデル)
+{
+  const readSrc27 = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+
+  const manualJson = JSON.parse(readSrc27("src/generated/manual-data.json")) as {
+    editionNote: string;
+    tabs: Array<{ id: string; label: string; description: string }>;
+    cadGuides: Array<{ title: string }>;
+    drawingManagementItems: Array<{ title: string }>;
+    taskManagementItems: Array<{ title: string }>;
+    model3dItems: Array<{ title: string }>;
+    settingsItems: Array<{ title: string }>;
+  };
+
+  assert.deepEqual(
+    manualJson.tabs.map((t) => t.label),
+    ["CAD機能", "図面管理", "タスク管理", "3Dモデル", "設定"],
+    "Manual must define exact 5 tabs in order"
+  );
+  assert.ok(!manualJson.editionNote.includes("・"), "editionNote must not contain middle dot");
+  assert.ok(manualJson.cadGuides.length > 0, "cadGuides must be populated");
+  assert.ok(manualJson.drawingManagementItems.length > 0, "drawingManagementItems must be populated");
+  assert.ok(manualJson.taskManagementItems.length > 0, "taskManagementItems must be populated");
+  assert.ok(manualJson.model3dItems.length > 0, "model3dItems must be populated");
+  assert.ok(manualJson.settingsItems.length > 0, "settingsItems must be populated");
+
+  const allTitles = [
+    ...manualJson.tabs.map((t) => t.label),
+    ...manualJson.cadGuides.map((c) => c.title),
+    ...manualJson.drawingManagementItems.map((c) => c.title),
+    ...manualJson.taskManagementItems.map((c) => c.title),
+    ...manualJson.model3dItems.map((c) => c.title),
+    ...manualJson.settingsItems.map((c) => c.title),
+  ];
+  for (const title of allTitles) {
+    assert.ok(!title.includes("・"), `Manual tab/card title must not contain middle dot: ${title}`);
+  }
+
+  const manualClient = readSrc27("src/app/manual/ManualClient.tsx");
+  assert.deepEqual(
+    manualJson.tabs.map((t) => t.id),
+    ["cad", "drawings", "tasks", "model3d", "settings"],
+    "Manual tab IDs must match exact 5 categories"
+  );
+  assert.ok(
+    manualClient.includes("data-testid={`manual-tab-${tab.id}`}"),
+    "ManualClient must render dynamic manual-tab-${tab.id} testids"
+  );
+  assert.ok(manualClient.includes("manual-cross-tab-results"), "ManualClient must support cross-tab search results");
+  assert.ok(
+    manualClient.includes('role="tablist"') && manualClient.includes("flex-wrap"),
+    "ManualClient tablist must wrap cleanly"
+  );
+  const tablistMatch = manualClient.match(/role="tablist"[\s\S]{0,200}className="([^"]+)"/);
+  assert.ok(tablistMatch && !tablistMatch[1].includes("overflow-x-auto"), "Manual tablist must NOT use overflow-x-auto");
+
+  const headerSrc = readSrc27("src/components/MemberHeader.tsx");
+  assert.ok(headerSrc.includes('href="/clash-check"'), "Header must keep /clash-check route intact");
+  assert.ok(headerSrc.includes('t("nav.model3d")'), "Header nav must use i18n nav.model3d");
+  assert.ok(!headerSrc.includes("<span>干渉チェック</span>"), "Header nav must no longer display 干渉チェック");
+
+  const dictSrc = readSrc27("src/i18n/dictionaries.ts");
+  assert.ok(dictSrc.includes('"nav.model3d": "3Dモデル"'), "ja dictionary must map nav.model3d to 3Dモデル");
+
+  const clashSrc27 = readSrc27("src/app/clash-check/ClashCheckClient.tsx");
+  assert.ok(clashSrc27.includes("<span>3Dモデル</span>"), "3D model page heading must be 3Dモデル");
+  assert.ok(!clashSrc27.includes("<span>干渉チェック</span>"), "3D model page heading must not remain 干渉チェック");
+  assert.ok(clashSrc27.includes("干渉チェック実行 ("), "Clash check action button must be preserved");
+  assert.ok(clashSrc27.includes("干渉 ({clashes.length})"), "Clash check result tab must be preserved");
+}
+
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

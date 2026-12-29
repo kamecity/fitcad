@@ -1195,7 +1195,7 @@ export function SettingsClient({
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <div className="font-medium">既存の個人図面と干渉チェックモデルの扱い</div>
+                  <div className="font-medium">既存の個人図面と3Dモデルの扱い</div>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="radio"
@@ -1212,7 +1212,7 @@ export function SettingsClient({
                       checked={migrateMode === "migrate"}
                       onChange={() => setMigrateMode("migrate")}
                     />
-                    <span>既存の個人図面、フォルダ、干渉チェックモデルをすべて新法人へ移行する</span>
+                    <span>既存の個人図面、フォルダ、3Dモデルをすべて新法人へ移行する</span>
                   </label>
                 </div>
                 <div>

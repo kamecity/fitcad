@@ -1,6 +1,11 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { ClashCheckClient } from "./ClashCheckClient";
+
+export const metadata: Metadata = {
+  title: "3Dモデル | FitCAD",
+};
 
 export default async function ClashCheckPage({
   searchParams,

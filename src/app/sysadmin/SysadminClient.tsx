@@ -1452,7 +1452,7 @@ export function SysadminClient({
                         POST /api/external/v1/share-links
                       </div>
                       <div className="font-sans text-slate-500 mt-0.5">
-                        図面と干渉チェックモデルのQR共有リンク発行
+                        図面と3DモデルのQR共有リンク発行
                       </div>
                     </div>
                     <div className="rounded bg-slate-50 dark:bg-slate-800 p-2.5">

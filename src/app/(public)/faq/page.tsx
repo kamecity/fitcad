@@ -87,7 +87,7 @@ export default function FaqPage() {
           よくある質問（FAQ）
         </h1>
         <p className="text-sm text-slate-600 dark:text-slate-300">
-          料金プラン、干渉チェック、QR図面共有、メンバー管理に関する代表的な質問をまとめています。ログイン後は画面上部の「マニュアル」から全作図ツールの自動生成操作マニュアルも閲覧できます。
+          料金プラン、3Dモデル、QR図面共有、メンバー管理に関する代表的な質問をまとめています。ログイン後は画面上部の「マニュアル」から全作図ツールの自動生成操作マニュアルも閲覧できます。
         </p>
       </div>
 
@@ -122,7 +122,7 @@ export default function FaqPage() {
 
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-wrap items-center justify-between gap-4">
         <div className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
-          無料プランで2D作図、DXF形式とJWW形式の入出力、干渉チェックをお試しいただけます。
+          無料プランで2D作図、DXF形式とJWW形式の入出力、3Dモデルと干渉チェックをお試しいただけます。
         </div>
         <div className="flex items-center gap-3">
           <Link
