@@ -4085,3 +4085,56 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 78. モデルパーツ管理の図面別グループ化 ＋ モデル作成時のフラット選択方式（2026-12-29）
+
+### デプロイ情報
+- 実装コミット: `9abd32b`（`main`）
+- Cloud Build: `e9097322-eaf8-47f5-9098-14c91e5c964e`（`asia-northeast1` / `SUCCESS` / `2026-12-29T03:33:46Z` → `03:39:26Z`）
+- Cloud Run リビジョン: `fitcad-00049-g8j`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション / 環境変数追加: なし（既存 `ModelSet.drawingIdsJson` の V2 形式 `partsByDrawing` により後方互換維持）
+
+### 改修内容
+1. **モデルパーツ独立保持と後方互換データ層（`src/lib/cad/model-parts-isolation.ts` 新規 / `src/lib/cad/drawing-views.ts` / `src/lib/cad/model-25d.ts` / `src/lib/model-set-helper.ts` / `src/app/api/models/**`）**
+   - `DrawingViewDefinition` に `sourceLibraryPartId` / `createdFromModelId` を追加し、`ModelDrawingInput` に読み取り専用の `libraryViews` を追加。
+   - `parseModelSetPartsPayload` / `serializeModelSetPartsPayload` / `cloneLibraryPartForModel` / `buildLibraryTemplateFromPart` / `appendUniqueLibraryTemplates` / `resolveModelDrawingViews` / `groupPartsByDrawing` / `buildNextUniquePartLabel` を実装。
+   - 新規モデル作成 API は V2 形式で保存し、ユーザーが明示選択したパーツのみを複製して取り込む（未選択時は `partCount: 0` の白紙モデル）。複製時は新規 ID 採番・`canvasPosition: null`・`gridConnections: []` とし、他モデルへの干渉や自動全配置を防止。
+   - 既存モデル（配列形式 `string[]`）は `legacy` モードで従来の配置済みパーツと通り芯接続を100%維持し、他モデルから追加された新規ライブラリテンプレート（`createdFromModelId`）による汚染を防止。
+2. **モデルパーツ管理の図面別グループ化と複数切り出し（`src/components/DrawingViewExtractorModal.tsx`）**
+   - 左ペイン（`extractor-left-parts-pane`）を `groupPartsByDrawing` による元図面別グループ表示（見出しに図面名・件数・折りたたみトグル・`+ 切り出す` ボタン）へ変更。
+   - 同一図面から何度でも追加切り出し可能にし、`buildNextUniquePartLabel` で連番の重複しない初期パーツ名を付与。
+   - `onPersistModelParts` 経由でモデル専用 `partsByDrawing` の保存と、新規切り出しパーツのみのライブラリ非破壊登録を両立。
+3. **モデル作成画面とモデル編集画面のフラット選択方式（`src/components/PreModelLayoutCanvas.tsx` / `src/app/clash-check/ClashCheckClient.tsx`）**
+   - 新規モデル作成モーダルに任意のフラット選択欄（`create-model-parts-picker`、初期状態は全件未チェック）を追加。
+   - モデル編集画面（`PreModelLayoutCanvas`）の左サイドバーを、元図面別の採用済みパーツ一覧（`外す` ボタン付き）と、紐づけ図面のパーツ候補から必要分だけをチェックして複製取込できる `premodel-candidate-picker` の2段構成へ更新。
+   - モデル編集画面とパーツ管理画面の保存先をモデル専用 API（`PATCH /api/models/[modelId]`）へ統一。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 26: 図面別グループ化・0件グループ維持・連番命名・新規V2モデルの自動全配置ゼロ・複製独立性・既存モデル保護と非汚染・UI静的検査を追加検証）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 54キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告、`PreModelLayoutCanvas.tsx` の未使用 `Crop` インポート除去後に再確認）
+- `npm run verify:jww`: PASS（Ver.600 / Ver.803 / DXF / 公式サンプル15件 22,564要素）
+- `npm run build`: PASS（全73ルート生成、マニュアル最新）
+- 差分ポリシー監査（`git diff src/`）: 中黒（`・`）**0件**、他社製品名・登録商標 **0件**、生URLパス **0件**
+- 本番疎通確認（`fitcad-00049-g8j`）:
+  - `https://fitcad.app/` → HTTP `200`（`Content-Length: 56999`）
+  - `https://fitcad.app/pricing` → HTTP `200`（`Content-Length: 104990`）
+  - `/projects` / `/clash-check` / `/nonexistent-stealth-check-78` → HTTP `404`（`Content-Length: 0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`）
+
+### 変更ファイル
+- `src/lib/cad/model-parts-isolation.ts`（新規）
+- `src/lib/cad/drawing-views.ts`
+- `src/lib/cad/model-25d.ts`
+- `src/lib/model-set-helper.ts`
+- `src/app/api/models/route.ts`
+- `src/app/api/models/[modelId]/route.ts`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/components/PreModelLayoutCanvas.tsx`
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
