@@ -255,7 +255,7 @@ export function ModelViewer3DCanvas({
       {/* Consolidated 3D View Top Bar (Viewpoints + Toggles + Legend) */}
       <div
         data-testid="model-3d-topbar"
-        className="shrink-0 z-20 relative border-b border-slate-700/80 bg-slate-950/95 px-2.5 py-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] font-bold text-slate-200"
+        className="shrink-0 z-20 relative border-b border-slate-700/80 bg-slate-950/95 px-2.5 py-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs font-bold text-slate-200"
       >
         <div className="flex flex-wrap items-center gap-1 min-w-0">
           <span className="inline-flex items-center gap-1 pr-0.5 text-slate-400 shrink-0">
@@ -361,14 +361,14 @@ export function ModelViewer3DCanvas({
                   data-testid="sheet-visibility-panel"
                   onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute left-0 top-full mt-1.5 z-30 w-64 max-w-[calc(100vw-24px)] max-h-[70dvh] flex flex-col rounded-xl border border-slate-700 bg-slate-900/95 p-3 shadow-2xl space-y-2.5 text-[11px] font-normal text-slate-200 backdrop-blur"
+                  className="absolute left-0 top-full mt-1.5 z-30 w-64 max-w-[calc(100vw-24px)] max-h-[70dvh] flex flex-col rounded-xl border border-slate-700 bg-slate-900/95 p-3 shadow-2xl space-y-2.5 text-xs font-normal text-slate-200 backdrop-blur"
                 >
                   <div className="shrink-0 flex items-center justify-between gap-2 pb-1.5 border-b border-slate-800">
                     <span className="font-bold text-xs">2D図面シート表示</span>
                     <button
                       type="button"
                       onClick={() => setShowDrawingSheets((v) => !v)}
-                      className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                      className={`rounded px-2 py-0.5 text-xs font-bold ${
                         showDrawingSheets
                           ? "bg-emerald-600 text-white"
                           : "bg-slate-800 text-slate-400"
@@ -385,7 +385,7 @@ export function ModelViewer3DCanvas({
                       aria-pressed={showSectionSheets}
                       disabled={!showDrawingSheets}
                       onClick={() => setShowSectionSheets((v) => !v)}
-                      className={`rounded border px-2 py-1 text-[10px] font-bold transition disabled:opacity-40 ${
+                      className={`rounded border px-2 py-1 text-xs font-bold transition disabled:opacity-40 ${
                         showSectionSheets
                           ? "border-emerald-500 bg-emerald-950/60 text-emerald-200"
                           : "border-slate-700 text-slate-400"
@@ -399,7 +399,7 @@ export function ModelViewer3DCanvas({
                       aria-pressed={showPlanSheets}
                       disabled={!showDrawingSheets}
                       onClick={() => setShowPlanSheets((v) => !v)}
-                      className={`rounded border px-2 py-1 text-[10px] font-bold transition disabled:opacity-40 ${
+                      className={`rounded border px-2 py-1 text-xs font-bold transition disabled:opacity-40 ${
                         showPlanSheets
                           ? "border-emerald-500 bg-emerald-950/60 text-emerald-200"
                           : "border-slate-700 text-slate-400"
@@ -426,7 +426,7 @@ export function ModelViewer3DCanvas({
                             />
                             <span className="truncate">{vp.drawingTitle}</span>
                           </span>
-                          <span className="shrink-0 rounded bg-emerald-950 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                          <span className="shrink-0 rounded bg-emerald-950 px-1.5 py-0.5 text-xs font-bold text-emerald-300">
                             断面
                           </span>
                         </label>
@@ -448,7 +448,7 @@ export function ModelViewer3DCanvas({
                             />
                             <span className="truncate">{ps.drawingTitle}</span>
                           </span>
-                          <span className="shrink-0 rounded bg-emerald-950 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                          <span className="shrink-0 rounded bg-emerald-950 px-1.5 py-0.5 text-xs font-bold text-emerald-300">
                             {ps.placement === "sky" ? "上空" : "地中"}
                           </span>
                         </label>
@@ -462,7 +462,7 @@ export function ModelViewer3DCanvas({
         </div>
 
         {showLegend && (
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-semibold text-slate-300 shrink-0">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs font-semibold text-slate-300 shrink-0">
             <span className="inline-flex items-center gap-1 whitespace-nowrap">
               <span className="inline-block h-2 w-2 rounded-sm bg-red-500 border border-red-300" />
               <span>赤: 干渉箇所</span>
@@ -721,7 +721,7 @@ export function ModelViewer3DCanvas({
       />
 
         {/* Compact bottom control guide & stats */}
-        <div className="pointer-events-none absolute bottom-1 left-2 right-2 flex flex-wrap items-center justify-between gap-1 text-[9px] leading-tight">
+        <div className="pointer-events-none absolute bottom-1 left-2 right-2 flex flex-wrap items-center justify-between gap-1 text-xs leading-snug">
           <span className="rounded bg-slate-900/75 text-slate-100 px-1.5 py-0.5 backdrop-blur">
             {commentAddMode
               ? "空間コメント追加ON: モデルまたは干渉箇所をクリック"

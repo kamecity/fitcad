@@ -43,10 +43,10 @@ export function CursorDynamicInputOverlay({
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="pointer-events-auto absolute z-30 flex items-center gap-1.5 rounded-lg border border-sky-500/80 bg-slate-900/95 px-2 py-1 text-[11px] text-slate-100 shadow-2xl backdrop-blur"
+      className="pointer-events-auto absolute z-30 flex items-center gap-1.5 rounded-lg border border-sky-500/80 bg-slate-900/95 px-2 py-1 text-xs text-slate-100 shadow-2xl backdrop-blur"
     >
       <label className="flex items-center gap-1 rounded border border-sky-400 bg-sky-950/90 px-1.5 py-0.5 text-sky-100 ring-1 ring-sky-400/50">
-        <span className="text-[10px] text-sky-200 whitespace-nowrap">{label}</span>
+        <span className="text-xs text-sky-200 whitespace-nowrap">{label}</span>
         <input
           ref={inputRef}
           data-cad-control-input="true"
@@ -68,9 +68,9 @@ export function CursorDynamicInputOverlay({
           }}
           className="w-16 bg-transparent font-mono font-bold text-right text-white focus:outline-none"
         />
-        {unit && <span className="text-[10px] text-sky-300">{unit}</span>}
+        {unit && <span className="text-xs text-sky-300">{unit}</span>}
       </label>
-      <span className="hidden sm:inline text-[10px] text-slate-400 whitespace-nowrap">
+      <span className="hidden sm:inline text-xs text-slate-400 whitespace-nowrap">
         {hint}
       </span>
     </div>

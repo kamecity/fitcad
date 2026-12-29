@@ -293,7 +293,7 @@ export function ManualClient({
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 shadow-xs">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1.5">
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 dark:bg-blue-950 px-2.5 py-0.5 text-[11px] font-bold text-blue-700 dark:text-blue-300">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 dark:bg-blue-950 px-2.5 py-0.5 text-xs font-bold text-blue-700 dark:text-blue-300">
                 <BookOpen className="h-3.5 w-3.5" />
                 <span>{manual.editionNote}</span>
               </div>
@@ -370,7 +370,7 @@ export function ManualClient({
                     <span>{tab.label}</span>
                     {isSearching && (
                       <span
-                        className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-mono ${
+                        className={`ml-0.5 rounded-full px-1.5 py-0.2 text-xs font-mono ${
                           hitCount > 0
                             ? "bg-blue-600 text-white"
                             : "bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400"
@@ -419,7 +419,7 @@ export function ManualClient({
                 <div className="font-bold text-sm text-blue-900 dark:text-blue-200">
                   全5タブ横断検索：{filtered.totalMatches}件ヒット
                 </div>
-                <div className="flex flex-wrap items-center gap-2 text-[11px] text-blue-800 dark:text-blue-300">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-blue-800 dark:text-blue-300">
                   {manual.tabs.map((tab) => {
                     const tabId = tab.id as ManualTabId;
                     const count = filtered.tabMatchCounts[tabId] ?? 0;
@@ -483,7 +483,7 @@ export function ManualClient({
                   <div className="overflow-x-auto fitcad-table-scroll rounded-xl border border-slate-200 dark:border-slate-800">
                     <table className="w-full text-left border-collapse">
                       <thead>
-                        <tr className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
+                        <tr className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
                           <th className="py-2 px-3 whitespace-nowrap">分類</th>
                           <th className="py-2 px-3 whitespace-nowrap">コマンド</th>
                           <th className="py-2 px-3 whitespace-nowrap">キー</th>
@@ -514,7 +514,7 @@ export function ManualClient({
                               <div className="font-medium text-slate-800 dark:text-slate-100">
                                 {tool.guideIdle}
                               </div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              <div className="text-xs text-slate-500 dark:text-slate-400">
                                 {tool.manualSummary}
                               </div>
                             </td>
@@ -559,12 +559,12 @@ export function ManualClient({
                         className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2 space-y-0.5"
                       >
                         <div className="flex items-center gap-1.5">
-                          <kbd className="rounded bg-blue-600 text-white px-1.5 py-0.5 font-mono text-[11px] font-bold">
+                          <kbd className="rounded bg-blue-600 text-white px-1.5 py-0.5 font-mono text-xs font-bold">
                             {item.alias}
                           </kbd>
                           <span className="font-bold">{item.label}</span>
                         </div>
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-xs text-slate-500">
                           {item.description}
                         </div>
                       </div>
@@ -690,7 +690,7 @@ export function ManualClient({
                         className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 space-y-1"
                       >
                         <div className="font-bold">{m.label}</div>
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-xs text-slate-500">
                           {m.note}
                         </div>
                       </div>
@@ -705,7 +705,7 @@ export function ManualClient({
                         className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 space-y-1"
                       >
                         <div className="font-bold">{r.label}</div>
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-xs text-slate-500">
                           {r.permissions}
                         </div>
                       </div>
@@ -720,7 +720,7 @@ export function ManualClient({
                         className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-2.5 py-1 font-medium"
                       >
                         {lang.label}{" "}
-                        <span className="font-mono text-[10px] text-slate-400">
+                        <span className="font-mono text-xs text-slate-400">
                           ({lang.code})
                         </span>
                       </span>
@@ -758,7 +758,7 @@ export function ManualClient({
                   <div className="overflow-x-auto fitcad-table-scroll rounded-xl border border-slate-200 dark:border-slate-800">
                     <table className="w-full text-left border-collapse">
                       <thead>
-                        <tr className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
+                        <tr className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
                           <th className="py-2.5 px-3 whitespace-nowrap">分類</th>
                           <th className="py-2.5 px-3 whitespace-nowrap">コマンド</th>
                           <th className="py-2.5 px-3 whitespace-nowrap">キー</th>
@@ -789,7 +789,7 @@ export function ManualClient({
                               <div className="font-medium text-slate-800 dark:text-slate-100">
                                 {tool.guideIdle}
                               </div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              <div className="text-xs text-slate-500 dark:text-slate-400">
                                 {tool.manualSummary}
                               </div>
                             </td>
@@ -818,7 +818,7 @@ export function ManualClient({
                       <Printer className="h-4 w-4 text-blue-600" />
                       <span>印刷とPDFと出力仕様</span>
                     </h3>
-                    <div className="space-y-2 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                    <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                       <div>
                         <b>対応用紙:</b>{" "}
                         {manual.supportedPapers
@@ -846,7 +846,7 @@ export function ManualClient({
                           <div className="font-mono font-bold text-blue-700 dark:text-blue-300">
                             {fmt.ext}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          <div className="text-xs text-slate-500 dark:text-slate-400">
                             {fmt.spec}
                           </div>
                         </div>
@@ -867,12 +867,12 @@ export function ManualClient({
                         className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2 space-y-0.5"
                       >
                         <div className="flex items-center gap-1.5">
-                          <kbd className="rounded bg-blue-600 text-white px-1.5 py-0.5 font-mono text-[11px] font-bold">
+                          <kbd className="rounded bg-blue-600 text-white px-1.5 py-0.5 font-mono text-xs font-bold">
                             {item.alias}
                           </kbd>
                           <span className="font-bold">{item.label}</span>
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
                           {item.description}
                         </div>
                       </div>
@@ -881,7 +881,7 @@ export function ManualClient({
                   <div className="overflow-x-auto fitcad-table-scroll rounded-xl border border-slate-200 dark:border-slate-800">
                     <table className="w-full text-left border-collapse">
                       <thead>
-                        <tr className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
+                        <tr className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
                           <th className="py-2 px-3 whitespace-nowrap">操作 / キー</th>
                           <th className="py-2 px-3 whitespace-nowrap">対象</th>
                           <th className="py-2 px-3">動作内容</th>
@@ -914,7 +914,7 @@ export function ManualClient({
                 <div className="overflow-x-auto fitcad-table-scroll rounded-xl border border-slate-200 dark:border-slate-800">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
+                      <tr className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
                         <th className="py-2.5 px-3 w-24">形式</th>
                         <th className="py-2.5 px-3">対応仕様と互換性</th>
                       </tr>
@@ -960,7 +960,7 @@ export function ManualClient({
                           <div className="font-bold">
                             {m.label}（倍率 {m.scale} / {m.minPx}px〜{m.maxPx}px）
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          <div className="text-xs text-slate-500 dark:text-slate-400">
                             {m.note}
                           </div>
                         </div>
@@ -978,12 +978,12 @@ export function ManualClient({
                         >
                           <div className="space-y-0.5">
                             <div className="font-bold">{r.label}</div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            <div className="text-xs text-slate-500 dark:text-slate-400">
                               {r.permissions}
                             </div>
                           </div>
                           <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                            className={`rounded-full px-2 py-0.5 text-xs font-bold shrink-0 ${
                               r.billable
                                 ? "bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
                                 : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
@@ -1008,7 +1008,7 @@ export function ManualClient({
                         className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 font-medium"
                       >
                         {lang.label}{" "}
-                        <span className="font-mono text-[10px] text-slate-400">
+                        <span className="font-mono text-xs text-slate-400">
                           ({lang.code})
                         </span>
                       </span>

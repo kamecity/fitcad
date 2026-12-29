@@ -915,7 +915,7 @@ export function PublicQrViewerClient({
             <MessageSquare className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">コメント</span>
             {unresolvedCount > 0 && (
-              <span className="rounded-full bg-rose-600 text-white px-1.5 text-[10px] font-extrabold">
+              <span className="rounded-full bg-rose-600 text-white px-1.5 text-xs font-extrabold">
                 {unresolvedCount}
               </span>
             )}
@@ -983,7 +983,7 @@ export function PublicQrViewerClient({
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="font-semibold text-[11px] text-slate-500">
+                  <div className="font-semibold text-xs text-slate-500">
                     言語とテーマ
                   </div>
                   <div className="flex flex-col gap-2">
@@ -992,7 +992,7 @@ export function PublicQrViewerClient({
                 </div>
 
                 <div className="space-y-1 pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <div className="font-semibold text-[11px] text-slate-500">
+                  <div className="font-semibold text-xs text-slate-500">
                     コメント表示
                   </div>
                   <div className="grid grid-cols-3 gap-1">
@@ -1020,7 +1020,7 @@ export function PublicQrViewerClient({
                 </div>
 
                 <div className="space-y-1 pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <div className="font-semibold text-[11px] text-slate-500">
+                  <div className="font-semibold text-xs text-slate-500">
                     サブツール配置
                   </div>
                   <div className="grid grid-cols-2 gap-1">
@@ -1052,7 +1052,7 @@ export function PublicQrViewerClient({
                 </div>
 
                 <div className="space-y-1">
-                  <div className="font-semibold text-[11px] text-slate-500">
+                  <div className="font-semibold text-xs text-slate-500">
                     操作モード
                   </div>
                   <div className="grid grid-cols-2 gap-1">
@@ -1102,7 +1102,7 @@ export function PublicQrViewerClient({
       </header>
 
       {notice && (
-        <div className="shrink-0 bg-blue-50 dark:bg-blue-950/60 border-b border-blue-200 dark:border-blue-900 px-4 py-1 text-[11px] text-blue-800 dark:text-blue-200 flex items-center justify-between">
+        <div className="shrink-0 bg-blue-50 dark:bg-blue-950/60 border-b border-blue-200 dark:border-blue-900 px-4 py-1 text-xs text-blue-800 dark:text-blue-200 flex items-center justify-between">
           <span>{notice}</span>
           <button
             type="button"
@@ -1340,7 +1340,7 @@ export function PublicQrViewerClient({
               } z-30 w-56 border-slate-200 dark:border-slate-800 bg-white/98 dark:bg-slate-900/98 backdrop-blur shadow-xl p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] overflow-y-auto fitcad-table-scroll space-y-1 text-xs select-auto`}
             >
               <div className="flex items-center justify-between mb-1">
-                <div className="font-bold text-[11px] text-slate-500 uppercase tracking-wider">
+                <div className="font-bold text-xs text-slate-500 uppercase tracking-wider">
                   レイヤー ({doc.layers.length})
                 </div>
                 <button

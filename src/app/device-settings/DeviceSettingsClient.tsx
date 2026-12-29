@@ -286,7 +286,7 @@ export function DeviceSettingsClient({
                           <DeviceIcon kind={kind} />
                           <span>{DEVICE_KIND_LABELS[kind]}</span>
                           {isCurrent && (
-                            <span className="rounded-full bg-blue-600 text-white px-2 py-0.5 text-[10px] font-bold">
+                            <span className="rounded-full bg-blue-600 text-white px-2 py-0.5 text-xs font-bold">
                               使用中
                             </span>
                           )}
@@ -309,7 +309,7 @@ export function DeviceSettingsClient({
                         <div className="font-bold text-sm text-slate-900 dark:text-slate-100">
                           {row.label}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                           {row.description}
                         </div>
                       </td>
@@ -330,7 +330,7 @@ export function DeviceSettingsClient({
                             className="h-4 w-4 rounded border-slate-300 accent-blue-600 cursor-pointer"
                           />
                           <span
-                            className={`text-[10px] font-bold ${
+                            className={`text-xs font-bold ${
                               isLinked
                                 ? "text-blue-700 dark:text-blue-300"
                                 : "text-slate-400"
@@ -463,7 +463,7 @@ export function DeviceSettingsClient({
           </div>
         </section>
 
-        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+        <p className="text-xs text-slate-500 dark:text-slate-400">
           ※どの端末から開いても PC / タブレット / スマホの全3枠を編集・保存できます。表示言語や出力時の既定用紙サイズ・縮尺は「契約設定」画面で管理します。
         </p>
       </main>

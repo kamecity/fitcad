@@ -3377,4 +3377,65 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(clashSrc27.includes("干渉 ({clashes.length})"), "Clash check result tab must be preserved");
 }
 
+// 28. UI minimum font size >= 12px (text-xs) across src/
+{
+  const srcRoot28 = path.join(process.cwd(), "src");
+  const uiFiles28: string[] = [];
+  const walk28 = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk28(full);
+      else if (/\.(tsx?|css)$/.test(entry.name)) uiFiles28.push(full);
+    }
+  };
+  walk28(srcRoot28);
+
+  const sub12ClassHits: string[] = [];
+  const sub12CssHits: string[] = [];
+
+  for (const file of uiFiles28) {
+    const text = fs.readFileSync(file, "utf8");
+    const rel = path.relative(process.cwd(), file);
+
+    for (const m of text.matchAll(/text-\[(\d+(?:\.\d+)?)(px|rem|em)\]/g)) {
+      const val = parseFloat(m[1]);
+      const px = m[2] === "px" ? val : val * 16;
+      if (px < 12) {
+        sub12ClassHits.push(`${rel}: ${m[0]}`);
+      }
+    }
+
+    for (const m of text.matchAll(/font-size\s*:\s*['"]?(\d+(?:\.\d+)?)(px|rem|em)/gi)) {
+      const val = parseFloat(m[1]);
+      const px = m[2].toLowerCase() === "px" ? val : val * 16;
+      if (px < 12) {
+        sub12CssHits.push(`${rel}: ${m[0]}`);
+      }
+    }
+  }
+
+  assert.equal(
+    sub12ClassHits.length,
+    0,
+    `Found sub-12px Tailwind font classes in src/:\n${sub12ClassHits.slice(0, 20).join("\n")}`
+  );
+  assert.equal(
+    sub12CssHits.length,
+    0,
+    `Found sub-12px CSS font-size declarations in src/:\n${sub12CssHits.slice(0, 20).join("\n")}`
+  );
+
+  const globalsCss28 = fs.readFileSync(path.join(srcRoot28, "app/globals.css"), "utf8");
+  assert.ok(
+    globalsCss28.includes("font-size: var(--fitcad-font-scale, 100%)"),
+    "globals.css must preserve 5-stage --fitcad-font-scale root rule"
+  );
+
+  const clashSrc28 = fs.readFileSync(path.join(srcRoot28, "app/clash-check/ClashCheckClient.tsx"), "utf8");
+  assert.ok(clashSrc28.includes("lg:w-[220px]"), "3D model left pane slim width must be preserved");
+  assert.ok(clashSrc28.includes("lg:w-[240px]"), "3D model right pane slim width must be preserved");
+  assert.ok(clashSrc28.includes("h-[100dvh]"), "3D model viewport h-[100dvh] invariant must be preserved");
+  assert.ok(clashSrc28.includes("flex-1 min-h-0"), "3D model flex-1 min-h-0 invariant must be preserved");
+}
+
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

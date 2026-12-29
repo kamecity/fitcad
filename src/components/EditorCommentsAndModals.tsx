@@ -173,7 +173,7 @@ export function CanvasCommentPinsOverlay({
             }`}
           >
             <span
-              className={`inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full text-[11px] font-extrabold shadow-lg border-2 text-white border-white ${meta.dotClass} ${
+              className={`inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full text-xs font-extrabold shadow-lg border-2 text-white border-white ${meta.dotClass} ${
                 isHighlighted
                   ? "ring-4 ring-amber-300 dark:ring-amber-400"
                   : ""
@@ -246,13 +246,13 @@ export function NewPinCommentDialog({
             <MapPin className="h-4 w-4 text-rose-600" />
             <span>ピン留めコメントを追加</span>
           </div>
-          <span className="font-mono text-[11px] text-slate-500">
+          <span className="font-mono text-xs text-slate-500">
             X:{Math.round(point.x)} / Y:{Math.round(point.y)} mm
           </span>
         </div>
 
         {!isGuestViewer && authenticatedAuthorLabel && (
-          <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+          <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs text-slate-600 dark:text-slate-300">
             投稿者表示（自動セット）:{" "}
             <b className="text-slate-900 dark:text-white">
               {authenticatedAuthorLabel}
@@ -264,7 +264,7 @@ export function NewPinCommentDialog({
           <div className="space-y-1.5">
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
                   表示名（任意）
                 </label>
                 <input
@@ -278,7 +278,7 @@ export function NewPinCommentDialog({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
                   肩書（任意）
                 </label>
                 <input
@@ -292,7 +292,7 @@ export function NewPinCommentDialog({
                 />
               </div>
             </div>
-            <p className="text-[10px] text-slate-500">
+            <p className="text-xs text-slate-500">
               空欄のまま送信すると「匿名」として表示されます。入力した名前は次回以降自動入力されます。
             </p>
           </div>
@@ -482,7 +482,7 @@ export function CommentsListDrawer({
         <div className="flex items-center gap-1.5 font-bold text-sm">
           <MessageSquare className="h-4 w-4 text-rose-600" />
           <span>コメント一覧</span>
-          <span className="rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 px-2 py-0.5 text-[10px]">
+          <span className="rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 px-2 py-0.5 text-xs">
             要対応 {unresolvedCount}
           </span>
         </div>
@@ -505,7 +505,7 @@ export function CommentsListDrawer({
               data-testid="comments-drawer-pin-add-btn"
               aria-pressed={pinAddMode}
               onClick={onTogglePinAddMode}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
                 pinAddMode
                   ? "border-rose-600 bg-rose-600 text-white shadow-xs"
                   : "border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50"
@@ -519,7 +519,7 @@ export function CommentsListDrawer({
           {onChangeCommentDisplayMode && commentDisplayMode && (
             <div
               data-testid="comment-display-mode-group"
-              className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-[10px] font-bold"
+              className="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-xs font-bold"
             >
               {(
                 [
@@ -552,7 +552,7 @@ export function CommentsListDrawer({
       )}
 
       {!guestMode && commentDisplayMode !== "none" && (
-        <div className="shrink-0 px-3 py-1 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-[10px] text-slate-500 dark:text-slate-400">
+        <div className="shrink-0 px-3 py-1 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
           {isProtected
             ? "保護中の図面のため既存ピンの移動は無効です（コメント追加と返信は可能）"
             : "ピン先端が実座標です。ドラッグで位置を微調整できます"}
@@ -567,7 +567,7 @@ export function CommentsListDrawer({
             type="button"
             data-testid={`comments-filter-${tab.key}`}
             onClick={() => onChangeFilterMode(tab.key)}
-            className={`rounded-lg py-1.5 px-1 text-[10px] font-bold transition truncate ${
+            className={`rounded-lg py-1.5 px-1 text-xs font-bold transition truncate ${
               filterMode === tab.key
                 ? `${tab.activeClass} shadow-xs`
                 : "bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
@@ -579,7 +579,7 @@ export function CommentsListDrawer({
       </div>
 
       {!guestMode && authenticatedAuthorLabel && (
-        <div className="shrink-0 px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-[10px] text-slate-500">
+        <div className="shrink-0 px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs text-slate-500">
           投稿者表示（自動セット）:{" "}
           <b className="text-slate-800 dark:text-slate-100">
             {authenticatedAuthorLabel}
@@ -589,7 +589,7 @@ export function CommentsListDrawer({
 
       {guestMode && canComment && (
         <div className="shrink-0 px-3 py-2 border-b border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 space-y-1.5">
-          <div className="text-[10px] font-bold text-amber-800 dark:text-amber-300">
+          <div className="text-xs font-bold text-amber-800 dark:text-amber-300">
             返信時の表示名（任意 / 空欄時は「匿名」と表示）
           </div>
           <div className="grid grid-cols-2 gap-1.5">
@@ -600,7 +600,7 @@ export function CommentsListDrawer({
               value={guestReplyName}
               onChange={(e) => setGuestReplyNameOverride(e.target.value)}
               placeholder="例: 施工組 施工太郎"
-              className="w-full rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-800 px-2 py-1 text-[11px]"
+              className="w-full rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-800 px-2 py-1 text-xs"
             />
             <input
               type="text"
@@ -609,7 +609,7 @@ export function CommentsListDrawer({
               value={guestReplyTitle}
               onChange={(e) => setGuestReplyTitleOverride(e.target.value)}
               placeholder="肩書（任意）"
-              className="w-full rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-800 px-2 py-1 text-[11px]"
+              className="w-full rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-800 px-2 py-1 text-xs"
             />
           </div>
         </div>
@@ -649,23 +649,23 @@ export function CommentsListDrawer({
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                     <span
-                      className={`shrink-0 inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full text-[11px] font-extrabold text-white ${meta.dotClass}`}
+                      className={`shrink-0 inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full text-xs font-extrabold text-white ${meta.dotClass}`}
                     >
                       #{c.pinNo}
                     </span>
                     <span
                       data-testid={`comment-status-badge-${c.pinNo}`}
-                      className={`shrink-0 inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-bold ${meta.badgeClass}`}
+                      className={`shrink-0 inline-flex items-center rounded border px-1.5 py-0.5 text-xs font-bold ${meta.badgeClass}`}
                     >
                       {meta.shortLabel}
                     </span>
                     <span className="font-bold truncate">{c.authorName}</span>
                     {c.isGuestAuthor && (
-                      <span className="rounded bg-slate-200 dark:bg-slate-700 px-1 py-0.5 text-[9px] font-semibold text-slate-600 dark:text-slate-300">
+                      <span className="rounded bg-slate-200 dark:bg-slate-700 px-1 py-0.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
                         ゲスト
                       </span>
                     )}
-                    <span className="text-[10px] text-slate-400 shrink-0">
+                    <span className="text-xs text-slate-400 shrink-0">
                       {new Date(c.createdAt).toLocaleString("ja-JP", {
                         month: "numeric",
                         day: "numeric",
@@ -696,7 +696,7 @@ export function CommentsListDrawer({
                               setBusyId(null);
                             }
                           }}
-                          className={`inline-flex items-center gap-0.5 rounded px-2 py-0.5 text-[10px] font-bold border ${
+                          className={`inline-flex items-center gap-0.5 rounded px-2 py-0.5 text-xs font-bold border ${
                             c.status !== "RESOLVED"
                               ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100"
                               : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100"
@@ -748,7 +748,7 @@ export function CommentsListDrawer({
                   {c.body}
                 </p>
 
-                <div className="text-[10px] font-mono text-slate-400 flex items-center justify-between">
+                <div className="text-xs font-mono text-slate-400 flex items-center justify-between">
                   <span>
                     座標 X:{Math.round(c.worldX)} / Y:{Math.round(c.worldY)} mm
                   </span>
@@ -773,13 +773,13 @@ export function CommentsListDrawer({
                         key={r.id}
                         className="rounded-lg bg-slate-50 dark:bg-slate-950/70 px-2.5 py-1.5"
                       >
-                        <div className="flex items-center justify-between text-[10px] text-slate-500">
+                        <div className="flex items-center justify-between text-xs text-slate-500">
                           <span className="inline-flex items-center gap-1">
                             <b className="text-slate-700 dark:text-slate-200">
                               {r.authorName}
                             </b>
                             {r.isGuestAuthor && (
-                              <span className="rounded bg-slate-200 dark:bg-slate-700 px-1 py-0.2 text-[9px]">
+                              <span className="rounded bg-slate-200 dark:bg-slate-700 px-1 py-0.2 text-xs">
                                 ゲスト
                               </span>
                             )}
@@ -834,7 +834,7 @@ export function CommentsListDrawer({
                         }))
                       }
                       placeholder="返信を入力（送信で「回答あり」に自動切替）"
-                      className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-[11px]"
+                      className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs"
                     />
                     <button
                       type="submit"
@@ -965,7 +965,7 @@ export function InEditorDrawingSwitcher({
         className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 px-2.5 py-1 text-left transition max-w-[340px]"
         title="クリックして同じプロジェクトまたは別プロジェクトの図面へ即座に切り替え"
       >
-        <span className="rounded bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-slate-200 shrink-0 max-w-[96px] truncate">
+        <span className="rounded bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 text-xs font-semibold text-slate-700 dark:text-slate-200 shrink-0 max-w-[96px] truncate">
           {currentProject.name}
         </span>
         <span className="font-mono font-bold text-blue-700 dark:text-blue-300 shrink-0">
@@ -976,7 +976,7 @@ export function InEditorDrawingSwitcher({
           <span
             data-testid="editor-protected-badge"
             title="保護中（編集と削除はロックされています）"
-            className="inline-flex items-center gap-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-[10px] font-bold shrink-0"
+            className="inline-flex items-center gap-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-xs font-bold shrink-0"
           >
             <Lock className="h-2.5 w-2.5" />
             <span>保護</span>
@@ -1007,12 +1007,12 @@ export function InEditorDrawingSwitcher({
           <div className="max-h-80 overflow-y-auto fitcad-table-scroll p-2 space-y-3">
             {/* Same Project Prioritized */}
             <div>
-              <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300 flex items-center gap-1">
+              <div className="px-2 py-1 text-xs font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300 flex items-center gap-1">
                 <Briefcase className="h-3 w-3" />
                 <span>現在のプロジェクト: {currentProject.name}</span>
               </div>
               {sameProjectDrawings.length === 0 ? (
-                <div className="px-2 py-2 text-[11px] text-slate-400">
+                <div className="px-2 py-2 text-xs text-slate-400">
                   該当する図面がありません
                 </div>
               ) : (
@@ -1041,14 +1041,14 @@ export function InEditorDrawingSwitcher({
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 truncate">
-                            <span className="font-mono text-[11px] shrink-0">
+                            <span className="font-mono text-xs shrink-0">
                               [{d.drawingNumber}]
                             </span>
                             <span className="truncate">{d.title}</span>
                           </div>
                           {folderName && (
                             <div
-                              className={`text-[10px] truncate ${
+                              className={`text-xs truncate ${
                                 isCurrent ? "text-blue-100" : "text-slate-400"
                               }`}
                             >
@@ -1057,7 +1057,7 @@ export function InEditorDrawingSwitcher({
                           )}
                         </div>
                         <span
-                          className={`text-[10px] shrink-0 ${
+                          className={`text-xs shrink-0 ${
                             isCurrent ? "text-blue-100" : "text-amber-700 dark:text-amber-300"
                           }`}
                         >
@@ -1076,7 +1076,7 @@ export function InEditorDrawingSwitcher({
                 key={group.projectId}
                 className="border-t border-slate-200 dark:border-slate-800 pt-2"
               >
-                <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <div className="px-2 py-1 text-xs font-bold uppercase tracking-wider text-slate-500">
                   他プロジェクト: {group.projectName}
                 </div>
                 <div className="space-y-0.5">
@@ -1097,7 +1097,7 @@ export function InEditorDrawingSwitcher({
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 truncate">
-                            <span className="font-mono text-[11px] text-blue-600 dark:text-blue-400 shrink-0">
+                            <span className="font-mono text-xs text-blue-600 dark:text-blue-400 shrink-0">
                               [{d.drawingNumber}]
                             </span>
                             <span className="font-medium truncate">
@@ -1105,12 +1105,12 @@ export function InEditorDrawingSwitcher({
                             </span>
                           </div>
                           {folderName && (
-                            <div className="text-[10px] text-slate-400 truncate">
+                            <div className="text-xs text-slate-400 truncate">
                               📁 {folderName}
                             </div>
                           )}
                         </div>
-                        <span className="text-[10px] text-amber-700 dark:text-amber-300 shrink-0">
+                        <span className="text-xs text-amber-700 dark:text-amber-300 shrink-0">
                           {d.isProtected ? "保護" : ""}
                         </span>
                       </button>
@@ -1213,7 +1213,7 @@ export function EditorJwwExportDialog({
           <h2 className="font-bold text-base">
             JWW形式ダウンロード設定 — [{drawingNumber}] {title}
           </h2>
-          <p className="text-[11px] text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-500 mt-0.5">
             マイページ（個人設定）の既定値（{defaultPaperSize} / {defaultScale}
             ）を初期表示しています。その場限りで用紙サイズと縮尺を変更して出力できます。
           </p>

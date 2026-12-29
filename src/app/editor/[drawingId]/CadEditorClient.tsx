@@ -4773,7 +4773,7 @@ export function CadEditorClient({
         <div className="flex flex-wrap items-center gap-1.5">
           {ownershipKind !== "OWNER" && (
             <span
-              className={`rounded px-2 py-1 text-[10px] font-bold border ${
+              className={`rounded px-2 py-1 text-xs font-bold border ${
                 ownershipKind === "REFERENCE"
                   ? "border-purple-300 bg-purple-50 text-purple-700 dark:border-purple-800 dark:bg-purple-950/60 dark:text-purple-300"
                   : ownershipKind === "SYNCED"
@@ -4820,7 +4820,7 @@ export function CadEditorClient({
             <MessageSquare className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">コメント</span>
             {openCommentsCount > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 sm:static sm:top-auto sm:right-auto min-w-[16px] h-4 inline-flex items-center justify-center rounded-full bg-rose-600 text-white px-1 sm:px-1.5 text-[10px] font-extrabold leading-none">
+              <span className="absolute -top-1.5 -right-1.5 sm:static sm:top-auto sm:right-auto min-w-[16px] h-4 inline-flex items-center justify-center rounded-full bg-rose-600 text-white px-1 sm:px-1.5 text-xs font-extrabold leading-none">
                 {openCommentsCount}
               </span>
             )}
@@ -4979,7 +4979,7 @@ export function CadEditorClient({
                 </div>
 
                 <div className="space-y-1">
-                  <div className="font-semibold text-[11px] text-slate-500">
+                  <div className="font-semibold text-xs text-slate-500">
                     メインツールバー配置
                   </div>
                   <div className="grid grid-cols-3 gap-1">
@@ -5013,7 +5013,7 @@ export function CadEditorClient({
                 </div>
 
                 <div className="space-y-1">
-                  <div className="font-semibold text-[11px] text-slate-500">
+                  <div className="font-semibold text-xs text-slate-500">
                     サブツール配置
                   </div>
                   <div className="grid grid-cols-2 gap-1">
@@ -5046,7 +5046,7 @@ export function CadEditorClient({
                 </div>
 
                 <div className="space-y-1">
-                  <div className="font-semibold text-[11px] text-slate-500">
+                  <div className="font-semibold text-xs text-slate-500">
                     サブツール表示方式
                   </div>
                   <div className="grid grid-cols-2 gap-1">
@@ -5079,7 +5079,7 @@ export function CadEditorClient({
                 </div>
 
                 <div className="space-y-1 pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <div className="font-semibold text-[11px] text-slate-500">
+                  <div className="font-semibold text-xs text-slate-500">
                     操作モード
                   </div>
                   <div className="grid grid-cols-2 gap-1">
@@ -5115,9 +5115,9 @@ export function CadEditorClient({
       {!isViewMode && isJwwStyle && (
         <div
           data-testid="jww-style-control-bar"
-          className="shrink-0 border-b border-indigo-200 dark:border-indigo-900 bg-indigo-50/90 dark:bg-indigo-950/60 px-3 py-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]"
+          className="shrink-0 border-b border-indigo-200 dark:border-indigo-900 bg-indigo-50/90 dark:bg-indigo-950/60 px-3 py-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs"
         >
-          <span className="rounded bg-indigo-600 text-white px-2 py-0.5 font-bold text-[10px]">
+          <span className="rounded bg-indigo-600 text-white px-2 py-0.5 font-bold text-xs">
             JWWスタイル
           </span>
           <div className="inline-flex items-center gap-1">
@@ -6072,7 +6072,7 @@ export function CadEditorClient({
                 left: "26px",
                 top: "26px",
               }}
-              className="pointer-events-none absolute z-30 flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/95 px-2 py-1 text-[11px] text-slate-100 shadow-xl backdrop-blur"
+              className="pointer-events-none absolute z-30 flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/95 px-2 py-1 text-xs text-slate-100 shadow-xl backdrop-blur"
             >
               <label
                 className={`flex items-center gap-1 rounded px-1.5 py-0.5 border ${
@@ -6081,7 +6081,7 @@ export function CadEditorClient({
                     : "border-slate-700 bg-slate-800/90 text-slate-300"
                 }`}
               >
-                <span className="text-[10px] text-slate-400">距離</span>
+                <span className="text-xs text-slate-400">距離</span>
                 <input
                   ref={dynDistInputRef}
                   data-cad-control-input="true"
@@ -6113,7 +6113,7 @@ export function CadEditorClient({
                   }}
                   className="w-16 bg-transparent font-mono font-bold text-right focus:outline-none"
                 />
-                <span className="text-[10px] text-slate-400">
+                <span className="text-xs text-slate-400">
                   mm{dynDistLocked ? "🔒" : ""}
                 </span>
               </label>
@@ -6125,7 +6125,7 @@ export function CadEditorClient({
                     : "border-slate-700 bg-slate-800/90 text-slate-300"
                 }`}
               >
-                <span className="text-[10px] text-slate-400">角度</span>
+                <span className="text-xs text-slate-400">角度</span>
                 <input
                   ref={dynAngleInputRef}
                   data-cad-control-input="true"
@@ -6157,12 +6157,12 @@ export function CadEditorClient({
                   }}
                   className="w-12 bg-transparent font-mono font-bold text-right focus:outline-none"
                 />
-                <span className="text-[10px] text-slate-400">
+                <span className="text-xs text-slate-400">
                   °{dynAngleLocked ? "🔒" : ""}
                 </span>
               </label>
 
-              <span className="hidden sm:inline text-[10px] text-slate-400 pl-0.5">
+              <span className="hidden sm:inline text-xs text-slate-400 pl-0.5">
                 Tab:切替
               </span>
             </div>
@@ -6279,7 +6279,7 @@ export function CadEditorClient({
                     subtoolPos === "left"
                       ? "rounded-r-lg border border-l-0"
                       : "rounded-l-lg border border-r-0"
-                  } px-2 py-2 text-[11px] font-bold shadow-md transition [writing-mode:vertical-rl] ${
+                  } px-2 py-2 text-xs font-bold shadow-md transition [writing-mode:vertical-rl] ${
                     active
                       ? "border-blue-600 bg-blue-600 text-white"
                       : "border-slate-300 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -6347,7 +6347,7 @@ export function CadEditorClient({
                 <div
                   className={`flex-1 grid ${
                     isViewMode ? "grid-cols-1 px-3 text-left" : "grid-cols-4"
-                  } font-bold text-[11px]`}
+                  } font-bold text-xs`}
                 >
                   {(isViewMode
                     ? ([["layers", "レイヤー表示切替（閲覧モード）"]] as const)
@@ -6387,7 +6387,7 @@ export function CadEditorClient({
             {rightTab === "layers" && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-[11px] text-slate-600 dark:text-slate-300">
+                  <span className="font-bold text-xs text-slate-600 dark:text-slate-300">
                     レイヤー一覧 ({doc.layers.length})
                   </span>
                   {!isViewMode && (
@@ -6417,7 +6417,7 @@ export function CadEditorClient({
                         ],
                       }));
                     }}
-                    className="rounded bg-blue-600 hover:bg-blue-700 text-white px-2 py-0.5 text-[11px] font-bold"
+                    className="rounded bg-blue-600 hover:bg-blue-700 text-white px-2 py-0.5 text-xs font-bold"
                   >
                     + 追加
                   </button>
@@ -6469,7 +6469,7 @@ export function CadEditorClient({
                               }}
                               className="h-3.5 w-3.5 rounded-xs cursor-pointer border-0 p-0"
                             />
-                            <span className="rounded bg-slate-100 dark:bg-slate-800 px-1 text-[9px] font-mono text-slate-600 dark:text-slate-300">
+                            <span className="rounded bg-slate-100 dark:bg-slate-800 px-1 text-xs font-mono text-slate-600 dark:text-slate-300">
                               {lineChipLabel}
                             </span>
                           </label>
@@ -6572,7 +6572,7 @@ export function CadEditorClient({
 
                         {/* クリック展開メニュー内に線種変更・名称変更・削除を収納 */}
                         {!isViewMode && menuOpen && (
-                          <div className="flex items-center justify-between gap-1.5 border-t border-slate-200/70 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-2 py-1.5 text-[11px]">
+                          <div className="flex items-center justify-between gap-1.5 border-t border-slate-200/70 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-2 py-1.5 text-xs">
                             <select
                               value={layer.lineStyle}
                               onChange={(e) => {
@@ -6586,7 +6586,7 @@ export function CadEditorClient({
                                   ),
                                 }));
                               }}
-                              className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                              className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-xs"
                             >
                               <option value="solid">実線</option>
                               <option value="dashed">破線</option>
@@ -6652,14 +6652,14 @@ export function CadEditorClient({
                 {/* Copy selected elements to same or another layer (Edit mode only) */}
                 {!isViewMode && (
                 <div className="border-t border-slate-200 dark:border-slate-800 pt-2.5 space-y-1.5">
-                  <div className="font-bold text-[11px]">
+                  <div className="font-bold text-xs">
                     選択要素の同一/別レイヤーコピー ({selectedIds.size}件)
                   </div>
                   <div className="flex gap-1.5">
                     <select
                       value={copyTargetLayerId}
                       onChange={(e) => setCopyTargetLayerId(e.target.value)}
-                      className="flex-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[11px]"
+                      className="flex-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs"
                     >
                       {doc.layers.map((l: CadLayer) => (
                         <option key={l.id} value={l.id}>
@@ -6671,7 +6671,7 @@ export function CadEditorClient({
                       type="button"
                       disabled={selectedIds.size === 0}
                       onClick={handleCopySelectedToLayer}
-                      className="rounded bg-slate-800 text-white px-2.5 py-1 text-[11px] font-bold disabled:opacity-40"
+                      className="rounded bg-slate-800 text-white px-2.5 py-1 text-xs font-bold disabled:opacity-40"
                     >
                       コピー
                     </button>
@@ -6708,7 +6708,7 @@ export function CadEditorClient({
                           : "#2563eb";
                       return (
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-slate-500 truncate">
+                          <span className="text-xs text-slate-500 truncate">
                             現在:{" "}
                             <b>
                               {chosen.length === 0
@@ -6750,7 +6750,7 @@ export function CadEditorClient({
                                   ),
                                 }));
                               }}
-                              className="rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-[10px] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+                              className="rounded border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
                             >
                               ByLayerに戻す
                             </button>
@@ -7000,7 +7000,7 @@ export function CadEditorClient({
                   </label>
 
                   {doc.titleBlock.qrEmbed?.enabled && (
-                    <div className="space-y-2 text-[11px]">
+                    <div className="space-y-2 text-xs">
                       <div>
                         <label className="block mb-0.5 text-slate-600 dark:text-slate-300">
                           対象QRリンク
@@ -7122,7 +7122,7 @@ export function CadEditorClient({
                   )}
                 </div>
 
-                <div className="rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/30 p-2.5 space-y-1.5 text-[11px]">
+                <div className="rounded-lg border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/30 p-2.5 space-y-1.5 text-xs">
                   <div className="flex items-center justify-between font-bold text-blue-800 dark:text-blue-300">
                     <span>下端帯状表題欄 動的データ連動中</span>
                     <Link
@@ -7356,7 +7356,7 @@ export function CadEditorClient({
       {/* Bottom Canvas Status Bar (Wraps cleanly on narrow screens / max font scale; shrinks central canvas via flex-1 min-h-0) */}
       <footer
         data-testid="editor-bottom-status-bar"
-        className="shrink-0 min-h-8 py-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] border-t border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100 px-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]"
+        className="shrink-0 min-h-8 py-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] border-t border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100 px-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs"
       >
         <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
           {!isViewMode && (
@@ -7366,7 +7366,7 @@ export function CadEditorClient({
                 data-testid="editor-snap-toggle"
                 aria-pressed={snapEnabled}
                 onClick={() => setSnapEnabled((v) => !v)}
-                className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-bold transition ${
+                className={`shrink-0 rounded px-2 py-0.5 text-xs font-bold transition ${
                   snapEnabled
                     ? "bg-emerald-600 text-white"
                     : "bg-slate-700 text-slate-300 hover:bg-slate-600"
@@ -7380,7 +7380,7 @@ export function CadEditorClient({
                 data-testid="editor-ortho-toggle"
                 aria-pressed={orthoToggle}
                 onClick={() => setOrthoToggle((v) => !v)}
-                className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-bold transition ${
+                className={`shrink-0 rounded px-2 py-0.5 text-xs font-bold transition ${
                   orthoToggle
                     ? "bg-blue-600 text-white"
                     : "bg-slate-700 text-slate-300 hover:bg-slate-600"
@@ -7403,7 +7403,7 @@ export function CadEditorClient({
                     },
                   }))
                 }
-                className={`shrink-0 inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-bold transition ${
+                className={`shrink-0 inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-bold transition ${
                   doc.titleBlock.enabled
                     ? "bg-indigo-600 text-white"
                     : "bg-slate-700 text-slate-300 hover:bg-slate-600"
@@ -7421,7 +7421,7 @@ export function CadEditorClient({
                   setAwaitingCopyBasePoint(true);
                   setStatusNotice("コピー基準点をクリックしてください。");
                 }}
-                className="shrink-0 rounded border border-slate-600 bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[11px] font-semibold text-slate-100 disabled:opacity-40"
+                className="shrink-0 rounded border border-slate-600 bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-xs font-semibold text-slate-100 disabled:opacity-40"
                 title="選択図形を基準点指定でコピー"
               >
                 基準点コピー
@@ -7430,7 +7430,7 @@ export function CadEditorClient({
                 <button
                   type="button"
                   onClick={() => setTool("pasteBase")}
-                  className="shrink-0 rounded bg-amber-500 text-white px-2 py-0.5 text-[11px] font-bold"
+                  className="shrink-0 rounded bg-amber-500 text-white px-2 py-0.5 text-xs font-bold"
                 >
                   基準点貼付 ({clipboard.entities.length})
                 </button>
@@ -7885,12 +7885,12 @@ export function CadEditorClient({
                     }
                   }}
                   placeholder="数値 例:3600 / @1200,0"
-                  className="w-36 rounded border border-slate-600 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+                  className="w-36 rounded border border-slate-600 bg-slate-950 px-1.5 py-0.5 font-mono text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
                 />
                 <button
                   type="button"
                   onClick={() => executeNumericInput(numericBuffer)}
-                  className="rounded bg-slate-700 hover:bg-slate-600 text-white px-1.5 py-0.5 text-[10px] font-bold"
+                  className="rounded bg-slate-700 hover:bg-slate-600 text-white px-1.5 py-0.5 text-xs font-bold"
                 >
                   確定
                 </button>
@@ -7928,7 +7928,7 @@ export function CadEditorClient({
                     }
                   }}
                   placeholder="コマンド"
-                  className="w-16 bg-transparent text-[11px] font-bold text-white placeholder:text-slate-500 focus:outline-none"
+                  className="w-16 bg-transparent text-xs font-bold text-white placeholder:text-slate-500 focus:outline-none"
                 />
               </div>
 
@@ -7937,7 +7937,7 @@ export function CadEditorClient({
           )}
 
           <span
-            className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${
+            className={`shrink-0 rounded px-1.5 py-0.5 text-xs font-bold text-white ${
               isViewMode ? "bg-emerald-600" : "bg-blue-600"
             }`}
           >
@@ -7950,13 +7950,13 @@ export function CadEditorClient({
             {statusGuideText}
           </span>
           {statusNotice && (
-            <span className="shrink-0 rounded bg-emerald-600/90 px-2 py-0.5 text-[10px] font-semibold text-white">
+            <span className="shrink-0 rounded bg-emerald-600/90 px-2 py-0.5 text-xs font-semibold text-white">
               {statusNotice}
             </span>
           )}
         </div>
 
-        <div className="shrink-0 hidden md:flex items-center gap-2 font-mono text-[11px] text-slate-300">
+        <div className="shrink-0 hidden md:flex items-center gap-2 font-mono text-xs text-slate-300">
           <span ref={coordDisplayRef} data-testid="cad-cursor-coords">
             X:0.0 Y:0.0 mm
           </span>
@@ -7976,7 +7976,7 @@ export function CadEditorClient({
                 <h2 className="font-bold text-base">
                   印刷とPDF出力設定（用紙 ⇔ 縮尺 双方向連動）
                 </h2>
-                <p className="text-[11px] text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 mt-0.5">
                   1:1実寸図面範囲（{paperScaleAnalysis.worldWidthMm.toLocaleString()}×
                   {paperScaleAnalysis.worldHeightMm.toLocaleString()}{" "}
                   mm）をもとに、推奨縮尺と必要用紙サイズをリアルタイム逆算します。
@@ -8045,7 +8045,7 @@ export function CadEditorClient({
                   {printCfg.paperSize} 用紙に全体が収まる推奨縮尺:{" "}
                   <span>{paperScaleAnalysis.recommendedRatioLabelForPaper}</span>
                 </div>
-                <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                <div className="text-xs text-slate-600 dark:text-slate-400">
                   有効描画領域: {paperScaleAnalysis.usablePaperWidthMm}×
                   {paperScaleAnalysis.usablePaperHeightMm} mm
                 </div>
@@ -8060,7 +8060,7 @@ export function CadEditorClient({
                       scale: paperScaleAnalysis.recommendedScaleForPaper!,
                     }))
                   }
-                  className="rounded-lg bg-blue-600 hover:bg-blue-700 px-2.5 py-1.5 text-[11px] font-bold text-white shrink-0"
+                  className="rounded-lg bg-blue-600 hover:bg-blue-700 px-2.5 py-1.5 text-xs font-bold text-white shrink-0"
                 >
                   推奨縮尺 ({paperScaleAnalysis.recommendedScaleForPaper}) を適用
                 </button>
@@ -8070,7 +8070,7 @@ export function CadEditorClient({
                   onClick={() =>
                     setPrintCfg((p) => ({ ...p, scaleMode: "fit" }))
                   }
-                  className="rounded-lg bg-blue-600 hover:bg-blue-700 px-2.5 py-1.5 text-[11px] font-bold text-white shrink-0"
+                  className="rounded-lg bg-blue-600 hover:bg-blue-700 px-2.5 py-1.5 text-xs font-bold text-white shrink-0"
                 >
                   用紙にフィットへ切替
                 </button>
@@ -8093,7 +8093,7 @@ export function CadEditorClient({
                   }`}
                 >
                   <div>用紙にフィット</div>
-                  <div className="text-[10px] text-slate-500 font-normal">
+                  <div className="text-xs text-slate-500 font-normal">
                     作図範囲全体を選択した用紙サイズへ自動拡大縮小
                   </div>
                 </button>
@@ -8110,7 +8110,7 @@ export function CadEditorClient({
                   }`}
                 >
                   <div>実寸縮尺を指定</div>
-                  <div className="text-[10px] text-slate-500 font-normal">
+                  <div className="text-xs text-slate-500 font-normal">
                     1:20 / 1:50 / 1:100 等の正確な建築縮尺で出力
                   </div>
                 </button>
@@ -8162,7 +8162,7 @@ export function CadEditorClient({
                                 paperScaleAnalysis.recommendedPaperForScale!,
                             }))
                           }
-                          className="rounded-lg bg-amber-600 hover:bg-amber-700 px-2.5 py-1.5 text-[11px] font-bold text-white shrink-0"
+                          className="rounded-lg bg-amber-600 hover:bg-amber-700 px-2.5 py-1.5 text-xs font-bold text-white shrink-0"
                         >
                           {paperScaleAnalysis.recommendedPaperForScale} に変更
                         </button>
@@ -8177,7 +8177,7 @@ export function CadEditorClient({
                 <label className="block font-semibold">
                   カラーモード（印刷とPDF出力専用）
                 </label>
-                <span className="text-[10px] text-slate-500">
+                <span className="text-xs text-slate-500">
                   画面表示色には影響しません
                 </span>
               </div>
@@ -8199,15 +8199,15 @@ export function CadEditorClient({
                           : "border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/50"
                       }`}
                     >
-                      <div className="flex items-center gap-1 flex-wrap font-bold text-[11px]">
+                      <div className="flex items-center gap-1 flex-wrap font-bold text-xs">
                         <span>{opt.label}</span>
                         {opt.recommended && (
-                          <span className="rounded bg-blue-600 text-white px-1 py-0.2 text-[9px] font-bold">
+                          <span className="rounded bg-blue-600 text-white px-1 py-0.2 text-xs font-bold">
                             推奨
                           </span>
                         )}
                       </div>
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-snug">
                         {opt.description}
                       </div>
                     </button>
@@ -8215,7 +8215,7 @@ export function CadEditorClient({
                 })}
               </div>
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950 p-2.5 flex flex-col items-center gap-1.5">
-                <div className="w-full flex items-center justify-between text-[10px] text-slate-500">
+                <div className="w-full flex items-center justify-between text-xs text-slate-500">
                   <span>出力プレビュー（白背景）</span>
                   <span className="font-semibold text-slate-700 dark:text-slate-200">
                     {PRINT_COLOR_MODE_OPTIONS.find(
@@ -8369,7 +8369,7 @@ export function CadEditorClient({
                   <Share2 className="h-4 w-4 text-emerald-600" />
                   <span>共有と出力</span>
                 </h2>
-                <p className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[340px]">
+                <p className="text-xs text-slate-500 mt-0.5 truncate max-w-[340px]">
                   [{drawingNumber}] {title}
                 </p>
               </div>
@@ -8405,7 +8405,7 @@ export function CadEditorClient({
                       alt="共有QRコード"
                       className="h-44 w-44 object-contain"
                     />
-                    <div className="text-[11px] text-slate-600 font-semibold">
+                    <div className="text-xs text-slate-600 font-semibold">
                       スマートフォンのカメラで読み取ると図面を開けます
                     </div>
                   </div>
@@ -8415,7 +8415,7 @@ export function CadEditorClient({
                       type="text"
                       readOnly
                       value={shareLinks[0].url}
-                      className="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 font-mono text-[11px]"
+                      className="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs"
                     />
                     <button
                       type="button"
@@ -8434,7 +8434,7 @@ export function CadEditorClient({
                     <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3 py-2">
                       <div>
                         <div className="font-bold">コメント投稿を許可</div>
-                        <div className="text-[10px] text-slate-500">
+                        <div className="text-xs text-slate-500">
                           OFFにすると共有リンクからの新規コメントと返信を停止します
                         </div>
                       </div>
@@ -8513,7 +8513,7 @@ export function CadEditorClient({
                         </button>
                       </div>
                       {shareCollabMsg && (
-                        <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                        <div className="text-xs text-slate-600 dark:text-slate-300">
                           {shareCollabMsg}
                         </div>
                       )}

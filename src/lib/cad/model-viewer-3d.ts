@@ -992,11 +992,11 @@ export function renderScene3D(
 
     ctx.save();
     for (const lbl of deduped) {
-      const fontSize = lbl.kind === "header" ? 10 : 9;
+      const fontSize = 12;
       ctx.font = `bold ${fontSize}px sans-serif`;
       const tw = ctx.measureText(lbl.text).width;
       const pw = tw + 10;
-      const ph = lbl.kind === "header" ? 17 : 15;
+      const ph = lbl.kind === "header" ? 20 : 18;
       const clampedX = Math.max(4, Math.min(width - pw - 4, lbl.x - pw / 2));
 
       let chosenY = Math.max(4, Math.min(height - ph - 4, lbl.y - ph / 2));

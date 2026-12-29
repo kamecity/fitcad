@@ -1228,25 +1228,25 @@ export function PreModelLayoutCanvas({
       className="flex-1 min-h-0 min-w-0 w-full max-w-full overflow-hidden flex flex-col bg-slate-950 text-slate-100"
     >
       {/* Top Legend & Action Strip */}
-      <div className="shrink-0 w-full flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-4 py-1.5 text-[11px]">
+      <div className="shrink-0 w-full flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-4 py-1.5 text-xs">
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1 font-bold text-sky-300">
             <LayoutGrid className="h-3.5 w-3.5" />
             <span>モデル前配置（自由配置キャンバス）</span>
           </span>
-          <span className="inline-flex items-center gap-1 text-[10px] text-slate-300">
+          <span className="inline-flex items-center gap-1 text-xs text-slate-300">
             <span className="inline-block h-0.5 w-4 bg-cyan-400" />
             <span>通り芯</span>
           </span>
-          <span className="inline-flex items-center gap-1 text-[10px] text-slate-300">
+          <span className="inline-flex items-center gap-1 text-xs text-slate-300">
             <span className="inline-block h-0.5 w-4 bg-slate-100" />
             <span>設計実線</span>
           </span>
-          <span className="inline-flex items-center gap-1 text-[10px] text-emerald-300">
+          <span className="inline-flex items-center gap-1 text-xs text-emerald-300">
             <span className="inline-block h-0.5 w-4 bg-emerald-500" />
             <span>整合OK</span>
           </span>
-          <span className="inline-flex items-center gap-1 text-[10px] text-rose-300">
+          <span className="inline-flex items-center gap-1 text-xs text-rose-300">
             <span className="inline-block h-0.5 w-4 bg-rose-500" />
             <span>ズレあり</span>
           </span>
@@ -1254,7 +1254,7 @@ export function PreModelLayoutCanvas({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {pendingGrid && (
-            <span className="inline-flex items-center gap-1.5 rounded bg-fuchsia-950/90 border border-fuchsia-500 px-2 py-0.5 text-[10px] text-fuchsia-200 font-bold">
+            <span className="inline-flex items-center gap-1.5 rounded bg-fuchsia-950/90 border border-fuchsia-500 px-2 py-0.5 text-xs text-fuchsia-200 font-bold">
               <span>「{pendingGrid.label}」選択中：相手パーツの通り芯をクリック</span>
               <button
                 type="button"
@@ -1273,7 +1273,7 @@ export function PreModelLayoutCanvas({
                 commitAllViews(autoArrangePartsOnCanvas(allViews));
                 setNotice("未配置のモデルパーツを見やすく自動整列しました。");
               }}
-              className="inline-flex items-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 text-[10px] font-bold text-sky-300"
+              className="inline-flex items-center gap-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1 text-xs font-bold text-sky-300"
             >
               <Sparkles className="h-3 w-3" />
               <span>自動整列</span>
@@ -1287,7 +1287,7 @@ export function PreModelLayoutCanvas({
                 setPendingGrid(null);
                 setNotice("すべての通り芯接続を解除しました。");
               }}
-              className="inline-flex items-center gap-1 rounded bg-slate-800 hover:bg-rose-950 border border-slate-700 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-rose-300"
+              className="inline-flex items-center gap-1 rounded bg-slate-800 hover:bg-rose-950 border border-slate-700 px-2 py-1 text-xs font-semibold text-slate-300 hover:text-rose-300"
             >
               <Unlink className="h-3 w-3" />
               <span>接続全解除</span>
@@ -1299,7 +1299,7 @@ export function PreModelLayoutCanvas({
               data-testid="premodel-save-all-btn"
               disabled={saving}
               onClick={onSaveAll}
-              className="inline-flex items-center gap-1 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-2.5 py-1 text-[10px] font-bold text-white"
+              className="inline-flex items-center gap-1 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-2.5 py-1 text-xs font-bold text-white"
             >
               <Save className="h-3 w-3" />
               <span>{saving ? "保存中..." : "保存"}</span>
@@ -1309,7 +1309,7 @@ export function PreModelLayoutCanvas({
             <button
               type="button"
               onClick={onSwitchTo3D}
-              className="inline-flex items-center gap-1 rounded bg-amber-600 hover:bg-amber-500 px-2.5 py-1 text-[10px] font-bold text-white"
+              className="inline-flex items-center gap-1 rounded bg-amber-600 hover:bg-amber-500 px-2.5 py-1 text-xs font-bold text-white"
             >
               <Box className="h-3 w-3" />
               <span>3Dモデルで確認</span>
@@ -1319,7 +1319,7 @@ export function PreModelLayoutCanvas({
       </div>
 
       {notice && (
-        <div className="shrink-0 flex items-center justify-between gap-2 bg-sky-950/80 border-b border-sky-800 px-3 py-1 text-[11px] text-sky-200">
+        <div className="shrink-0 flex items-center justify-between gap-2 bg-sky-950/80 border-b border-sky-800 px-3 py-1 text-xs text-sky-200">
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)}>
             <X className="h-3.5 w-3.5" />
@@ -1343,7 +1343,7 @@ export function PreModelLayoutCanvas({
         <div
           data-testid="premodel-attr-bar"
           onMouseLeave={() => setHoverPreview(null)}
-          className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-pink-600/70 bg-slate-900 px-3 py-1.5 text-[11px]"
+          className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-pink-600/70 bg-slate-900 px-3 py-1.5 text-xs"
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-bold text-pink-300">
@@ -1351,7 +1351,7 @@ export function PreModelLayoutCanvas({
             </span>
             <span
               data-testid="premodel-attr-status"
-              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+              className={`rounded px-1.5 py-0.5 text-xs font-bold ${
                 statusReason
                   ? "bg-amber-950/80 border border-amber-700/80 text-amber-200"
                   : "bg-emerald-950/80 border border-emerald-700/80 text-emerald-300"
@@ -1359,17 +1359,17 @@ export function PreModelLayoutCanvas({
             >
               {statusReason ? `状態：除外中（理由：${statusReason}）` : "状態：有効"}
             </span>
-            <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px]">
+            <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-xs">
               <span
                 className="inline-block h-2.5 w-2.5 rounded-sm border border-slate-500"
                 style={{ backgroundColor: pickedSeg.color }}
               />
               {pickedSeg.color}
             </span>
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-200">
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-slate-200">
               レイヤー: {pickedSeg.layerName}
             </span>
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-200">
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-slate-200">
               線種: {LINE_STYLE_LABELS[pickedSeg.lineStyle] || pickedSeg.lineStyle}
             </span>
           </div>
@@ -1391,7 +1391,7 @@ export function PreModelLayoutCanvas({
                   `色 ${pickedSeg.color}`
                 );
               }}
-              className={`rounded px-2 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${
+              className={`rounded px-2 py-0.5 text-xs font-bold transition disabled:opacity-40 ${
                 colorExcluded
                   ? "bg-emerald-700 hover:bg-emerald-600 text-white"
                   : "bg-slate-800 hover:bg-rose-900 border border-slate-600 text-slate-100"
@@ -1416,7 +1416,7 @@ export function PreModelLayoutCanvas({
                   `レイヤー「${pickedSeg.layerName}」`
                 );
               }}
-              className={`rounded px-2 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${
+              className={`rounded px-2 py-0.5 text-xs font-bold transition disabled:opacity-40 ${
                 layerExcluded
                   ? "bg-emerald-700 hover:bg-emerald-600 text-white"
                   : "bg-slate-800 hover:bg-rose-900 border border-slate-600 text-slate-100"
@@ -1441,7 +1441,7 @@ export function PreModelLayoutCanvas({
                   `線種「${LINE_STYLE_LABELS[pickedSeg.lineStyle] || pickedSeg.lineStyle}」`
                 );
               }}
-              className={`rounded px-2 py-0.5 text-[10px] font-bold transition disabled:opacity-40 ${
+              className={`rounded px-2 py-0.5 text-xs font-bold transition disabled:opacity-40 ${
                 styleExcluded
                   ? "bg-emerald-700 hover:bg-emerald-600 text-white"
                   : "bg-slate-800 hover:bg-rose-900 border border-slate-600 text-slate-100"
@@ -1473,7 +1473,7 @@ export function PreModelLayoutCanvas({
           className="w-[276px] shrink-0 min-w-0 border-r border-slate-800 bg-slate-900 flex flex-col min-h-0 overflow-hidden"
         >
           <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
-            <span className="font-bold text-xs text-slate-100">
+            <span className="font-bold text-xs text-slate-100 min-w-0 truncate">
               モデルパーツ ({allParts.length})
             </span>
             {!readOnly && onCreatePart && (
@@ -1481,7 +1481,7 @@ export function PreModelLayoutCanvas({
                 type="button"
                 data-testid="premodel-create-part-btn"
                 onClick={() => onCreatePart()}
-                className="inline-flex items-center gap-1 rounded bg-sky-600 hover:bg-sky-500 px-2 py-1 text-[10px] font-bold text-white shrink-0"
+                className="inline-flex items-center gap-1 rounded bg-sky-600 hover:bg-sky-500 px-2 py-1 text-xs font-bold text-white shrink-0"
               >
                 <Plus className="h-3 w-3" />
                 <span>パーツを切り出す</span>
@@ -1491,7 +1491,7 @@ export function PreModelLayoutCanvas({
 
           <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden fitcad-table-scroll p-2 space-y-2.5">
             {allParts.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-slate-700 p-2.5 text-[10px] text-slate-400 space-y-1.5">
+              <div className="rounded-lg border border-dashed border-slate-700 p-2.5 text-xs text-slate-400 space-y-1.5">
                 <p>このモデルに取り込まれたパーツはまだありません。</p>
                 <p className="text-slate-500">
                   下の候補一覧から必要なパーツを選んで取り込むか、「パーツを切り出す」から新規作成してください。
@@ -1508,10 +1508,10 @@ export function PreModelLayoutCanvas({
                     className="rounded-lg border border-slate-800 bg-slate-950/50 overflow-hidden"
                   >
                     <div className="flex items-center justify-between gap-1 bg-slate-800/75 px-2 py-1">
-                      <span className="text-[10px] font-bold text-slate-200 truncate">
+                      <span className="text-xs font-bold text-slate-200 truncate">
                         {src.drawingTitle}
                       </span>
-                      <span className="shrink-0 rounded bg-slate-700 px-1.5 py-0.5 text-[9px] font-bold text-slate-200">
+                      <span className="shrink-0 rounded bg-slate-700 px-1.5 py-0.5 text-xs font-bold text-slate-200">
                         {dParts.length}件
                       </span>
                     </div>
@@ -1554,11 +1554,11 @@ export function PreModelLayoutCanvas({
                               />
                               <div className="min-w-0 flex-1 space-y-1">
                                 <div className="flex items-center justify-between gap-1">
-                                  <span className="font-bold text-[11px] text-slate-100 truncate">
+                                  <span className="font-bold text-xs text-slate-100 truncate">
                                     {part.view.label}
                                   </span>
                                   <span
-                                    className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-bold ${
+                                    className={`shrink-0 rounded px-1 py-0.5 text-xs font-bold ${
                                       isPlaced
                                         ? "bg-emerald-950 text-emerald-300 border border-emerald-700/70"
                                         : "bg-slate-800 text-slate-400"
@@ -1567,7 +1567,7 @@ export function PreModelLayoutCanvas({
                                     {isPlaced ? "配置済" : "未配置"}
                                   </span>
                                 </div>
-                                <div className="flex flex-wrap items-center gap-1 text-[9px] text-slate-400">
+                                <div className="flex flex-wrap items-center gap-1 text-xs text-slate-400">
                                   <span
                                     className="rounded px-1 py-0.5 font-bold text-slate-950"
                                     style={{ backgroundColor: kindMeta.color }}
@@ -1597,7 +1597,7 @@ export function PreModelLayoutCanvas({
                                     e.stopPropagation();
                                     onEditPart(part.drawingId, part.view.id);
                                   }}
-                                  className="inline-flex items-center gap-0.5 rounded bg-slate-800 hover:bg-slate-700 px-1.5 py-0.5 text-[9px] font-semibold text-slate-200"
+                                  className="inline-flex items-center gap-0.5 rounded bg-slate-800 hover:bg-slate-700 px-1.5 py-0.5 text-xs font-semibold text-slate-200"
                                 >
                                   <Pencil className="h-2.5 w-2.5" />
                                   <span>編集</span>
@@ -1612,7 +1612,7 @@ export function PreModelLayoutCanvas({
                                       if (isPlaced) unplacePart(part.view.id);
                                       else quickPlacePart(part);
                                     }}
-                                    className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                    className={`rounded px-1.5 py-0.5 text-xs font-bold ${
                                       isPlaced
                                         ? "bg-slate-800 hover:bg-amber-950 text-slate-300 hover:text-amber-300"
                                         : "bg-sky-900/80 hover:bg-sky-700 text-sky-200"
@@ -1631,7 +1631,7 @@ export function PreModelLayoutCanvas({
                                         part.view.label
                                       );
                                     }}
-                                    className="rounded bg-slate-800 hover:bg-rose-950 px-1.5 py-0.5 text-[9px] font-semibold text-slate-400 hover:text-rose-300"
+                                    className="rounded bg-slate-800 hover:bg-rose-950 px-1.5 py-0.5 text-xs font-semibold text-slate-400 hover:text-rose-300"
                                     title="このモデルから外す（他モデルには影響しません）"
                                   >
                                     外す
@@ -1655,7 +1655,7 @@ export function PreModelLayoutCanvas({
                 className="rounded-lg border border-sky-800/70 bg-slate-950/70 p-2 space-y-2"
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[10px] font-bold text-sky-300">
+                  <span className="text-xs font-bold text-sky-300">
                     図面パーツ候補から取り込む
                   </span>
                 </div>
@@ -1666,7 +1666,7 @@ export function PreModelLayoutCanvas({
                       data-testid={`premodel-candidate-group-${grp.drawingId}`}
                       className="rounded border border-slate-800 bg-slate-900/70 overflow-hidden"
                     >
-                      <div className="flex items-center justify-between gap-1 bg-slate-800/60 px-2 py-1 text-[9px] font-bold text-slate-300">
+                      <div className="flex items-center justify-between gap-1 bg-slate-800/60 px-2 py-1 text-xs font-bold text-slate-300">
                         <span className="truncate">{grp.drawingTitle}</span>
                         <span className="shrink-0">{grp.parts.length}件</span>
                       </div>
@@ -1679,7 +1679,7 @@ export function PreModelLayoutCanvas({
                           return (
                             <label
                               key={key}
-                              className="flex items-center justify-between gap-1.5 rounded px-1.5 py-1 text-[10px] hover:bg-slate-800/80 cursor-pointer"
+                              className="flex items-center justify-between gap-1.5 rounded px-1.5 py-1 text-xs hover:bg-slate-800/80 cursor-pointer"
                             >
                               <span className="flex items-center gap-1.5 min-w-0">
                                 <input
@@ -1699,13 +1699,13 @@ export function PreModelLayoutCanvas({
                               </span>
                               <span className="flex items-center gap-1 shrink-0">
                                 <span
-                                  className="rounded px-1 py-0.5 text-[8px] font-bold text-slate-950"
+                                  className="rounded px-1 py-0.5 text-xs font-bold text-slate-950"
                                   style={{ backgroundColor: kindMeta.color }}
                                 >
                                   {kindMeta.label}
                                 </span>
                                 {alreadyImported && (
-                                  <span className="rounded bg-emerald-950 text-emerald-300 border border-emerald-800 px-1 py-0.5 text-[8px] font-bold">
+                                  <span className="rounded bg-emerald-950 text-emerald-300 border border-emerald-800 px-1 py-0.5 text-xs font-bold">
                                     取込済
                                   </span>
                                 )}
@@ -1722,7 +1722,7 @@ export function PreModelLayoutCanvas({
                   data-testid="premodel-import-candidates-btn"
                   disabled={selectedCandidateKeys.size === 0}
                   onClick={handleImportSelectedCandidates}
-                  className="w-full inline-flex items-center justify-center gap-1 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-40 px-2 py-1 text-[10px] font-bold text-white"
+                  className="w-full inline-flex items-center justify-center gap-1 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-40 px-2 py-1 text-xs font-bold text-white"
                 >
                   <Plus className="h-3 w-3" />
                   <span>選択パーツを取り込む ({selectedCandidateKeys.size})</span>
@@ -1730,7 +1730,7 @@ export function PreModelLayoutCanvas({
               </div>
             )}
           </div>
-          <div className="shrink-0 border-t border-slate-800 px-3 py-1.5 text-[9px] text-slate-500">
+          <div className="shrink-0 border-t border-slate-800 px-3 py-1.5 text-xs text-slate-500">
             左カードをキャンバスへドラッグ配置。選択取込はモデル別に独立保存されます。
           </div>
         </aside>
@@ -2561,9 +2561,9 @@ export function PreModelLayoutCanvas({
           </svg>
 
           {/* Compact floating alignment summary card (top-left) */}
-          <div className="absolute left-3 top-3 w-[268px] max-w-[calc(100%-24px)] rounded-xl border border-slate-800 bg-slate-900/90 backdrop-blur-sm p-2.5 text-[10px] space-y-1.5 shadow-xl pointer-events-auto">
+          <div className="absolute left-3 top-3 w-[268px] max-w-[calc(100%-24px)] rounded-xl border border-slate-800 bg-slate-900/90 backdrop-blur-sm p-2.5 text-xs space-y-1.5 shadow-xl pointer-events-auto">
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1 font-bold text-slate-200 text-[11px]">
+              <span className="inline-flex items-center gap-1 font-bold text-slate-200 text-xs">
                 <Link2 className="h-3.5 w-3.5 text-cyan-400" />
                 <span>通り芯接続と整合性</span>
               </span>
@@ -2608,7 +2608,7 @@ export function PreModelLayoutCanvas({
                                 `「${tv?.label || ""}」の縮尺を通り芯スパン比から 1/${al.recommendedScaleDenominator} へ自動調整しました。`
                               );
                             }}
-                            className="shrink-0 inline-flex items-center gap-0.5 rounded bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 text-[9px] font-bold text-white"
+                            className="shrink-0 inline-flex items-center gap-0.5 rounded bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 text-xs font-bold text-white"
                           >
                             <RotateCcw className="h-2.5 w-2.5" />
                             <span>縮尺を自動調整</span>
@@ -2616,7 +2616,7 @@ export function PreModelLayoutCanvas({
                         )}
                       </div>
                       {al.inconsistentDrawing && (
-                        <div className="text-[9px] text-red-200">
+                        <div className="text-xs text-red-200">
                           {al.summary}（元図面の通り芯間隔を確認してください）
                         </div>
                       )}

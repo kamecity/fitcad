@@ -219,7 +219,7 @@ export function FloatingTextEditorOverlay({
         onPointerDown={(e) => e.stopPropagation()}
         onTouchStart={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
-        className="absolute z-40 max-h-[calc(100%-16px)] overflow-y-auto fitcad-table-scroll rounded-xl border border-slate-700 bg-slate-900/95 p-2 text-[11px] text-slate-100 shadow-2xl backdrop-blur select-none space-y-1.5"
+        className="absolute z-40 max-h-[calc(100%-16px)] overflow-y-auto fitcad-table-scroll rounded-xl border border-slate-700 bg-slate-900/95 p-2 text-xs text-slate-100 shadow-2xl backdrop-blur select-none space-y-1.5"
       >
         {/* Row 1: Font family, Height(mm), Bold/Italic/Underline/Strike, Confirm & Cancel */}
         <div className="flex flex-wrap items-center gap-1.5">
@@ -230,7 +230,7 @@ export function FloatingTextEditorOverlay({
             onChange={(e) => {
               onChange({ fontFamily: e.target.value as TextFontFamily });
             }}
-            className="rounded border border-slate-600 bg-slate-950 px-1.5 py-1 text-[11px] font-semibold text-white focus:border-sky-400 focus:outline-none"
+            className="rounded border border-slate-600 bg-slate-950 px-1.5 py-1 text-xs font-semibold text-white focus:border-sky-400 focus:outline-none"
           >
             <option value="sans">ゴシック</option>
             <option value="serif">明朝</option>
@@ -238,7 +238,7 @@ export function FloatingTextEditorOverlay({
           </select>
 
           <label className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5">
-            <span className="text-[10px] text-slate-400">高さ</span>
+            <span className="text-xs text-slate-400">高さ</span>
             <input
               data-testid="text-fmt-size"
               aria-label="文字高さ(mm)"
@@ -255,7 +255,7 @@ export function FloatingTextEditorOverlay({
               }}
               className="w-14 bg-transparent font-mono font-bold text-right text-white focus:outline-none"
             />
-            <span className="text-[10px] text-slate-400">mm</span>
+            <span className="text-xs text-slate-400">mm</span>
           </label>
 
           {/* Style Toggles: B / I / U / S */}
@@ -332,7 +332,7 @@ export function FloatingTextEditorOverlay({
 
           {/* Rotation Angle */}
           <label className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5">
-            <span className="text-[10px] text-slate-400">回転</span>
+            <span className="text-xs text-slate-400">回転</span>
             <input
               data-testid="text-fmt-rotation"
               aria-label="文字回転角度"
@@ -347,7 +347,7 @@ export function FloatingTextEditorOverlay({
               }}
               className="w-12 bg-transparent font-mono font-bold text-right text-white focus:outline-none"
             />
-            <span className="text-[10px] text-slate-400">°</span>
+            <span className="text-xs text-slate-400">°</span>
           </label>
 
           <div className="ml-auto inline-flex items-center gap-1">
@@ -383,7 +383,7 @@ export function FloatingTextEditorOverlay({
               onChange({ color: "BYLAYER" });
               refocusTextarea();
             }}
-            className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold transition ${
+            className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs font-bold transition ${
               isByLayer
                 ? "border-sky-400 bg-sky-950 text-sky-200"
                 : "border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800"
@@ -454,7 +454,7 @@ export function FloatingTextEditorOverlay({
                   onChange({ alignH: val });
                   refocusTextarea();
                 }}
-                className={`rounded px-1.5 py-0.5 text-[10px] font-bold transition ${
+                className={`rounded px-1.5 py-0.5 text-xs font-bold transition ${
                   session.alignH === val
                     ? "bg-blue-600 text-white"
                     : "text-slate-300 hover:bg-slate-800"
@@ -487,7 +487,7 @@ export function FloatingTextEditorOverlay({
                   onChange({ alignV: val });
                   refocusTextarea();
                 }}
-                className={`rounded px-1.5 py-0.5 text-[10px] font-bold transition ${
+                className={`rounded px-1.5 py-0.5 text-xs font-bold transition ${
                   session.alignV === val
                     ? "bg-indigo-600 text-white"
                     : "text-slate-300 hover:bg-slate-800"
@@ -508,7 +508,7 @@ export function FloatingTextEditorOverlay({
                 type="button"
                 title={`記号「${sym}」を挿入`}
                 onClick={() => insertSymbolAtCursor(sym)}
-                className="rounded border border-slate-700 bg-slate-950 hover:bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-slate-200"
+                className="rounded border border-slate-700 bg-slate-950 hover:bg-slate-800 px-1.5 py-0.5 text-xs font-mono text-slate-200"
               >
                 {sym}
               </button>

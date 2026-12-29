@@ -1671,7 +1671,7 @@ export function ProjectsClient({
             className="w-full lg:w-[18rem] xl:w-[19.5rem] lg:shrink-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2"
           >
             <div className="flex items-center justify-between gap-1.5">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                 プロジェクト / フォルダ
               </span>
               {hasCadAccess && (
@@ -1679,7 +1679,7 @@ export function ProjectsClient({
                   type="button"
                   data-testid="btn-add-project"
                   onClick={openCreateProjectModal}
-                  className="inline-flex items-center gap-0.5 rounded-md border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 text-[11px] font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60"
+                  className="inline-flex items-center gap-0.5 rounded-md border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 text-xs font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60"
                 >
                   <Plus className="h-3 w-3" />
                   <span>プロジェクト</span>
@@ -1703,7 +1703,7 @@ export function ProjectsClient({
                 <Layers className="h-3.5 w-3.5 shrink-0" />
                 <span>{t("projects.allDrawings")}</span>
               </span>
-              <span className="text-[10px] opacity-80">({drawings.length})</span>
+              <span className="text-xs opacity-80">({drawings.length})</span>
             </button>
 
             <button
@@ -1723,10 +1723,10 @@ export function ProjectsClient({
                 <Users className="h-3.5 w-3.5 shrink-0" />
                 <span>他者から共有</span>
               </span>
-              <span className="text-[10px] opacity-85">({sharedWithMeCount})</span>
+              <span className="text-xs opacity-85">({sharedWithMeCount})</span>
             </button>
 
-            <div className="text-[10px] text-slate-400 px-1">
+            <div className="text-xs text-slate-400 px-1">
               図面行をプロジェクト/フォルダへD&amp;Dで移動（Ctrl/Alt+D&amp;Dで複製）
             </div>
 
@@ -1788,7 +1788,7 @@ export function ProjectsClient({
                               return next;
                             });
                           }}
-                          className="text-[10px] px-0.5 opacity-75 hover:opacity-100"
+                          className="text-xs px-0.5 opacity-75 hover:opacity-100"
                           title={isCollapsed ? "展開" : "折りたたむ"}
                         >
                           {isCollapsed ? "▸" : "▾"}
@@ -1814,7 +1814,7 @@ export function ProjectsClient({
                           <span className="truncate">{proj.name}</span>
                           {proj.isDefaultWork && (
                             <span
-                              className={`shrink-0 rounded px-1 py-0.2 text-[9px] font-semibold ${
+                              className={`shrink-0 rounded px-1 py-0.2 text-xs font-semibold ${
                                 isProjSelected
                                   ? "bg-white/20 text-white"
                                   : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
@@ -1826,7 +1826,7 @@ export function ProjectsClient({
                           {proj.isExternallyManaged && (
                             <span
                               title="外部連携により同期管理されています"
-                              className={`shrink-0 rounded px-1 py-0.2 text-[9px] font-semibold ${
+                              className={`shrink-0 rounded px-1 py-0.2 text-xs font-semibold ${
                                 isProjSelected
                                   ? "bg-amber-300 text-slate-900"
                                   : "bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300"
@@ -1835,14 +1835,14 @@ export function ProjectsClient({
                               連携
                             </span>
                           )}
-                          <span className="text-[10px] font-normal opacity-75 shrink-0">
+                          <span className="text-xs font-normal opacity-75 shrink-0">
                             ({projDirectCount})
                           </span>
                         </button>
                       </div>
 
                       {hoverState ? (
-                        <span className="text-[10px] font-bold px-1 rounded bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300">
+                        <span className="text-xs font-bold px-1 rounded bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300">
                           {hoverState.mode === "copy" ? "+直下へ複製" : "直下へ移動"}
                         </span>
                       ) : (
@@ -1950,12 +1950,12 @@ export function ProjectsClient({
                                   <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
                                 )}
                                 <span className="truncate">{folder.name}</span>
-                                <span className="text-[10px] opacity-70 shrink-0">
+                                <span className="text-xs opacity-70 shrink-0">
                                   ({folderDrawingCount})
                                 </span>
                               </button>
                               {fHover ? (
-                                <span className="text-[10px] font-bold px-1 rounded bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300">
+                                <span className="text-xs font-bold px-1 rounded bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300">
                                   {fHover.mode === "copy" ? "+複製" : "移動"}
                                 </span>
                               ) : (
@@ -2074,7 +2074,7 @@ export function ProjectsClient({
             {/* Child Folder Quick Pills when viewing a Project root (or parent folder) */}
             {activeSelectedProject && currentChildFolders.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 px-0.5">
-                <span className="text-[11px] text-slate-400">配下フォルダ:</span>
+                <span className="text-xs text-slate-400">配下フォルダ:</span>
                 {currentChildFolders.map((cf) => {
                   const cfCount = drawings.filter(
                     (d) => d.folderId === cf.id
@@ -2118,7 +2118,7 @@ export function ProjectsClient({
                     >
                       <Folder className="h-3.5 w-3.5 text-amber-500 shrink-0" />
                       <span>{cf.name}</span>
-                      <span className="text-[10px] text-slate-400">
+                      <span className="text-xs text-slate-400">
                         ({cfCount})
                       </span>
                     </button>
@@ -2136,7 +2136,7 @@ export function ProjectsClient({
                 <button
                   type="button"
                   onClick={() => openEditProjectModal(activeSelectedProject)}
-                  className="rounded border border-amber-400 dark:border-amber-700 px-2.5 py-1 text-[11px] font-bold hover:bg-amber-100 dark:hover:bg-amber-900/50"
+                  className="rounded border border-amber-400 dark:border-amber-700 px-2.5 py-1 text-xs font-bold hover:bg-amber-100 dark:hover:bg-amber-900/50"
                 >
                   連携情報を確認
                 </button>
@@ -2179,7 +2179,7 @@ export function ProjectsClient({
                 <div className="overflow-x-auto fitcad-table-scroll">
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
-                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-[11px] font-semibold text-slate-500">
+                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs font-semibold text-slate-500">
                         <th className="w-7 py-2 pl-2.5 pr-1">
                           <input
                             type="checkbox"
@@ -2232,7 +2232,7 @@ export function ProjectsClient({
                               {sortField === "drawingNumber" ? (
                                 <span
                                   aria-hidden="true"
-                                  className="text-[10px] leading-none"
+                                  className="text-xs leading-none"
                                 >
                                   {sortDirection === "asc" ? "▲" : "▼"}
                                 </span>
@@ -2272,7 +2272,7 @@ export function ProjectsClient({
                             {sortField === "title" ? (
                               <span
                                 aria-hidden="true"
-                                className="text-[10px] leading-none"
+                                className="text-xs leading-none"
                               >
                                 {sortDirection === "asc" ? "▲" : "▼"}
                               </span>
@@ -2312,7 +2312,7 @@ export function ProjectsClient({
                             {sortField === "updatedAt" ? (
                               <span
                                 aria-hidden="true"
-                                className="text-[10px] leading-none"
+                                className="text-xs leading-none"
                               >
                                 {sortDirection === "asc" ? "▲" : "▼"}
                               </span>
@@ -2370,7 +2370,7 @@ export function ProjectsClient({
                             </td>
                             {showDrawingNumberColumn && (
                               <td className="py-1.5 px-1.5 align-middle whitespace-nowrap">
-                                <span className="rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 px-1.5 py-0.5 font-mono text-[11px] font-bold">
+                                <span className="rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 px-1.5 py-0.5 font-mono text-xs font-bold">
                                   {d.drawingNumber}
                                 </span>
                               </td>
@@ -2387,7 +2387,7 @@ export function ProjectsClient({
                                   <span
                                     data-testid={`protected-badge-${d.id}`}
                                     title="保護中（編集と削除はロックされています）"
-                                    className="inline-flex items-center gap-0.5 rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-[10px] font-bold shrink-0"
+                                    className="inline-flex items-center gap-0.5 rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-xs font-bold shrink-0"
                                   >
                                     <Lock className="h-2.5 w-2.5" />
                                     <span>保護</span>
@@ -2396,7 +2396,7 @@ export function ProjectsClient({
                                 {d.openCommentCount > 0 && (
                                   <span
                                     title={`要対応ピンコメント ${d.openCommentCount}件`}
-                                    className="rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-[10px] font-bold shrink-0"
+                                    className="rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-xs font-bold shrink-0"
                                   >
                                     💬{d.openCommentCount}
                                   </span>
@@ -2416,7 +2416,7 @@ export function ProjectsClient({
                                           ? "独立ファイル／元削除でも残る／コメント非同期／編集可／DB容量消費あり"
                                           : "自テナント所有"
                                   }
-                                  className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                                  className={`shrink-0 rounded border px-1.5 py-0.5 text-xs font-bold ${
                                     ownKind === "REFERENCE"
                                       ? "border-purple-300 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300"
                                       : ownKind === "SYNCED"
@@ -2436,7 +2436,7 @@ export function ProjectsClient({
                                 </span>
                                 {isExternalShare && d.ownerTenantName && (
                                   <span
-                                    className="text-[10px] text-slate-500 max-w-[96px] truncate"
+                                    className="text-xs text-slate-500 max-w-[96px] truncate"
                                     title={d.ownerTenantName}
                                   >
                                     {d.sourceDeleted
@@ -2449,7 +2449,7 @@ export function ProjectsClient({
                             <td
                               data-testid={`drawing-updated-at-${d.id}`}
                               title={updatedJst.fullTooltip}
-                              className="py-1.5 px-2 align-middle whitespace-nowrap text-[11px] text-slate-500 font-mono"
+                              className="py-1.5 px-2 align-middle whitespace-nowrap text-xs text-slate-500 font-mono"
                             >
                               {updatedJst.display}
                             </td>
@@ -2457,7 +2457,7 @@ export function ProjectsClient({
                               <div className="flex items-center justify-end gap-1 whitespace-nowrap">
                                 <Link
                                   href={`/editor/${d.id}`}
-                                  className="rounded bg-blue-600 hover:bg-blue-700 px-2.5 py-1 text-[11px] font-bold text-white"
+                                  className="rounded bg-blue-600 hover:bg-blue-700 px-2.5 py-1 text-xs font-bold text-white"
                                 >
                                   {d.canEditCad && !isExternalShare && !d.isProtected
                                     ? "開く"
@@ -2473,7 +2473,7 @@ export function ProjectsClient({
                                           onClick={() =>
                                             openCapacityActionModal("sync", d)
                                           }
-                                          className="inline-flex items-center gap-1 rounded border border-sky-400 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/50 text-sky-800 dark:text-sky-300 px-2 py-1 text-[11px] font-bold hover:bg-sky-100 dark:hover:bg-sky-900/50"
+                                          className="inline-flex items-center gap-1 rounded border border-sky-400 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/50 text-sky-800 dark:text-sky-300 px-2 py-1 text-xs font-bold hover:bg-sky-100 dark:hover:bg-sky-900/50"
                                           title="同一行のまま同期保持（DB容量を消費し、元削除後もデータを保持）"
                                         >
                                           <RefreshCw className="h-3 w-3" />
@@ -2487,7 +2487,7 @@ export function ProjectsClient({
                                           onClick={() =>
                                             void handleUnsyncDrawing(d)
                                           }
-                                          className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-[10px] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                          className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                                           title="同期を解除"
                                         >
                                           解除
@@ -2499,7 +2499,7 @@ export function ProjectsClient({
                                         onClick={() =>
                                           openCapacityActionModal("duplicate", d)
                                         }
-                                        className="inline-flex items-center gap-1 rounded border border-teal-400 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300 px-2 py-1 text-[11px] font-bold hover:bg-teal-100 dark:hover:bg-teal-900/50"
+                                        className="inline-flex items-center gap-1 rounded border border-teal-400 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300 px-2 py-1 text-xs font-bold hover:bg-teal-100 dark:hover:bg-teal-900/50"
                                         title="別ファイルとして独立複製（編集可能・コメント非同期・DB容量消費）"
                                       >
                                         <Copy className="h-3 w-3" />
@@ -2515,7 +2515,7 @@ export function ProjectsClient({
                                       onClick={() => void openShareDrawingModal(d)}
                                       title="共有"
                                       aria-label="共有"
-                                      className="inline-flex items-center justify-center gap-1 rounded border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 p-1 xl:px-2 xl:py-1 text-[11px] font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                                      className="inline-flex items-center justify-center gap-1 rounded border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 p-1 xl:px-2 xl:py-1 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950"
                                     >
                                       <Share2 className="h-3.5 w-3.5 xl:h-3 xl:w-3" />
                                       <span className="hidden xl:inline">共有</span>
@@ -2538,7 +2538,7 @@ export function ProjectsClient({
                                             ? "保護を解除"
                                             : "図面を保護"
                                         }
-                                        className={`inline-flex items-center justify-center rounded border p-1.5 lg:px-1.5 lg:py-1 text-[11px] font-semibold transition ${
+                                        className={`inline-flex items-center justify-center rounded border p-1.5 lg:px-1.5 lg:py-1 text-xs font-semibold transition ${
                                           d.isProtected
                                             ? "border-amber-500 bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300"
                                             : "border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -2558,7 +2558,7 @@ export function ProjectsClient({
                                         onClick={() => openEditModal(d)}
                                         title="編集"
                                         aria-label="編集"
-                                        className="inline-flex items-center justify-center gap-1 rounded border border-slate-300 dark:border-slate-700 p-1 xl:px-2 xl:py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                        className="inline-flex items-center justify-center gap-1 rounded border border-slate-300 dark:border-slate-700 p-1 xl:px-2 xl:py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                                       >
                                         <Pencil className="h-3.5 w-3.5 xl:h-3 xl:w-3" />
                                         <span className="hidden xl:inline">編集</span>
@@ -2569,7 +2569,7 @@ export function ProjectsClient({
                                 <a
                                   href={`/api/drawings/${d.id}/export?format=dxf`}
                                   data-testid={`row-dxf-btn-${d.id}`}
-                                  className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-[11px] font-mono hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-xs font-mono hover:bg-slate-100 dark:hover:bg-slate-800"
                                   title="DXF形式ダウンロード"
                                 >
                                   DXF
@@ -2578,7 +2578,7 @@ export function ProjectsClient({
                                   type="button"
                                   data-testid={`row-jww-btn-${d.id}`}
                                   onClick={() => openJwwOutputModal(d)}
-                                  className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-[11px] font-mono hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  className="rounded border border-slate-300 dark:border-slate-700 px-1.5 py-1 text-xs font-mono hover:bg-slate-100 dark:hover:bg-slate-800"
                                   title="出力時の用紙サイズと縮尺を指定してJWW形式ダウンロード"
                                 >
                                   JWW
@@ -2661,19 +2661,19 @@ export function ProjectsClient({
                         </p>
                       </div>
                     ) : locked ? (
-                      <div className="mt-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 p-2.5 text-[11px] text-amber-900 dark:text-amber-200">
+                      <div className="mt-2 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 p-2.5 text-xs text-amber-900 dark:text-amber-200">
                         <b>外部連携により同期管理されています</b> —
                         外部コードが登録されているため、プロジェクト名、参加メンバー、権限の手動変更および削除はロックされています。
                       </div>
                     ) : (
-                      <p className="text-[11px] text-slate-500 mt-0.5">
+                      <p className="text-xs text-slate-500 mt-0.5">
                         プロジェクト名は図面の表題欄「工事名」として自動参照されます。
                       </p>
                     )}
                     {projectFormError && !blockedByLimit && (
                       <div
                         data-testid="project-form-error"
-                        className="mt-2 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 p-2.5 text-[11px] text-rose-800 dark:text-rose-200"
+                        className="mt-2 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 p-2.5 text-xs text-rose-800 dark:text-rose-200"
                       >
                         <span>{projectFormError}</span>{" "}
                         <Link
@@ -2718,7 +2718,7 @@ export function ProjectsClient({
                           className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm font-mono disabled:opacity-60"
                         />
                         {!locked && (
-                          <p className="text-[10px] text-slate-500 mt-1">
+                          <p className="text-xs text-slate-500 mt-1">
                             ※外部コードを登録して保存すると外部連携同期プロジェクトとなり、以後の名称やメンバーの変更および削除がロックされます。
                           </p>
                         )}
@@ -2755,7 +2755,7 @@ export function ProjectsClient({
                                 <div className="font-semibold truncate">
                                   {u.displayName}
                                 </div>
-                                <div className="text-[10px] text-slate-500 truncate">
+                                <div className="text-xs text-slate-500 truncate">
                                   {u.email}
                                 </div>
                               </div>
@@ -2902,7 +2902,7 @@ export function ProjectsClient({
                 <FolderPlus className="h-4 w-4 text-amber-500" />
                 <span>新規フォルダの作成</span>
               </h2>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 作成先:{" "}
                 <b>
                   {projectMap.get(folderCreateModal.projectId)?.name || "作業用"}
@@ -3049,7 +3049,7 @@ export function ProjectsClient({
           >
             <div>
               <h2 className="font-bold text-lg">新規2D図面の作成（1:1実寸）</h2>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 実寸座標（1:1 mm）キャンバスで即座に描き始められます。表題欄の工事名は格納先プロジェクト名が自動反映されます。
               </p>
             </div>
@@ -3067,7 +3067,7 @@ export function ProjectsClient({
                     }`}
                   >
                     <div className="font-bold text-sm">白紙</div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       外枠なし・初期1レイヤー（0）のみで即作図
                     </div>
                   </button>
@@ -3081,7 +3081,7 @@ export function ProjectsClient({
                     }`}
                   >
                     <div className="font-bold text-sm">図面枠あり（A系）</div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       A系横長（√2:1）外枠と下端帯状表題欄のみ配置
                     </div>
                   </button>
@@ -3196,7 +3196,7 @@ export function ProjectsClient({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="font-bold text-base">図面の編集と管理</h2>
-                <p className="text-[11px] text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 mt-0.5">
                   表題欄の工事名は所属プロジェクト「
                   <b>
                     {projectMap.get(editModalDrawing.projectId)?.name || "作業用"}
@@ -3225,7 +3225,7 @@ export function ProjectsClient({
                     )}
                     <span>保護（編集と削除のロック）</span>
                   </div>
-                  <div className="text-[10px] text-amber-800/90 dark:text-amber-300/90 mt-0.5">
+                  <div className="text-xs text-amber-800/90 dark:text-amber-300/90 mt-0.5">
                     保護中は閲覧・コメント・共有・複製のみ可能です
                   </div>
                 </div>
@@ -3235,7 +3235,7 @@ export function ProjectsClient({
                   role="switch"
                   aria-checked={Boolean(editModalDrawing.isProtected)}
                   onClick={() => void handleToggleProtectDrawing(editModalDrawing)}
-                  className={`shrink-0 rounded-lg px-3 py-1.5 text-[11px] font-bold transition ${
+                  className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
                     editModalDrawing.isProtected
                       ? "bg-amber-600 hover:bg-amber-700 text-white"
                       : "border border-amber-500 bg-white dark:bg-slate-900 text-amber-800 dark:text-amber-300 hover:bg-amber-100"
@@ -3247,7 +3247,7 @@ export function ProjectsClient({
             )}
 
             {editModalDrawing.isProtected && (
-              <div className="rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
+              <div className="rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
                 この図面は保護（ロック）中のため名称変更・上書き保存・削除はできません。確定版を元に作業する場合は下の「コピー（複製）」をご利用ください。
               </div>
             )}
@@ -3279,7 +3279,7 @@ export function ProjectsClient({
                     onChange={(e) => setEditDrawingTitle(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm disabled:opacity-50"
                   />
-                  <div className="text-[10px] text-slate-500 mt-1">
+                  <div className="text-xs text-slate-500 mt-1">
                     表題欄プレビュー:{" "}
                     <b>
                       {resolveEffectiveDrawingTitle(
@@ -3373,7 +3373,7 @@ export function ProjectsClient({
                       </select>
                     </div>
                   </div>
-                  <label className="flex items-center gap-2 text-[11px] font-medium">
+                  <label className="flex items-center gap-2 text-xs font-medium">
                     <input
                       type="checkbox"
                       checked={copyProtectNew}
@@ -3446,7 +3446,7 @@ export function ProjectsClient({
                     {shareModalDrawing.drawingNumber}] {shareModalDrawing.title}
                   </span>
                 </h2>
-                <p className="text-[11px] text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 mt-0.5">
                   QR閲覧リンクの発行、コメント投稿の許可切替、登録済みアカウントへの「参照」共有を行えます。固定版を独立保管する場合は「複製する」をご利用ください。
                 </p>
               </div>
@@ -3505,7 +3505,7 @@ export function ProjectsClient({
                     QRコードを発行
                   </button>
                 </div>
-                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium">
+                <label className="inline-flex items-center gap-1.5 text-xs font-medium">
                   <input
                     type="checkbox"
                     checked={qrAllowComments}
@@ -3549,7 +3549,7 @@ export function ProjectsClient({
                             {link.label}
                           </span>
                           <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            className={`rounded px-1.5 py-0.5 text-xs font-bold ${
                               link.allowComments !== false
                                 ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
                                 : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
@@ -3640,7 +3640,7 @@ export function ProjectsClient({
                       <Users className="h-4 w-4" />
                       <span>アカウント指定で共有</span>
                     </div>
-                    <p className="text-[11px] text-purple-800/80 dark:text-purple-300/80 mt-0.5">
+                    <p className="text-xs text-purple-800/80 dark:text-purple-300/80 mt-0.5">
                       登録済み他アカウントのメールアドレスを指定すると、相手の図面一覧「他者から共有」に表示されます（閲覧とコメントが可能）。
                     </p>
                   </div>
@@ -3667,7 +3667,7 @@ export function ProjectsClient({
                     </button>
                   </form>
                   {collabError && (
-                    <div className="text-[11px] text-red-600 dark:text-red-400 font-semibold">
+                    <div className="text-xs text-red-600 dark:text-red-400 font-semibold">
                       {collabError}
                     </div>
                   )}
@@ -3682,7 +3682,7 @@ export function ProjectsClient({
                             <div className="font-bold truncate">
                               {c.displayName}（{c.tenantName}）
                             </div>
-                            <div className="text-[10px] text-slate-500 truncate">
+                            <div className="text-xs text-slate-500 truncate">
                               {c.email}
                             </div>
                           </div>
@@ -3690,7 +3690,7 @@ export function ProjectsClient({
                             type="button"
                             disabled={collabBusy}
                             onClick={() => void handleRemoveCollaborator(c.userId)}
-                            className="rounded border border-slate-300 dark:border-slate-700 px-2 py-0.5 text-[10px] text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0"
+                            className="rounded border border-slate-300 dark:border-slate-700 px-2 py-0.5 text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0"
                           >
                             解除
                           </button>
@@ -3750,7 +3750,7 @@ export function ProjectsClient({
                       : "独立ファイルとして「複製」を作成"}
                   </span>
                 </h2>
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-xs text-slate-500 mt-1">
                   {isSync
                     ? "同じ行のまま「同期」状態に切り替えます。元が更新されると自動同期し、元が削除されてもデータが残ります（閲覧・コメント同期・編集不可）。"
                     : "別ファイルとして新しい行を作成し、現在の版で固定します。元が削除されても残り、コメント非同期・自由に編集できます。"}
@@ -3794,7 +3794,7 @@ export function ProjectsClient({
               )}
 
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 space-y-2">
-                <div className="font-bold text-[11px] text-slate-700 dark:text-slate-200">
+                <div className="font-bold text-xs text-slate-700 dark:text-slate-200">
                   {isSync ? "同期時の容量消費確認" : "複製時の容量消費確認"}
                 </div>
                 <div className="flex justify-between">
@@ -3840,7 +3840,7 @@ export function ProjectsClient({
               </div>
 
               {overLimit && (
-                <div className="rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/60 p-2.5 text-[11px] font-semibold text-red-700 dark:text-red-300">
+                <div className="rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/60 p-2.5 text-xs font-semibold text-red-700 dark:text-red-300">
                   {hasCorporateWorkspace && isPersonalWorkspace
                     ? "図面数または保管容量の上限を超えるため実行できません。不要な図面を削除するか、所属法人ワークスペースへ切り替えてから実行してください。"
                     : "図面数または保管容量の上限を超えるため実行できません。不要な図面を削除して空き枠を確保してください。"}
@@ -3890,7 +3890,7 @@ export function ProjectsClient({
                 JWW形式ダウンロード設定 — [{jwwDialogTarget.drawingNumber}]{" "}
                 {jwwDialogTarget.title}
               </h2>
-              <p className="text-[11px] text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-500 mt-0.5">
                 個人設定の既定値（{userOutputDefaults.paperSize} /{" "}
                 {userOutputDefaults.scale}
                 ）を初期表示しています。このダウンロード限りで用紙サイズと縮尺を変更して出力できます。

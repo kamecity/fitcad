@@ -1054,7 +1054,7 @@ export function SysadminClient({
             >
               <span>{label}</span>
               {key === "inquiries" && (inquiriesData?.counts.OPEN ?? 0) > 0 && (
-                <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white leading-none">
+                <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-xs font-bold text-white leading-none">
                   {inquiriesData?.counts.OPEN}
                 </span>
               )}
@@ -1183,7 +1183,7 @@ export function SysadminClient({
                                   <div className="font-semibold">
                                     {tenant.name}
                                     {!tenant.isActive && (
-                                      <span className="ml-2 rounded bg-rose-100 text-rose-700 px-1.5 py-0.5 text-[10px] font-bold">
+                                      <span className="ml-2 rounded bg-rose-100 text-rose-700 px-1.5 py-0.5 text-xs font-bold">
                                         停止中
                                       </span>
                                     )}
@@ -1261,7 +1261,7 @@ export function SysadminClient({
                                     <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto fitcad-table-scroll">
                                       <table className="w-full text-left text-xs border-collapse">
                                         <thead>
-                                          <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 text-[11px]">
+                                          <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 text-xs">
                                             <th className="px-3 py-2">表示名</th>
                                             <th className="px-3 py-2">Google メール</th>
                                             <th className="px-3 py-2">ロール</th>
@@ -1304,11 +1304,11 @@ export function SysadminClient({
                                                 </td>
                                                 <td className="px-3 py-2 whitespace-nowrap">
                                                   {m.isSuspended ? (
-                                                    <span className="rounded bg-rose-100 text-rose-700 px-1.5 py-0.5 text-[10px] font-bold">
+                                                    <span className="rounded bg-rose-100 text-rose-700 px-1.5 py-0.5 text-xs font-bold">
                                                       停止中
                                                     </span>
                                                   ) : (
-                                                    <span className="rounded bg-emerald-100 text-emerald-800 px-1.5 py-0.5 text-[10px] font-bold">
+                                                    <span className="rounded bg-emerald-100 text-emerald-800 px-1.5 py-0.5 text-xs font-bold">
                                                       {m.membershipStatus === "ACTIVE"
                                                         ? "有効"
                                                         : m.membershipStatus === "INVITED"
@@ -1438,7 +1438,7 @@ export function SysadminClient({
                   <div className="font-bold text-sm">
                     ooicp（大井コーポレートポータル）連携窓口エンドポイント一覧
                   </div>
-                  <div className="grid sm:grid-cols-3 gap-2 font-mono text-[11px]">
+                  <div className="grid sm:grid-cols-3 gap-2 font-mono text-xs">
                     <div className="rounded bg-slate-50 dark:bg-slate-800 p-2.5">
                       <div className="font-bold text-blue-600">
                         GET /api/external/v1/projects
@@ -1645,7 +1645,7 @@ export function SysadminClient({
                             <tr key={opt.code}>
                               <td className="py-2.5 pr-3">
                                 <div className="font-bold leading-tight">{opt.label}</div>
-                                <div className="text-[10px] text-slate-500">{opt.kana}</div>
+                                <div className="text-xs text-slate-500">{opt.kana}</div>
                               </td>
                               <td className="py-2.5 px-3">
                                 <input
@@ -2317,7 +2317,7 @@ export function SysadminClient({
                       <span className="font-bold text-sm">お問い合わせ管理</span>
                       {inquiriesData?.mailerStatus && (
                         <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
                             inquiriesData.mailerStatus.configured
                               ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
                               : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
@@ -2400,13 +2400,13 @@ export function SysadminClient({
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <span
-                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  className={`rounded-full px-2 py-0.5 text-xs font-bold ${
                                     INQUIRY_STATUS_BADGE_CLASSES[inq.status]
                                   }`}
                                 >
                                   {INQUIRY_STATUS_LABELS[inq.status]}
                                 </span>
-                                <span className="text-[10px] text-slate-500 font-mono">
+                                <span className="text-xs text-slate-500 font-mono">
                                   {new Date(inq.createdAt).toLocaleString("ja-JP", {
                                     timeZone: "Asia/Tokyo",
                                   })}
@@ -2415,13 +2415,13 @@ export function SysadminClient({
                               <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
                                 {inq.subject}
                               </div>
-                              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                              <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
                                 <span className="truncate font-mono">{inq.email}</span>
                                 <span className="shrink-0">
                                   {getInquiryCategoryLabel(inq.category)}
                                 </span>
                               </div>
-                              <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                              <div className="text-xs text-slate-600 dark:text-slate-400 truncate">
                                 {[inq.companyName, inq.name].filter(Boolean).join(" / ") ||
                                   "名前未入力"}
                                 {inq.replies.length > 0 && (
@@ -2451,7 +2451,7 @@ export function SysadminClient({
                               <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
                                 {selectedInquiry.subject}
                               </h3>
-                              <div className="text-[11px] text-slate-500 space-x-2">
+                              <div className="text-xs text-slate-500 space-x-2">
                                 <span className="font-mono text-slate-700 dark:text-slate-300">
                                   {selectedInquiry.email}
                                 </span>
@@ -2465,7 +2465,7 @@ export function SysadminClient({
                                 </span>
                               </div>
                               {(selectedInquiry.companyName || selectedInquiry.name) && (
-                                <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                                <div className="text-xs text-slate-600 dark:text-slate-300">
                                   {[selectedInquiry.companyName, selectedInquiry.name]
                                     .filter(Boolean)
                                     .join(" / ")}
@@ -2482,7 +2482,7 @@ export function SysadminClient({
                                   onClick={() =>
                                     void handleUpdateInquiryStatus(selectedInquiry.id, st)
                                   }
-                                  className={`rounded-md px-2.5 py-1 text-[10px] font-bold border transition disabled:cursor-default ${
+                                  className={`rounded-md px-2.5 py-1 text-xs font-bold border transition disabled:cursor-default ${
                                     selectedInquiry.status === st
                                       ? "border-purple-600 bg-purple-600 text-white"
                                       : "border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -2505,7 +2505,7 @@ export function SysadminClient({
                             対応履歴 ({selectedInquiry.replies.length}件)
                           </h4>
                           {selectedInquiry.replies.length === 0 ? (
-                            <p className="text-[11px] text-slate-500">
+                            <p className="text-xs text-slate-500">
                               まだ返信履歴はありません
                             </p>
                           ) : (
@@ -2515,7 +2515,7 @@ export function SysadminClient({
                                   key={rep.id}
                                   className="rounded-lg border border-purple-200 dark:border-purple-900 bg-purple-50/50 dark:bg-purple-950/25 p-3 space-y-1.5"
                                 >
-                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                                     <span className="font-bold text-purple-800 dark:text-purple-300">
                                       {rep.subject}
                                     </span>
@@ -2546,7 +2546,7 @@ export function SysadminClient({
                                     {rep.body}
                                   </div>
                                   {rep.errorMessage && (
-                                    <div className="text-[10px] text-rose-600 dark:text-rose-400">
+                                    <div className="text-xs text-rose-600 dark:text-rose-400">
                                       エラー: {rep.errorMessage}
                                     </div>
                                   )}
@@ -2582,7 +2582,7 @@ export function SysadminClient({
                             className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 leading-relaxed"
                           />
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <label className="inline-flex items-center gap-2 text-[11px]">
+                            <label className="inline-flex items-center gap-2 text-xs">
                               <span className="text-slate-500">送信後ステータス</span>
                               <select
                                 value={replyNextStatus}
@@ -3180,7 +3180,7 @@ export function SysadminClient({
                             <div className="font-bold text-sm leading-tight">
                               {opt.label}
                             </div>
-                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            <div className="text-xs text-slate-500 dark:text-slate-400">
                               {opt.kana}
                             </div>
                           </button>
@@ -3336,7 +3336,7 @@ export function SysadminClient({
                       月額 {formatYen(afterMonthlyYen)}
                     </b>
                     {priceIncrease && (
-                      <span className="ml-2 rounded bg-rose-600 text-white px-1.5 py-0.5 text-[10px] font-bold">
+                      <span className="ml-2 rounded bg-rose-600 text-white px-1.5 py-0.5 text-xs font-bold">
                         値上げ
                       </span>
                     )}
@@ -3417,7 +3417,7 @@ export function SysadminClient({
                     {auditLogs.slice(0, 10).map((entry) => (
                       <div
                         key={entry.id}
-                        className="rounded bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 px-2.5 py-1.5 text-[11px]"
+                        className="rounded bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 px-2.5 py-1.5 text-xs"
                       >
                         <div className="flex justify-between text-slate-500">
                           <span>{entry.changedBy}</span>

@@ -309,7 +309,7 @@ export function LoginClient({
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            className={`rounded px-1.5 py-0.5 text-xs font-bold ${
                               isCorp
                                 ? "bg-indigo-600 text-white"
                                 : "bg-emerald-600 text-white"
@@ -321,7 +321,7 @@ export function LoginClient({
                             {ws.tenantName}
                           </span>
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">
                           番号: <span className="font-mono">{ws.tenantNumber}</span>{" "}
                           / ロール: {ws.role} / プラン: {ws.planCode}
                           {ws.commentTitle ? ` / 肩書: ${ws.commentTitle}` : ""}
@@ -453,7 +453,7 @@ export function LoginClient({
 
             {showDevLogin && (
               <div className="border-t border-slate-200 dark:border-slate-800 pt-5 space-y-2.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                <div className="text-xs font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
                   Development Environment Only (NODE_ENV=development)
                 </div>
                 <button

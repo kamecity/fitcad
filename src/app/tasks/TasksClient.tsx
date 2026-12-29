@@ -297,7 +297,7 @@ export function TasksClient({ user }: { user: NavUserSummary }) {
               >
                 <span>{btn.label}</span>
                 <span
-                  className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                  className={`rounded-full px-1.5 py-0.2 text-xs ${
                     statusFilter === btn.key
                       ? "bg-white/25 text-white"
                       : "bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200"
@@ -440,7 +440,7 @@ export function TasksClient({ user }: { user: NavUserSummary }) {
                       >
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           <span
-                            className={`inline-flex items-center rounded border px-2 py-0.5 text-[10px] font-bold ${st.badgeClass}`}
+                            className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-bold ${st.badgeClass}`}
                           >
                             {st.shortLabel}
                           </span>
@@ -460,7 +460,7 @@ export function TasksClient({ user }: { user: NavUserSummary }) {
                               {row.drawingTitle}
                             </span>
                             <span
-                              className={`shrink-0 rounded border px-1.5 py-0.2 text-[9px] font-bold ${own.className}`}
+                              className={`shrink-0 rounded border px-1.5 py-0.2 text-xs font-bold ${own.className}`}
                             >
                               {own.label}
                             </span>
@@ -469,13 +469,13 @@ export function TasksClient({ user }: { user: NavUserSummary }) {
                         <td className="px-3 py-2.5 max-w-[260px]">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span
-                              className={`shrink-0 inline-flex items-center justify-center min-w-[20px] h-4 px-1 rounded-full text-[10px] font-bold text-white ${st.dotClass}`}
+                              className={`shrink-0 inline-flex items-center justify-center min-w-[20px] h-4 px-1 rounded-full text-xs font-bold text-white ${st.dotClass}`}
                             >
                               #{row.pinNo}
                             </span>
                             <span className="truncate">{row.body}</span>
                             {row.replyCount > 0 && (
-                              <span className="shrink-0 inline-flex items-center gap-0.5 text-[10px] text-slate-500">
+                              <span className="shrink-0 inline-flex items-center gap-0.5 text-xs text-slate-500">
                                 <MessageSquare className="h-3 w-3" />
                                 {row.replyCount}
                               </span>
@@ -485,12 +485,12 @@ export function TasksClient({ user }: { user: NavUserSummary }) {
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           <span>{row.authorName}</span>
                           {row.isGuestAuthor && (
-                            <span className="ml-1 rounded bg-slate-200 dark:bg-slate-700 px-1 py-0.2 text-[9px]">
+                            <span className="ml-1 rounded bg-slate-200 dark:bg-slate-700 px-1 py-0.2 text-xs">
                               ゲスト
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[11px] text-slate-500">
+                        <td className="px-3 py-2.5 whitespace-nowrap font-mono text-xs text-slate-500">
                           {new Date(row.updatedAt).toLocaleString("ja-JP", {
                             year: "numeric",
                             month: "2-digit",
@@ -500,7 +500,7 @@ export function TasksClient({ user }: { user: NavUserSummary }) {
                           })}
                         </td>
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          <span className="inline-flex items-center gap-1 rounded border border-blue-300 dark:border-blue-800 px-2 py-0.5 text-[10px] font-bold text-blue-700 dark:text-blue-300">
+                          <span className="inline-flex items-center gap-1 rounded border border-blue-300 dark:border-blue-800 px-2 py-0.5 text-xs font-bold text-blue-700 dark:text-blue-300">
                             <span>開く</span>
                             <ExternalLink className="h-3 w-3" />
                           </span>

@@ -28,7 +28,7 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
               </span>
               <div className="whitespace-nowrap">
                 <div className="font-bold text-lg leading-tight">FitCAD</div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="text-xs text-slate-500 dark:text-slate-400">
                   建築現場での実務特化 2D CAD
                 </div>
               </div>

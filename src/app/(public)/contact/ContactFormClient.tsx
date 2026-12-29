@@ -144,7 +144,7 @@ export function ContactFormClient() {
           <label className="block space-y-1.5 text-xs sm:text-sm">
             <span className="font-bold text-slate-800 dark:text-slate-100">
               メールアドレス
-              <span className="ml-1.5 rounded bg-rose-100 dark:bg-rose-950 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+              <span className="ml-1.5 rounded bg-rose-100 dark:bg-rose-950 px-1.5 py-0.5 text-xs font-bold text-rose-700 dark:text-rose-300">
                 必須
               </span>
             </span>
@@ -211,7 +211,7 @@ export function ContactFormClient() {
           <label className="block space-y-1.5 text-xs sm:text-sm">
             <span className="font-bold text-slate-800 dark:text-slate-100">
               件名
-              <span className="ml-1.5 rounded bg-rose-100 dark:bg-rose-950 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+              <span className="ml-1.5 rounded bg-rose-100 dark:bg-rose-950 px-1.5 py-0.5 text-xs font-bold text-rose-700 dark:text-rose-300">
                 必須
               </span>
             </span>
@@ -230,7 +230,7 @@ export function ContactFormClient() {
           <label className="block space-y-1.5 text-xs sm:text-sm">
             <span className="font-bold text-slate-800 dark:text-slate-100">
               本文
-              <span className="ml-1.5 rounded bg-rose-100 dark:bg-rose-950 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+              <span className="ml-1.5 rounded bg-rose-100 dark:bg-rose-950 px-1.5 py-0.5 text-xs font-bold text-rose-700 dark:text-rose-300">
                 必須
               </span>
             </span>
@@ -247,7 +247,7 @@ export function ContactFormClient() {
           </label>
 
           <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               送信いただいた個人情報は{" "}
               <Link href="/privacy" className="text-blue-600 hover:underline">
                 プライバシーポリシー

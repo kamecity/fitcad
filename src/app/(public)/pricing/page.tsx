@@ -80,12 +80,12 @@ export default function PricingPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <h2 className="font-bold text-lg leading-tight">{plan.name}</h2>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
                       {plan.kana}
                     </div>
                   </div>
                   <span
-                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold shrink-0 ${
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-bold shrink-0 ${
                       plan.availableNow
                         ? "bg-blue-600 text-white"
                         : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
@@ -211,11 +211,11 @@ export default function PricingPage() {
                 {PUBLIC_SHOWCASE_PLANS.map((p) => (
                   <th key={p.id} className="p-3.5 font-bold">
                     <div className="leading-tight">{p.name}</div>
-                    <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                    <div className="text-xs font-normal text-slate-500 dark:text-slate-400">
                       {p.kana}
                     </div>
                     <div
-                      className={`text-[11px] font-semibold mt-1 ${
+                      className={`text-xs font-semibold mt-1 ${
                         p.availableNow
                           ? "text-blue-600 dark:text-blue-400"
                           : "text-slate-500 dark:text-slate-400"
@@ -359,7 +359,7 @@ export default function PricingPage() {
                   className="sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 p-3.5 font-bold"
                 >
                   オプション追加費用
-                  <span className="ml-2 text-[10px] font-normal text-slate-600 dark:text-slate-300">
+                  <span className="ml-2 text-xs font-normal text-slate-600 dark:text-slate-300">
                     Trialは対象外
                   </span>
                 </td>
@@ -376,7 +376,7 @@ export default function PricingPage() {
                     className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-100 dark:border-slate-800 p-3.5"
                   >
                     <div className="font-semibold">{opt.label}</div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       {opt.note}
                     </div>
                   </td>
@@ -405,7 +405,7 @@ export default function PricingPage() {
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
                 <div>
                   <div className="font-bold text-base leading-tight">{p.name}</div>
-                  <div className="text-[10px] text-slate-500">{p.kana}</div>
+                  <div className="text-xs text-slate-500">{p.kana}</div>
                 </div>
                 <div className="text-right">
                   <div
@@ -415,7 +415,7 @@ export default function PricingPage() {
                   >
                     {p.priceDisplay}
                   </div>
-                  <div className="text-[10px] text-slate-500">
+                  <div className="text-xs text-slate-500">
                     {p.availableNow ? "受付中" : "準備中"}
                   </div>
                 </div>
@@ -479,10 +479,10 @@ export default function PricingPage() {
                   className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-3 space-y-2"
                 >
                   <div className="font-bold">{opt.label}</div>
-                  <div className="grid grid-cols-3 gap-2 text-[11px]">
+                  <div className="grid grid-cols-3 gap-2 text-xs">
                     {PAID_SHOWCASE_PLANS.map((p) => (
                       <div key={`m-${opt.key}-${p.id}`} className="rounded bg-slate-50 dark:bg-slate-900 p-2">
-                        <div className="text-[10px] font-bold text-slate-500">
+                        <div className="text-xs font-bold text-slate-500">
                           {p.name}
                         </div>
                         <div className="font-semibold mt-0.5">{opt.getValue(p)}</div>

@@ -488,14 +488,14 @@ export function AdminClient({
                 </div>
               )}
               {tenant.currentPeriodEnd && (
-                <div className="text-[11px] text-slate-500">
+                <div className="text-xs text-slate-500">
                   現在の契約期間満了日:{" "}
                   {new Date(tenant.currentPeriodEnd).toLocaleDateString("ja-JP")}
                   {tenant.stripeStatus === "CANCEL_AT_PERIOD_END" &&
                     "（満了日に自動で法人無料枠へ移行します）"}
                 </div>
               )}
-              <div className="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 p-2.5 text-[11px] text-amber-800 dark:text-amber-200">
+              <div className="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 p-2.5 text-xs text-amber-800 dark:text-amber-200">
                 {SELF_SERVICE_SUPPORT_POLICY_TEXT}
               </div>
             </div>
@@ -592,7 +592,7 @@ export function AdminClient({
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {invitations.map((inv) => (
                     <tr key={inv.id} className={inv.isActive ? "" : "opacity-45"}>
-                      <td className="py-2 pr-3 font-mono text-[11px] max-w-xs truncate">
+                      <td className="py-2 pr-3 font-mono text-xs max-w-xs truncate">
                         {inv.inviteUrl}
                       </td>
                       <td className="py-2 pr-3">

@@ -681,7 +681,7 @@ export function SettingsClient({
                         このプランを選択
                       </button>
                     ) : (
-                      <span className="block text-center text-[11px] text-slate-400">
+                      <span className="block text-center text-xs text-slate-400">
                         解約満了後に自動移行
                       </span>
                     )}
@@ -887,7 +887,7 @@ export function SettingsClient({
                                   m.displayName
                                 )
                               }
-                              className="inline-flex items-center gap-1 rounded border border-rose-300 dark:border-rose-800 px-2.5 py-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/60 disabled:opacity-40 disabled:cursor-not-allowed"
+                              className="inline-flex items-center gap-1 rounded border border-rose-300 dark:border-rose-800 px-2.5 py-1 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/60 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               <Trash2 className="h-3 w-3" />
                               <span>削除</span>
@@ -948,7 +948,7 @@ export function SettingsClient({
                 onChange={(e) => setPersonalTitle(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
               />
-              <div className="mt-1 text-[11px] text-slate-500">
+              <div className="mt-1 text-xs text-slate-500">
                 個人枠表示:{" "}
                 <b className="text-slate-700 dark:text-slate-200">
                   {personalTitle.trim()
@@ -1036,7 +1036,7 @@ export function SettingsClient({
                 <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100">
                   所属法人ごとのコメント表示用肩書（法人ごとに個別設定可 / 任意）
                 </h3>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs text-slate-500">
                   法人ワークスペースでコメントや返信を投稿すると「表示名（所属法人名 / 肩書）」（肩書未入力時は「表示名（所属法人名）」）が自動セットされます。
                 </p>
               </div>
@@ -1064,7 +1064,7 @@ export function SettingsClient({
                           </span>
                         </span>
                         {corp.isCurrent && (
-                          <span className="rounded bg-indigo-600 text-white px-2 py-0.5 text-[10px] font-bold shrink-0">
+                          <span className="rounded bg-indigo-600 text-white px-2 py-0.5 text-xs font-bold shrink-0">
                             現在選択中
                           </span>
                         )}
@@ -1083,7 +1083,7 @@ export function SettingsClient({
                         }
                         className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs"
                       />
-                      <div className="text-[11px] text-slate-500">
+                      <div className="text-xs text-slate-500">
                         コメント表示:{" "}
                         <b className="text-slate-700 dark:text-slate-200">
                           {preview}

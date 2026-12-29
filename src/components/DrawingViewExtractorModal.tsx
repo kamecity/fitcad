@@ -2515,7 +2515,7 @@ export function DrawingViewExtractorModal({
               <span>モデルパーツ管理</span>
             </span>
             {modelDrawings.length > 1 && onSelectDrawing ? (
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-400">
                 <span className="shrink-0">切り出し元</span>
                 <select
                   data-testid="extractor-source-drawing-select"
@@ -2546,7 +2546,7 @@ export function DrawingViewExtractorModal({
                 </select>
               </label>
             ) : (
-              <span className="rounded bg-slate-800 px-2 py-1 font-mono text-[11px]">
+              <span className="rounded bg-slate-800 px-2 py-1 font-mono text-xs">
                 {drawing.title}
               </span>
             )}
@@ -2622,7 +2622,7 @@ export function DrawingViewExtractorModal({
         </div>
 
         {notice && (
-          <div className="shrink-0 bg-sky-950/80 border-b border-sky-800 px-4 py-1 text-[11px] text-sky-200 flex items-center justify-between">
+          <div className="shrink-0 bg-sky-950/80 border-b border-sky-800 px-4 py-1 text-xs text-sky-200 flex items-center justify-between">
             <span>{notice}</span>
             <button type="button" onClick={() => setNotice(null)}>
               <X className="h-3.5 w-3.5" />
@@ -2673,7 +2673,7 @@ export function DrawingViewExtractorModal({
           />
         ) : workspaceMode === "3d" ? (
           <div className="flex-1 min-h-0 flex flex-col bg-slate-950">
-            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-1.5 text-[11px]">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-3 py-1.5 text-xs">
               <span className="inline-flex items-center gap-1.5 font-bold text-amber-300">
                 <Box className="h-3.5 w-3.5" />
                 <span>
@@ -2684,7 +2684,7 @@ export function DrawingViewExtractorModal({
                 <button
                   type="button"
                   onClick={() => setShow3DLabels((v) => !v)}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold transition ${
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold transition ${
                     show3DLabels
                       ? "bg-amber-600/80 text-white"
                       : "bg-slate-800 text-slate-400 hover:bg-slate-700"
@@ -2696,14 +2696,14 @@ export function DrawingViewExtractorModal({
                 <button
                   type="button"
                   onClick={() => setPreviewCamOverride(null)}
-                  className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[10px]"
+                  className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-xs"
                 >
                   全体表示
                 </button>
                 <button
                   type="button"
                   onClick={() => setWorkspaceMode("premodel")}
-                  className="inline-flex items-center gap-1 rounded bg-cyan-700 hover:bg-cyan-600 px-2.5 py-0.5 text-[10px] font-bold text-white"
+                  className="inline-flex items-center gap-1 rounded bg-cyan-700 hover:bg-cyan-600 px-2.5 py-0.5 text-xs font-bold text-white"
                 >
                   <LayoutGrid className="h-3 w-3" />
                   <span>モデル前配置へ戻る</span>
@@ -2741,7 +2741,7 @@ export function DrawingViewExtractorModal({
                     type="button"
                     data-testid="extractor-add-part-btn"
                     onClick={() => startAddPart()}
-                    className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-bold transition ${
+                    className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-bold transition ${
                       toolMode === "crop_new"
                         ? "bg-sky-500 text-white ring-1 ring-white/70"
                         : "bg-sky-600 hover:bg-sky-500 text-white"
@@ -2755,7 +2755,7 @@ export function DrawingViewExtractorModal({
 
               <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 space-y-2.5">
                 {groupedModelParts.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-slate-700 p-3 text-[11px] text-slate-400 space-y-2">
+                  <div className="rounded-lg border border-dashed border-slate-700 p-3 text-xs text-slate-400 space-y-2">
                     <p>紐づけ図面がありません。</p>
                   </div>
                 ) : (
@@ -2783,10 +2783,10 @@ export function DrawingViewExtractorModal({
                             ) : (
                               <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                             )}
-                            <span className="text-[11px] font-bold text-slate-100 truncate">
+                            <span className="text-xs font-bold text-slate-100 truncate">
                               {ownerDrawing.title}
                             </span>
-                            <span className="shrink-0 rounded bg-slate-700/90 px-1.5 py-0.5 text-[9px] font-bold text-slate-200">
+                            <span className="shrink-0 rounded bg-slate-700/90 px-1.5 py-0.5 text-xs font-bold text-slate-200">
                               {dParts.length}件
                             </span>
                           </button>
@@ -2795,7 +2795,7 @@ export function DrawingViewExtractorModal({
                               type="button"
                               data-testid={`extractor-group-add-part-${ownerDrawing.id}`}
                               onClick={() => startAddPart(ownerDrawing.id)}
-                              className="shrink-0 inline-flex items-center gap-0.5 rounded bg-sky-700/90 hover:bg-sky-600 px-1.5 py-0.5 text-[9px] font-bold text-white"
+                              className="shrink-0 inline-flex items-center gap-0.5 rounded bg-sky-700/90 hover:bg-sky-600 px-1.5 py-0.5 text-xs font-bold text-white"
                               title="この図面から別範囲や別パターンのパーツを追加切り出し"
                             >
                               <Plus className="h-2.5 w-2.5" />
@@ -2807,7 +2807,7 @@ export function DrawingViewExtractorModal({
                         {!isCollapsed && (
                           <div className="p-1.5 space-y-1.5">
                             {dParts.length === 0 ? (
-                              <div className="rounded-lg border border-dashed border-slate-800 px-2 py-2 text-[10px] text-slate-500 text-center">
+                              <div className="rounded-lg border border-dashed border-slate-800 px-2 py-2 text-xs text-slate-500 text-center">
                                 切り出し済みパーツなし
                               </div>
                             ) : (
@@ -2863,21 +2863,21 @@ export function DrawingViewExtractorModal({
                             data-testid={`part-inline-edit-form-${v.id}`}
                             onClick={(e) => e.stopPropagation()}
                             onSubmit={(e) => commitInlineMetaEdit(e, ownerDrawing.id)}
-                            className="space-y-2 text-[11px]"
+                            className="space-y-2 text-xs"
                           >
                             <div className="flex items-center justify-between gap-1">
-                              <span className="text-[10px] font-bold text-sky-300 truncate">
+                              <span className="text-xs font-bold text-sky-300 truncate">
                                 {ownerDrawing.title}
                               </span>
                               <span
-                                className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${stMeta.className}`}
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-xs font-bold ${stMeta.className}`}
                               >
                                 {stMeta.label}
                               </span>
                             </div>
 
                             <label className="block space-y-0.5">
-                              <span className="text-[10px] text-slate-400">パーツ名</span>
+                              <span className="text-xs text-slate-400">パーツ名</span>
                               <input
                                 type="text"
                                 data-testid="part-inline-label-input"
@@ -2893,7 +2893,7 @@ export function DrawingViewExtractorModal({
 
                             <div className="grid grid-cols-2 gap-1.5">
                               <label className="block space-y-0.5">
-                                <span className="text-[10px] text-slate-400">図面種別</span>
+                                <span className="text-xs text-slate-400">図面種別</span>
                                 <select
                                   data-testid="part-inline-kind-select"
                                   value={metaDraft.kind}
@@ -2903,7 +2903,7 @@ export function DrawingViewExtractorModal({
                                       kind: e.target.value as DrawingViewKind,
                                     })
                                   }
-                                  className="w-full rounded-md border border-slate-600 bg-slate-900 px-1.5 py-1 text-[11px] text-white focus:outline-none focus:border-sky-400"
+                                  className="w-full rounded-md border border-slate-600 bg-slate-900 px-1.5 py-1 text-xs text-white focus:outline-none focus:border-sky-400"
                                 >
                                   {DRAWING_VIEW_KIND_OPTIONS.map((o) => (
                                     <option key={o.value} value={o.value}>
@@ -2913,7 +2913,7 @@ export function DrawingViewExtractorModal({
                                 </select>
                               </label>
                               <label className="block space-y-0.5">
-                                <span className="text-[10px] text-slate-400">区分</span>
+                                <span className="text-xs text-slate-400">区分</span>
                                 <select
                                   data-testid="part-inline-discipline-select"
                                   value={metaDraft.discipline}
@@ -2923,7 +2923,7 @@ export function DrawingViewExtractorModal({
                                       discipline: e.target.value as DrawingDiscipline,
                                     })
                                   }
-                                  className="w-full rounded-md border border-slate-600 bg-slate-900 px-1.5 py-1 text-[11px] text-white focus:outline-none focus:border-sky-400"
+                                  className="w-full rounded-md border border-slate-600 bg-slate-900 px-1.5 py-1 text-xs text-white focus:outline-none focus:border-sky-400"
                                 >
                                   {DISCIPLINE_OPTIONS.map((d) => (
                                     <option key={d.value} value={d.value}>
@@ -2937,7 +2937,7 @@ export function DrawingViewExtractorModal({
                             {metaDraft.kind === "upper_plan" && (
                               <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-teal-800/70 bg-teal-950/30 p-1.5">
                                 <label className="block space-y-0.5">
-                                  <span className="text-[9px] text-teal-200">下端高さ GL基準 (mm)</span>
+                                  <span className="text-xs text-teal-200">下端高さ GL基準 (mm)</span>
                                   <input
                                     type="number"
                                     step={50}
@@ -2949,11 +2949,11 @@ export function DrawingViewExtractorModal({
                                         baseHeightMm: Number(e.target.value),
                                       })
                                     }
-                                    className="w-full rounded border border-teal-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-white focus:outline-none focus:border-teal-400"
+                                    className="w-full rounded border border-teal-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-xs text-white focus:outline-none focus:border-teal-400"
                                   />
                                 </label>
                                 <label className="block space-y-0.5">
-                                  <span className="text-[9px] text-teal-200">壁高さ (mm)</span>
+                                  <span className="text-xs text-teal-200">壁高さ (mm)</span>
                                   <input
                                     type="number"
                                     min={50}
@@ -2966,13 +2966,13 @@ export function DrawingViewExtractorModal({
                                         wallHeightMm: Number(e.target.value),
                                       })
                                     }
-                                    className="w-full rounded border border-teal-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-white focus:outline-none focus:border-teal-400"
+                                    className="w-full rounded border border-teal-700/80 bg-slate-900 px-1.5 py-0.5 font-mono text-xs text-white focus:outline-none focus:border-teal-400"
                                   />
                                 </label>
                               </div>
                             )}
 
-                            <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-2 py-1 flex items-center justify-between text-[10px]">
+                            <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-2 py-1 flex items-center justify-between text-xs">
                               <span className="text-slate-300">
                                 設計実線 <b className="font-mono text-slate-100">{summary?.designCount ?? 0}</b>
                               </span>
@@ -3001,14 +3001,14 @@ export function DrawingViewExtractorModal({
                                     setEditingMetaId(null);
                                     setMetaDraft(null);
                                   }}
-                                  className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[10px] font-semibold text-slate-200"
+                                  className="rounded bg-slate-800 hover:bg-slate-700 px-2 py-1 text-xs font-semibold text-slate-200"
                                 >
                                   キャンセル
                                 </button>
                                 <button
                                   type="submit"
                                   data-testid="part-inline-confirm-btn"
-                                  className="inline-flex items-center gap-0.5 rounded bg-sky-600 hover:bg-sky-500 px-2.5 py-1 text-[10px] font-bold text-white"
+                                  className="inline-flex items-center gap-0.5 rounded bg-sky-600 hover:bg-sky-500 px-2.5 py-1 text-xs font-bold text-white"
                                 >
                                   <Check className="h-3 w-3" />
                                   <span>確定</span>
@@ -3035,18 +3035,18 @@ export function DrawingViewExtractorModal({
                                 >
                                   {v.label}
                                 </button>
-                                <div className="text-[10px] text-slate-500 truncate">
+                                <div className="text-xs text-slate-500 truncate">
                                   {ownerDrawing.title}
                                 </div>
                               </div>
                               <span
-                                className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${stMeta.className}`}
+                                className={`shrink-0 rounded px-1.5 py-0.5 text-xs font-bold ${stMeta.className}`}
                               >
                                 {stMeta.label}
                               </span>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-1 text-[9px]">
+                            <div className="flex flex-wrap items-center gap-1 text-xs">
                               <span
                                 className="rounded px-1.5 py-0.5 font-bold text-slate-950"
                                 style={{ backgroundColor: kindMeta.color }}
@@ -3100,7 +3100,7 @@ export function DrawingViewExtractorModal({
                               })()}
                             </div>
 
-                            <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-2 py-1.5 space-y-0.5 text-[10px]">
+                            <div className="rounded-lg bg-slate-900/90 border border-slate-800/80 px-2 py-1.5 space-y-0.5 text-xs">
                               <div className="flex items-center justify-between text-slate-300">
                                 <span>設計実線</span>
                                 <span className="font-mono font-bold text-slate-100">
@@ -3113,7 +3113,7 @@ export function DrawingViewExtractorModal({
                                   {summary?.gridCount ?? 0}本
                                 </span>
                               </div>
-                              <div className="text-[9px] text-cyan-200/80 truncate">
+                              <div className="text-xs text-cyan-200/80 truncate">
                                 {labelPreview}
                               </div>
                             </div>
@@ -3128,7 +3128,7 @@ export function DrawingViewExtractorModal({
                                       e.stopPropagation();
                                       openInlineMetaEdit(v);
                                     }}
-                                    className="inline-flex items-center gap-1 rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[10px] font-semibold text-slate-300"
+                                    className="inline-flex items-center gap-1 rounded bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-xs font-semibold text-slate-300"
                                     title="パーツ名や種別や区分を編集"
                                   >
                                     <Tag className="h-2.5 w-2.5" />
@@ -3141,7 +3141,7 @@ export function DrawingViewExtractorModal({
                                       e.stopPropagation();
                                       reeditPartCard(ownerDrawing, v);
                                     }}
-                                    className="inline-flex items-center gap-1 rounded bg-sky-700/80 hover:bg-sky-600 px-2 py-0.5 text-[10px] font-bold text-white"
+                                    className="inline-flex items-center gap-1 rounded bg-sky-700/80 hover:bg-sky-600 px-2 py-0.5 text-xs font-bold text-white"
                                     title="通り芯と設計実線を再編集"
                                   >
                                     <Pencil className="h-2.5 w-2.5" />
@@ -3184,7 +3184,7 @@ export function DrawingViewExtractorModal({
               {/* Clean Toolbar (NO 2点計測, NO 基準点指定) */}
               <div
                 data-testid="cleanup-toolbar"
-                className="shrink-0 flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800 bg-slate-900/90 px-3 py-1.5 text-[11px]"
+                className="shrink-0 flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800 bg-slate-900/90 px-3 py-1.5 text-xs"
               >
                 <div className="flex flex-wrap items-center gap-1">
                   <button
@@ -3282,7 +3282,7 @@ export function DrawingViewExtractorModal({
                       data-testid="crop-confirm-bar"
                       className="inline-flex items-center gap-1 ml-1 rounded-md border border-sky-600/80 bg-sky-950/70 px-2 py-0.5"
                     >
-                      <span className="font-bold text-sky-300 text-[10px]">
+                      <span className="font-bold text-sky-300 text-xs">
                         {toolMode === "crop_new" ? "モデルパーツ切り出し" : "範囲微調整"}
                       </span>
                       {pendingCropBounds && (
@@ -3290,7 +3290,7 @@ export function DrawingViewExtractorModal({
                           type="button"
                           data-testid="confirm-crop-part-btn"
                           onClick={confirmPendingCrop}
-                          className="inline-flex items-center gap-0.5 rounded bg-emerald-600 hover:bg-emerald-500 px-2 py-0.5 text-[10px] font-bold text-white"
+                          className="inline-flex items-center gap-0.5 rounded bg-emerald-600 hover:bg-emerald-500 px-2 py-0.5 text-xs font-bold text-white"
                         >
                           <Check className="h-3 w-3" />
                           <span>{toolMode === "crop_new" ? "切り出しを確定" : "範囲を更新"}</span>
@@ -3300,7 +3300,7 @@ export function DrawingViewExtractorModal({
                         type="button"
                         data-testid="cancel-crop-part-btn"
                         onClick={cancelPendingCrop}
-                        className="rounded bg-slate-800 hover:bg-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300"
+                        className="rounded bg-slate-800 hover:bg-slate-700 px-1.5 py-0.5 text-xs text-slate-300"
                       >
                         キャンセル
                       </button>
@@ -3431,7 +3431,7 @@ export function DrawingViewExtractorModal({
                 {showRestorePanel && selectedView && (
                   <div
                     data-testid="cleanup-restore-panel"
-                    className="absolute right-2 top-2 z-30 w-[264px] max-h-[65%] flex flex-col rounded-xl border border-amber-600/70 bg-slate-900/95 shadow-2xl text-[11px] backdrop-blur-sm overflow-hidden"
+                    className="absolute right-2 top-2 z-30 w-[264px] max-h-[65%] flex flex-col rounded-xl border border-amber-600/70 bg-slate-900/95 shadow-2xl text-xs backdrop-blur-sm overflow-hidden"
                   >
                     <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800 px-2.5 py-1.5">
                       <span className="font-bold text-amber-300">
@@ -3442,7 +3442,7 @@ export function DrawingViewExtractorModal({
                           <button
                             type="button"
                             onClick={restoreAllManualEntities}
-                            className="rounded bg-amber-700 hover:bg-amber-600 px-1.5 py-0.5 text-[9px] font-bold text-white"
+                            className="rounded bg-amber-700 hover:bg-amber-600 px-1.5 py-0.5 text-xs font-bold text-white"
                           >
                             すべて復元
                           </button>
@@ -3458,7 +3458,7 @@ export function DrawingViewExtractorModal({
                     </div>
                     <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 space-y-1">
                       {(selectedView.excludedEntityIds || []).length === 0 ? (
-                        <div className="text-[10px] text-slate-400 py-2 text-center">
+                        <div className="text-xs text-slate-400 py-2 text-center">
                           個別除外された要素はありません。
                         </div>
                       ) : (
@@ -3475,7 +3475,7 @@ export function DrawingViewExtractorModal({
                           return (
                             <div
                               key={eid}
-                              className="flex items-center justify-between gap-1.5 rounded border border-slate-800 bg-slate-950/70 px-2 py-1 text-[10px]"
+                              className="flex items-center justify-between gap-1.5 rounded border border-slate-800 bg-slate-950/70 px-2 py-1 text-xs"
                             >
                               <div className="flex items-center gap-1.5 min-w-0">
                                 <span
@@ -3490,7 +3490,7 @@ export function DrawingViewExtractorModal({
                                 <button
                                   type="button"
                                   onClick={() => restoreManualEntity(eid)}
-                                  className="shrink-0 rounded bg-emerald-800 hover:bg-emerald-700 px-1.5 py-0.5 text-[9px] font-bold text-white"
+                                  className="shrink-0 rounded bg-emerald-800 hover:bg-emerald-700 px-1.5 py-0.5 text-xs font-bold text-white"
                                 >
                                   復元
                                 </button>
@@ -3579,7 +3579,7 @@ export function DrawingViewExtractorModal({
                       left: `${Math.max(8, Math.min(canvasSize.w - 266, pickedEntity.sx + 12))}px`,
                       top: `${Math.max(8, Math.min(canvasSize.h - 246, pickedEntity.sy + 12))}px`,
                     }}
-                    className="absolute z-20 w-[254px] rounded-xl border border-pink-500/80 bg-slate-900/95 p-2.5 shadow-2xl text-[11px] space-y-2 backdrop-blur-sm"
+                    className="absolute z-20 w-[254px] rounded-xl border border-pink-500/80 bg-slate-900/95 p-2.5 shadow-2xl text-xs space-y-2 backdrop-blur-sm"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="space-y-1 min-w-0">
@@ -3588,7 +3588,7 @@ export function DrawingViewExtractorModal({
                           {pickedGridLine && (
                             <span
                               data-testid="popover-grid-label-badge"
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-mono font-bold border ${
+                              className={`rounded px-1.5 py-0.5 text-xs font-mono font-bold border ${
                                 pickedGridLine.starred && !pickedGridLine.excluded
                                   ? "bg-amber-950 border-amber-500/80 text-amber-300"
                                   : "bg-cyan-950 border-cyan-600/80 text-cyan-200"
@@ -3601,7 +3601,7 @@ export function DrawingViewExtractorModal({
                         </div>
                         <div
                           data-testid="popover-entity-status"
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold leading-snug ${
+                          className={`rounded px-1.5 py-0.5 text-xs font-bold leading-snug ${
                             rightTab === "grid"
                               ? pickedGridLine && !pickedGridLine.excluded
                                 ? "bg-emerald-950/80 border border-emerald-700/80 text-emerald-300"
@@ -3623,7 +3623,7 @@ export function DrawingViewExtractorModal({
                               ? `状態：除外中（理由：${pickedReason}）`
                               : "状態：有効"}
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-300">
                           <span className="inline-flex items-center gap-1 font-mono" data-testid="popover-entity-color">
                             <span
                               className="inline-block h-2.5 w-2.5 rounded-sm border border-slate-500"
@@ -3882,7 +3882,7 @@ export function DrawingViewExtractorModal({
                                 </>
                               ) : pickedEntity.info.entityType === "circle" ||
                                 pickedEntity.info.entityType === "arc" ? (
-                                <div className="rounded-md border border-slate-700 bg-slate-800/70 px-2 py-1 text-[10px] text-slate-300">
+                                <div className="rounded-md border border-slate-700 bg-slate-800/70 px-2 py-1 text-xs text-slate-300">
                                   円と円弧は通り芯として登録できません
                                 </div>
                               ) : (
@@ -3978,7 +3978,7 @@ export function DrawingViewExtractorModal({
                         </div>
                       );
                     })() : (
-                      <div className="text-[10px] text-amber-300">
+                      <div className="text-xs text-amber-300">
                         左ペインからモデルパーツを選択してください。
                       </div>
                     )}
@@ -3986,7 +3986,7 @@ export function DrawingViewExtractorModal({
                   );
                 })()}
 
-                <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-slate-900/85 border border-slate-700 px-2.5 py-1 text-[10px] text-slate-300">
+                <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-slate-900/85 border border-slate-700 px-2.5 py-1 text-xs text-slate-300">
                   {guideText}
                 </div>
               </div>
@@ -3997,7 +3997,7 @@ export function DrawingViewExtractorModal({
               data-testid="extractor-right-ops-pane"
               className="w-[17rem] min-w-[240px] max-w-[320px] shrink-0 border-l border-slate-800 bg-slate-900 flex flex-col min-h-0 text-xs"
             >
-              <div className="shrink-0 grid grid-cols-2 border-b border-slate-800 font-bold text-[11px]">
+              <div className="shrink-0 grid grid-cols-2 border-b border-slate-800 font-bold text-xs">
                 <button
                   type="button"
                   data-testid="extractor-tab-grid"
@@ -4059,7 +4059,7 @@ export function DrawingViewExtractorModal({
                   return (
                     <div
                       data-testid="section-gl-datum-panel"
-                      className="rounded-lg border border-orange-700/70 bg-orange-950/25 p-2.5 space-y-2 text-[10px]"
+                      className="rounded-lg border border-orange-700/70 bg-orange-950/25 p-2.5 space-y-2 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-orange-300">GL=0 基準線</span>
@@ -4136,20 +4136,20 @@ export function DrawingViewExtractorModal({
                             if (!Number.isFinite(val)) return;
                             updateSelectedView((v) => setSectionGlDatumY(v, val));
                           }}
-                          className="w-28 rounded border border-orange-700/80 bg-slate-900 px-1.5 py-0.5 text-right font-mono text-[11px] text-white focus:outline-none focus:border-orange-400 disabled:opacity-60"
+                          className="w-28 rounded border border-orange-700/80 bg-slate-900 px-1.5 py-0.5 text-right font-mono text-xs text-white focus:outline-none focus:border-orange-400 disabled:opacity-60"
                         />
                       </label>
                     </div>
                   );
                 })()}
                 {!selectedView ? (
-                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                  <p className="text-xs text-slate-400 leading-relaxed">
                     左ペインでモデルパーツを選択するか、「+ パーツを追加」から必要な範囲を切り出してください。
                   </p>
                 ) : rightTab === "design" ? (
                   /* TAB 1: 設計実線 */
                   <div className="space-y-3">
-                    <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2 flex items-center justify-between text-[11px]">
+                    <div className="rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2 flex items-center justify-between text-xs">
                       <span className="text-slate-400">有効な要素</span>
                       <span className="font-mono font-bold text-sky-300">
                         線分 {selectedViewStats?.segments.length ?? 0} / 円 {selectedViewStats?.circles.length ?? 0}
@@ -4169,7 +4169,7 @@ export function DrawingViewExtractorModal({
                           className="space-y-1.5"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[10px] font-bold text-slate-300">
+                            <span className="text-xs font-bold text-slate-300">
                               レイヤー切替 ({activeLayers.length})
                             </span>
                             {!readOnly && hasExcludedLayer && (
@@ -4186,21 +4186,21 @@ export function DrawingViewExtractorModal({
                                     },
                                   }));
                                 }}
-                                className="text-[10px] font-semibold text-sky-300 hover:text-sky-200 underline whitespace-nowrap"
+                                className="text-xs font-semibold text-sky-300 hover:text-sky-200 underline whitespace-nowrap"
                               >
                                 すべて有効
                               </button>
                             )}
                           </div>
-                          <p className="text-[10px] text-slate-400 leading-relaxed">
+                          <p className="text-xs text-slate-400 leading-relaxed">
                             レイヤー切替やキャンバス上のクリック（個別除外 / 同レイヤー除外）で不要な要素を除外してください。
                           </p>
                           {activeLayers.length === 0 ? (
-                            <div className="rounded-lg border border-dashed border-slate-700 px-2.5 py-2 text-[10px] text-slate-400">
+                            <div className="rounded-lg border border-dashed border-slate-700 px-2.5 py-2 text-xs text-slate-400">
                               切り出し範囲内にレイヤー要素がありません。
                             </div>
                           ) : (
-                            <div className="space-y-1 text-[11px]">
+                            <div className="space-y-1 text-xs">
                               {activeLayers.map((layer) => {
                                 const included = !excludedSet.has(layer.id);
                                 const cnt = selectedViewStats.layerCounts[layer.id] || 0;
@@ -4226,7 +4226,7 @@ export function DrawingViewExtractorModal({
                                   >
                                     <span className="inline-flex items-center gap-1.5 min-w-0">
                                       <span
-                                        className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[9px] ${
+                                        className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-xs ${
                                           included
                                             ? "border-sky-400 bg-sky-600 text-white"
                                             : "border-slate-600 bg-slate-900 text-transparent"
@@ -4247,11 +4247,11 @@ export function DrawingViewExtractorModal({
                                       </span>
                                     </span>
                                     <span className="inline-flex items-center gap-1.5 shrink-0">
-                                      <span className="font-mono text-[10px] opacity-80">
+                                      <span className="font-mono text-xs opacity-80">
                                         {cnt}
                                       </span>
                                       <span
-                                        className={`rounded px-1 py-0.5 text-[9px] font-bold ${
+                                        className={`rounded px-1 py-0.5 text-xs font-bold ${
                                           included
                                             ? "bg-emerald-950 text-emerald-300 border border-emerald-800/70"
                                             : "bg-slate-900 text-slate-500 border border-slate-800"
@@ -4275,7 +4275,7 @@ export function DrawingViewExtractorModal({
                       selectedViewFilter.excludedLayerIds.length > 0) && (
                       <div className="space-y-1.5 pt-2 border-t border-slate-800">
                         <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-bold text-rose-300">
+                          <span className="text-xs font-bold text-rose-300">
                             一括除外中の属性
                           </span>
                           {!readOnly && (
@@ -4293,7 +4293,7 @@ export function DrawingViewExtractorModal({
                                   },
                                 }));
                               }}
-                              className="text-[10px] text-slate-400 hover:text-sky-300 underline"
+                              className="text-xs text-slate-400 hover:text-sky-300 underline"
                             >
                               属性除外をクリア
                             </button>
@@ -4307,7 +4307,7 @@ export function DrawingViewExtractorModal({
                               onClick={() =>
                                 toggleSelectedAttrFilter("excludedColors", col, `色 ${col}`)
                               }
-                              className="inline-flex items-center gap-1 rounded-full border border-rose-800/70 bg-rose-950/40 px-2 py-0.5 text-[10px] text-rose-200"
+                              className="inline-flex items-center gap-1 rounded-full border border-rose-800/70 bg-rose-950/40 px-2 py-0.5 text-xs text-rose-200"
                             >
                               <span
                                 className="inline-block h-2 w-2 rounded-full border border-slate-400"
@@ -4328,7 +4328,7 @@ export function DrawingViewExtractorModal({
                                   `線種「${LINE_STYLE_LABELS[st] || st}」`
                                 )
                               }
-                              className="inline-flex items-center gap-1 rounded-full border border-rose-800/70 bg-rose-950/40 px-2 py-0.5 text-[10px] text-rose-200"
+                              className="inline-flex items-center gap-1 rounded-full border border-rose-800/70 bg-rose-950/40 px-2 py-0.5 text-xs text-rose-200"
                             >
                               <span>線種:{LINE_STYLE_LABELS[st] || st}</span>
                               <span>×</span>
@@ -4347,7 +4347,7 @@ export function DrawingViewExtractorModal({
                                     `レイヤー「${lName}」`
                                   )
                                 }
-                                className="inline-flex items-center gap-1 rounded-full border border-rose-800/70 bg-rose-950/40 px-2 py-0.5 text-[10px] text-rose-200"
+                                className="inline-flex items-center gap-1 rounded-full border border-rose-800/70 bg-rose-950/40 px-2 py-0.5 text-xs text-rose-200"
                               >
                                 <span className="max-w-[90px] truncate">{lName}</span>
                                 <span>×</span>
@@ -4379,7 +4379,7 @@ export function DrawingViewExtractorModal({
                             }));
                             setNotice(`パーツ「${selectedView.label}」を完了にしました。`);
                           }}
-                          className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-white"
+                          className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-bold text-white"
                         >
                           <Check className="h-3.5 w-3.5" />
                           <span>選別を完了（パーツ完了）</span>
@@ -4390,11 +4390,11 @@ export function DrawingViewExtractorModal({
                 ) : (
                   /* TAB 2: 通り芯 */
                   <div className="space-y-3">
-                    <div className="rounded-lg border border-cyan-900/70 bg-cyan-950/25 px-2.5 py-2 text-[10px] text-cyan-200 leading-relaxed">
+                    <div className="rounded-lg border border-cyan-900/70 bg-cyan-950/25 px-2.5 py-2 text-xs text-cyan-200 leading-relaxed">
                       中央キャンバスで線分をクリックすると通り芯の作成や除外、★ 切替ができます。下の欄で通り芯ラベル（X1, Y1 等）を編集してください。
                     </div>
 
-                    <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                    <div className="grid grid-cols-2 gap-1.5 text-xs">
                       <button
                         type="button"
                         data-testid="grid-toggle-exclude-circles"
@@ -4432,7 +4432,7 @@ export function DrawingViewExtractorModal({
                       {duplicateActiveLabels.length > 0 && (
                         <div
                           data-testid="grid-duplicate-warning"
-                          className="rounded-lg border border-rose-500/70 bg-rose-950/50 px-2.5 py-2 space-y-1.5 text-[10px] text-rose-200"
+                          className="rounded-lg border border-rose-500/70 bg-rose-950/50 px-2.5 py-2 space-y-1.5 text-xs text-rose-200"
                         >
                           <div className="font-bold text-rose-300">
                             重複ラベルあり: {duplicateActiveLabels.join("、")}
@@ -4473,7 +4473,7 @@ export function DrawingViewExtractorModal({
                         </div>
                       )}
 
-                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold text-slate-400">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-bold text-slate-400">
                         <span className="inline-flex items-center gap-1.5">
                           <span>通り芯一覧</span>
                           <span className="font-mono text-cyan-300">
@@ -4504,7 +4504,7 @@ export function DrawingViewExtractorModal({
                                 `★ 以外の通り芯 ${excludedCount}本 を一括除外しました（元に戻すで復元できます）。`
                               );
                             }}
-                            className="rounded border border-amber-600/70 bg-amber-950/40 hover:bg-amber-900/60 disabled:opacity-35 disabled:cursor-not-allowed px-1.5 py-0.5 text-[10px] font-bold text-amber-300 whitespace-nowrap transition"
+                            className="rounded border border-amber-600/70 bg-amber-950/40 hover:bg-amber-900/60 disabled:opacity-35 disabled:cursor-not-allowed px-1.5 py-0.5 text-xs font-bold text-amber-300 whitespace-nowrap transition"
                             title="★ を付けた通り芯を残し、それ以外を一括で除外します"
                           >
                             ★ 以外を一括除外
@@ -4513,7 +4513,7 @@ export function DrawingViewExtractorModal({
                       </div>
 
                       {sortedActiveGridLines.length === 0 ? (
-                        <div className="rounded-lg border border-dashed border-slate-700 p-2.5 text-[10px] text-slate-400">
+                        <div className="rounded-lg border border-dashed border-slate-700 p-2.5 text-xs text-slate-400">
                           有効な通り芯がありません。キャンバス上の線分をクリックして採用してください。
                         </div>
                       ) : (
@@ -4596,7 +4596,7 @@ export function DrawingViewExtractorModal({
                                   {isStarred ? "★" : "☆"}
                                 </button>
                                 <span
-                                  className={`shrink-0 rounded border px-1 py-0.5 text-[9px] font-bold ${
+                                  className={`shrink-0 rounded border px-1 py-0.5 text-xs font-bold ${
                                     isStarred
                                       ? "bg-amber-950 border-amber-500/70 text-amber-300"
                                       : "bg-cyan-950 border-cyan-700/70 text-cyan-300"
@@ -4674,14 +4674,14 @@ export function DrawingViewExtractorModal({
                                       };
                                     });
                                   }}
-                                  className={`flex-1 min-w-0 rounded border bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-bold focus:outline-none ${
+                                  className={`flex-1 min-w-0 rounded border bg-slate-800 px-1.5 py-0.5 font-mono text-xs font-bold focus:outline-none ${
                                     hasRowError
                                       ? "border-rose-500 text-rose-200 focus:border-rose-400"
                                       : "border-slate-700 text-cyan-200 focus:border-cyan-400"
                                   }`}
                                 />
                                 {isSavedDuplicate && !draft?.error && (
-                                  <span className="shrink-0 rounded bg-rose-900/80 border border-rose-500/70 px-1 py-0.5 text-[9px] font-bold text-rose-200">
+                                  <span className="shrink-0 rounded bg-rose-900/80 border border-rose-500/70 px-1 py-0.5 text-xs font-bold text-rose-200">
                                     重複
                                   </span>
                                 )}
@@ -4717,7 +4717,7 @@ export function DrawingViewExtractorModal({
                                 {draft?.error && (
                                   <div
                                     data-testid={`grid-label-error-${g.id}`}
-                                    className="text-[10px] font-semibold text-rose-300 px-1"
+                                    className="text-xs font-semibold text-rose-300 px-1"
                                   >
                                     {draft.error}
                                   </div>
@@ -4731,7 +4731,7 @@ export function DrawingViewExtractorModal({
                     {/* Excluded grid lines restore section (single source from allGridLines) */}
                     {(excludedGridLinesForSelected.length > 0 || (selectedView.gridExcludedIds?.length || 0) > 0) && (
                       <div className="space-y-1 pt-2 border-t border-slate-800">
-                        <div className="flex items-center justify-between text-[10px]">
+                        <div className="flex items-center justify-between text-xs">
                           <span className="text-slate-400 font-bold">
                             除外中の通り芯 ({excludedGridLinesForSelected.length})
                           </span>
@@ -4773,7 +4773,7 @@ export function DrawingViewExtractorModal({
                                   );
                                   setNotice(`通り芯「${g.label}」を復元しました。`);
                                 }}
-                                className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500"
+                                className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-xs text-slate-300 hover:border-cyan-500"
                               >
                                 {g.label} 復元
                               </button>
@@ -4792,7 +4792,7 @@ export function DrawingViewExtractorModal({
                             setCleanupSelectedIds(new Set());
                             setPickedEntity(null);
                           }}
-                          className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-[11px] font-bold text-white"
+                          className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-xs font-bold text-white"
                         >
                           <span>通り芯を確定して設計実線へ</span>
                         </button>
@@ -4816,7 +4816,7 @@ export function DrawingViewExtractorModal({
                             }));
                             setNotice(`パーツ「${selectedView.label}」を完了にしました。`);
                           }}
-                          className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-white"
+                          className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-bold text-white"
                         >
                           <Check className="h-3.5 w-3.5" />
                           <span>通り芯を確定（パーツ完了）</span>

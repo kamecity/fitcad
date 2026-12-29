@@ -125,7 +125,7 @@ export function EditorWideSideAdColumn({
           : "border-l border-slate-200 dark:border-slate-800"
       }`}
     >
-      <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase text-center">
+      <div className="text-xs font-bold tracking-wider text-slate-400 uppercase text-center">
         AD
       </div>
       {cfg.enabled ? (
@@ -137,11 +137,11 @@ export function EditorWideSideAdColumn({
           data-full-width-responsive="false"
         />
       ) : (
-        <div className="flex-1 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-900/60 p-3 flex flex-col items-center justify-center text-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+        <div className="flex-1 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-900/60 p-3 flex flex-col items-center justify-center text-center gap-2 text-xs text-slate-500 dark:text-slate-400">
           <div className="font-bold text-slate-600 dark:text-slate-300">
             スポンサー広告枠
           </div>
-          <div className="text-[10px] leading-relaxed">
+          <div className="text-xs leading-relaxed">
             ワイドPC画面でのみ外端に表示されます
           </div>
         </div>

@@ -538,7 +538,7 @@ export function MemberHeader({
                         {opt.label}
                       </div>
                       <div
-                        className={`text-[11px] font-mono mt-0.5 ${
+                        className={`text-xs font-mono mt-0.5 ${
                           selected ? "text-blue-100" : "text-slate-500 dark:text-slate-400"
                         }`}
                       >

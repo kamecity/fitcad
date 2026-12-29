@@ -150,7 +150,7 @@ export function GuestPortalClient({
             </span>
             <div>
               <div className="font-bold text-sm">FitCAD ゲスト共有ポータル</div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-xs text-slate-500">
                 この端末の記憶名: <b className="text-slate-700 dark:text-slate-200">{displayName}</b>
               </div>
             </div>
@@ -201,17 +201,17 @@ export function GuestPortalClient({
                         [{d.drawingNumber || "-"}]
                       </span>
                       <span className="truncate">{d.title}</span>
-                      <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px]">
+                      <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-xs">
                         Rev.{d.currentRevisionNo}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
+                    <div className="text-xs text-slate-500 mt-0.5">
                       {d.projectName}（共有元: {d.ownerTenantName}）
                     </div>
                   </div>
                   <Link
                     href={`/v/${d.shareToken}`}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-[11px] font-bold text-white"
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white"
                   >
                     <span>図面を開く</span>
                     <ExternalLink className="h-3 w-3" />
@@ -242,7 +242,7 @@ export function GuestPortalClient({
                   key={tab.key}
                   type="button"
                   onClick={() => setFilter(tab.key)}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${
                     filter === tab.key
                       ? "bg-slate-800 dark:bg-blue-600 text-white border-transparent"
                       : "bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700"
@@ -275,21 +275,21 @@ export function GuestPortalClient({
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
-                          className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${st.badgeClass}`}
+                          className={`rounded border px-1.5 py-0.5 text-xs font-bold ${st.badgeClass}`}
                         >
                           {st.shortLabel}
                         </span>
-                        <span className="font-mono text-[11px] text-blue-700 dark:text-blue-400">
+                        <span className="font-mono text-xs text-blue-700 dark:text-blue-400">
                           [{t.drawingNumber || "-"}] {t.drawingTitle}
                         </span>
-                        <span className="text-[11px] text-slate-500">
+                        <span className="text-xs text-slate-500">
                           #{t.pinNo}
                         </span>
                       </div>
                       <div className="text-slate-800 dark:text-slate-100 truncate">
                         {t.body}
                       </div>
-                      <div className="text-[10px] text-slate-500 flex items-center gap-2">
+                      <div className="text-xs text-slate-500 flex items-center gap-2">
                         <span>{t.authorName}</span>
                         <span className="inline-flex items-center gap-0.5">
                           <MessageSquare className="h-3 w-3" />
@@ -300,7 +300,7 @@ export function GuestPortalClient({
                     {t.shareToken && (
                       <Link
                         href={`/v/${t.shareToken}?commentId=${encodeURIComponent(t.id)}`}
-                        className="inline-flex items-center gap-1 rounded-lg border border-blue-300 dark:border-blue-800 px-2.5 py-1 text-[11px] font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/50"
+                        className="inline-flex items-center gap-1 rounded-lg border border-blue-300 dark:border-blue-800 px-2.5 py-1 text-xs font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/50"
                       >
                         <span>該当箇所を開く</span>
                         <ExternalLink className="h-3 w-3" />

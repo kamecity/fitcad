@@ -296,13 +296,13 @@ export function PublicModelViewerClient({ token }: { token: string }) {
               <Box className="h-3.5 w-3.5 text-amber-400" />
               <span>{modelName || "3D共有モデル"}</span>
               {isProtected && (
-                <span className="inline-flex items-center gap-0.5 rounded bg-amber-900/70 text-amber-300 px-1.5 py-0.5 text-[10px]">
+                <span className="inline-flex items-center gap-0.5 rounded bg-amber-900/70 text-amber-300 px-1.5 py-0.5 text-xs">
                   <Lock className="h-2.5 w-2.5" />
                   保護中
                 </span>
               )}
             </div>
-            <div className="text-[10px] text-slate-400">{tenantName}</div>
+            <div className="text-xs text-slate-400">{tenantName}</div>
           </div>
         </div>
 
@@ -322,7 +322,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
                     return next;
                   })
                 }
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-bold ${
                   active
                     ? "border-slate-600 bg-slate-800 text-white"
                     : "border-slate-800 opacity-40"
@@ -339,7 +339,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
           <button
             type="button"
             onClick={() => setShowClashes((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-bold ${
+            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-bold ${
               showClashes
                 ? "border-red-500 bg-red-950/60 text-red-300"
                 : "border-slate-700 text-slate-400"
@@ -358,7 +358,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
                   displayName: guestName,
                 })
               }
-              className="inline-flex items-center gap-1 rounded bg-blue-600 hover:bg-blue-700 px-2.5 py-1 text-[11px] font-bold text-white"
+              className="inline-flex items-center gap-1 rounded bg-blue-600 hover:bg-blue-700 px-2.5 py-1 text-xs font-bold text-white"
             >
               <span>アカウントで保存して管理</span>
             </Link>
@@ -439,14 +439,14 @@ export function PublicModelViewerClient({ token }: { token: string }) {
                   className="w-full text-left rounded-lg border border-slate-800 hover:border-red-500 p-2 space-y-1 bg-slate-950/60"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="rounded bg-red-600 text-white px-1.5 py-0.5 text-[10px] font-bold">
+                    <span className="rounded bg-red-600 text-white px-1.5 py-0.5 text-xs font-bold">
                       干渉 {cl.index}
                     </span>
-                    <span className="font-mono text-[10px] text-slate-400">
+                    <span className="font-mono text-xs text-slate-400">
                       Z重複 {cl.overlapZMm}mm
                     </span>
                   </div>
-                  <div className="text-[11px]">
+                  <div className="text-xs">
                     {getDisciplineMeta(cl.disciplineA).label} ×{" "}
                     {getDisciplineMeta(cl.disciplineB).label}
                   </div>
@@ -461,7 +461,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
                     <button
                       type="button"
                       onClick={() => setCommentAddMode((v) => !v)}
-                      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-bold ${
+                      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-bold ${
                         commentAddMode
                           ? "border-rose-600 bg-rose-600 text-white"
                           : "border-rose-500/60 text-rose-300"
@@ -471,7 +471,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
                       <span>コメント追加</span>
                     </button>
                   )}
-                  <div className="inline-flex rounded border border-slate-700 bg-slate-800 p-0.5 text-[10px] font-bold">
+                  <div className="inline-flex rounded border border-slate-700 bg-slate-800 p-0.5 text-xs font-bold">
                     {(
                       [
                         { mode: "none", label: "表示なし" },
@@ -494,7 +494,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
                     ))}
                   </div>
                 </div>
-                <div className="grid grid-cols-4 gap-1 text-[10px]">
+                <div className="grid grid-cols-4 gap-1 text-xs">
                   {(["all", "OPEN", "ANSWERED", "RESOLVED"] as const).map((k) => (
                     <button
                       key={k}
@@ -516,18 +516,18 @@ export function PublicModelViewerClient({ token }: { token: string }) {
                       value={guestName}
                       onChange={(e) => setGuestName(e.target.value)}
                       placeholder="名前（任意）"
-                      className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px]"
+                      className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-xs"
                     />
                     <input
                       value={guestTitle}
                       onChange={(e) => setGuestTitle(e.target.value)}
                       placeholder="肩書（任意）"
-                      className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px]"
+                      className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-xs"
                     />
                   </div>
                 )}
                 {allowComments && isAuthenticated && authenticatedAuthorLabel && (
-                  <div className="text-[10px] text-slate-400 pt-0.5 truncate">
+                  <div className="text-xs text-slate-400 pt-0.5 truncate">
                     投稿表示: <b className="text-slate-200">{authenticatedAuthorLabel}</b>
                   </div>
                 )}
@@ -549,14 +549,14 @@ export function PublicModelViewerClient({ token }: { token: string }) {
                         <span className="font-bold">
                           #{c.pinNo} {c.authorName}
                         </span>
-                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${STATUS_META[c.status].badgeClass}`}>
+                        <span className={`rounded px-1.5 py-0.5 text-xs font-bold ${STATUS_META[c.status].badgeClass}`}>
                           {STATUS_META[c.status].label}
                         </span>
                       </div>
-                      <div className="text-[11px] whitespace-pre-wrap">{c.body}</div>
+                      <div className="text-xs whitespace-pre-wrap">{c.body}</div>
                     </button>
                     {c.replies.length > 0 && (
-                      <div className="pl-2 border-l border-slate-700 space-y-1 text-[11px]">
+                      <div className="pl-2 border-l border-slate-700 space-y-1 text-xs">
                         {c.replies.map((r) => (
                           <div key={r.id}>
                             <span className="font-bold">{r.authorName}: </span>
@@ -573,7 +573,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
                             setReplyDrafts((prev) => ({ ...prev, [c.id]: e.target.value }))
                           }
                           placeholder="返信"
-                          className="flex-1 min-w-0 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                          className="flex-1 min-w-0 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-xs"
                         />
                         <button
                           type="button"
@@ -608,7 +608,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
               </button>
             </div>
             {isAuthenticated && authenticatedAuthorLabel ? (
-              <div className="rounded border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-[11px] text-slate-300">
+              <div className="rounded border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-xs text-slate-300">
                 投稿者表示（自動セット）: <b className="text-white">{authenticatedAuthorLabel}</b>
               </div>
             ) : (
@@ -627,7 +627,7 @@ export function PublicModelViewerClient({ token }: { token: string }) {
                     className="w-full rounded border border-slate-700 bg-slate-800 px-2.5 py-1.5"
                   />
                 </div>
-                <p className="text-[10px] text-slate-400">
+                <p className="text-xs text-slate-400">
                   空欄のまま送信すると「ゲスト」として表示されます。
                 </p>
               </div>

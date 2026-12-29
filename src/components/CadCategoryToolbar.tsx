@@ -74,7 +74,7 @@ export function CadCategoryToolbar({
   const btnPad =
     effectiveMode === "tablet"
       ? "px-2.5 py-1.5 text-xs"
-      : "px-2 py-1 text-[11px]";
+      : "px-2 py-1 text-xs";
 
   const pickTool = (
     id: Exclude<CadTool, "pasteBase">,
@@ -182,7 +182,7 @@ export function CadCategoryToolbar({
               >
                 <CadToolIcon tool={repDef.id} className="h-3.5 w-3.5 shrink-0" />
                 <span
-                  className={`hidden lg:inline text-[10px] font-bold ${
+                  className={`hidden lg:inline text-xs font-bold ${
                     isGroupActive
                       ? "text-blue-100"
                       : "text-slate-400 dark:text-slate-400"
@@ -225,7 +225,7 @@ export function CadCategoryToolbar({
                 data-testid={`toolbar-category-popover-${group.id}`}
                 className={`absolute ${popoverVertical} ${popoverHorizontal} ${popoverWidth} z-40 max-h-[70dvh] overflow-y-auto fitcad-table-scroll rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1.5 shadow-2xl`}
               >
-                <div className="px-2 py-1 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                <div className="px-2 py-1 text-xs font-bold text-slate-500 dark:text-slate-400">
                   {group.label}ツール
                 </div>
                 <div className={`grid ${popoverGrid} gap-1`}>
@@ -257,7 +257,7 @@ export function CadCategoryToolbar({
                           <span className="truncate">{def.label}</span>
                         </span>
                         <span
-                          className={`shrink-0 rounded px-1 py-0.5 font-mono text-[10px] ${
+                          className={`shrink-0 rounded px-1 py-0.5 font-mono text-xs ${
                             itemActive
                               ? "bg-blue-700 text-blue-100"
                               : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"

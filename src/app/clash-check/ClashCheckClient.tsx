@@ -1117,7 +1117,7 @@ export function ClashCheckClient({
               <span>3Dモデル</span>
             </div>
             {activeModel && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-0.5 text-[11px] font-bold">
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 px-2.5 py-0.5 text-xs font-bold">
                 {activeModel.isProtected && <Lock className="h-3 w-3 text-amber-500" />}
                 <span className="max-w-[200px] truncate">{activeModel.name}</span>
               </span>
@@ -1271,10 +1271,10 @@ export function ClashCheckClient({
               <LayoutGrid className="h-4 w-4 text-cyan-600 shrink-0" />
               <span className="max-w-[260px] truncate">{activeModel?.name || "モデル作成"}</span>
             </div>
-            <span className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 shrink-0">
+            <span className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-600 dark:text-slate-300 shrink-0">
               図面 {loadedDrawings.length}件
             </span>
-            <span className="rounded bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-800 px-2 py-0.5 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300 shrink-0">
+            <span className="rounded bg-cyan-50 dark:bg-cyan-950/60 border border-cyan-200 dark:border-cyan-800 px-2 py-0.5 text-xs font-semibold text-cyan-700 dark:text-cyan-300 shrink-0">
               パーツ {totalPartsCount}件
             </span>
           </div>
@@ -1413,7 +1413,7 @@ export function ClashCheckClient({
           {leftPaneOpen && (
           <aside
             data-testid="model-list-pane"
-            className="w-full lg:w-[220px] lg:shrink-0 max-h-[30dvh] lg:max-h-none min-h-0 min-w-0 overflow-hidden border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col text-[11px]"
+            className="w-full lg:w-[220px] lg:shrink-0 max-h-[30dvh] lg:max-h-none min-h-0 min-w-0 overflow-hidden border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col text-xs"
           >
             <div className="shrink-0 p-2 border-b border-slate-200 dark:border-slate-800 space-y-1.5">
               <div className="flex items-center justify-between gap-1.5">
@@ -1432,13 +1432,13 @@ export function ClashCheckClient({
                     setCreateDrawingSearch("");
                     setShowCreateModal(true);
                   }}
-                  className="inline-flex items-center gap-0.5 rounded-md bg-blue-600 hover:bg-blue-700 px-1.5 py-0.5 text-[10px] font-bold text-white shrink-0"
+                  className="inline-flex items-center gap-0.5 rounded-md bg-blue-600 hover:bg-blue-700 px-1.5 py-0.5 text-xs font-bold text-white shrink-0"
                 >
                   <Plus className="h-3 w-3" />
                   <span>新規</span>
                 </button>
               </div>
-              <div className="grid grid-cols-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-[10px] font-bold">
+              <div className="grid grid-cols-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-xs font-bold">
                 <button
                   type="button"
                   data-testid="model-view-mode-card"
@@ -1472,9 +1472,9 @@ export function ClashCheckClient({
 
             <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] space-y-1.5">
               {loading ? (
-                <div className="py-6 text-center text-slate-400 text-[11px]">読み込み中...</div>
+                <div className="py-6 text-center text-slate-400 text-xs">読み込み中...</div>
               ) : modelSets.length === 0 ? (
-                <div className="py-8 px-2 text-center text-slate-400 text-[10px] space-y-1.5">
+                <div className="py-8 px-2 text-center text-slate-400 text-xs space-y-1.5">
                   <p>モデルがまだ作成されていません。</p>
                   <p>上の「新規」から対象図面を選んで作成してください。</p>
                 </div>
@@ -1496,15 +1496,15 @@ export function ClashCheckClient({
                       }`}
                     >
                       <div className="min-w-0 space-y-0.5">
-                        <div className="min-w-0 font-bold text-[11px] leading-snug text-slate-900 dark:text-white flex items-start gap-1">
+                        <div className="min-w-0 font-bold text-xs leading-snug text-slate-900 dark:text-white flex items-start gap-1">
                           {m.isProtected && <Lock className="h-3 w-3 mt-0.5 text-amber-500 shrink-0" />}
                           <span className="break-words">{m.name}</span>
                         </div>
-                        <div className="text-[9px] text-slate-400">
+                        <div className="text-xs text-slate-400">
                           {new Date(m.updatedAt).toLocaleDateString("ja-JP")}
                         </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1 text-[9px] font-bold">
+                      <div className="flex flex-wrap items-center gap-1 text-xs font-bold">
                         <span className="rounded bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-200 px-1 py-0.5">
                           図面{dCount}
                         </span>
@@ -1529,7 +1529,7 @@ export function ClashCheckClient({
                               e.stopPropagation();
                               navigateToBuilder();
                             }}
-                            className="inline-flex items-center gap-1 rounded bg-cyan-600 hover:bg-cyan-700 text-white px-1.5 py-0.5 text-[9px] font-bold"
+                            className="inline-flex items-center gap-1 rounded bg-cyan-600 hover:bg-cyan-700 text-white px-1.5 py-0.5 text-xs font-bold"
                           >
                             <LayoutGrid className="h-2.5 w-2.5" />
                             <span>編集</span>
@@ -1541,7 +1541,7 @@ export function ClashCheckClient({
                               e.stopPropagation();
                               openEditDrawingsModal();
                             }}
-                            className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold disabled:opacity-40"
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 px-1.5 py-0.5 text-xs font-bold disabled:opacity-40"
                           >
                             <Pencil className="h-2.5 w-2.5" />
                             <span>図面変更</span>
@@ -1570,11 +1570,11 @@ export function ClashCheckClient({
                             : "bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60"
                         }`}
                       >
-                        <div className="min-w-0 flex items-center gap-1 font-bold text-[10px]">
+                        <div className="min-w-0 flex items-center gap-1 font-bold text-xs">
                           {m.isProtected && <Lock className="h-2.5 w-2.5 text-amber-500 shrink-0" />}
                           <span className="truncate">{m.name}</span>
                         </div>
-                        <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400">
+                        <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
                           図{dCount} パ{pCount} 干{cCount}
                         </span>
                       </button>
@@ -1695,14 +1695,14 @@ export function ClashCheckClient({
           {rightPaneOpen && (
           <aside
             data-testid="clash-right-pane"
-            className="w-full lg:w-[240px] lg:shrink-0 max-h-[32dvh] lg:max-h-none min-h-0 min-w-0 overflow-hidden border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col text-[11px]"
+            className="w-full lg:w-[240px] lg:shrink-0 max-h-[32dvh] lg:max-h-none min-h-0 min-w-0 overflow-hidden border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col text-xs"
           >
             <div className="shrink-0 grid grid-cols-2 border-b border-slate-200 dark:border-slate-800 font-bold">
               <button
                 type="button"
                 data-testid="tab-clashes"
                 onClick={() => setRightTab("clashes")}
-                className={`py-1.5 px-2 text-center text-[11px] border-b-2 transition whitespace-nowrap ${
+                className={`py-1.5 px-1.5 min-w-0 truncate text-center text-xs border-b-2 transition whitespace-nowrap ${
                   rightTab === "clashes"
                     ? "border-red-600 text-red-700 dark:text-red-400"
                     : "border-transparent text-slate-500"
@@ -1714,7 +1714,7 @@ export function ClashCheckClient({
                 type="button"
                 data-testid="tab-spatial-comments"
                 onClick={() => setRightTab("comments")}
-                className={`py-1.5 px-2 text-center text-[11px] border-b-2 transition whitespace-nowrap ${
+                className={`py-1.5 px-1.5 min-w-0 truncate text-center text-xs border-b-2 transition whitespace-nowrap ${
                   rightTab === "comments"
                     ? "border-rose-600 text-rose-700 dark:text-rose-400"
                     : "border-transparent text-slate-500"
@@ -1727,7 +1727,7 @@ export function ClashCheckClient({
             {rightTab === "clashes" ? (
               <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] space-y-1.5">
                 {clashes.length === 0 ? (
-                  <div className="py-6 text-center text-slate-400 text-[10px]">
+                  <div className="py-6 text-center text-slate-400 text-xs">
                     現在の表示条件で検出された異区分間の干渉候補はありません。
                   </div>
                 ) : (
@@ -1751,17 +1751,17 @@ export function ClashCheckClient({
                       >
                         <div className="flex items-center justify-between gap-1">
                           <span
-                            className={`rounded px-1.5 py-0.5 text-[9px] font-bold text-white ${
+                            className={`rounded px-1.5 py-0.5 text-xs font-bold text-white ${
                               cl.severity === "HIGH" ? "bg-red-600" : "bg-orange-500"
                             }`}
                           >
                             干渉 {cl.index}
                           </span>
-                          <span className="font-mono text-[9px] text-slate-500">
+                          <span className="font-mono text-xs text-slate-500">
                             Z重複 {cl.overlapZMm}mm
                           </span>
                         </div>
-                        <div className="flex items-center gap-1 flex-wrap text-[9px]">
+                        <div className="flex items-center gap-1 flex-wrap text-xs">
                           <span
                             className="rounded px-1 py-0.5 font-bold text-white"
                             style={{ backgroundColor: metaA.color }}
@@ -1776,11 +1776,11 @@ export function ClashCheckClient({
                             {metaB.label}
                           </span>
                         </div>
-                        <div className="text-[10px] leading-snug text-slate-700 dark:text-slate-200 break-words">
+                        <div className="text-xs leading-snug text-slate-700 dark:text-slate-200 break-words">
                           {cl.drawingTitleA} ({cl.floorLabelA}) / {cl.drawingTitleB} ({cl.floorLabelB})
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5">
-                          <span className="font-mono text-[9px] text-slate-500">
+                          <span className="font-mono text-xs text-slate-500">
                             X:{cl.x} Y:{cl.y} Z:{cl.z}
                           </span>
                           <button
@@ -1805,7 +1805,7 @@ export function ClashCheckClient({
                                 `干渉${cl.index}（${metaA.label}×${metaB.label}）の納まりを確認してください`
                               );
                             }}
-                            className="inline-flex items-center gap-0.5 rounded bg-rose-600 hover:bg-rose-700 px-1.5 py-0.5 text-[9px] font-bold text-white shrink-0"
+                            className="inline-flex items-center gap-0.5 rounded bg-rose-600 hover:bg-rose-700 px-1.5 py-0.5 text-xs font-bold text-white shrink-0"
                           >
                             <MessageSquare className="h-2.5 w-2.5" />
                             <span>コメント</span>
@@ -1818,12 +1818,12 @@ export function ClashCheckClient({
 
                 {scene.nonOrthoAnnotations.length > 0 && (
                   <div className="border-t border-slate-200 dark:border-slate-800 pt-2 space-y-1.5">
-                    <div className="flex items-center justify-between gap-1 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                    <div className="flex items-center justify-between gap-1 text-xs font-bold text-amber-700 dark:text-amber-300">
                       <span>角度確認 ({scene.nonOrthoAnnotations.length}件)</span>
                       <button
                         type="button"
                         onClick={() => setShowNonOrthoAnnotations((v) => !v)}
-                        className="text-[9px] underline shrink-0"
+                        className="text-xs underline shrink-0"
                       >
                         {showNonOrthoAnnotations ? "非表示" : "表示"}
                       </button>
@@ -1843,14 +1843,14 @@ export function ClashCheckClient({
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1">
-                              <span className="font-bold text-amber-800 dark:text-amber-200 text-[10px]">
+                              <span className="font-bold text-amber-800 dark:text-amber-200 text-xs">
                                 {ann.label}
                               </span>
-                              <span className="font-mono text-[9px] text-slate-500">
+                              <span className="font-mono text-xs text-slate-500">
                                 ずれ {ann.deviationDeg.toFixed(1)}°
                               </span>
                             </div>
-                            <div className="text-[9px] text-slate-500 truncate">
+                            <div className="text-xs text-slate-500 truncate">
                               {ann.drawingTitle} | X:{ann.x} Y:{ann.y}
                             </div>
                           </button>
@@ -1869,7 +1869,7 @@ export function ClashCheckClient({
                     type="button"
                     data-testid="model-comment-add-btn"
                     onClick={() => setCommentAddMode((v) => !v)}
-                    className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                    className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-bold ${
                       commentAddMode
                         ? "border-rose-600 bg-rose-600 text-white"
                         : "border-rose-300 bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
@@ -1878,7 +1878,7 @@ export function ClashCheckClient({
                     <MapPin className="h-3 w-3" />
                     <span>{commentAddMode ? "モデル上をクリック" : "コメント追加"}</span>
                   </button>
-                  <div className="inline-flex rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-[9px] font-bold">
+                  <div className="inline-flex rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-xs font-bold">
                     {(
                       [
                         { mode: "none", label: "なし" },
@@ -1904,7 +1904,7 @@ export function ClashCheckClient({
                 </div>
 
                 {/* 3-Status strict filter tabs */}
-                <div className="grid grid-cols-2 gap-1 text-[9px] font-bold">
+                <div className="grid grid-cols-2 gap-1 text-xs font-bold">
                   {(
                     [
                       { key: "all", label: "すべて", count: counts.all },
@@ -1932,7 +1932,7 @@ export function ClashCheckClient({
 
               <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] space-y-2">
                 {filteredComments.length === 0 ? (
-                  <div className="py-10 text-center text-slate-400 text-[11px]">
+                  <div className="py-10 text-center text-slate-400 text-xs">
                     該当する空間コメントはありません。
                   </div>
                 ) : (
@@ -1958,14 +1958,14 @@ export function ClashCheckClient({
                             <span className="font-bold">
                               #{c.pinNo} {c.authorName}
                             </span>
-                            <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${sm.badgeClass}`}>
+                            <span className={`rounded px-1.5 py-0.5 text-xs font-bold ${sm.badgeClass}`}>
                               {sm.label}
                             </span>
                           </div>
-                          <div className="text-[11px] text-slate-800 dark:text-slate-100 whitespace-pre-wrap">
+                          <div className="text-xs text-slate-800 dark:text-slate-100 whitespace-pre-wrap">
                             {c.body}
                           </div>
-                          <div className="font-mono text-[10px] text-slate-400">
+                          <div className="font-mono text-xs text-slate-400">
                             X:{Math.round(c.worldX)} Y:{Math.round(c.worldY)} Z:{Math.round(c.worldZ)} (クリックで視点復元)
                           </div>
                         </button>
@@ -1974,7 +1974,7 @@ export function ClashCheckClient({
                         {c.replies.length > 0 && (
                           <div className="pl-2 border-l-2 border-slate-200 dark:border-slate-700 space-y-1">
                             {c.replies.map((r) => (
-                              <div key={r.id} className="text-[11px]">
+                              <div key={r.id} className="text-xs">
                                 <span className="font-bold">{r.authorName}: </span>
                                 <span>{r.body}</span>
                               </div>
@@ -1989,7 +1989,7 @@ export function ClashCheckClient({
                               setReplyDrafts((prev) => ({ ...prev, [c.id]: e.target.value }))
                             }
                             placeholder="返信を入力"
-                            className="flex-1 min-w-0 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                            className="flex-1 min-w-0 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-xs"
                           />
                           <button
                             type="button"
@@ -2007,7 +2007,7 @@ export function ClashCheckClient({
                                 c.status === "RESOLVED" ? "OPEN" : "RESOLVED"
                               )
                             }
-                            className="rounded border border-emerald-500 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 text-[10px] font-bold"
+                            className="rounded border border-emerald-500 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 text-xs font-bold"
                           >
                             {c.status === "RESOLVED" ? "再開" : "クローズ"}
                           </button>
@@ -2023,7 +2023,7 @@ export function ClashCheckClient({
                                 });
                                 setComments((prev) => prev.filter((item) => item.id !== c.id));
                               }}
-                              className="text-[10px] text-slate-400 hover:text-red-500"
+                              className="text-xs text-slate-400 hover:text-red-500"
                             >
                               削除
                             </button>
@@ -2114,12 +2114,12 @@ export function ClashCheckClient({
                   value={createDrawingSearch}
                   onChange={(e) => setCreateDrawingSearch(e.target.value)}
                   placeholder="図面名で検索"
-                  className="w-40 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 text-[11px]"
+                  className="w-40 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 text-xs"
                 />
               </div>
               <div className="max-h-48 overflow-y-auto fitcad-table-scroll border border-slate-200 dark:border-slate-800 rounded p-2 space-y-1">
                 {filteredCreateDrawings.length === 0 ? (
-                  <div className="py-4 text-center text-slate-400 text-[11px]">
+                  <div className="py-4 text-center text-slate-400 text-xs">
                     該当する図面がありません。
                   </div>
                 ) : (
@@ -2150,7 +2150,7 @@ export function ClashCheckClient({
                         />
                         <span className="truncate font-medium">{d.title}</span>
                       </span>
-                      <span className="text-[10px] text-slate-400 shrink-0">
+                      <span className="text-xs text-slate-400 shrink-0">
                         {getDisciplineMeta(d.discipline).label} / {d.floorLabel} / 候補{d.partCount ?? 0}
                       </span>
                     </label>
@@ -2176,13 +2176,13 @@ export function ClashCheckClient({
                       <button
                         type="button"
                         onClick={() => setNewSetSelectedParts(new Set())}
-                        className="text-[10px] text-sky-700 dark:text-sky-300 underline"
+                        className="text-xs text-sky-700 dark:text-sky-300 underline"
                       >
                         選択解除
                       </button>
                     )}
                   </div>
-                  <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
                     未チェックのまま作成すると白紙のモデルになり、後から必要なパーツだけを取り込めます。
                   </p>
                   <div className="max-h-40 overflow-y-auto fitcad-table-scroll space-y-1.5">
@@ -2191,7 +2191,7 @@ export function ClashCheckClient({
                         key={d.id}
                         className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden"
                       >
-                        <div className="flex items-center justify-between gap-2 bg-slate-100 dark:bg-slate-800 px-2 py-1 text-[10px] font-bold">
+                        <div className="flex items-center justify-between gap-2 bg-slate-100 dark:bg-slate-800 px-2 py-1 text-xs font-bold">
                           <span className="truncate">{d.title}</span>
                           <span className="shrink-0 text-slate-500 dark:text-slate-400">
                             {d.libraryParts?.length || 0}件
@@ -2204,7 +2204,7 @@ export function ClashCheckClient({
                             return (
                               <label
                                 key={key}
-                                className="flex items-center justify-between gap-2 cursor-pointer rounded px-1.5 py-0.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-[11px]"
+                                className="flex items-center justify-between gap-2 cursor-pointer rounded px-1.5 py-0.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-xs"
                               >
                                 <span className="flex items-center gap-2 min-w-0">
                                   <input
@@ -2223,7 +2223,7 @@ export function ClashCheckClient({
                                   <span className="truncate">{p.label}</span>
                                 </span>
                                 <span
-                                  className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold text-slate-950"
+                                  className="shrink-0 rounded px-1.5 py-0.5 text-xs font-bold text-slate-950"
                                   style={{ backgroundColor: kindMeta.color }}
                                 >
                                   {kindMeta.label}
@@ -2313,13 +2313,13 @@ export function ClashCheckClient({
                 value={editDrawingSearch}
                 onChange={(e) => setEditDrawingSearch(e.target.value)}
                 placeholder="図面名で検索"
-                className="w-48 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[11px]"
+                className="w-48 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs"
               />
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto fitcad-table-scroll border border-slate-200 dark:border-slate-800 rounded-lg p-2 space-y-1.5">
               {filteredEditDrawings.length === 0 ? (
-                <div className="py-6 text-center text-slate-400 text-[11px]">
+                <div className="py-6 text-center text-slate-400 text-xs">
                   該当する図面がありません。
                 </div>
               ) : (
@@ -2357,7 +2357,7 @@ export function ClashCheckClient({
                             style={{ backgroundColor: discMeta.color }}
                           />
                           <span className="font-bold truncate">{d.title}</span>
-                          <span className="text-[10px] text-slate-500 shrink-0">
+                          <span className="text-xs text-slate-500 shrink-0">
                             {discMeta.label} / {d.floorLabel} / パーツ{d.partCount ?? 0}
                           </span>
                         </label>
@@ -2368,7 +2368,7 @@ export function ClashCheckClient({
                                 <button
                                   type="button"
                                   onClick={() => void toggleExcludeDrawing(d.id)}
-                                  className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                                  className={`rounded border px-1.5 py-0.5 text-xs font-bold ${
                                     isExcluded
                                       ? "border-amber-400 text-amber-700 dark:text-amber-300"
                                       : "border-emerald-400 text-emerald-700 dark:text-emerald-300"
@@ -2379,7 +2379,7 @@ export function ClashCheckClient({
                                 <button
                                   type="button"
                                   onClick={() => setExpandedDrawingId(isOpen ? null : d.id)}
-                                  className="inline-flex items-center gap-0.5 rounded border border-slate-300 dark:border-slate-700 px-1.5 py-0.5 text-[10px] font-bold"
+                                  className="inline-flex items-center gap-0.5 rounded border border-slate-300 dark:border-slate-700 px-1.5 py-0.5 text-xs font-bold"
                                 >
                                   <span>高さと基準点</span>
                                   {isOpen ? (
@@ -2392,7 +2392,7 @@ export function ClashCheckClient({
                             )}
                             <Link
                               href={`/editor/${d.id}`}
-                              className="text-[10px] text-blue-600 hover:underline"
+                              className="text-xs text-blue-600 hover:underline"
                             >
                               2D図面
                             </Link>
@@ -2404,7 +2404,7 @@ export function ClashCheckClient({
                         <div className="border-t border-slate-200 dark:border-slate-800 p-2 space-y-1.5 bg-white dark:bg-slate-900 rounded-b-lg">
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                             <label className="space-y-0.5">
-                              <span className="text-[10px] text-slate-500">図面種別</span>
+                              <span className="text-xs text-slate-500">図面種別</span>
                               <select
                                 value={draft.drawingKind}
                                 onChange={(e) =>
@@ -2413,7 +2413,7 @@ export function ClashCheckClient({
                                     [d.id]: { ...draft, drawingKind: e.target.value as DrawingKind },
                                   }))
                                 }
-                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-xs"
                               >
                                 {DRAWING_KIND_OPTIONS.map((k) => (
                                   <option key={k.value} value={k.value}>
@@ -2423,7 +2423,7 @@ export function ClashCheckClient({
                               </select>
                             </label>
                             <label className="space-y-0.5">
-                              <span className="text-[10px] text-slate-500">分野区分</span>
+                              <span className="text-xs text-slate-500">分野区分</span>
                               <select
                                 value={draft.discipline}
                                 onChange={(e) =>
@@ -2432,7 +2432,7 @@ export function ClashCheckClient({
                                     [d.id]: { ...draft, discipline: e.target.value as DrawingDiscipline },
                                   }))
                                 }
-                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-xs"
                               >
                                 {DISCIPLINE_OPTIONS.map((k) => (
                                   <option key={k.value} value={k.value}>
@@ -2442,7 +2442,7 @@ export function ClashCheckClient({
                               </select>
                             </label>
                             <label className="space-y-0.5">
-                              <span className="text-[10px] text-slate-500">基準高さmm</span>
+                              <span className="text-xs text-slate-500">基準高さmm</span>
                               <input
                                 type="number"
                                 value={draft.baseElevationMm}
@@ -2452,11 +2452,11 @@ export function ClashCheckClient({
                                     [d.id]: { ...draft, baseElevationMm: e.target.value },
                                   }))
                                 }
-                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-xs"
                               />
                             </label>
                             <label className="space-y-0.5">
-                              <span className="text-[10px] text-slate-500">押出しmm</span>
+                              <span className="text-xs text-slate-500">押出しmm</span>
                               <input
                                 type="number"
                                 value={draft.extrusionHeightMm}
@@ -2466,13 +2466,13 @@ export function ClashCheckClient({
                                     [d.id]: { ...draft, extrusionHeightMm: e.target.value },
                                   }))
                                 }
-                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-xs"
                               />
                             </label>
                           </div>
                           <div className="grid grid-cols-3 gap-1.5 items-end">
                             <label className="space-y-0.5">
-                              <span className="text-[10px] text-slate-500">階ラベル</span>
+                              <span className="text-xs text-slate-500">階ラベル</span>
                               <input
                                 value={draft.floorLabel}
                                 onChange={(e) =>
@@ -2481,11 +2481,11 @@ export function ClashCheckClient({
                                     [d.id]: { ...draft, floorLabel: e.target.value },
                                   }))
                                 }
-                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-xs"
                               />
                             </label>
                             <label className="space-y-0.5">
-                              <span className="text-[10px] text-slate-500">基準点X(mm)</span>
+                              <span className="text-xs text-slate-500">基準点X(mm)</span>
                               <input
                                 type="number"
                                 value={draft.originX}
@@ -2495,12 +2495,12 @@ export function ClashCheckClient({
                                     [d.id]: { ...draft, originX: e.target.value },
                                   }))
                                 }
-                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                                className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-xs"
                               />
                             </label>
                             <div className="flex items-end gap-1.5">
                               <label className="space-y-0.5 flex-1">
-                                <span className="text-[10px] text-slate-500">基準点Y(mm)</span>
+                                <span className="text-xs text-slate-500">基準点Y(mm)</span>
                                 <input
                                   type="number"
                                   value={draft.originY}
@@ -2510,13 +2510,13 @@ export function ClashCheckClient({
                                       [d.id]: { ...draft, originY: e.target.value },
                                     }))
                                   }
-                                  className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-[11px]"
+                                  className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-xs"
                                 />
                               </label>
                               <button
                                 type="button"
                                 onClick={() => void handleSaveDrawingMeta(d.id)}
-                                className="rounded bg-slate-700 hover:bg-slate-800 px-2 py-1 text-[10px] font-bold text-white shrink-0"
+                                className="rounded bg-slate-700 hover:bg-slate-800 px-2 py-1 text-xs font-bold text-white shrink-0"
                               >
                                 属性保存
                               </button>
@@ -2567,7 +2567,7 @@ export function ClashCheckClient({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="font-mono text-[11px] bg-slate-100 dark:bg-slate-800 rounded px-2 py-1">
+            <div className="font-mono text-xs bg-slate-100 dark:bg-slate-800 rounded px-2 py-1">
               座標: X:{Math.round(pendingComment.point.x)} Y:{Math.round(pendingComment.point.y)} Z:
               {Math.round(pendingComment.point.z)} mm（現在のカメラ視点も自動保存）
             </div>
@@ -2649,7 +2649,7 @@ export function ClashCheckClient({
                     readOnly
                     data-testid="model-share-url-input"
                     value={shareState.shareUrl}
-                    className="flex-1 min-w-0 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 font-mono text-[11px]"
+                    className="flex-1 min-w-0 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 font-mono text-xs"
                   />
                   <button
                     type="button"

@@ -109,7 +109,7 @@ export function SysadminLoginClient({
 
         {showDevLogin && (
           <div className="border-t border-slate-800 pt-4 space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-400">
+            <div className="text-xs font-semibold uppercase tracking-wider text-amber-400">
               Development Environment Only (NODE_ENV=development)
             </div>
             <button
