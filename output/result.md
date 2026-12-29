@@ -4200,3 +4200,72 @@
 - `src/app/(public)/privacy/page.tsx`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 80. UI全体のフォントサイズ下限を最低12px（text-xs）に統一（2026-12-29）
+
+### デプロイ情報
+- 実装コミット: `425253d`（`main`）
+- Cloud Build: `09e21d0b-dc9e-4be6-9f3b-a3f4fe1e28f1`（`asia-northeast1` / `SUCCESS` / `2026-12-29T05:59:08Z` → `06:04:20Z`）
+- Cloud Run リビジョン: `fitcad-00051-w6j`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション / 環境変数追加: なし
+
+### 改修内容
+1. **UI全体の `12px` 未満フォント指定を全撤去（`src/` 全27 UIファイル・計503箇所）**
+   - `text-[8px]` / `text-[9px]` / `text-[10px]` / `text-[11px]` をすべて **`text-xs`（`0.75rem = 12px`）** へ統一（同一 `className` 内の重複 `text-xs` を整理）。
+   - `src/lib/cad/model-viewer-3d.ts` の3Dスクリーン空間ピルラベル（`header` / `anchor`）も `10px` / `9px` から **`12px`** へ引き上げ（高さも `20px` / `18px` へ調整し衝突回避を維持）。
+   - 2D CAD キャンバス内の図面実寸テキストおよび DXF / JWW / PDF 出力側の図面文字サイズ（`ent.fontSize` 等）、ならびに5段階文字サイズ切替（`--fitcad-font-scale`: `100%`〜`135%`）は維持。
+2. **スリム幅・狭い領域でのレイアウト崩れ防止**
+   - `src/app/clash-check/ClashCheckClient.tsx`: 右ペイン（`lg:w-[240px]`）の `干渉 (N)` / `コメント (N)` タブへ `px-1.5 min-w-0 truncate` を追加し、左ペイン（`lg:w-[220px]`）の折り返しと整合。
+   - `src/components/ModelViewer3DCanvas.tsx`: 下部操作ガイドバーの行間を `leading-snug` に微調整。
+   - `src/components/PreModelLayoutCanvas.tsx`: 左ペイン（`w-[276px]`）見出し `モデルパーツ (N)` へ `min-w-0 truncate` を追加。
+   - 全画面の `h-[100dvh] overflow-hidden`・`flex-1 min-h-0`・非テーブル箇所の横スクロールバーなしを維持。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 28: `src/` 全 `.tsx`/`.ts`/`.css` を走査し、`12px` 未満の Tailwind クラス **0件**・`12px` 未満の CSS `font-size` **0件**、`--fitcad-font-scale` および3Dモデル画面の `lg:w-[220px]` / `lg:w-[240px]` / `h-[100dvh]` / `flex-1 min-h-0` 維持を検証）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 55キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS（Ver.600 / Ver.803 / DXF / 公式サンプル15件 22,564要素）
+- `npm run build`: PASS（全73ルート生成、マニュアル `sig=00000aaaec47` 最新）
+- 差分ポリシー監査（`git diff src/`）: UI中黒（`・`）追加 **0件**、他社製品名・登録商標 **0件**、本文中の生URLパス **0件**
+- 本番疎通確認（`fitcad-00051-w6j`）:
+  - `https://fitcad.app/` → HTTP `200`（`57012` bytes）
+  - `https://fitcad.app/pricing` → HTTP `200`（`104653` bytes）
+  - `https://fitcad.app/faq` → HTTP `200`（`32393` bytes）
+  - `/projects` / `/clash-check` / `/manual` / `/nonexistent-stealth-check-80` → HTTP `404`（`Content-Length: 0`, `cache-control: no-store`, `x-robots-tag: noindex, nofollow, noarchive`）
+
+### 変更ファイル
+- `src/app/(public)/contact/ContactFormClient.tsx`
+- `src/app/(public)/page.tsx`
+- `src/app/(public)/pricing/page.tsx`
+- `src/app/admin/AdminClient.tsx`
+- `src/app/clash-check/ClashCheckClient.tsx`
+- `src/app/device-settings/DeviceSettingsClient.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/app/guest/GuestPortalClient.tsx`
+- `src/app/login/LoginClient.tsx`
+- `src/app/manual/ManualClient.tsx`
+- `src/app/projects/ProjectsClient.tsx`
+- `src/app/settings/SettingsClient.tsx`
+- `src/app/sysadmin/login/SysadminLoginClient.tsx`
+- `src/app/sysadmin/SysadminClient.tsx`
+- `src/app/tasks/TasksClient.tsx`
+- `src/app/v/[token]/PublicQrViewerClient.tsx`
+- `src/app/v/model/[token]/PublicModelViewerClient.tsx`
+- `src/components/AdSlot.tsx`
+- `src/components/CadCategoryToolbar.tsx`
+- `src/components/CursorDynamicInputOverlay.tsx`
+- `src/components/DrawingViewExtractorModal.tsx`
+- `src/components/EditorCommentsAndModals.tsx`
+- `src/components/FloatingTextEditorOverlay.tsx`
+- `src/components/MemberHeader.tsx`
+- `src/components/ModelViewer3DCanvas.tsx`
+- `src/components/PreModelLayoutCanvas.tsx`
+- `src/components/PublicSiteShell.tsx`
+- `src/lib/cad/model-viewer-3d.ts`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
