@@ -4410,3 +4410,52 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 84. 右ドラッグクロックメニューの押しっぱなし操作安定化（2026-12-31）
+
+### デプロイ情報
+- 実装コミット: `de62306`（`main`）
+- Cloud Build: `840c2a1b-b7cd-4e2d-94e4-52c4f307fc32`（`asia-northeast1` / `SUCCESS` / `2026-12-31T02:27:23Z` → `02:32:03Z`）
+- Cloud Run リビジョン: `fitcad-00055-928`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション / 環境変数追加: なし
+
+### 改修内容
+1. **起動しきい値（`12px`）と中心キャンセル半径（`10px`）の分離（`src/lib/cad/radial-menu.ts`）**
+   - `RADIAL_MENU_TRIGGER_PX` を `20` → **`12`** へ変更し、軽い右ドラッグでメニューが開くよう調整。
+   - `RADIAL_MENU_CANCEL_RADIUS_PX = 10` を新設し、`resolveRadialMenuSelection` と `finishRightDragSession` の既定キャンセル半径を `10px` に分離。
+2. **オーバーレイの完全透過（`src/components/CadRadialMenuOverlay.tsx`）**
+   - ルートコンテナ、`<svg>`、全SVG子図形（円形リング、強調セクター、8方向区切り線、中心キャンセル円、カーソル線、端点ドット）へ `pointer-events-none` / `pointerEvents="none"` を明示付与。
+   - 8方向ラベルおよび中心 `キャンセル` バッジすべてへ `pointer-events-none` を明示付与（`text-xs` 以上維持）。
+3. **終了条件を capture-phase `mouseup` のみに統一（`src/app/editor/[drawingId]/CadEditorClient.tsx`）**
+   - `onWindowMouseMove` 内の `(e.buttons & 2) === 0` 早期終了分岐を削除し、押しっぱなし中の途中終了を防止。
+   - `onWindowMouseUp`（capture-phase、`e.button === 2`）時のみ `RADIAL_MENU_CANCEL_RADIUS_PX` で確定（`select`）またはキャンセル（`cancel`）を実行。
+4. **マニュアル更新（`src/lib/cad/tools-catalog.ts` / `scripts/generate-manual.ts` / `src/generated/manual-data.json`）**
+   - しきい値表記を `12px以上` / `10px未満` / `12px未満` へ更新し再生成（`sig=a88587e3085b`）。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 30/31: `12px` 起動 / `10px` キャンセル境界、10.5px 選択維持、9px キャンセル非フォールバック、全要素 `pointer-events-none`、`onWindowMouseMove` の途中終了不在を確認。Section 28/29 も PASS）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 55キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS（Ver.600 / Ver.803 / DXF / 公式サンプル15件 22,564要素）
+- `npm run build`: PASS（全73ルート生成、マニュアル `sig=a88587e3085b` 最新）
+- 差分ポリシー監査（`git diff src/ scripts/generate-manual.ts`）: UI中黒（`・`）追加 **0件**、他社製品名・登録商標 **0件**、本文中の生URLパス **0件**、`12px` 未満フォント指定 **0件**
+- 本番疎通確認（`fitcad-00055-928`）:
+  - `https://fitcad.app/` → HTTP `200`（`57012` bytes）
+  - `https://fitcad.app/pricing` → HTTP `200`（`104653` bytes）
+  - `https://fitcad.app/faq` → HTTP `200`（`32393` bytes）
+  - `/projects` / `/clash-check` / `/manual` / `/nonexistent-stealth-check-84` → HTTP `404`（`Content-Length: 0`, `cache-control: no-store`, `x-robots-tag: noindex, nofollow, noarchive`）
+
+### 変更ファイル
+- `src/lib/cad/radial-menu.ts`
+- `src/components/CadRadialMenuOverlay.tsx`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/lib/cad/tools-catalog.ts`
+- `scripts/generate-manual.ts`
+- `src/generated/manual-data.json`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
