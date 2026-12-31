@@ -88,6 +88,7 @@ import {
   type TextFontFamily,
 } from "@/lib/cad/types";
 import {
+  RADIAL_MENU_CANCEL_RADIUS_PX,
   RADIAL_MENU_TRIGGER_PX,
   beginRightDragSession,
   createIdleRightDragSession,
@@ -4089,24 +4090,7 @@ export function CadEditorClient({
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
 
-      if ((e.buttons & 2) === 0) {
-        const finished = finishRightDragSession(
-          session,
-          sx,
-          sy,
-          RADIAL_MENU_TRIGGER_PX
-        );
-        rightDragMenuRef.current = createIdleRightDragSession();
-        lastRadialCloseTsRef.current = Date.now();
-        setRadialMenuState(null);
-        if (finished.consumeEvent) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-        consumeRightDragOutcome(finished);
-        return;
-      }
-
+      // Never terminate early on mousemove (strictly wait for window capture-phase right-button mouseup)
       const res = updateRightDragSession(
         session,
         sx,
@@ -4146,7 +4130,7 @@ export function CadEditorClient({
         session,
         sx,
         sy,
-        RADIAL_MENU_TRIGGER_PX
+        RADIAL_MENU_CANCEL_RADIUS_PX
       );
       rightDragMenuRef.current = createIdleRightDragSession();
       lastRadialCloseTsRef.current = Date.now();

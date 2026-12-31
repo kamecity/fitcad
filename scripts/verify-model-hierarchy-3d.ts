@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  RADIAL_MENU_CANCEL_RADIUS_PX,
   RADIAL_MENU_ITEMS,
   RADIAL_MENU_TRIGGER_PX,
   beginRightDragSession,
@@ -3506,7 +3507,8 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
 
 // 30. Right-drag 8-direction clock radial menu geometry, cancel zone, clamping, and editor integration
 {
-  assert.equal(RADIAL_MENU_TRIGGER_PX, 20, "Trigger/cancel threshold must be 20px");
+  assert.equal(RADIAL_MENU_TRIGGER_PX, 12, "Trigger threshold must be 12px");
+  assert.equal(RADIAL_MENU_CANCEL_RADIUS_PX, 10, "Center cancel radius must be 10px");
   assert.deepEqual(
     RADIAL_MENU_ITEMS.map((item) => ({ id: item.id, label: item.label })),
     [
@@ -3522,12 +3524,12 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     "Radial menu must map exact 8 clockwise directions starting from 12 o'clock"
   );
 
-  // Cancel radius checks (< 20px cancelled; >= 20px active)
+  // Cancel radius checks (< 10px cancelled; >= 10px active)
   assert.equal(resolveRadialMenuSelection(0, 0).cancelled, true);
-  assert.equal(resolveRadialMenuSelection(19.9, 0).cancelled, true);
-  assert.equal(resolveRadialMenuSelection(10, 10).cancelled, true); // hypot ~14.14
-  assert.equal(resolveRadialMenuSelection(0, -20).cancelled, false);
-  assert.equal(resolveRadialMenuSelection(0, -20).item?.id, "zoomFit");
+  assert.equal(resolveRadialMenuSelection(9.9, 0).cancelled, true);
+  assert.equal(resolveRadialMenuSelection(6, 6).cancelled, true); // hypot ~8.49
+  assert.equal(resolveRadialMenuSelection(0, -10).cancelled, false);
+  assert.equal(resolveRadialMenuSelection(0, -10).item?.id, "zoomFit");
 
   // All 8 cardinal/diagonal directions
   const directionCases: Array<[number, number, string]> = [
@@ -3582,6 +3584,16 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     assert.ok(!item.label.includes("・"), `Radial menu label must not contain middle dot: ${item.label}`);
   }
   assert.ok(!overlaySrc30.includes("・"), "CadRadialMenuOverlay must not contain middle dots");
+  assert.ok(overlaySrc30.includes("pointer-events-none"), "CadRadialMenuOverlay must be pointer-events-none");
+  assert.ok(overlaySrc30.includes('pointerEvents="none"'), "CadRadialMenuOverlay SVG must set pointerEvents=none");
+  assert.ok(
+    overlaySrc30.includes("pointer-events-none absolute whitespace-nowrap rounded-md border px-2.5 py-1 text-xs font-bold shadow-sm"),
+    "Directional labels must be pointer-events-none"
+  );
+  assert.ok(
+    overlaySrc30.includes("pointer-events-none absolute whitespace-nowrap rounded-md border border-amber-400 bg-amber-600"),
+    "Cancel badge must be pointer-events-none"
+  );
   assert.ok(overlaySrc30.includes("text-xs"), "CadRadialMenuOverlay must use text-xs (>= 12px)");
   assert.ok(overlaySrc30.includes("radial-menu-cancel-badge"), "Overlay must show cancel badge");
   assert.ok(overlaySrc30.includes("キャンセル"), "Overlay cancel badge text must be キャンセル");
@@ -3604,16 +3616,16 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.equal(idleFinish.outcome, "none");
   assert.equal(idleFinish.consumeEvent, false);
 
-  // 31b. Short right-click (< 20px): blocks tool mousemove from pixel 0, falls back to "tap" on release
+  // 31b. Short right-click (< 12px): blocks tool mousemove from pixel 0, falls back to "tap" on release
   const started31 = beginRightDragSession(200, 300, true);
   assert.equal(started31.phase, "pending");
   assert.equal(isRightDragSessionActive(started31), true);
-  const subThreshold = updateRightDragSession(started31, 210, 310); // ~14.14px < 20px
+  const subThreshold = updateRightDragSession(started31, 208, 308); // ~11.31px < 12px
   assert.equal(subThreshold.session.phase, "pending");
   assert.equal(subThreshold.justOpened, false);
   assert.equal(subThreshold.shouldBlockToolHandlers, true, "Pending phase must block snap/nearest/tool mousemove");
   assert.equal(subThreshold.suppressToolOverlay, false);
-  const tapOut = finishRightDragSession(subThreshold.session, 210, 310);
+  const tapOut = finishRightDragSession(subThreshold.session, 208, 308);
   assert.equal(tapOut.outcome, "tap", "Sub-threshold release must preserve normal right-click behavior");
   assert.equal(tapOut.consumeEvent, true);
   if (tapOut.outcome === "tap") {
@@ -3622,8 +3634,8 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     assert.equal(tapOut.shiftKey, true);
   }
 
-  // 31c. Right-drag >= 20px opens menu, suppresses tool overlay, and consumes release exclusively as "select"
-  const opened31 = updateRightDragSession(started31, 200, 260); // up 40px -> zoomFit
+  // 31c. Right-drag >= 12px opens menu, suppresses tool overlay, and consumes release exclusively as "select"
+  const opened31 = updateRightDragSession(started31, 200, 288); // up exactly 12px -> opens zoomFit
   assert.equal(opened31.session.phase, "open");
   assert.equal(opened31.justOpened, true);
   assert.equal(opened31.shouldBlockToolHandlers, true);
@@ -3638,13 +3650,21 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     assert.equal(selectOut.actionId, "move");
   }
 
-  // 31d. Dragging >= 20px then returning inside center (< 20px) stays "open" and resolves strictly as "cancel" (NEVER "tap")
-  const backToCenter31 = updateRightDragSession(moveRight31.session, 205, 305);
+  // 31d. Once opened, returning to 10.5px (>= 10px cancel radius) still selects; returning to 9px (< 10px) cancels (NEVER "tap")
+  const nearCenterActive31 = updateRightDragSession(moveRight31.session, 210.5, 300);
+  assert.equal(nearCenterActive31.session.phase, "open");
+  const nearCenterSelect = finishRightDragSession(nearCenterActive31.session, 210.5, 300);
+  assert.equal(nearCenterSelect.outcome, "select", "10.5px (>= 10px cancel radius) must remain selectable");
+  if (nearCenterSelect.outcome === "select") {
+    assert.equal(nearCenterSelect.actionId, "move");
+  }
+
+  const backToCenter31 = updateRightDragSession(moveRight31.session, 205, 305); // ~7.07px < 10px
   assert.equal(backToCenter31.session.phase, "open", "Once opened, session must remain open when returning to center");
   assert.equal(backToCenter31.shouldBlockToolHandlers, true);
   assert.equal(backToCenter31.suppressToolOverlay, true);
   const cancelOut = finishRightDragSession(backToCenter31.session, 205, 305);
-  assert.equal(cancelOut.outcome, "cancel", "Returning to center must cancel without falling back to tap");
+  assert.equal(cancelOut.outcome, "cancel", "Returning to center (< 10px) must cancel without falling back to tap");
   assert.equal(cancelOut.consumeEvent, true);
 
   // 31e. Static integration checks in CadEditorClient.tsx
@@ -3660,6 +3680,14 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(
     editorSrc31.includes('window.addEventListener("contextmenu", onWindowContextMenu, true)'),
     "Window contextmenu must be registered in capture phase"
+  );
+  assert.ok(
+    !editorSrc31.includes("(e.buttons & 2) === 0"),
+    "onWindowMouseMove must NOT prematurely terminate the radial menu via e.buttons check"
+  );
+  assert.ok(
+    editorSrc31.includes("RADIAL_MENU_CANCEL_RADIUS_PX"),
+    "CadEditorClient must pass RADIAL_MENU_CANCEL_RADIUS_PX on mouseup"
   );
   const captureIdx = editorSrc31.indexOf("beginRightDragSession(");
   const bothBtnIdx = editorSrc31.indexOf("bothBtnDragRef.current = {");

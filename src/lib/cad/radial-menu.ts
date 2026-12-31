@@ -82,7 +82,8 @@ export type RightDragFinishResult =
       consumeEvent: true;
     };
 
-export const RADIAL_MENU_TRIGGER_PX = 20;
+export const RADIAL_MENU_TRIGGER_PX = 12;
+export const RADIAL_MENU_CANCEL_RADIUS_PX = 10;
 export const RADIAL_MENU_RING_RADIUS_PX = 84;
 export const RADIAL_MENU_LABEL_RADIUS_PX = 104;
 
@@ -174,7 +175,7 @@ export function finishRightDragSession(
   session: RightDragMenuSession,
   cursorX: number,
   cursorY: number,
-  cancelRadiusPx = RADIAL_MENU_TRIGGER_PX
+  cancelRadiusPx = RADIAL_MENU_CANCEL_RADIUS_PX
 ): RightDragFinishResult {
   if (session.phase === "idle") {
     return { outcome: "none", consumeEvent: false };
@@ -228,7 +229,7 @@ export const RADIAL_MENU_ITEMS: readonly RadialMenuItem[] = [
 export function resolveRadialMenuSelection(
   dx: number,
   dy: number,
-  cancelRadiusPx = RADIAL_MENU_TRIGGER_PX
+  cancelRadiusPx = RADIAL_MENU_CANCEL_RADIUS_PX
 ): RadialMenuSelection {
   const distance = Math.hypot(dx, dy);
   if (distance < cancelRadiusPx) {
