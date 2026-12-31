@@ -4366,3 +4366,47 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 83. JWモードにおける右ドラッグクロックメニューの最優先化と排他制御（2026-12-31）
+
+### デプロイ情報
+- 実装コミット: `ce4d8f9`（`main`）
+- Cloud Build: `a99704dd-2f08-487c-89f4-bfff976f0d10`（`asia-northeast1` / `SUCCESS` / `2026-12-31T02:03:40Z` → `02:08:54Z`）
+- Cloud Run リビジョン: `fitcad-00054-cld`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション / 環境変数追加: なし
+
+### 改修内容
+1. **右ドラッグ排他ステートマシン（`src/lib/cad/radial-menu.ts`）**
+   - `RightDragMenuPhase`（`"idle"` / `"pending"` / `"open"`）と遷移関数（`createIdleRightDragSession` / `isRightDragSessionActive` / `beginRightDragSession` / `updateRightDragSession` / `finishRightDragSession`）を追加。
+   - 右ボタン押下直後（`"pending"`）からツール側 `mousemove` を遮断（`shouldBlockToolHandlers: true`）。
+   - `20px` 以上移動で `"open"` へ遷移し、一度 `"open"` に入った後は中心付近へ戻っても `"open"` を維持し、解放時は `"cancel"`（`"tap"` へ絶対にフォールバックしない）または `"select"` としてイベントを完全消費（`consumeEvent: true`）。
+   - `"pending"` のまま `20px` 未満で離した場合のみ `"tap"` として従来の右クリック処理へフォールバック。
+2. **エディタでの最優先キャプチャと完全排他（`src/app/editor/[drawingId]/CadEditorClient.tsx`）**
+   - `<canvas>` `onMouseDown` の先頭（スナップ・図形ピック・パン・両ボタンドラッグより前）で `e.button === 2 && (e.buttons & 1) === 0` を最優先捕捉し、既存の進行中ドラッグをクリアして `beginRightDragSession` を開始（`e.preventDefault(); e.stopPropagation();`）。
+   - `window` の `mousemove` / `mouseup` / `contextmenu` リスナーを **キャプチャフェーズ（`true`）** で登録し、解放後 `250ms` 以内の `contextmenu` も確実に抑止。
+   - `<canvas>` `onMouseMove` / `onMouseUp` の先頭で `isRightDragSessionActive(rightDragMenuRef.current)` 時に即 `return` し、最近接スナップ検索・ホバー更新・ラバーバンド・マーキー・パン等を完全排他。
+   - `drawOverlayNow` にて `suppressToolOverlay = isViewMode || rightDragMenuRef.current.phase === "open"` を導入し、メニュー表示中のプレビュー図形・ラバーバンド・スナップマーカー（`activeSnap`）・マーキー・動的入力 HUD を非表示化。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 31: idle/pending/open ステート遷移、`20px` 未満の `"tap"` フォールバック、起動後の `"select"` / 中心戻り `"cancel"` 排他消費、capture-phase リスナー、`beginRightDragSession` の両ボタンドラッグ先行捕捉、`suppressToolOverlay` / `activeSnap` 抑止を検証。Section 28/29/30 も PASS）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 55キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS（Ver.600 / Ver.803 / DXF / 公式サンプル15件 22,564要素）
+- `npm run build`: PASS（全73ルート生成、マニュアル `sig=1e52637e4938` 最新）
+- 差分ポリシー監査（`git diff src/`）: UI中黒（`・`）追加 **0件**、他社製品名・登録商標 **0件**、本文中の生URLパス **0件**、`12px` 未満フォント指定 **0件**
+- 本番疎通確認（`fitcad-00054-cld`）:
+  - `https://fitcad.app/` → HTTP `200`（`57012` bytes）
+  - `https://fitcad.app/pricing` → HTTP `200`（`104653` bytes）
+  - `https://fitcad.app/faq` → HTTP `200`（`32393` bytes）
+  - `/projects` / `/clash-check` / `/manual` / `/nonexistent-stealth-check-83` → HTTP `404`（`Content-Length: 0`, `cache-control: no-store`, `x-robots-tag: noindex, nofollow, noarchive`）
+
+### 変更ファイル
+- `src/lib/cad/radial-menu.ts`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
