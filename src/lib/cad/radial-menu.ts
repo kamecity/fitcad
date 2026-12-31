@@ -40,9 +40,179 @@ export interface RadialMenuLabelPosition {
   y: number;
 }
 
+export type RightDragMenuPhase = "idle" | "pending" | "open";
+
+export interface RightDragMenuSession {
+  phase: RightDragMenuPhase;
+  originX: number;
+  originY: number;
+  cursorX: number;
+  cursorY: number;
+  shiftKey: boolean;
+}
+
+export interface RightDragMoveResult {
+  session: RightDragMenuSession;
+  justOpened: boolean;
+  shouldBlockToolHandlers: boolean;
+  suppressToolOverlay: boolean;
+}
+
+export type RightDragFinishResult =
+  | { outcome: "none"; consumeEvent: false }
+  | {
+      outcome: "tap";
+      originX: number;
+      originY: number;
+      shiftKey: boolean;
+      consumeEvent: true;
+    }
+  | {
+      outcome: "cancel";
+      originX: number;
+      originY: number;
+      consumeEvent: true;
+    }
+  | {
+      outcome: "select";
+      actionId: RadialMenuActionId;
+      item: RadialMenuItem;
+      originX: number;
+      originY: number;
+      consumeEvent: true;
+    };
+
 export const RADIAL_MENU_TRIGGER_PX = 20;
 export const RADIAL_MENU_RING_RADIUS_PX = 84;
 export const RADIAL_MENU_LABEL_RADIUS_PX = 104;
+
+export function createIdleRightDragSession(): RightDragMenuSession {
+  return {
+    phase: "idle",
+    originX: 0,
+    originY: 0,
+    cursorX: 0,
+    cursorY: 0,
+    shiftKey: false,
+  };
+}
+
+export function isRightDragSessionActive(session: RightDragMenuSession): boolean {
+  return session.phase !== "idle";
+}
+
+export function beginRightDragSession(
+  originX: number,
+  originY: number,
+  shiftKey: boolean
+): RightDragMenuSession {
+  return {
+    phase: "pending",
+    originX,
+    originY,
+    cursorX: originX,
+    cursorY: originY,
+    shiftKey,
+  };
+}
+
+export function updateRightDragSession(
+  session: RightDragMenuSession,
+  cursorX: number,
+  cursorY: number,
+  triggerPx = RADIAL_MENU_TRIGGER_PX
+): RightDragMoveResult {
+  if (session.phase === "idle") {
+    return {
+      session,
+      justOpened: false,
+      shouldBlockToolHandlers: false,
+      suppressToolOverlay: false,
+    };
+  }
+
+  const dist = Math.hypot(cursorX - session.originX, cursorY - session.originY);
+  if (session.phase === "pending") {
+    if (dist >= triggerPx) {
+      return {
+        session: {
+          ...session,
+          phase: "open",
+          cursorX,
+          cursorY,
+        },
+        justOpened: true,
+        shouldBlockToolHandlers: true,
+        suppressToolOverlay: true,
+      };
+    }
+    return {
+      session: {
+        ...session,
+        cursorX,
+        cursorY,
+      },
+      justOpened: false,
+      shouldBlockToolHandlers: true,
+      suppressToolOverlay: false,
+    };
+  }
+
+  return {
+    session: {
+      ...session,
+      cursorX,
+      cursorY,
+    },
+    justOpened: false,
+    shouldBlockToolHandlers: true,
+    suppressToolOverlay: true,
+  };
+}
+
+export function finishRightDragSession(
+  session: RightDragMenuSession,
+  cursorX: number,
+  cursorY: number,
+  cancelRadiusPx = RADIAL_MENU_TRIGGER_PX
+): RightDragFinishResult {
+  if (session.phase === "idle") {
+    return { outcome: "none", consumeEvent: false };
+  }
+
+  if (session.phase === "pending") {
+    return {
+      outcome: "tap",
+      originX: session.originX,
+      originY: session.originY,
+      shiftKey: session.shiftKey,
+      consumeEvent: true,
+    };
+  }
+
+  const sel = resolveRadialMenuSelection(
+    cursorX - session.originX,
+    cursorY - session.originY,
+    cancelRadiusPx
+  );
+  if (sel.cancelled || !sel.item) {
+    return {
+      outcome: "cancel",
+      originX: session.originX,
+      originY: session.originY,
+      consumeEvent: true,
+    };
+  }
+
+  return {
+    outcome: "select",
+    actionId: sel.item.id,
+    item: sel.item,
+    originX: session.originX,
+    originY: session.originY,
+    consumeEvent: true,
+  };
+}
 
 export const RADIAL_MENU_ITEMS: readonly RadialMenuItem[] = [
   { id: "zoomFit", label: "全体表示", direction: "N", angleFromTopDeg: 0 },

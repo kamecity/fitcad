@@ -89,8 +89,13 @@ import {
 } from "@/lib/cad/types";
 import {
   RADIAL_MENU_TRIGGER_PX,
-  resolveRadialMenuSelection,
+  beginRightDragSession,
+  createIdleRightDragSession,
+  finishRightDragSession,
+  isRightDragSessionActive,
+  updateRightDragSession,
   type RadialMenuActionId,
+  type RightDragMenuSession,
 } from "@/lib/cad/radial-menu";
 import { PRINT_COLOR_MODE_OPTIONS } from "@/lib/cad/print-color";
 import {
@@ -424,23 +429,10 @@ export function CadEditorClient({
   const [measurePts, setMeasurePts] = useState<Point2D[]>([]);
   const measurePtsRef = useRef<Point2D[]>([]);
   const draggingMeasureIdxRef = useRef<0 | 1 | null>(null);
-  const rightDragMenuRef = useRef<{
-    down: boolean;
-    opened: boolean;
-    originX: number;
-    originY: number;
-    cursorX: number;
-    cursorY: number;
-    shiftKey: boolean;
-  }>({
-    down: false,
-    opened: false,
-    originX: 0,
-    originY: 0,
-    cursorX: 0,
-    cursorY: 0,
-    shiftKey: false,
-  });
+  const rightDragMenuRef = useRef<RightDragMenuSession>(
+    createIdleRightDragSession()
+  );
+  const lastRadialCloseTsRef = useRef<number>(0);
   const [radialMenuState, setRadialMenuState] = useState<{
     origin: Point2D;
     cursor: Point2D;
@@ -3749,18 +3741,25 @@ export function CadEditorClient({
 
     const dynState = computeLiveDynamicState();
     const targetWorld = dynState.effectiveTarget;
-    const previewEntity = isViewMode ? null : buildPreviewEntity(targetWorld);
-    const previewEntities = isViewMode ? [] : buildPreviewEntities(targetWorld);
+    const suppressToolOverlay =
+      isViewMode || rightDragMenuRef.current.phase === "open";
+    const previewEntity = suppressToolOverlay
+      ? null
+      : buildPreviewEntity(targetWorld);
+    const previewEntities = suppressToolOverlay
+      ? []
+      : buildPreviewEntities(targetWorld);
     const dynamicRubberBand =
-      !isViewMode && dynamicAnchorPt
+      !suppressToolOverlay && dynamicAnchorPt
         ? { from: dynamicAnchorPt, to: targetWorld }
         : null;
-    const selectionMarquee = marqueeRef.current.active
-      ? {
-          startScreen: marqueeRef.current.startScreen,
-          currentScreen: marqueeRef.current.currentScreen,
-        }
-      : null;
+    const selectionMarquee =
+      !suppressToolOverlay && marqueeRef.current.active
+        ? {
+            startScreen: marqueeRef.current.startScreen,
+            currentScreen: marqueeRef.current.currentScreen,
+          }
+        : null;
 
     const effectiveSelectedIds =
       !isViewMode && tool === "offset" && offsetSourceId
@@ -3780,7 +3779,7 @@ export function CadEditorClient({
       selectionMarquee,
       measurePoints: measurePts,
       spatialIndex,
-      activeSnap: isViewMode ? null : activeSnapRef.current,
+      activeSnap: suppressToolOverlay ? null : activeSnapRef.current,
       overlayComments,
       hoveredCommentId: hoveredCommentIdRef.current,
       activeCommentId,
@@ -4039,22 +4038,48 @@ export function CadEditorClient({
   const radialHandlersRef = useRef({
     executeAction: executeRadialMenuAction,
     handleTap: handleRightClickTap,
+    scheduleOverlay: scheduleOverlayRender,
   });
 
   useEffect(() => {
     radialHandlersRef.current = {
       executeAction: executeRadialMenuAction,
       handleTap: handleRightClickTap,
+      scheduleOverlay: scheduleOverlayRender,
     };
-  }, [executeRadialMenuAction, handleRightClickTap]);
+  }, [executeRadialMenuAction, handleRightClickTap, scheduleOverlayRender]);
 
   useEffect(() => {
+    const consumeRightDragOutcome = (
+      finished: ReturnType<typeof finishRightDragSession>
+    ) => {
+      if (finished.outcome === "tap") {
+        radialHandlersRef.current.handleTap(
+          finished.originX,
+          finished.originY,
+          finished.shiftKey
+        );
+        return;
+      }
+      if (finished.outcome === "cancel") {
+        setStatusNotice("モード切替をキャンセルしました。");
+        radialHandlersRef.current.scheduleOverlay();
+        return;
+      }
+      if (finished.outcome === "select") {
+        radialHandlersRef.current.executeAction(finished.actionId, {
+          x: finished.originX,
+          y: finished.originY,
+        });
+        radialHandlersRef.current.scheduleOverlay();
+      }
+    };
+
     const onWindowMouseMove = (e: MouseEvent) => {
-      const r = rightDragMenuRef.current;
-      if (!r.down) return;
+      const session = rightDragMenuRef.current;
+      if (!isRightDragSessionActive(session)) return;
       if (bothBtnDragRef.current.active) {
-        r.down = false;
-        r.opened = false;
+        rightDragMenuRef.current = createIdleRightDragSession();
         setRadialMenuState(null);
         return;
       }
@@ -4063,46 +4088,43 @@ export function CadEditorClient({
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      r.cursorX = sx;
-      r.cursorY = sy;
 
       if ((e.buttons & 2) === 0) {
-        const wasOpened = r.opened;
-        const origin = { x: r.originX, y: r.originY };
-        const cursor = { x: r.cursorX, y: r.cursorY };
-        const shiftKey = r.shiftKey;
-        r.down = false;
-        r.opened = false;
+        const finished = finishRightDragSession(
+          session,
+          sx,
+          sy,
+          RADIAL_MENU_TRIGGER_PX
+        );
+        rightDragMenuRef.current = createIdleRightDragSession();
+        lastRadialCloseTsRef.current = Date.now();
         setRadialMenuState(null);
-        if (!wasOpened) {
-          radialHandlersRef.current.handleTap(origin.x, origin.y, shiftKey);
-        } else {
-          const sel = resolveRadialMenuSelection(
-            cursor.x - origin.x,
-            cursor.y - origin.y,
-            RADIAL_MENU_TRIGGER_PX
-          );
-          if (sel.cancelled || !sel.item) {
-            setStatusNotice("モード切替をキャンセルしました。");
-          } else {
-            radialHandlersRef.current.executeAction(sel.item.id, origin);
-          }
+        if (finished.consumeEvent) {
+          e.preventDefault();
+          e.stopPropagation();
         }
+        consumeRightDragOutcome(finished);
         return;
       }
 
-      if (!r.opened) {
-        const dist = Math.hypot(sx - r.originX, sy - r.originY);
-        if (dist >= RADIAL_MENU_TRIGGER_PX) {
-          r.opened = true;
-          setRadialMenuState({
-            origin: { x: r.originX, y: r.originY },
-            cursor: { x: sx, y: sy },
-          });
-        }
-      } else {
+      const res = updateRightDragSession(
+        session,
+        sx,
+        sy,
+        RADIAL_MENU_TRIGGER_PX
+      );
+      rightDragMenuRef.current = res.session;
+
+      if (res.justOpened) {
+        activeSnapRef.current = null;
+        hoveredCommentIdRef.current = null;
+        radialHandlersRef.current.scheduleOverlay();
+      }
+      if (res.session.phase === "open") {
+        e.preventDefault();
+        e.stopPropagation();
         setRadialMenuState({
-          origin: { x: r.originX, y: r.originY },
+          origin: { x: res.session.originX, y: res.session.originY },
           cursor: { x: sx, y: sy },
         });
       }
@@ -4110,43 +4132,49 @@ export function CadEditorClient({
 
     const onWindowMouseUp = (e: MouseEvent) => {
       if (e.button !== 2) return;
-      const r = rightDragMenuRef.current;
-      if (!r.down) return;
-      const wasOpened = r.opened;
-      const origin = { x: r.originX, y: r.originY };
+      const session = rightDragMenuRef.current;
+      if (!isRightDragSessionActive(session)) return;
       const canvas = canvasRef.current;
-      let cursor = { x: r.cursorX, y: r.cursorY };
+      let sx = session.cursorX;
+      let sy = session.cursorY;
       if (canvas) {
         const rect = canvas.getBoundingClientRect();
-        cursor = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        sx = e.clientX - rect.left;
+        sy = e.clientY - rect.top;
       }
-      const shiftKey = r.shiftKey;
-      r.down = false;
-      r.opened = false;
-      setRadialMenuState(null);
-
-      if (!wasOpened) {
-        radialHandlersRef.current.handleTap(origin.x, origin.y, shiftKey);
-        return;
-      }
-
-      const sel = resolveRadialMenuSelection(
-        cursor.x - origin.x,
-        cursor.y - origin.y,
+      const finished = finishRightDragSession(
+        session,
+        sx,
+        sy,
         RADIAL_MENU_TRIGGER_PX
       );
-      if (sel.cancelled || !sel.item) {
-        setStatusNotice("モード切替をキャンセルしました。");
-        return;
+      rightDragMenuRef.current = createIdleRightDragSession();
+      lastRadialCloseTsRef.current = Date.now();
+      setRadialMenuState(null);
+      if (finished.consumeEvent) {
+        e.preventDefault();
+        e.stopPropagation();
       }
-      radialHandlersRef.current.executeAction(sel.item.id, origin);
+      consumeRightDragOutcome(finished);
     };
 
-    window.addEventListener("mousemove", onWindowMouseMove);
-    window.addEventListener("mouseup", onWindowMouseUp);
+    const onWindowContextMenu = (e: MouseEvent) => {
+      if (
+        isRightDragSessionActive(rightDragMenuRef.current) ||
+        Date.now() - lastRadialCloseTsRef.current < 250
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
+    window.addEventListener("mousemove", onWindowMouseMove, true);
+    window.addEventListener("mouseup", onWindowMouseUp, true);
+    window.addEventListener("contextmenu", onWindowContextMenu, true);
     return () => {
-      window.removeEventListener("mousemove", onWindowMouseMove);
-      window.removeEventListener("mouseup", onWindowMouseUp);
+      window.removeEventListener("mousemove", onWindowMouseMove, true);
+      window.removeEventListener("mouseup", onWindowMouseUp, true);
+      window.removeEventListener("contextmenu", onWindowContextMenu, true);
     };
   }, []);
 
@@ -5528,12 +5556,39 @@ export function CadEditorClient({
                 return;
               }
 
-              // JWW-style both-button drag -> zoom (vertical) & pan (horizontal)
-              if (isJwwStyle && (e.buttons & 3) === 3) {
+              // Highest-priority right-button capture (runs before snap/pick/pan/both-button handlers)
+              if (
+                !isViewMode &&
+                !pinAddMode &&
+                e.button === 2 &&
+                (e.buttons & 1) === 0
+              ) {
                 e.preventDefault();
-                if (rightDragMenuRef.current.down) {
-                  rightDragMenuRef.current.down = false;
-                  rightDragMenuRef.current.opened = false;
+                e.stopPropagation();
+                panDragRef.current.active = false;
+                marqueeRef.current.active = false;
+                draggingPinRef.current = null;
+                draggingMeasureIdxRef.current = null;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const sx = e.clientX - rect.left;
+                const sy = e.clientY - rect.top;
+                rightDragMenuRef.current = beginRightDragSession(
+                  sx,
+                  sy,
+                  e.shiftKey
+                );
+                return;
+              }
+
+              // JWW-style both-button drag -> zoom (vertical) & pan (horizontal), blocked while radial menu is open
+              if (
+                isJwwStyle &&
+                (e.buttons & 3) === 3 &&
+                rightDragMenuRef.current.phase !== "open"
+              ) {
+                e.preventDefault();
+                if (isRightDragSessionActive(rightDragMenuRef.current)) {
+                  rightDragMenuRef.current = createIdleRightDragSession();
                   setRadialMenuState(null);
                 }
                 const rect = e.currentTarget.getBoundingClientRect();
@@ -5644,21 +5699,10 @@ export function CadEditorClient({
                 }
               }
 
-              // Right mouse button -> drag >= 20px opens 8-direction radial menu; tap keeps existing cancel/finish/read behavior
+              // Right mouse button (fallback safety if reached with left button held)
               if (e.button === 2) {
                 e.preventDefault();
-                const rect = e.currentTarget.getBoundingClientRect();
-                const sx = e.clientX - rect.left;
-                const sy = e.clientY - rect.top;
-                rightDragMenuRef.current = {
-                  down: true,
-                  opened: false,
-                  originX: sx,
-                  originY: sy,
-                  cursorX: sx,
-                  cursorY: sy,
-                  shiftKey: e.shiftKey,
-                };
+                e.stopPropagation();
                 return;
               }
 
@@ -5788,16 +5832,16 @@ export function CadEditorClient({
             }}
             onMouseMove={(e) => {
               const tStart = performance.now();
+              // Complete exclusion during right-drag pending/open (blocks snap, nearest-point, hover, rubber-band, marquee, pan)
+              if (isRightDragSessionActive(rightDragMenuRef.current)) {
+                lastMoveMsRef.current = performance.now() - tStart;
+                return;
+              }
+
               const rect = e.currentTarget.getBoundingClientRect();
               const sx = e.clientX - rect.left;
               const sy = e.clientY - rect.top;
               cursorScreenRef.current = { x: sx, y: sy };
-
-              // Skip normal snap/hover updates while radial menu is open
-              if (rightDragMenuRef.current.down && rightDragMenuRef.current.opened) {
-                lastMoveMsRef.current = performance.now() - tStart;
-                return;
-              }
 
               // JWW-style both-button drag (zoom vertically / pan horizontally)
               if (bothBtnDragRef.current.active) {
@@ -5959,6 +6003,12 @@ export function CadEditorClient({
               lastMoveMsRef.current = performance.now() - tStart;
             }}
             onMouseUp={(e) => {
+              if (
+                e.button === 2 ||
+                isRightDragSessionActive(rightDragMenuRef.current)
+              ) {
+                return;
+              }
               if (bothBtnDragRef.current.active) {
                 bothBtnDragRef.current.active = false;
                 return;
@@ -6289,7 +6339,12 @@ export function CadEditorClient({
           <CursorDynamicInputOverlay
             hudRef={offsetHudRef}
             inputRef={offsetInputRef}
-            visible={!isViewMode && tool === "offset" && offsetSourceId !== null}
+            visible={
+              !isViewMode &&
+              !radialMenuState &&
+              tool === "offset" &&
+              offsetSourceId !== null
+            }
             label="オフセット距離"
             unit="mm"
             value={offsetDistText}
@@ -6332,7 +6387,7 @@ export function CadEditorClient({
           />
 
           {/* Floating Dynamic Input HUD (Edit mode only; position & unlocked values updated imperatively on rAF) */}
-          {!isViewMode && dynamicAnchorPt !== null && (
+          {!isViewMode && !radialMenuState && dynamicAnchorPt !== null && (
             <div
               ref={dynHudRef}
               data-testid="dynamic-input-hud"

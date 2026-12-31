@@ -4,9 +4,14 @@ import path from "node:path";
 import {
   RADIAL_MENU_ITEMS,
   RADIAL_MENU_TRIGGER_PX,
+  beginRightDragSession,
   buildSectorArcPath,
   computeClampedRadialLabelPositions,
+  createIdleRightDragSession,
+  finishRightDragSession,
+  isRightDragSessionActive,
   resolveRadialMenuSelection,
+  updateRightDragSession,
 } from "../src/lib/cad/radial-menu";
 import {
   build25DScene,
@@ -3584,6 +3589,93 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(editorSrc30.includes("RADIAL_MENU_TRIGGER_PX"), "CadEditorClient must use RADIAL_MENU_TRIGGER_PX");
   assert.ok(editorSrc30.includes("handleRightClickTap"), "CadEditorClient must preserve normal right-click tap behavior");
   assert.ok(editorSrc30.includes("onContextMenu"), "CadEditorClient must suppress browser contextmenu");
+}
+
+// 31. Right-drag exclusive capture priority & state machine (compatible / JWW-style and standard modes)
+{
+  // 31a. Idle baseline
+  const idle31 = createIdleRightDragSession();
+  assert.equal(idle31.phase, "idle");
+  assert.equal(isRightDragSessionActive(idle31), false);
+  const idleMove = updateRightDragSession(idle31, 50, 50);
+  assert.equal(idleMove.shouldBlockToolHandlers, false);
+  assert.equal(idleMove.suppressToolOverlay, false);
+  const idleFinish = finishRightDragSession(idle31, 50, 50);
+  assert.equal(idleFinish.outcome, "none");
+  assert.equal(idleFinish.consumeEvent, false);
+
+  // 31b. Short right-click (< 20px): blocks tool mousemove from pixel 0, falls back to "tap" on release
+  const started31 = beginRightDragSession(200, 300, true);
+  assert.equal(started31.phase, "pending");
+  assert.equal(isRightDragSessionActive(started31), true);
+  const subThreshold = updateRightDragSession(started31, 210, 310); // ~14.14px < 20px
+  assert.equal(subThreshold.session.phase, "pending");
+  assert.equal(subThreshold.justOpened, false);
+  assert.equal(subThreshold.shouldBlockToolHandlers, true, "Pending phase must block snap/nearest/tool mousemove");
+  assert.equal(subThreshold.suppressToolOverlay, false);
+  const tapOut = finishRightDragSession(subThreshold.session, 210, 310);
+  assert.equal(tapOut.outcome, "tap", "Sub-threshold release must preserve normal right-click behavior");
+  assert.equal(tapOut.consumeEvent, true);
+  if (tapOut.outcome === "tap") {
+    assert.equal(tapOut.originX, 200);
+    assert.equal(tapOut.originY, 300);
+    assert.equal(tapOut.shiftKey, true);
+  }
+
+  // 31c. Right-drag >= 20px opens menu, suppresses tool overlay, and consumes release exclusively as "select"
+  const opened31 = updateRightDragSession(started31, 200, 260); // up 40px -> zoomFit
+  assert.equal(opened31.session.phase, "open");
+  assert.equal(opened31.justOpened, true);
+  assert.equal(opened31.shouldBlockToolHandlers, true);
+  assert.equal(opened31.suppressToolOverlay, true);
+  const moveRight31 = updateRightDragSession(opened31.session, 250, 300); // right 50px -> move
+  assert.equal(moveRight31.session.phase, "open");
+  assert.equal(moveRight31.justOpened, false);
+  const selectOut = finishRightDragSession(moveRight31.session, 250, 300);
+  assert.equal(selectOut.outcome, "select");
+  assert.equal(selectOut.consumeEvent, true);
+  if (selectOut.outcome === "select") {
+    assert.equal(selectOut.actionId, "move");
+  }
+
+  // 31d. Dragging >= 20px then returning inside center (< 20px) stays "open" and resolves strictly as "cancel" (NEVER "tap")
+  const backToCenter31 = updateRightDragSession(moveRight31.session, 205, 305);
+  assert.equal(backToCenter31.session.phase, "open", "Once opened, session must remain open when returning to center");
+  assert.equal(backToCenter31.shouldBlockToolHandlers, true);
+  assert.equal(backToCenter31.suppressToolOverlay, true);
+  const cancelOut = finishRightDragSession(backToCenter31.session, 205, 305);
+  assert.equal(cancelOut.outcome, "cancel", "Returning to center must cancel without falling back to tap");
+  assert.equal(cancelOut.consumeEvent, true);
+
+  // 31e. Static integration checks in CadEditorClient.tsx
+  const editorSrc31 = fs.readFileSync(path.join(process.cwd(), "src/app/editor/[drawingId]/CadEditorClient.tsx"), "utf8");
+  assert.ok(
+    editorSrc31.includes('window.addEventListener("mousemove", onWindowMouseMove, true)'),
+    "Window mousemove must be registered in capture phase"
+  );
+  assert.ok(
+    editorSrc31.includes('window.addEventListener("mouseup", onWindowMouseUp, true)'),
+    "Window mouseup must be registered in capture phase"
+  );
+  assert.ok(
+    editorSrc31.includes('window.addEventListener("contextmenu", onWindowContextMenu, true)'),
+    "Window contextmenu must be registered in capture phase"
+  );
+  const captureIdx = editorSrc31.indexOf("beginRightDragSession(");
+  const bothBtnIdx = editorSrc31.indexOf("bothBtnDragRef.current = {");
+  assert.ok(
+    captureIdx > -1 && bothBtnIdx > -1 && captureIdx < bothBtnIdx,
+    "Right-button menu capture must run before both-button drag handler"
+  );
+  assert.ok(
+    editorSrc31.includes('const suppressToolOverlay =\n      isViewMode || rightDragMenuRef.current.phase === "open";') ||
+      editorSrc31.includes('isViewMode || rightDragMenuRef.current.phase === "open"'),
+    "drawOverlayNow must suppress tool overlays while radial menu is open"
+  );
+  assert.ok(
+    editorSrc31.includes("activeSnap: suppressToolOverlay ? null : activeSnapRef.current"),
+    "activeSnap must be suppressed while radial menu is open"
+  );
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");
