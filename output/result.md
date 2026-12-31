@@ -4314,3 +4314,55 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 82. 右ドラッグによるクロックメニュー式モード切替とガイドライン表示（2026-12-31）
+
+### デプロイ情報
+- 実装コミット: `ae53a61`（`main`）
+- Cloud Build: `aabbf17d-fd3d-4b87-afe6-a54dd93e906a`（`asia-northeast1` / `SUCCESS` / `2026-12-31T01:41:11Z` → `01:46:18Z`）
+- Cloud Run リビジョン: `fitcad-00053-psg`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション / 環境変数追加: なし
+
+### 改修内容
+1. **8方向クロックメニューの幾何判定・クランプモジュール（`src/lib/cad/radial-menu.ts` 新規）**
+   - 起動しきい値・中心キャンセル半径を `20px`（`RADIAL_MENU_TRIGGER_PX`）に設定。
+   - 時計回りの8方向を定義（中黒なし）：上=`全体表示` (`zoomFit`)、右上=`複写` (`copy`)、右=`移動` (`move`)、右下=`消去` (`delete`)、下=`線分` (`line`)、左下=`計測` (`measure`)、左=`選択` (`select`)、左上=`トリム` (`trim`)。
+   - 角度判定 `resolveRadialMenuSelection`（22.5°境界）、画面端ラベル見切れ防止 `computeClampedRadialLabelPositions`、強調セクター扇形 `buildSectorArcPath` を実装。
+2. **ガイドライン＆ラベルオーバーレイ（`src/components/CadRadialMenuOverlay.tsx` 新規）**
+   - 開始位置を中心とした半透明円形リング、中心キャンセル円（`r=20px`）、8方向の破線区切りガイドライン、アクティブ45°セクター強調、開始点から現在カーソルへのガイドライン線分を描画。
+   - 全8方向ラベルおよび中心 `キャンセル` バッジは UI フォント規約どおり **`text-xs`（`12px` 以上）** で描画。
+3. **2D CAD エディタ統合（`src/app/editor/[drawingId]/CadEditorClient.tsx`）**
+   - キャンバス領域コンテナおよび `<canvas>` でブラウザ標準の `contextmenu` を常時抑止。
+   - 右ボタン押下後の移動距離が `20px` 以上でクロックメニューを起動し、離した時点で強調中のモードを実行（`消去` は選択図形または開始点直下の非ロック図形を削除）。
+   - 中心 `20px` 未満へ戻して離した場合は切替なしでキャンセル、`20px` 未満の通常右クリックは従来どおりキャンセル・選択復帰（スタイル切替時は読取点取得）を維持。
+   - `window` レベルの `mousemove` / `mouseup` リスナーを接続し、キャンバス外で離した場合も確実に確定・クローズ（画面移動パンは従来どおりホイール中ボタンドラッグおよび `Space` + 左ドラッグで競合なし）。
+4. **マニュアル更新（`src/lib/cad/tools-catalog.ts` / `scripts/generate-manual.ts` / `src/generated/manual-data.json`）**
+   - `CAD機能` タブと共通ショートカット一覧へ右ドラッグメニューの事実ベース説明（「操作 → 結果」、宣伝表現・内部説明・中黒なし）を追記し、再生成（`sig=1e52637e4938`）。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 30: 8方向判定・22.5°境界・20pxキャンセル半径・四隅クランプ・SVG扇形パス・中黒0件・`text-xs` 以上・オーバーレイ／エディタ統合を検証。Section 28 `12px` 未満0件 / Section 29 マニュアル禁止語0件も引き続き PASS）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 55キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS（Ver.600 / Ver.803 / DXF / 公式サンプル15件 22,564要素）
+- `npm run build`: PASS（全73ルート生成、マニュアル `sig=1e52637e4938` 最新）
+- 差分ポリシー監査（`git diff src/ scripts/generate-manual.ts`）: UI中黒（`・`）追加 **0件**、他社製品名・登録商標 **0件**、本文中の生URLパス **0件**、`12px` 未満フォント指定 **0件**
+- 本番疎通確認（`fitcad-00053-psg`）:
+  - `https://fitcad.app/` → HTTP `200`（`57012` bytes）
+  - `https://fitcad.app/pricing` → HTTP `200`（`104653` bytes）
+  - `https://fitcad.app/faq` → HTTP `200`（`32393` bytes）
+  - `/projects` / `/clash-check` / `/manual` / `/nonexistent-stealth-check-82` → HTTP `404`（`Content-Length: 0`, `cache-control: no-store`, `x-robots-tag: noindex, nofollow, noarchive`）
+
+### 変更・新規作成ファイル
+- `src/lib/cad/radial-menu.ts`（新規）
+- `src/components/CadRadialMenuOverlay.tsx`（新規）
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `src/lib/cad/tools-catalog.ts`
+- `scripts/generate-manual.ts`
+- `src/generated/manual-data.json`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
