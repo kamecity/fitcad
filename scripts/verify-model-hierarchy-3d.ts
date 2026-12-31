@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  RADIAL_MENU_ITEMS,
+  RADIAL_MENU_TRIGGER_PX,
+  buildSectorArcPath,
+  computeClampedRadialLabelPositions,
+  resolveRadialMenuSelection,
+} from "../src/lib/cad/radial-menu";
+import {
   build25DScene,
   deduplicateBoxes3D,
   detectModelClashes,
@@ -3490,6 +3497,93 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     !manualClient29.includes("・"),
     "ManualClient.tsx must not contain middle dots (・)"
   );
+}
+
+// 30. Right-drag 8-direction clock radial menu geometry, cancel zone, clamping, and editor integration
+{
+  assert.equal(RADIAL_MENU_TRIGGER_PX, 20, "Trigger/cancel threshold must be 20px");
+  assert.deepEqual(
+    RADIAL_MENU_ITEMS.map((item) => ({ id: item.id, label: item.label })),
+    [
+      { id: "zoomFit", label: "全体表示" },
+      { id: "copy", label: "複写" },
+      { id: "move", label: "移動" },
+      { id: "delete", label: "消去" },
+      { id: "line", label: "線分" },
+      { id: "measure", label: "計測" },
+      { id: "select", label: "選択" },
+      { id: "trim", label: "トリム" },
+    ],
+    "Radial menu must map exact 8 clockwise directions starting from 12 o'clock"
+  );
+
+  // Cancel radius checks (< 20px cancelled; >= 20px active)
+  assert.equal(resolveRadialMenuSelection(0, 0).cancelled, true);
+  assert.equal(resolveRadialMenuSelection(19.9, 0).cancelled, true);
+  assert.equal(resolveRadialMenuSelection(10, 10).cancelled, true); // hypot ~14.14
+  assert.equal(resolveRadialMenuSelection(0, -20).cancelled, false);
+  assert.equal(resolveRadialMenuSelection(0, -20).item?.id, "zoomFit");
+
+  // All 8 cardinal/diagonal directions
+  const directionCases: Array<[number, number, string]> = [
+    [0, -60, "zoomFit"],
+    [50, -50, "copy"],
+    [60, 0, "move"],
+    [50, 50, "delete"],
+    [0, 60, "line"],
+    [-50, 50, "measure"],
+    [-60, 0, "select"],
+    [-50, -50, "trim"],
+  ];
+  for (const [dx, dy, expectedId] of directionCases) {
+    const res = resolveRadialMenuSelection(dx, dy);
+    assert.equal(res.cancelled, false, `Expected active for (${dx}, ${dy})`);
+    assert.equal(res.item?.id, expectedId, `Expected ${expectedId} for (${dx}, ${dy})`);
+  }
+
+  // Sector boundary checks (just below / above 22.5 deg)
+  const r = 80;
+  const justBefore = (22.0 * Math.PI) / 180;
+  const justAfter = (23.0 * Math.PI) / 180;
+  assert.equal(
+    resolveRadialMenuSelection(Math.sin(justBefore) * r, -Math.cos(justBefore) * r).item?.id,
+    "zoomFit"
+  );
+  assert.equal(
+    resolveRadialMenuSelection(Math.sin(justAfter) * r, -Math.cos(justAfter) * r).item?.id,
+    "copy"
+  );
+
+  // Corner clamping checks
+  const clampedTL = computeClampedRadialLabelPositions(0, 0, 1200, 800);
+  for (const p of clampedTL) {
+    assert.ok(p.x >= 44 && p.x <= 1200 - 44, `Top-left clamp X out of bounds: ${p.x}`);
+    assert.ok(p.y >= 20 && p.y <= 800 - 20, `Top-left clamp Y out of bounds: ${p.y}`);
+  }
+  const clampedBR = computeClampedRadialLabelPositions(1200, 800, 1200, 800);
+  for (const p of clampedBR) {
+    assert.ok(p.x >= 44 && p.x <= 1200 - 44, `Bottom-right clamp X out of bounds: ${p.x}`);
+    assert.ok(p.y >= 20 && p.y <= 800 - 20, `Bottom-right clamp Y out of bounds: ${p.y}`);
+  }
+
+  const arcPath = buildSectorArcPath(100, 100, 20, 84, -22.5, 22.5);
+  assert.ok(arcPath.startsWith("M ") && arcPath.endsWith(" Z"), "Arc path must be valid closed SVG path");
+
+  // UI rules: zero middle dots, zero trademarks, >= 12px text-xs, overlay + editor wiring
+  const overlaySrc30 = fs.readFileSync(path.join(process.cwd(), "src/components/CadRadialMenuOverlay.tsx"), "utf8");
+  const editorSrc30 = fs.readFileSync(path.join(process.cwd(), "src/app/editor/[drawingId]/CadEditorClient.tsx"), "utf8");
+
+  for (const item of RADIAL_MENU_ITEMS) {
+    assert.ok(!item.label.includes("・"), `Radial menu label must not contain middle dot: ${item.label}`);
+  }
+  assert.ok(!overlaySrc30.includes("・"), "CadRadialMenuOverlay must not contain middle dots");
+  assert.ok(overlaySrc30.includes("text-xs"), "CadRadialMenuOverlay must use text-xs (>= 12px)");
+  assert.ok(overlaySrc30.includes("radial-menu-cancel-badge"), "Overlay must show cancel badge");
+  assert.ok(overlaySrc30.includes("キャンセル"), "Overlay cancel badge text must be キャンセル");
+  assert.ok(editorSrc30.includes("CadRadialMenuOverlay"), "CadEditorClient must mount CadRadialMenuOverlay");
+  assert.ok(editorSrc30.includes("RADIAL_MENU_TRIGGER_PX"), "CadEditorClient must use RADIAL_MENU_TRIGGER_PX");
+  assert.ok(editorSrc30.includes("handleRightClickTap"), "CadEditorClient must preserve normal right-click tap behavior");
+  assert.ok(editorSrc30.includes("onContextMenu"), "CadEditorClient must suppress browser contextmenu");
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

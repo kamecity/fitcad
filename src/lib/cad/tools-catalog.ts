@@ -544,6 +544,11 @@ export const CAD_GLOBAL_SHORTCUTS = [
     action: "ダイナミック入力ロックと始点のキャンセル / ポリライン確定 / 選択解除 / 選択モード復帰",
   },
   {
+    keys: "右ドラッグ（20px以上）",
+    scope: "モード切替",
+    action: "8方向メニューを表示して全体表示、複写、移動、消去、線分、計測、選択、トリムへ切り替え（中心に戻して離すとキャンセル）",
+  },
+  {
     keys: "Ctrl + Z / Ctrl + Y",
     scope: "編集履歴",
     action: "元に戻す（Undo） / やり直す（Redo）",
