@@ -4556,3 +4556,55 @@
   - `https://fitcad.app/` → HTTP `200`（`59721` bytes）
   - `https://fitcad.app/pricing` → HTTP `200`（`146219` bytes / 全17キーワード一致確認）
   - `/nonexistent-verify-86`・`/projects`・`/api/admin/audit-logs` → HTTP `404`（`Content-Length: 0`、`cache-control: no-store`、`x-robots-tag: noindex, nofollow, noarchive`）
+
+
+## 87. モバイル画面（390×844 / 360×800 / 320px）表示崩れ修正（2027-01-01）
+
+### デプロイ情報
+- 実装コミット: `c5b90e9`（`main`）
+- Cloud Build: `15f5f668-1548-4e5e-99ba-44587ba30962`（`asia-northeast1` / `SUCCESS` / `2027-01-01T13:21:43Z` → `13:26:34Z`）
+- Cloud Run リビジョン: `fitcad-00058-xh2`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション / 環境変数追加: なし
+
+### 1. 原因と修正内容一覧
+1. **`src/components/AppPreferencesProvider.tsx`（`LanguageThemeControls`）**:
+   - 原因: `shrink-0` 固定のため言語切替 `<select>` とテーマ3ボタンが狭幅で横はみ出し。
+   - 対応: `flex-wrap min-w-0 max-w-full` へ変更し、`<select>` に `max-w-[9.5rem] sm:max-w-none truncate min-w-0` を設定。
+2. **`src/components/PublicSiteShell.tsx`（公開ヘッダー）**:
+   - 原因: 上段にロゴ＋サブタイトル＋言語/テーマ切替＋CTAを横並び配置し、`390px` 以下で大きくオーバーフロー。
+   - 対応: ルートに `overflow-x-clip`。モバイル時はサブタイトル非表示（`hidden sm:block`）、ログインCTAを短縮表示（`ログイン`）、言語/テーマ切替を下段モバイル領域へ移動（`hidden md:flex` / `md:hidden`）。既存規約（Section 23b：`overflow-x-auto` 禁止）を維持しつつモバイルナビゲーションを `flex-wrap`＋タップ領域 `min-h-[34px]` へ整理。
+3. **`src/app/(public)/page.tsx`（トップページ）**:
+   - 原因: ヒーローボタンとSVGプレビューヘッダーが狭幅で折り返し崩れ・高さ固定。
+   - 対応: `overflow-x-clip` 追加、ヒーローCTAを `w-full sm:w-auto whitespace-nowrap` 縦積み、図面見出しの `truncate` とバッジ `shrink-0`、SVGを `aspect-[420/260]` レスポンシブ化、文言を `Free` プランへ整合。
+4. **`src/app/(public)/pricing/page.tsx`（機能比較ページ）**:
+   - 原因: モバイル専用の重複 `<dl>` フレックス行で長文値と項目名が縦長に押し潰されていた。
+   - 対応: 重複 `<dl>` を撤去し、全ビューポートで先頭列固定（`sticky left-0 z-10`）＋内部横スクロール（`overflow-x-auto fitcad-table-scroll`、`min-w-[680px]`）の統一比較表へ集約。モバイルのみ案内文を追加し、短い値・プラン名へ `whitespace-nowrap` を付与。
+5. **`src/components/MemberHeader.tsx`（共通ヘッダー）**:
+   - 原因: ナビリンクが3段に折り返され、右側ユーティリティ（ワークスペース切替・ユーザー名・ログアウト）が狭幅で圧迫。
+   - 対応: `overflow-x-clip` 追加。モバイル（`< lg`）ではナビゲーションを `order-3 w-full overflow-x-auto whitespace-nowrap` の1行横スクロールバー（`min-h-[36px]`）へ分離し、右側ワークスペース `<select>` 幅を `max-w-[7rem] sm:max-w-[10.5rem]` へ調整、`min-w-0 flex-wrap` で重なりを解消。
+6. **`src/app/projects/ProjectsClient.tsx`（ファイル一覧）**:
+   - 原因: 統合テーブルや上部種別タブがモバイル幅で圧迫・バッジ折り返し。
+   - 対応: `overflow-x-clip` 追加、種別タブ（`すべて`/`2D図面`/`3Dモデル`）をモバイル横スクロール `flex-nowrap sm:flex-wrap overflow-x-auto min-h-[36px]` 化、テーブルへ `min-w-[620px]`・見出し `whitespace-nowrap`・ファイル名列 `min-w-[200px]` とモバイル向けスクロール案内を追加、上部ボタンに `min-h-[36px] whitespace-nowrap` を適用。
+7. **`src/app/admin/AdminClient.tsx`（管理画面）**:
+   - 原因: メンバー一覧（7列）・招待一覧・監査ログ表が狭幅で1文字折り返し・操作ボタン重なり。
+   - 対応: `overflow-x-clip`・余白調整（`p-4 sm:p-6`）、インライン入力 `min-w-0`、メンバー表 `min-w-[820px]`＋先頭列 `sticky left-0 z-10`・全ヘッダー `whitespace-nowrap`・操作ボタン（`強制ログアウト`/`一時停止`/`アクセス停止`）へ `min-h-[32px] whitespace-nowrap`、招待表 `min-w-[600px]`、監査ログ表 `min-w-[620px]` を適用。
+8. **`src/app/settings/SettingsClient.tsx`（個人設定）**:
+   - 原因: クォータカードやメンバー表が狭幅ではみ出しやすく、ボタンタップ領域が不足。
+   - 対応: `overflow-x-clip`、各カード `min-w-0 break-words`（合算ファイル数 `tenantUsedFiles / tenantMaxFiles` 表示へ更新）、メンバー表 `min-w-[540px]`、主要ボタン `w-full sm:w-auto min-h-[40px] whitespace-nowrap` を適用。
+9. **`src/app/login/LoginClient.tsx`（ログイン画面）**:
+   - 原因: ヘッダーが `flex-wrap` 非対応で狭幅時に言語/テーマとロゴが干渉し得た。
+   - 対応: `overflow-x-clip`、ヘッダー `flex-wrap gap-2`、カード余白 `p-5 sm:p-7`、Google/Microsoft認証ボタンへ `min-h-[44px] leading-snug` を適用。
+
+### 2. 検証結果
+- `npx next typegen` / `npm run verify:i18n`（全9言語 55キー同期） / `npx tsc --noEmit` / `npm run lint`（0エラー / 0警告） / `npm run verify:jww`: PASS
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 23b 既存規約維持＋Section 33 モバイルレイアウト静的検証追加）
+- `npm run build`: PASS（全75ページ生成）
+- 差分ポリシー監査（`git diff src/`）: 中黒（`・`）追加 0件、他社商標 0件、`12px` 未満フォント 0件
+- 本番 HTTP 疎通・ステルス404確認（`fitcad-00058-xh2`）:
+  - `/` (`200`, `62754B`), `/pricing` (`200`, `106006B`), `/login` (`200`, `11076B`)
+  - `/nonexistent-verify-87` (`404`, `Content-Length: 0`, `cache-control: no-store`, `x-robots-tag: noindex, nofollow, noarchive`)
+- 本番実測検証（独立ヘッドレス Chrome CDP、`https://fitcad.app`）:
+  - `/`・`/pricing`・`/login` × `390×844` / `360×800` / `320×568` 全9パターンで **`overflowPx: 0`・`hdrOverflow: 0`・`overlaps: []`・`clippedHeaderItems: []`**
+  - `/pricing` 比較表: 全3幅で内部横スクロール有効（`scrollW: 680` / `clientW: 364, 334, 294`）＋先頭列 `position: sticky`（スクロール時 `left: 13px` 固定）を確認
+  - ※ログイン必須の `/projects`・`/admin`・`/settings` および `MemberHeader` は上記静的検証（Section 33）およびビルド通過済み（認証済み実ブラウザ確認は未実施）
