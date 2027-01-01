@@ -4608,3 +4608,38 @@
   - `/`・`/pricing`・`/login` × `390×844` / `360×800` / `320×568` 全9パターンで **`overflowPx: 0`・`hdrOverflow: 0`・`overlaps: []`・`clippedHeaderItems: []`**
   - `/pricing` 比較表: 全3幅で内部横スクロール有効（`scrollW: 680` / `clientW: 364, 334, 294`）＋先頭列 `position: sticky`（スクロール時 `left: 13px` 固定）を確認
   - ※ログイン必須の `/projects`・`/admin`・`/settings` および `MemberHeader` は上記静的検証（Section 33）およびビルド通過済み（認証済み実ブラウザ確認は未実施）
+
+---
+
+## 88. プランカード文言簡略化・機能比較表用語整理・ファイル一覧のプロジェクト横断検索実装（`2615b79` / `fitcad-00059-fkf`）
+
+- **実施日**: 2027-01-01
+- **実装コミット**: `2615b79`
+- **Cloud Build**: `b49a92a3-fb60-4f5d-8e65-d82e6a3f385a` (`SUCCESS`)
+- **Cloud Run リビジョン**: `fitcad-00059-fkf` (`100%`)
+
+### 1. 主な変更内容
+1. **プランカード文言の簡略化（`src/lib/plans.ts` / `src/app/(public)/page.tsx` / `src/app/(public)/pricing/page.tsx`）**:
+   - `PublicShowcasePlan` に `cardUsersLabel` / `cardFilesLabel` / `cardUseCaseLabel` / `fileLimitSummaryLabel` を追加（中黒（`・`）なし）。
+   - `Free`（1名固定 / 5件まで / 機能確認と単体共有の体験向け）、`Personal`（1名固定 / 30件まで / 個人実務の図面整理とフォルダ管理向け）、`Basic`（2名〜 / 200件まで（1名追加ごと+100件） / 少人数チームでの図面共有向け）、`Team`（10名〜 / 2,000件まで（1名追加ごと+200件） / 組織利用とアカウント統制向け）、`Pro`（30名〜 / 9,000件まで（1名追加ごと+300件） / 大規模運用と監査ログ対応向け）に統一。
+   - 月額料金（`Free`＝「無料」、有料プラン＝「準備中」、`Pro` 請求書払い＝「準備中（年額一括で対応予定）」）を維持。
+2. **ユーザー種別の説明追加と機能比較表の用語整理（`src/app/(public)/pricing/page.tsx`）**:
+   - 比較表直上に `pricing-user-roles` セクションを追加（編集ユーザー / 閲覧ユーザー / 管理専用ユーザー）。
+   - `テナント` 表記をすべて排除し、重複していた「ファイル上限（1名あたり）」と「初期テナント合計枠」を単一行 `ファイル上限（2Dと3D合算）` に統合。
+   - 2D図面と3Dモデルが `ファイル一覧` に統合され、種別フィルタで絞り込める旨を注記および表内 `〇（種別フィルタ対応）` で明記。
+3. **ファイル一覧のプロジェクト横断検索と所属バッジ（`src/lib/file-list-filter.ts` / `src/app/projects/ProjectsClient.tsx`）**:
+   - 純粋関数モジュール `src/lib/file-list-filter.ts` を新設し、検索スコープ（`all_projects` / `current_project`）、種別フィルタ（`all` / `drawing` / `model`）、プロジェクト名とフォルダ名を含むキーワード検索、および所属バッジ解決（`resolveFileLocationLabel`）を実装。
+   - `/projects` に `全プロジェクト横断` / `現在のプロジェクト内` 切替UI（`file-search-scope-toggle`）を追加し、横断表示や検索時に2D図面と3Dモデルの両行へ所属プロジェクト名（フォルダ名）バッジを表示して同名ファイルを識別可能化。
+   - `admin`（管理専用）ロールのゼロバイト HTTP `404` 遮断と既存モバイルレスポンシブ規約を維持。
+
+### 2. 検証結果
+- `npx next typegen` / `npm run verify:i18n`（全9言語 55キー同期） / `npx tsc --noEmit` / `npm run lint`（0エラー / 0警告） / `npm run verify:jww`: PASS
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 34 追加: プランカード文言・`テナント` 排除・ユーザー種別説明・横断検索/所属バッジ単体テスト・`admin` 遮断確認）
+- `npm run build`: PASS（全75ページ生成）
+- 差分ポリシー監査（`git diff src/` + `src/lib/file-list-filter.ts`）: 中黒（`・`）追加 0件、他社商標 0件、`12px` 未満フォント 0件
+- 本番ステルス404確認（`fitcad-00059-fkf`）:
+  - `/projects`, `/api/projects`, `/__nonexistent_check__` すべて `status: 404`, `bytes: 0`, `content-length: 0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`, `x-powered-by: null`
+- 本番実測検証（独立ヘッドレス Chrome CDP、`https://fitcad.app`）:
+  - `/`・`/pricing` × `1280×800` / `390×844` / `360×800` / `320×568` 全8パターンで **`overflowPx <= 0`・`hdrOverflow: 0`・`overlaps: []`・`clippedHeaderItems: []`**
+  - `/pricing` DOM 検証: `hasTenantWord: false`、`hasFreeCard..hasProCard: true`、`hasUserRoles: true`、`hasCombinedLimitRow: true`、`hasUnifiedFileListFilter: true`
+  - `/pricing` 比較表（モバイル3幅）: 内部横スクロール有効（`scrollW: 680` / `clientW: 364, 334, 294`）＋先頭列 `position: sticky`（`left: 13px` 固定）
