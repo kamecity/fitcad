@@ -21,12 +21,15 @@ import {
   serializeModelSetPartsPayload,
 } from "@/lib/cad/model-parts-isolation";
 
+import { recalculateTenantAndUserUsage } from "@/lib/quota";
+import { appendTenantAuditLog } from "@/lib/plan-entitlements";
+
 export async function GET(
   _request: NextRequest,
   context: { params: Promise<{ modelId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return createStealth404Response();
+  if (!ctx || ctx.appRole === "admin") return createStealth404Response();
 
   const { modelId } = await context.params;
   const modelSet = await prisma.modelSet.findFirst({
@@ -72,7 +75,13 @@ export async function PATCH(
   context: { params: Promise<{ modelId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return createStealth404Response();
+  if (!ctx || ctx.appRole === "admin") return createStealth404Response();
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーは3Dモデルを編集できません。" },
+      { status: 403 }
+    );
+  }
 
   const { modelId } = await context.params;
   const modelSet = await prisma.modelSet.findFirst({
@@ -283,7 +292,13 @@ export async function DELETE(
   context: { params: Promise<{ modelId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return createStealth404Response();
+  if (!ctx || ctx.appRole === "admin") return createStealth404Response();
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーは3Dモデルを削除できません。" },
+      { status: 403 }
+    );
+  }
 
   const { modelId } = await context.params;
   const modelSet = await prisma.modelSet.findFirst({
@@ -301,6 +316,17 @@ export async function DELETE(
   await prisma.modelSet.update({
     where: { id: modelSet.id },
     data: { deletedAt: new Date(), shareActive: false },
+  });
+
+  await recalculateTenantAndUserUsage(ctx.tenant.id, ctx.user.id);
+  await appendTenantAuditLog(ctx.tenant.id, {
+    actorUserId: ctx.user.id,
+    actorEmail: ctx.user.email,
+    actorName: ctx.user.displayName,
+    action: "MODEL_DELETE",
+    targetType: "model",
+    targetId: modelSet.id,
+    summary: `3Dモデル「${modelSet.name}」を削除`,
   });
 
   return NextResponse.json({ ok: true });

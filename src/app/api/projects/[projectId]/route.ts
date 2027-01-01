@@ -16,7 +16,22 @@ export async function PATCH(
   context: { params: Promise<{ projectId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return createStealth404Response();
+  if (!ctx || ctx.appRole === "admin") return createStealth404Response();
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーはプロジェクトを編集できません。" },
+      { status: 403 }
+    );
+  }
+  if (!ctx.planEntitlements.foldersAllowed) {
+    return NextResponse.json(
+      {
+        error: "フォルダとプロジェクト管理はパーソナル以上のプランで利用できます。",
+        code: "PLAN_FOLDERS_RESTRICTED",
+      },
+      { status: 403 }
+    );
+  }
 
   const { projectId } = await context.params;
   const project = await prisma.project.findFirst({
@@ -191,7 +206,22 @@ export async function DELETE(
   context: { params: Promise<{ projectId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return createStealth404Response();
+  if (!ctx || ctx.appRole === "admin") return createStealth404Response();
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーはプロジェクトを削除できません。" },
+      { status: 403 }
+    );
+  }
+  if (!ctx.planEntitlements.foldersAllowed) {
+    return NextResponse.json(
+      {
+        error: "フォルダとプロジェクト管理はパーソナル以上のプランで利用できます。",
+        code: "PLAN_FOLDERS_RESTRICTED",
+      },
+      { status: 403 }
+    );
+  }
 
   const { projectId } = await context.params;
   const project = await prisma.project.findFirst({

@@ -6,6 +6,14 @@ import type {
   TenantType,
 } from "@prisma/client";
 
+import {
+  deriveCanonicalPlanFromPlanCode,
+  isUserSuspendedInTenant,
+  readTenantPlanControl,
+  resolveEffectivePlanEntitlements,
+  type CanonicalPlanId,
+} from "@/lib/plan-entitlements";
+
 export type FourPlanCategory =
   | "PERSONAL_FREE"
   | "PERSONAL_PAID"
@@ -44,16 +52,27 @@ export function isPubliclyAvailablePlan(planCode?: PlanCode | string | null): bo
 
 /**
  * プラン別の「作業用（work）」を除くプロジェクト作成上限。
- * null は無制限。
+ * Freeプランはフォルダ・プロジェクト管理が制限されるため 0。
+ * Personal以上（および自社無制限オーバーライド）は無制限（null）。
  */
 export function getMaxNonWorkProjectsForPlan(
-  planCode?: PlanCode | string | null
-): number | null {
-  if (!planCode || planCode === "PERSONAL_FREE" || planCode === "CORP_FREE") {
-    return 1;
+  planCode?: PlanCode | string | null,
+  tenant?: {
+    planCode?: string | null;
+    seatLimit?: number | null;
+    quotaMaxDrawings?: number | null;
+    featureFlags?: unknown;
   }
-  return null;
+): number | null {
+  if (tenant) {
+    const ent = resolveEffectivePlanEntitlements(tenant);
+    return ent.foldersAllowed ? null : 0;
+  }
+  const canonical = deriveCanonicalPlanFromPlanCode(planCode);
+  return canonical === "free" ? 0 : null;
 }
+
+export { isUserSuspendedInTenant, readTenantPlanControl };
 
 export function getTenantFacingPlanDisplay(planCode?: PlanCode | string | null): {
   displayName: string;
@@ -116,17 +135,29 @@ export interface PlanDefinition {
 }
 
 export interface PublicShowcasePlan {
-  id: string;
+  id: CanonicalPlanId;
   code: PlanCode;
   name: string;
   kana: string;
   priceDisplay: string;
+  invoicePaymentLabel: string;
   availableNow: boolean;
   initialUsersLabel: string;
+  initialEditorsLabel: string;
+  viewerAddLabel: string;
+  adminOnlyUserLabel: string;
+  perEditorLimitLabel: string;
+  initialTenantTotalLabel: string;
   drawingsAndStorageLabel: string;
+  poolManagementLabel: string;
+  extraQuotaOptionLabel: string;
   projectLimitLabel: string;
+  folderManagementLabel: string;
+  memberManageLabel: string;
+  forceLogoutFreezeLabel: string;
+  microsoftAuthLabel: string;
+  auditLogLabel: string;
   adsLabel: string;
-  adminOnlyUserLabel: "あり" | "なし";
   useCase: string;
   supportsMultiSiteReview: boolean;
   supportsAdminOnlyUser: boolean;
@@ -137,18 +168,30 @@ export interface PublicShowcasePlan {
 
 export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
   {
-    id: "trial",
-    code: "PERSONAL_FREE",
-    name: "Trial",
-    kana: "トライアル",
+    id: "free",
+    code: "CORP_FREE",
+    name: "Free",
+    kana: "フリー",
     priceDisplay: "無料",
+    invoicePaymentLabel: "—",
     availableNow: true,
-    initialUsersLabel: "2ユーザー",
-    drawingsAndStorageLabel: "10図面 / 10MB",
-    projectLimitLabel: "1",
+    initialUsersLabel: "編集1名",
+    initialEditorsLabel: "1名",
+    viewerAddLabel: "—",
+    adminOnlyUserLabel: "—",
+    perEditorLimitLabel: "5件",
+    initialTenantTotalLabel: "5件",
+    drawingsAndStorageLabel: "5件（2Dと3D合算）",
+    poolManagementLabel: "—",
+    extraQuotaOptionLabel: "—",
+    projectLimitLabel: "作業用のみ",
+    folderManagementLabel: "—",
+    memberManageLabel: "—",
+    forceLogoutFreezeLabel: "—",
+    microsoftAuthLabel: "—",
+    auditLogLabel: "—",
     adsLabel: "あり",
-    adminOnlyUserLabel: "なし",
-    useCase: "機能確認や1対1の図面共有とコメント体験",
+    useCase: "機能確認や単体共有リンクとQRの体験",
     supportsMultiSiteReview: false,
     supportsAdminOnlyUser: false,
     optionAddUserLabel: "対象外",
@@ -156,23 +199,35 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     optionAddModelLabel: "対象外",
   },
   {
-    id: "mini",
-    code: "CORP_MINI",
-    name: "Mini",
-    kana: "ミニ",
+    id: "personal",
+    code: "PERSONAL_MINI",
+    name: "Personal",
+    kana: "パーソナル",
     priceDisplay: "準備中",
+    invoicePaymentLabel: "—",
     availableNow: false,
-    initialUsersLabel: "2ユーザー",
-    drawingsAndStorageLabel: "準備中",
+    initialUsersLabel: "編集1名固定",
+    initialEditorsLabel: "1名固定",
+    viewerAddLabel: "—",
+    adminOnlyUserLabel: "—",
+    perEditorLimitLabel: "30件",
+    initialTenantTotalLabel: "30件",
+    drawingsAndStorageLabel: "30件（2Dと3D合算）",
+    poolManagementLabel: "—",
+    extraQuotaOptionLabel: "〇（準備中）",
     projectLimitLabel: "無制限",
+    folderManagementLabel: "〇",
+    memberManageLabel: "—",
+    forceLogoutFreezeLabel: "—",
+    microsoftAuthLabel: "—",
+    auditLogLabel: "—",
     adsLabel: "なし",
-    adminOnlyUserLabel: "なし",
-    useCase: "広告なしで実務を回し完了後にダウンロードして削除する使い切り運用",
+    useCase: "個人実務の図面整理とフォルダ管理",
     supportsMultiSiteReview: false,
     supportsAdminOnlyUser: false,
     optionAddUserLabel: "不可",
-    optionAddStorageLabel: "追加可（準備中）",
-    optionAddModelLabel: "追加可（準備中）",
+    optionAddStorageLabel: "〇（準備中）",
+    optionAddModelLabel: "準備中",
   },
   {
     id: "basic",
@@ -180,19 +235,61 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     name: "Basic",
     kana: "ベーシック",
     priceDisplay: "準備中",
+    invoicePaymentLabel: "—",
     availableNow: false,
-    initialUsersLabel: "2ユーザー（追加可）",
-    drawingsAndStorageLabel: "準備中",
+    initialUsersLabel: "編集2名（追加可）",
+    initialEditorsLabel: "2名",
+    viewerAddLabel: "〇",
+    adminOnlyUserLabel: "—",
+    perEditorLimitLabel: "100件",
+    initialTenantTotalLabel: "200件",
+    drawingsAndStorageLabel: "200件（2Dと3D合算）",
+    poolManagementLabel: "テナント共有",
+    extraQuotaOptionLabel: "〇（準備中）",
     projectLimitLabel: "無制限",
+    folderManagementLabel: "〇",
+    memberManageLabel: "〇",
+    forceLogoutFreezeLabel: "—",
+    microsoftAuthLabel: "—",
+    auditLogLabel: "—",
     adsLabel: "なし",
-    adminOnlyUserLabel: "なし",
-    useCase:
-      "タスク管理（現場での絞り込み）や担当者指定と期限設定およびリビジョン履歴保持",
+    useCase: "少人数現場チームでの共同作図と閲覧共有",
     supportsMultiSiteReview: true,
     supportsAdminOnlyUser: false,
     optionAddUserLabel: "追加可（準備中）",
-    optionAddStorageLabel: "追加可（準備中）",
-    optionAddModelLabel: "追加可（準備中）",
+    optionAddStorageLabel: "〇（準備中）",
+    optionAddModelLabel: "準備中",
+  },
+  {
+    id: "team",
+    code: "CORP_STANDARD",
+    name: "Team",
+    kana: "チーム",
+    priceDisplay: "準備中",
+    invoicePaymentLabel: "—",
+    availableNow: false,
+    initialUsersLabel: "編集10名（追加可）",
+    initialEditorsLabel: "10名",
+    viewerAddLabel: "〇",
+    adminOnlyUserLabel: "1名まで",
+    perEditorLimitLabel: "200件",
+    initialTenantTotalLabel: "2,000件",
+    drawingsAndStorageLabel: "2,000件（2Dと3D合算）",
+    poolManagementLabel: "テナント共有（個別クオータ割当可）",
+    extraQuotaOptionLabel: "〇（準備中）",
+    projectLimitLabel: "無制限",
+    folderManagementLabel: "〇",
+    memberManageLabel: "〇",
+    forceLogoutFreezeLabel: "〇",
+    microsoftAuthLabel: "〇",
+    auditLogLabel: "—",
+    adsLabel: "なし",
+    useCase: "複数現場の統制と個別ファイル枠管理",
+    supportsMultiSiteReview: true,
+    supportsAdminOnlyUser: true,
+    optionAddUserLabel: "追加可（準備中）",
+    optionAddStorageLabel: "〇（準備中）",
+    optionAddModelLabel: "準備中",
   },
   {
     id: "pro",
@@ -200,19 +297,30 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     name: "Pro",
     kana: "プロ",
     priceDisplay: "準備中",
+    invoicePaymentLabel: "準備中（年額一括で対応予定）",
     availableNow: false,
-    initialUsersLabel: "2ユーザー（追加可）",
-    drawingsAndStorageLabel: "準備中",
+    initialUsersLabel: "編集30名（追加可）",
+    initialEditorsLabel: "30名",
+    viewerAddLabel: "〇",
+    adminOnlyUserLabel: "無制限",
+    perEditorLimitLabel: "300件",
+    initialTenantTotalLabel: "9,000件",
+    drawingsAndStorageLabel: "9,000件（2Dと3D合算）",
+    poolManagementLabel: "テナント共有（個別クオータ割当可）",
+    extraQuotaOptionLabel: "〇（準備中）",
     projectLimitLabel: "無制限",
+    folderManagementLabel: "〇",
+    memberManageLabel: "〇",
+    forceLogoutFreezeLabel: "〇",
+    microsoftAuthLabel: "〇",
+    auditLogLabel: "〇",
     adsLabel: "なし",
-    adminOnlyUserLabel: "あり",
-    useCase:
-      "組織や管理向けの運用（Basicの全機能に加えて経理や総務などの管理専用ユーザーあり）",
+    useCase: "全社運用と監査ログ管理や大規模現場連携",
     supportsMultiSiteReview: true,
     supportsAdminOnlyUser: true,
     optionAddUserLabel: "追加可（準備中）",
-    optionAddStorageLabel: "追加可（準備中）",
-    optionAddModelLabel: "追加可（準備中）",
+    optionAddStorageLabel: "〇（準備中）",
+    optionAddModelLabel: "準備中",
   },
 ];
 

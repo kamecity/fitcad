@@ -19,7 +19,7 @@ const VALID_A_PAPERS: PaperSize[] = ["A1", "A2", "A3", "A4"];
 
 export async function POST(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return createStealth404Response();
+  if (!ctx || ctx.appRole === "admin") return createStealth404Response();
 
   const body = (await request.json().catch(() => ({}))) as {
     drawingIds?: string[];

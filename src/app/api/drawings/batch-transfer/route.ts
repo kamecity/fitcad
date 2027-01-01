@@ -6,6 +6,7 @@ import { getAuthenticatedContext } from "@/lib/auth-guard";
 import {
   buildQuotaExceededMessage,
   computeEffectiveQuota,
+  evaluateFileCreationQuota,
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
@@ -22,8 +23,14 @@ import { createStealth404Response } from "@/lib/stealth-404";
  */
 export async function POST(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx || !hasCadLicenseRole(ctx.user.tenantRole)) {
+  if (!ctx || ctx.appRole === "admin" || !hasCadLicenseRole(ctx.user.tenantRole)) {
     return createStealth404Response();
+  }
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーはファイルの移動と複製ができません。" },
+      { status: 403 }
+    );
   }
 
   const body = (await request.json().catch(() => ({}))) as {
@@ -171,17 +178,10 @@ export async function POST(request: NextRequest) {
 
   // mode === "copy"
   const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
-  if (
-    quota.tenantUsedDrawings + sources.length > quota.tenantMaxDrawings ||
-    quota.userUsedDrawings + sources.length > quota.userEffectiveMaxDrawings
-  ) {
+  const fileLimitCheck = evaluateFileCreationQuota(quota, sources.length);
+  if (!fileLimitCheck.allowed) {
     return NextResponse.json(
-      {
-        error: buildQuotaExceededMessage(
-          "drawings",
-          `${quota.userEffectiveMaxDrawings}枚`
-        ),
-      },
+      { error: fileLimitCheck.message },
       { status: 400 }
     );
   }

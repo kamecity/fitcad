@@ -6,9 +6,11 @@ import { getAuthenticatedContext } from "@/lib/auth-guard";
 import {
   buildQuotaExceededMessage,
   computeEffectiveQuota,
+  evaluateFileCreationQuota,
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
+import { appendTenantAuditLog } from "@/lib/plan-entitlements";
 import {
   createInitialCadDocument,
   resolveEffectiveDrawingTitle,
@@ -30,22 +32,21 @@ function normalizeAPaperSize(val?: string | null): PaperSize {
 
 export async function POST(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx || !hasCadLicenseRole(ctx.user.tenantRole)) {
+  if (!ctx || ctx.appRole === "admin" || !hasCadLicenseRole(ctx.user.tenantRole)) {
     return createStealth404Response();
+  }
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーはファイルを作成できません。" },
+      { status: 403 }
+    );
   }
 
   const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
-  if (
-    quota.tenantUsedDrawings >= quota.tenantMaxDrawings ||
-    quota.userUsedDrawings >= quota.userEffectiveMaxDrawings
-  ) {
+  const fileLimitCheck = evaluateFileCreationQuota(quota, 1);
+  if (!fileLimitCheck.allowed) {
     return NextResponse.json(
-      {
-        error: buildQuotaExceededMessage(
-          "drawings",
-          `${quota.userEffectiveMaxDrawings}枚`
-        ),
-      },
+      { error: fileLimitCheck.message },
       { status: 400 }
     );
   }
@@ -230,6 +231,15 @@ export async function POST(request: NextRequest) {
   });
 
   await recalculateTenantAndUserUsage(ctx.tenant.id, ctx.user.id);
+  await appendTenantAuditLog(ctx.tenant.id, {
+    actorUserId: ctx.user.id,
+    actorEmail: ctx.user.email,
+    actorName: ctx.user.displayName,
+    action: "DRAWING_CREATE",
+    targetType: "drawing",
+    targetId: created.id,
+    summary: `2D図面「${created.title}」を作成`,
+  });
 
   return NextResponse.json({
     ok: true,

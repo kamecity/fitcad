@@ -15,8 +15,14 @@ import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function POST(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx || !hasCadLicenseRole(ctx.user.tenantRole)) {
+  if (!ctx || ctx.appRole === "admin" || !hasCadLicenseRole(ctx.user.tenantRole)) {
     return createStealth404Response();
+  }
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーはファイルを削除できません。" },
+      { status: 403 }
+    );
   }
 
   const body = (await request.json().catch(() => ({}))) as {

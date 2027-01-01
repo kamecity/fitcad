@@ -14,6 +14,11 @@ import {
 } from "lucide-react";
 import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
 import type { EffectiveQuotaSummary } from "@/lib/quota";
+import type {
+  AppMemberRole,
+  ClientPlanEntitlements,
+  TenantAuditLogEntry,
+} from "@/lib/plan-entitlements";
 import {
   getTenantFacingPlanDisplay,
   PAID_PLANS_COMING_SOON,
@@ -26,6 +31,11 @@ interface MemberRow {
   email: string;
   displayName: string;
   role: "OWNER" | "ADMIN" | "MEMBER";
+  appRole?: AppMemberRole;
+  allocatedMaxFiles?: number | null;
+  usedDrawings2d?: number;
+  usedModels3d?: number;
+  usedFileCount?: number;
   status: "ACTIVE" | "INVITED" | "REVOKED";
   lastLoginAt: string | null;
   isSuspended: boolean;
@@ -49,11 +59,15 @@ interface InvitationRow {
 export function AdminClient({
   navUser,
   currentRole,
+  currentAppRole = "editor",
+  planEntitlements: initialPlanEntitlements,
   tenant,
   quota,
 }: {
   navUser: NavUserSummary;
   currentRole: "OWNER" | "ADMIN";
+  currentAppRole?: AppMemberRole;
+  planEntitlements?: ClientPlanEntitlements;
   tenant: {
     id: string;
     name: string;
@@ -73,6 +87,10 @@ export function AdminClient({
 }) {
   const router = useRouter();
   const [members, setMembers] = useState<MemberRow[]>([]);
+  const [planEntitlements, setPlanEntitlements] =
+    useState<ClientPlanEntitlements | null>(initialPlanEntitlements || null);
+  const [auditLogs, setAuditLogs] = useState<TenantAuditLogEntry[]>([]);
+  const [quotaDrafts, setQuotaDrafts] = useState<Record<string, string>>({});
   const [activeSeatCount, setActiveSeatCount] = useState(
     quota.billableSeatCount
   );
@@ -97,10 +115,32 @@ export function AdminClient({
     if (mRes.ok) {
       const mJson = (await mRes.json()) as {
         activeSeatCount: number;
+        planEntitlements?: ClientPlanEntitlements;
         members: MemberRow[];
       };
-      setMembers(mJson.members || []);
+      const rows = mJson.members || [];
+      setMembers(rows);
       setActiveSeatCount(mJson.activeSeatCount);
+      if (mJson.planEntitlements) {
+        setPlanEntitlements(mJson.planEntitlements);
+      }
+      const nextDrafts: Record<string, string> = {};
+      for (const r of rows) {
+        nextDrafts[r.membershipId] =
+          typeof r.allocatedMaxFiles === "number" && r.allocatedMaxFiles > 0
+            ? String(r.allocatedMaxFiles)
+            : "";
+      }
+      setQuotaDrafts(nextDrafts);
+      if (mJson.planEntitlements?.auditLogAllowed) {
+        const aRes = await fetch("/api/admin/audit-logs");
+        if (aRes.ok) {
+          const aJson = (await aRes.json()) as {
+            logs?: TenantAuditLogEntry[];
+          };
+          setAuditLogs(aJson.logs || []);
+        }
+      }
     }
     if (iRes.ok) {
       const iJson = (await iRes.json()) as { invitations: InvitationRow[] };
@@ -266,6 +306,8 @@ export function AdminClient({
     membershipId: string,
     patch: {
       role?: "OWNER" | "ADMIN" | "MEMBER";
+      appRole?: AppMemberRole;
+      allocatedMaxFiles?: number | null;
       status?: "ACTIVE" | "REVOKED";
     }
   ) => {
@@ -282,10 +324,43 @@ export function AdminClient({
     }
     setMsg(
       patch.status === "REVOKED"
-        ? "メンバーのアクセス権を停止しました。作成済みの図面とコメントは法人ワークスペース内に保持されます。"
-        : "メンバー権限を更新しました。"
+        ? "メンバーのアクセス権を停止しました。作成済みのファイルとコメントはワークスペース内に保持されます。"
+        : "メンバー設定を更新しました。"
     );
     await loadData();
+  };
+
+  const handleForceLogout = async (m: MemberRow) => {
+    if (!window.confirm(`${m.displayName} を強制ログアウトしますか？`)) return;
+    setMsg(null);
+    const res = await fetch(`/api/admin/members/${m.membershipId}/force-logout`, {
+      method: "POST",
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      message?: string;
+      error?: string;
+    };
+    setMsg(res.ok ? data.message || "強制ログアウトしました。" : data.error || "失敗しました。");
+    if (res.ok) await loadData();
+  };
+
+  const handleToggleSuspend = async (m: MemberRow, suspended: boolean) => {
+    const promptMsg = suspended
+      ? `${m.displayName} を一時停止（凍結）しますか？データは削除されずログインのみ制限されます。`
+      : `${m.displayName} の一時停止を解除しますか？`;
+    if (!window.confirm(promptMsg)) return;
+    setMsg(null);
+    const res = await fetch(`/api/admin/members/${m.membershipId}/suspend`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ suspended }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      message?: string;
+      error?: string;
+    };
+    setMsg(res.ok ? data.message || "更新しました。" : data.error || "失敗しました。");
+    if (res.ok) await loadData();
   };
 
   return (
@@ -335,22 +410,35 @@ export function AdminClient({
 
           <div className="grid sm:grid-cols-4 gap-3 text-xs">
             <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-3">
-              <div className="text-slate-500">有効シート数 / 上限</div>
+              <div className="text-slate-500">プラン / 編集シート</div>
               <div className="text-lg font-bold mt-1">
-                {activeSeatCount} / {tenant.seatLimit} 名
+                {planEntitlements
+                  ? `${planEntitlements.planLabel} (${activeSeatCount}/${planEntitlements.isUnlimitedOverride ? "無制限" : planEntitlements.editorSeats}名)`
+                  : `${activeSeatCount} / ${tenant.seatLimit} 名`}
               </div>
+              {currentAppRole === "admin" && (
+                <div className="text-xs text-indigo-700 dark:text-indigo-300 mt-0.5 font-semibold">
+                  管理専用ロール（図面と3D非閲覧）
+                </div>
+              )}
             </div>
             <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-3">
-              <div className="text-slate-500">図面枚数</div>
+              <div className="text-slate-500">ファイル数（2Dと3D合算）</div>
               <div className="text-lg font-bold mt-1">
-                {quota.tenantUsedDrawings} / {quota.tenantMaxDrawings} 枚
+                {quota.tenantUsedFiles} /{" "}
+                {quota.isUnlimitedOverride || quota.tenantMaxFiles === null
+                  ? "無制限"
+                  : `${quota.tenantMaxFiles.toLocaleString()}件`}
+              </div>
+              <div className="text-xs text-slate-500 mt-0.5">
+                2D図面 {quota.tenantUsedDrawings2d}件 / 3Dモデル {quota.tenantUsedModels3d}件
               </div>
             </div>
             <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-3">
               <div className="text-slate-500">保管容量上限</div>
               <div className="text-lg font-bold mt-1">
                 {(quota.tenantUsedDbBytes / (1024 * 1024)).toFixed(1)} /{" "}
-                {quota.storageLimitMb} MB
+                {quota.isUnlimitedOverride ? "無制限" : `${quota.storageLimitMb} MB`}
               </div>
             </div>
             <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-3">
@@ -673,7 +761,9 @@ export function AdminClient({
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
                   <th className="py-2 pr-3">氏名 / メール</th>
+                  <th className="py-2 pr-3">利用区分</th>
                   <th className="py-2 pr-3">ロール</th>
+                  <th className="py-2 pr-3">個別ファイル上限</th>
                   <th className="py-2 pr-3">状態</th>
                   <th className="py-2 pr-3">最終ログイン</th>
                   <th className="py-2 text-right">操作</th>
@@ -685,6 +775,36 @@ export function AdminClient({
                     <td className="py-2.5 pr-3">
                       <div className="font-semibold">{m.displayName}</div>
                       <div className="text-slate-500">{m.email}</div>
+                      <div className="text-xs text-slate-400">
+                        作成済: {m.usedFileCount ?? m.usedDrawingCount}件（2D {m.usedDrawings2d ?? m.usedDrawingCount} / 3D {m.usedModels3d ?? 0}）
+                      </div>
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      <select
+                        disabled={m.status !== "ACTIVE"}
+                        value={m.appRole || "editor"}
+                        data-testid={`member-approle-${m.userId}`}
+                        onChange={(e) =>
+                          void handleUpdateMember(m.membershipId, {
+                            appRole: e.target.value as AppMemberRole,
+                          })
+                        }
+                        className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                      >
+                        <option value="editor">編集 (editor)</option>
+                        <option
+                          value="viewer"
+                          disabled={Boolean(planEntitlements && !planEntitlements.viewerAllowed)}
+                        >
+                          閲覧 (viewer)
+                        </option>
+                        <option
+                          value="admin"
+                          disabled={Boolean(planEntitlements && planEntitlements.adminOnlyMax === 0)}
+                        >
+                          管理専用 (admin)
+                        </option>
+                      </select>
                     </td>
                     <td className="py-2.5 pr-3">
                       <select
@@ -709,18 +829,56 @@ export function AdminClient({
                       </select>
                     </td>
                     <td className="py-2.5 pr-3">
+                      {planEntitlements?.perUserQuotaAllowed ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={1}
+                            placeholder="共有"
+                            value={quotaDrafts[m.membershipId] ?? ""}
+                            onChange={(e) =>
+                              setQuotaDrafts((prev) => ({
+                                ...prev,
+                                [m.membershipId]: e.target.value,
+                              }))
+                            }
+                            className="w-20 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs"
+                          />
+                          <button
+                            type="button"
+                            data-testid={`save-quota-${m.userId}`}
+                            onClick={() => {
+                              const raw = (quotaDrafts[m.membershipId] ?? "").trim();
+                              void handleUpdateMember(m.membershipId, {
+                                allocatedMaxFiles: raw ? Math.max(1, Math.floor(Number(raw))) : null,
+                              });
+                            }}
+                            className="rounded border border-blue-300 dark:border-blue-800 px-2 py-1 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950"
+                          >
+                            保存
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-slate-400">共有</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 pr-3">
                       <span
                         className={`rounded-full px-2.5 py-0.5 font-bold ${
-                          m.status === "ACTIVE"
-                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
-                            : "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300"
+                          m.isSuspended
+                            ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                            : m.status === "ACTIVE"
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                              : "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300"
                         }`}
                       >
-                        {m.status === "ACTIVE"
-                          ? "有効"
-                          : m.status === "INVITED"
-                          ? "招待中"
-                          : "利用停止"}
+                        {m.isSuspended
+                          ? "一時停止"
+                          : m.status === "ACTIVE"
+                            ? "有効"
+                            : m.status === "INVITED"
+                              ? "招待中"
+                              : "利用停止"}
                       </span>
                     </td>
                     <td className="py-2.5 pr-3 text-slate-500">
@@ -728,7 +886,30 @@ export function AdminClient({
                         ? new Date(m.lastLoginAt).toLocaleString("ja-JP")
                         : "-"}
                     </td>
-                    <td className="py-2.5 text-right">
+                    <td className="py-2.5 text-right space-x-1 whitespace-nowrap">
+                      {planEntitlements?.forceLogoutFreezeAllowed &&
+                        m.status === "ACTIVE" && (
+                          <>
+                            <button
+                              type="button"
+                              data-testid={`force-logout-${m.userId}`}
+                              onClick={() => void handleForceLogout(m)}
+                              className="inline-flex items-center rounded border border-amber-400 text-amber-800 dark:text-amber-300 px-2 py-1 font-semibold hover:bg-amber-50 dark:hover:bg-amber-950"
+                            >
+                              強制ログアウト
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`suspend-member-${m.userId}`}
+                              onClick={() =>
+                                void handleToggleSuspend(m, !m.isSuspended)
+                              }
+                              className="inline-flex items-center rounded border border-slate-300 dark:border-slate-700 px-2 py-1 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                            >
+                              {m.isSuspended ? "再開" : "一時停止"}
+                            </button>
+                          </>
+                        )}
                       {m.status === "ACTIVE" ? (
                         <button
                           type="button"
@@ -762,6 +943,61 @@ export function AdminClient({
               </tbody>
             </table>
           </div>
+        </section>
+
+        {/* 4. Audit Logs (Pro plan+) */}
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold">監査ログ</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                メンバー権限変更、強制ログアウト、一時停止、認証およびファイル操作の履歴を記録します。
+              </p>
+            </div>
+            {!planEntitlements?.auditLogAllowed && (
+              <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-500">
+                プロプラン限定
+              </span>
+            )}
+          </div>
+          {!planEntitlements?.auditLogAllowed ? (
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-4 text-xs text-slate-500">
+              監査ログ機能はプロプランでご利用いただけます。
+            </div>
+          ) : auditLogs.length === 0 ? (
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-4 text-xs text-slate-500">
+              まだ監査ログの記録がありません。
+            </div>
+          ) : (
+            <div className="overflow-x-auto fitcad-table-scroll">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
+                    <th className="py-2 pr-3 whitespace-nowrap">日時</th>
+                    <th className="py-2 pr-3 whitespace-nowrap">操作者</th>
+                    <th className="py-2 pr-3 whitespace-nowrap">操作種別</th>
+                    <th className="py-2">内容</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {auditLogs.map((log) => (
+                    <tr key={log.id}>
+                      <td className="py-2 pr-3 font-mono whitespace-nowrap text-slate-500">
+                        {new Date(log.timestamp).toLocaleString("ja-JP")}
+                      </td>
+                      <td className="py-2 pr-3 whitespace-nowrap">
+                        {log.actorName} ({log.actorEmail})
+                      </td>
+                      <td className="py-2 pr-3 font-mono whitespace-nowrap">
+                        {log.action}
+                      </td>
+                      <td className="py-2">{log.summary}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
       </main>
     </div>

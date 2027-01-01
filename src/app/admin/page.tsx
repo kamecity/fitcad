@@ -1,14 +1,16 @@
 import { notFound } from "next/navigation";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { computeEffectiveQuota } from "@/lib/quota";
+import { serializeClientPlanEntitlements } from "@/lib/plan-entitlements";
 import { AdminClient } from "./AdminClient";
 
 export default async function CorporateAdminPage() {
   const ctx = await getAuthenticatedContext();
   if (
     !ctx ||
-    ctx.tenant.tenantType !== "CORPORATE" ||
-    (ctx.membershipRole !== "OWNER" && ctx.membershipRole !== "ADMIN")
+    (ctx.appRole !== "admin" &&
+      ctx.membershipRole !== "OWNER" &&
+      ctx.membershipRole !== "ADMIN")
   ) {
     notFound();
   }
@@ -24,9 +26,12 @@ export default async function CorporateAdminPage() {
         tenantCode: ctx.tenant.tenantCode,
         planType: ctx.tenant.planType,
         systemRole: ctx.user.systemRole,
+        appRole: ctx.appRole,
         impersonatedByUserId: ctx.session.impersonatedByUserId ?? null,
       }}
-      currentRole={ctx.membershipRole}
+      currentRole={ctx.membershipRole === "OWNER" ? "OWNER" : "ADMIN"}
+      currentAppRole={ctx.appRole}
+      planEntitlements={serializeClientPlanEntitlements(ctx.planEntitlements)}
       tenant={{
         id: ctx.tenant.id,
         name: ctx.tenant.name,
@@ -35,7 +40,12 @@ export default async function CorporateAdminPage() {
         planCode: ctx.tenant.planCode,
         seatLimit: Math.max(
           1,
-          ctx.tenant.seatLimit || ctx.tenant.maxBillableSeats || 1
+          ctx.planEntitlements.spec.fixedEditorSeats
+            ? 1
+            : ctx.planEntitlements.config.editorSeats ||
+                ctx.tenant.seatLimit ||
+                ctx.tenant.maxBillableSeats ||
+                1
         ),
         storageLimitMb: ctx.tenant.storageLimitMb,
         clashCheckMonthlyLimit: ctx.tenant.clashCheckMonthlyLimit,

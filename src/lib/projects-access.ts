@@ -1,6 +1,7 @@
 import type { ProjectMemberRole, TenantRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { hasCadLicenseRole, hasTenantAdminRole } from "@/lib/quota";
+import type { AppMemberRole } from "@/lib/plan-entitlements";
 
 export interface ProjectWithMembersForAccess {
   id: string;
@@ -118,11 +119,25 @@ export function resolveProjectAccess(
   user: {
     id: string;
     tenantRole: TenantRole;
+    appRole?: AppMemberRole;
   }
 ): ResolvedProjectAccess {
+  // 管理専用（admin / ADMIN_ONLY）ロールは図面・3Dモデルの閲覧権限を一切持たない
+  if (user.appRole === "admin" || user.tenantRole === "ADMIN_ONLY") {
+    return {
+      canView: false,
+      canComment: false,
+      canEditCad: false,
+      canManageProject: false,
+      isExternallyManaged: isProjectExternallyManaged(project),
+      effectiveRole: "NONE",
+    };
+  }
+
   const externallyManaged = isProjectExternallyManaged(project);
-  const hasCadLicense = hasCadLicenseRole(user.tenantRole);
-  const isTenantAdmin = hasTenantAdminRole(user.tenantRole);
+  const isViewerOnly = user.appRole === "viewer";
+  const hasCadLicense = !isViewerOnly && hasCadLicenseRole(user.tenantRole);
+  const isTenantAdmin = !isViewerOnly && hasTenantAdminRole(user.tenantRole);
 
   // 1. 既定の作業用プロジェクト: テナント内の有効メンバー全員が利用可能（削除・名称変更・共有制限は不可）
   if (project.isDefaultWork) {
@@ -229,7 +244,7 @@ export function resolveProjectAccess(
 export async function resolveTargetProjectWithAccess(
   tenantId: string,
   requestedProjectId: string | null | undefined,
-  user: { id: string; tenantRole: TenantRole }
+  user: { id: string; tenantRole: TenantRole; appRole?: AppMemberRole }
 ): Promise<{
   project: ProjectWithMembersForAccess;
   access: ResolvedProjectAccess;

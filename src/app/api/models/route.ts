@@ -18,10 +18,16 @@ import {
   serializeModelSetPartsPayload,
 } from "@/lib/cad/model-parts-isolation";
 import { getCurrentJstMonthKey } from "@/lib/plans";
+import {
+  computeEffectiveQuota,
+  evaluateFileCreationQuota,
+  recalculateTenantAndUserUsage,
+} from "@/lib/quota";
+import { appendTenantAuditLog } from "@/lib/plan-entitlements";
 
 export async function GET() {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return createStealth404Response();
+  if (!ctx || ctx.appRole === "admin") return createStealth404Response();
 
   const [projects, folders, drawings, modelSets] = await Promise.all([
     prisma.project.findMany({
@@ -139,7 +145,22 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return createStealth404Response();
+  if (!ctx || ctx.appRole === "admin") return createStealth404Response();
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーは3Dモデルを作成できません。" },
+      { status: 403 }
+    );
+  }
+
+  const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
+  const fileLimitCheck = evaluateFileCreationQuota(quota, 1);
+  if (!fileLimitCheck.allowed) {
+    return NextResponse.json(
+      { error: fileLimitCheck.message },
+      { status: 400 }
+    );
+  }
 
   const body = (await request.json().catch(() => ({}))) as {
     name?: string;
@@ -260,6 +281,17 @@ export async function POST(request: NextRequest) {
       excludedDrawingIdsJson: [],
       createdByUserId: ctx.user.id,
     },
+  });
+
+  await recalculateTenantAndUserUsage(ctx.tenant.id, ctx.user.id);
+  await appendTenantAuditLog(ctx.tenant.id, {
+    actorUserId: ctx.user.id,
+    actorEmail: ctx.user.email,
+    actorName: ctx.user.displayName,
+    action: "MODEL_CREATE",
+    targetType: "model",
+    targetId: created.id,
+    summary: `3Dモデル「${created.name}」を作成`,
   });
 
   return NextResponse.json({

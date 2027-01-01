@@ -9,6 +9,10 @@ import type {
 import { prisma } from "@/lib/prisma";
 import { getCurrentJstMonthKey, getPlanDefinition } from "@/lib/plans";
 import {
+  resolveEffectivePlanEntitlements,
+  resolveUserAllocatedFileLimit,
+} from "@/lib/plan-entitlements";
+import {
   DEFAULT_UNIFIED_PLAN_QUOTAS,
   normalizeSysadminPlanCode,
   type UnifiedPlanCode,
@@ -260,11 +264,21 @@ export interface EffectiveQuotaSummary {
   userEffectiveMaxDbBytes: number;
   userAllocatedMaxDrawings: number | null;
   userAllocatedMaxDbBytes: number | null;
-  // Usage
+  // Usage (combined 2D drawings + 3D models, 1 item = 1 count)
   tenantUsedDrawings: number;
+  tenantUsedDrawings2d: number;
+  tenantUsedModels3d: number;
+  tenantUsedFiles: number;
+  tenantMaxFiles: number | null; // null = 無制限オーバーライド
   tenantUsedDbBytes: number;
   userUsedDrawings: number;
+  userUsedDrawings2d: number;
+  userUsedModels3d: number;
+  userUsedFiles: number;
+  userAllocatedMaxFiles: number | null;
+  userEffectiveMaxFiles: number | null;
   userUsedDbBytes: number;
+  isUnlimitedOverride: boolean;
   // Billable seat count
   billableSeatCount: number;
   maxBillableSeats: number;
@@ -276,42 +290,113 @@ export interface EffectiveQuotaSummary {
   clashCheckMonth: string;
 }
 
+export function evaluateFileCreationQuota(
+  quota: EffectiveQuotaSummary,
+  addCount = 1
+):
+  | { allowed: true }
+  | { allowed: false; reason: "tenant_limit" | "user_limit"; message: string } {
+  if (quota.isUnlimitedOverride) {
+    return { allowed: true };
+  }
+  const inc = Math.max(1, Math.floor(addCount));
+  if (
+    quota.tenantMaxFiles !== null &&
+    quota.tenantUsedFiles + inc > quota.tenantMaxFiles
+  ) {
+    return {
+      allowed: false,
+      reason: "tenant_limit",
+      message: `テナントのファイル上限（${quota.tenantMaxFiles.toLocaleString()}件、2D図面と3Dモデル合算）に達しています。不要なファイルを削除するか、プラン上限の見直しを行ってください。`,
+    };
+  }
+  if (
+    quota.userAllocatedMaxFiles !== null &&
+    quota.userUsedFiles + inc > quota.userAllocatedMaxFiles
+  ) {
+    return {
+      allowed: false,
+      reason: "user_limit",
+      message: `ユーザーの個別ファイル上限（${quota.userAllocatedMaxFiles.toLocaleString()}件、2D図面と3Dモデル合算）に達しています。不要なファイルを削除するか、管理者に個別クオータの変更を依頼してください。`,
+    };
+  }
+  return { allowed: true };
+}
+
 export async function computeEffectiveQuota(
   tenant: Tenant,
   user: User
 ): Promise<EffectiveQuotaSummary> {
   const sysConfig = await getOrCreateSystemConfig();
   const layer1 = resolveLayer1PlanDefaults(sysConfig, tenant.planType, tenant.planCode);
+  const entitlements = resolveEffectivePlanEntitlements(tenant);
+  const isUnlimitedOverride = entitlements.isUnlimitedOverride;
+
   const storageBytesFromMb =
     tenant.storageLimitMb > 0
       ? tenant.storageLimitMb * MB_BYTES
       : Number(layer1.maxDbBytes);
 
-  const tenantMaxDrawings = tenant.quotaMaxDrawings ?? layer1.maxDrawings;
-  const tenantMaxDbBytes = Number(
-    tenant.quotaMaxDbBytes ?? BigInt(storageBytesFromMb)
-  );
+  const tenantMaxFiles = entitlements.tenantFileLimit;
+  const tenantMaxDrawings = tenantMaxFiles ?? 999999999;
+  const tenantMaxDbBytes = isUnlimitedOverride
+    ? 999999999 * MB_BYTES
+    : Number(tenant.quotaMaxDbBytes ?? BigInt(storageBytesFromMb));
 
-  const userAllocDrawings = user.allocatedMaxDrawings;
+  const userAllocatedMaxFiles = resolveUserAllocatedFileLimit(tenant, user);
+  const userEffectiveMaxFiles = isUnlimitedOverride
+    ? null
+    : userAllocatedMaxFiles !== null && tenantMaxFiles !== null
+      ? Math.min(tenantMaxFiles, userAllocatedMaxFiles)
+      : userAllocatedMaxFiles ?? tenantMaxFiles;
+
   const userAllocBytes =
-    user.allocatedMaxDbBytes !== null ? Number(user.allocatedMaxDbBytes) : null;
+    !isUnlimitedOverride && user.allocatedMaxDbBytes !== null
+      ? Number(user.allocatedMaxDbBytes)
+      : null;
 
-  const userEffectiveMaxDrawings =
-    userAllocDrawings !== null
-      ? Math.min(tenantMaxDrawings, userAllocDrawings)
-      : tenantMaxDrawings;
+  const userEffectiveMaxDrawings = userEffectiveMaxFiles ?? 999999999;
   const userEffectiveMaxDbBytes =
     userAllocBytes !== null
       ? Math.min(tenantMaxDbBytes, userAllocBytes)
       : tenantMaxDbBytes;
 
-  const activeMembershipCount = await prisma.membership.count({
-    where: {
-      tenantId: tenant.id,
-      status: "ACTIVE",
-      user: { isActive: true, isSuspended: false },
-    },
-  });
+  const [
+    activeMembershipCount,
+    tenantDrawings2dCount,
+    tenantSyncedCount,
+    tenantModels3dCount,
+    userDrawings2dCount,
+    userSyncedCount,
+    userModels3dCount,
+  ] = await Promise.all([
+    prisma.membership.count({
+      where: {
+        tenantId: tenant.id,
+        status: "ACTIVE",
+        user: { isActive: true, isSuspended: false },
+      },
+    }),
+    prisma.drawing.count({
+      where: { tenantId: tenant.id, deletedAt: null },
+    }),
+    prisma.drawingCollaborator.count({
+      where: { isSynced: true, user: { tenantId: tenant.id } },
+    }),
+    prisma.modelSet.count({
+      where: { tenantId: tenant.id, deletedAt: null },
+    }),
+    prisma.drawing.count({
+      where: { tenantId: tenant.id, createdByUserId: user.id, deletedAt: null },
+    }),
+    prisma.drawingCollaborator.count({
+      where: { isSynced: true, userId: user.id },
+    }),
+    prisma.modelSet.count({
+      where: { tenantId: tenant.id, createdByUserId: user.id, deletedAt: null },
+    }),
+  ]);
+
   const billableSeatCount =
     activeMembershipCount > 0
       ? activeMembershipCount
@@ -324,12 +409,25 @@ export async function computeEffectiveQuota(
           },
         });
 
+  const tenantUsedDrawings2d = tenantDrawings2dCount + tenantSyncedCount;
+  const tenantUsedModels3d = tenantModels3dCount;
+  const tenantUsedFiles = tenantUsedDrawings2d + tenantUsedModels3d;
+
+  const userUsedDrawings2d = userDrawings2dCount + userSyncedCount;
+  const userUsedModels3d = userModels3dCount;
+  const userUsedFiles = userUsedDrawings2d + userUsedModels3d;
+
   const currentMonth = getCurrentJstMonthKey();
   const clashUsed =
     tenant.clashCheckUsedMonth === currentMonth
       ? tenant.clashCheckUsedCount
       : 0;
-  const maxSeats = Math.max(1, tenant.seatLimit || tenant.maxBillableSeats || 1);
+  const maxSeats = Math.max(
+    1,
+    entitlements.spec.fixedEditorSeats
+      ? 1
+      : entitlements.config.editorSeats || tenant.seatLimit || tenant.maxBillableSeats || 1
+  );
 
   return {
     systemMaxDrawings: layer1.maxDrawings,
@@ -337,20 +435,36 @@ export async function computeEffectiveQuota(
     tenantMaxDrawings,
     tenantMaxDbBytes,
     tenantHasCustomOverride:
-      tenant.quotaMaxDrawings !== null || tenant.quotaMaxDbBytes !== null,
+      isUnlimitedOverride ||
+      tenant.quotaMaxDrawings !== null ||
+      tenant.quotaMaxDbBytes !== null,
     userEffectiveMaxDrawings,
     userEffectiveMaxDbBytes,
-    userAllocatedMaxDrawings: userAllocDrawings,
+    userAllocatedMaxDrawings: userAllocatedMaxFiles,
     userAllocatedMaxDbBytes: userAllocBytes,
-    tenantUsedDrawings: tenant.usedDrawingCount,
+    tenantUsedDrawings: tenantUsedFiles,
+    tenantUsedDrawings2d,
+    tenantUsedModels3d,
+    tenantUsedFiles,
+    tenantMaxFiles,
     tenantUsedDbBytes: Number(tenant.usedDbBytes),
-    userUsedDrawings: user.usedDrawingCount,
+    userUsedDrawings: userUsedFiles,
+    userUsedDrawings2d,
+    userUsedModels3d,
+    userUsedFiles,
+    userAllocatedMaxFiles,
+    userEffectiveMaxFiles,
     userUsedDbBytes: Number(user.usedDbBytes),
+    isUnlimitedOverride,
     billableSeatCount,
     maxBillableSeats: maxSeats,
-    storageLimitMb: Math.round(tenantMaxDbBytes / MB_BYTES),
+    storageLimitMb: isUnlimitedOverride
+      ? 999999
+      : Math.round(tenantMaxDbBytes / MB_BYTES),
     modelLimit: tenant.modelLimit || 10,
-    clashCheckMonthlyLimit: tenant.clashCheckMonthlyLimit,
+    clashCheckMonthlyLimit: isUnlimitedOverride
+      ? null
+      : tenant.clashCheckMonthlyLimit,
     clashCheckUsedCount: clashUsed,
     clashCheckMonth: currentMonth,
   };
@@ -360,28 +474,31 @@ export async function recalculateTenantAndUserUsage(
   tenantId: string,
   userId?: string
 ): Promise<void> {
-  const tenantAgg = await prisma.drawing.aggregate({
-    where: { tenantId, deletedAt: null },
-    _count: { _all: true },
-    _sum: { dataSizeBytes: true },
-  });
-
-  const revAgg = await prisma.drawingRevision.aggregate({
-    where: {
-      drawing: { tenantId, deletedAt: null },
-    },
-    _sum: { dataSizeBytes: true },
-  });
-
-  // Count synced shared drawings (同期) toward recipient tenant storage & count quota
-  const tenantSyncedAgg = await prisma.drawingCollaborator.aggregate({
-    where: {
-      isSynced: true,
-      user: { tenantId },
-    },
-    _count: { _all: true },
-    _sum: { syncedDataSizeBytes: true },
-  });
+  const [tenantAgg, revAgg, tenantSyncedAgg, tenantModelCount] =
+    await Promise.all([
+      prisma.drawing.aggregate({
+        where: { tenantId, deletedAt: null },
+        _count: { _all: true },
+        _sum: { dataSizeBytes: true },
+      }),
+      prisma.drawingRevision.aggregate({
+        where: {
+          drawing: { tenantId, deletedAt: null },
+        },
+        _sum: { dataSizeBytes: true },
+      }),
+      prisma.drawingCollaborator.aggregate({
+        where: {
+          isSynced: true,
+          user: { tenantId },
+        },
+        _count: { _all: true },
+        _sum: { syncedDataSizeBytes: true },
+      }),
+      prisma.modelSet.count({
+        where: { tenantId, deletedAt: null },
+      }),
+    ]);
 
   const totalTenantBytes =
     BigInt(tenantAgg._sum.dataSizeBytes ?? 0) +
@@ -391,36 +508,44 @@ export async function recalculateTenantAndUserUsage(
   await prisma.tenant.update({
     where: { id: tenantId },
     data: {
-      usedDrawingCount: tenantAgg._count._all + tenantSyncedAgg._count._all,
+      usedDrawingCount:
+        tenantAgg._count._all + tenantSyncedAgg._count._all + tenantModelCount,
       usedDbBytes: totalTenantBytes,
     },
   });
 
   if (userId) {
-    const userAgg = await prisma.drawing.aggregate({
-      where: { tenantId, createdByUserId: userId, deletedAt: null },
-      _count: { _all: true },
-      _sum: { dataSizeBytes: true },
-    });
-    const userRevAgg = await prisma.drawingRevision.aggregate({
-      where: {
-        createdById: userId,
-        drawing: { tenantId, deletedAt: null },
-      },
-      _sum: { dataSizeBytes: true },
-    });
-    const userSyncedAgg = await prisma.drawingCollaborator.aggregate({
-      where: {
-        isSynced: true,
-        userId,
-      },
-      _count: { _all: true },
-      _sum: { syncedDataSizeBytes: true },
-    });
+    const [userAgg, userRevAgg, userSyncedAgg, userModelCount] =
+      await Promise.all([
+        prisma.drawing.aggregate({
+          where: { tenantId, createdByUserId: userId, deletedAt: null },
+          _count: { _all: true },
+          _sum: { dataSizeBytes: true },
+        }),
+        prisma.drawingRevision.aggregate({
+          where: {
+            createdById: userId,
+            drawing: { tenantId, deletedAt: null },
+          },
+          _sum: { dataSizeBytes: true },
+        }),
+        prisma.drawingCollaborator.aggregate({
+          where: {
+            isSynced: true,
+            userId,
+          },
+          _count: { _all: true },
+          _sum: { syncedDataSizeBytes: true },
+        }),
+        prisma.modelSet.count({
+          where: { tenantId, createdByUserId: userId, deletedAt: null },
+        }),
+      ]);
     await prisma.user.update({
       where: { id: userId },
       data: {
-        usedDrawingCount: userAgg._count._all + userSyncedAgg._count._all,
+        usedDrawingCount:
+          userAgg._count._all + userSyncedAgg._count._all + userModelCount,
         usedDbBytes:
           BigInt(userAgg._sum.dataSizeBytes ?? 0) +
           BigInt(userRevAgg._sum.dataSizeBytes ?? 0) +

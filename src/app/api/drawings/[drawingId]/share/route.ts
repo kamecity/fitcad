@@ -31,10 +31,13 @@ export async function GET(
   context: { params: Promise<{ drawingId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return createStealth404Response();
+  if (!ctx || ctx.appRole === "admin") return createStealth404Response();
 
   const { drawingId } = await context.params;
-  const accessInfo = await resolveAuthenticatedDrawingAccess(drawingId, ctx.user);
+  const accessInfo = await resolveAuthenticatedDrawingAccess(drawingId, {
+    ...ctx.user,
+    appRole: ctx.appRole,
+  });
   if (!accessInfo || !accessInfo.access.canView) {
     return createStealth404Response();
   }
@@ -81,10 +84,19 @@ export async function POST(
   context: { params: Promise<{ drawingId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return createStealth404Response();
+  if (!ctx || ctx.appRole === "admin") return createStealth404Response();
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーは共有リンクを発行できません。" },
+      { status: 403 }
+    );
+  }
 
   const { drawingId } = await context.params;
-  const accessInfo = await resolveAuthenticatedDrawingAccess(drawingId, ctx.user);
+  const accessInfo = await resolveAuthenticatedDrawingAccess(drawingId, {
+    ...ctx.user,
+    appRole: ctx.appRole,
+  });
   if (!accessInfo || !accessInfo.access.canEditCad) {
     return createStealth404Response();
   }

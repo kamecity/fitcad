@@ -4,6 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 import { mapMembershipRoleToTenantRole } from "@/lib/plans";
+import {
+  isUserSuspendedInTenant,
+  resolveEffectiveAppRole,
+} from "@/lib/plan-entitlements";
 import { SESSION_COOKIE_NAME, signSessionToken } from "@/lib/session";
 
 export async function POST(request: NextRequest) {
@@ -35,20 +39,27 @@ export async function POST(request: NextRequest) {
   if (
     !membership ||
     membership.status !== "ACTIVE" ||
-    !membership.tenant.isActive
+    !membership.tenant.isActive ||
+    isUserSuspendedInTenant(membership.tenant, ctx.user)
   ) {
     return NextResponse.json(
-      { error: "このワークスペースへのアクセス権がありません（無効または解除済）。" },
+      { error: "このワークスペースへのアクセス権がありません（無効または停止中）。" },
       { status: 403 }
     );
   }
+
+  const baseRole = mapMembershipRoleToTenantRole(membership.role);
+  const appRole = resolveEffectiveAppRole(membership.tenant, {
+    id: ctx.user.id,
+    tenantRole: baseRole,
+  });
 
   const nextToken = signSessionToken({
     userId: ctx.user.id,
     tenantId: membership.tenant.id,
     tenantCode: membership.tenant.tenantCode,
     email: ctx.user.email,
-    tenantRole: mapMembershipRoleToTenantRole(membership.role),
+    tenantRole: appRole === "admin" ? "ADMIN_ONLY" : baseRole,
     systemRole: ctx.user.systemRole,
     ...(ctx.session.impersonatedByUserId
       ? { impersonatedByUserId: ctx.session.impersonatedByUserId }
@@ -61,6 +72,8 @@ export async function POST(request: NextRequest) {
     tenantCode: membership.tenant.tenantCode,
     tenantName: membership.tenant.name,
     role: membership.role,
+    appRole,
+    redirectTo: appRole === "admin" ? "/admin" : "/projects",
   });
 
   res.cookies.set(SESSION_COOKIE_NAME, nextToken, {

@@ -8,6 +8,14 @@ import { MB_BYTES } from "@/lib/quota";
 import { PLAN_DEFINITIONS } from "@/lib/plans";
 import { buildTenantUpdateForPlan } from "@/lib/stripe";
 import { generateExternalApiKey } from "@/lib/external-api-guard";
+import {
+  CANONICAL_PLAN_SPECS,
+  isCanonicalPlanId,
+  mapCanonicalPlanToLegacyPlanCode,
+  mergePlanControlIntoFeatureFlags,
+  readTenantPlanControl,
+  type CanonicalPlanId,
+} from "@/lib/plan-entitlements";
 
 export async function PATCH(
   request: NextRequest,
@@ -36,6 +44,13 @@ export async function PATCH(
     apiEnabled?: boolean;
     apiAllowedIps?: string[];
     apiKeyAction?: "issue" | "revoke";
+    planControl?: {
+      plan?: CanonicalPlanId;
+      editorSeats?: number;
+      viewerSeats?: number;
+      extraQuotaUnits?: number;
+      isUnlimitedOverride?: boolean;
+    };
   };
 
   const curBrand =
@@ -78,14 +93,61 @@ export async function PATCH(
         ? Math.max(1, Math.floor(body.maxBillableSeats))
         : undefined;
 
+  let nextFeatureFlags: Record<string, unknown> | undefined;
+  let planControlPlanCode: PlanCode | undefined;
+  let planControlSeatLimit: number | undefined;
+  if (body.planControl && typeof body.planControl === "object") {
+    const prevPc = readTenantPlanControl(existing);
+    const nextPlan: CanonicalPlanId = isCanonicalPlanId(body.planControl.plan)
+      ? body.planControl.plan
+      : prevPc.plan;
+    const spec = CANONICAL_PLAN_SPECS[nextPlan];
+    const nextEditorSeats = spec.fixedEditorSeats
+      ? 1
+      : typeof body.planControl.editorSeats === "number" &&
+          Number.isFinite(body.planControl.editorSeats)
+        ? Math.max(1, Math.floor(body.planControl.editorSeats))
+        : prevPc.plan !== nextPlan
+          ? spec.initialEditorSeats
+          : prevPc.editorSeats;
+    const nextViewerSeats =
+      typeof body.planControl.viewerSeats === "number" &&
+      Number.isFinite(body.planControl.viewerSeats)
+        ? Math.max(0, Math.floor(body.planControl.viewerSeats))
+        : prevPc.viewerSeats;
+    const nextExtraUnits =
+      typeof body.planControl.extraQuotaUnits === "number" &&
+      Number.isFinite(body.planControl.extraQuotaUnits)
+        ? Math.max(0, Math.floor(body.planControl.extraQuotaUnits))
+        : prevPc.extraQuotaUnits;
+    const nextUnlimited =
+      typeof body.planControl.isUnlimitedOverride === "boolean"
+        ? body.planControl.isUnlimitedOverride
+        : prevPc.isUnlimitedOverride;
+
+    nextFeatureFlags = mergePlanControlIntoFeatureFlags(existing.featureFlags, {
+      plan: nextPlan,
+      editorSeats: nextEditorSeats,
+      viewerSeats: nextViewerSeats,
+      extraQuotaUnits: nextExtraUnits,
+      isUnlimitedOverride: nextUnlimited,
+    });
+    planControlPlanCode = mapCanonicalPlanToLegacyPlanCode(nextPlan);
+    planControlSeatLimit = nextEditorSeats;
+  }
+
+  const effectiveSeatUpdate = planControlSeatLimit ?? nextSeatLimit;
+
   const updated = await prisma.tenant.update({
     where: { id: tenantId },
     data: {
       ...planBaseUpdate,
+      ...(planControlPlanCode ? { planCode: planControlPlanCode } : {}),
+      ...(nextFeatureFlags ? { featureFlags: nextFeatureFlags as object } : {}),
       ...(body.name ? { name: body.name.trim() } : {}),
       ...(body.planType && !body.planCode ? { planType: body.planType } : {}),
-      ...(nextSeatLimit !== undefined
-        ? { seatLimit: nextSeatLimit, maxBillableSeats: nextSeatLimit }
+      ...(effectiveSeatUpdate !== undefined
+        ? { seatLimit: effectiveSeatUpdate, maxBillableSeats: effectiveSeatUpdate }
         : {}),
       ...(typeof body.storageLimitMb === "number" && body.storageLimitMb > 0
         ? { storageLimitMb: Math.round(body.storageLimitMb) }

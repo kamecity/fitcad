@@ -25,6 +25,7 @@
     "@prisma/client": "^6.19.3",
     "clsx": "^2.1.1",
     "firebase": "^13.4.0",
+    "firebase-admin": "^14.7.0",
     "iconv-lite": "^0.6.3",
     "jspdf": "^4.2.1",
     "jszip": "^3.10.1",

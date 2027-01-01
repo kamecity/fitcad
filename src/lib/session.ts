@@ -14,6 +14,7 @@ export interface FitcadSessionPayload {
   tenantRole: "ADMIN_AND_USER" | "CAD_USER" | "ADMIN_ONLY";
   systemRole: "NONE" | "SYSADMIN";
   impersonatedByUserId?: string;
+  iat?: number;
   exp: number;
 }
 
@@ -40,11 +41,13 @@ function toBase64Url(input: Uint8Array | string): string {
 }
 
 export function signSessionToken(
-  payload: Omit<FitcadSessionPayload, "exp">
+  payload: Omit<FitcadSessionPayload, "exp" | "iat">
 ): string {
+  const nowSec = Math.floor(Date.now() / 1000);
   const fullPayload: FitcadSessionPayload = {
     ...payload,
-    exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SEC,
+    iat: nowSec,
+    exp: nowSec + SESSION_TTL_SEC,
   };
   const encoded = toBase64Url(JSON.stringify(fullPayload));
   const sig = crypto
@@ -173,7 +176,12 @@ async function fetchGooglePublicCerts(): Promise<Record<string, string>> {
 
 export async function verifyFirebaseIdToken(
   idToken: string
-): Promise<{ uid: string; email: string; name?: string } | null> {
+): Promise<{
+  uid: string;
+  email: string;
+  name?: string;
+  signInProvider?: string;
+} | null> {
   const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
   if (!projectId) return null;
 
@@ -207,6 +215,7 @@ export async function verifyFirebaseIdToken(
       email?: string;
       email_verified?: boolean;
       name?: string;
+      firebase?: { sign_in_provider?: string };
     };
 
     const nowSec = Math.floor(Date.now() / 1000);
@@ -223,6 +232,7 @@ export async function verifyFirebaseIdToken(
       uid: payload.sub,
       email: payload.email.toLowerCase(),
       name: payload.name,
+      signInProvider: payload.firebase?.sign_in_provider,
     };
   } catch {
     return null;

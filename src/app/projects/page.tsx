@@ -3,11 +3,12 @@ import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { prisma } from "@/lib/prisma";
 import { planShowsAds } from "@/lib/quota";
 import { isExternalApiEnabledForTenant } from "@/lib/external-api-guard";
+import { serializeClientPlanEntitlements } from "@/lib/plan-entitlements";
 import { ProjectsClient } from "./ProjectsClient";
 
 export default async function ProjectsPage() {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) {
+  if (!ctx || ctx.appRole === "admin") {
     notFound();
   }
 
@@ -34,6 +35,10 @@ export default async function ProjectsPage() {
       showsAds={showsAds}
       planCode={ctx.tenant.planCode}
       externalApiEnabled={externalApiEnabled}
+      initialAppRole={ctx.appRole}
+      initialPlanEntitlements={serializeClientPlanEntitlements(
+        ctx.planEntitlements
+      )}
       navUser={{
         displayName: ctx.user.displayName,
         email: ctx.user.email,
@@ -41,6 +46,7 @@ export default async function ProjectsPage() {
         tenantCode: ctx.tenant.tenantCode,
         planType: ctx.tenant.planType,
         systemRole: ctx.user.systemRole,
+        appRole: ctx.appRole,
         impersonatedByUserId: ctx.session.impersonatedByUserId ?? null,
       }}
     />

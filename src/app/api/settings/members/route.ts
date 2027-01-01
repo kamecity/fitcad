@@ -5,14 +5,33 @@ import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 import { mapMembershipRoleToTenantRole } from "@/lib/plans";
+import {
+  appendTenantAuditLog,
+  isAppMemberRole,
+  mergePlanControlIntoFeatureFlags,
+  resolveEffectiveAppRole,
+  type AppMemberRole,
+} from "@/lib/plan-entitlements";
 
-function isOwnerOrAdmin(role: MembershipRole): boolean {
-  return role === "OWNER" || role === "ADMIN";
+function canManageMembers(ctx: {
+  membershipRole: MembershipRole;
+  appRole: AppMemberRole;
+  planEntitlements: { memberManageAllowed: boolean };
+}): boolean {
+  if (
+    ctx.membershipRole === "OWNER" ||
+    ctx.membershipRole === "ADMIN" ||
+    ctx.appRole === "admin"
+  ) {
+    return true;
+  }
+  // Basic以上では編集ユーザーによるメンバー追加・削除を許可
+  return ctx.planEntitlements.memberManageAllowed && ctx.appRole === "editor";
 }
 
 export async function GET() {
   const ctx = await getAuthenticatedContext();
-  if (!ctx || !isOwnerOrAdmin(ctx.membershipRole)) {
+  if (!ctx || !canManageMembers(ctx)) {
     return createStealth404Response();
   }
 
@@ -30,48 +49,72 @@ export async function GET() {
           lastLoginAt: true,
           isSuspended: true,
           isActive: true,
+          tenantRole: true,
         },
       },
     },
     orderBy: [{ createdAt: "asc" }],
   });
 
-  const seatLimit = Math.max(
-    1,
-    ctx.tenant.seatLimit || ctx.tenant.maxBillableSeats || 1
-  );
-  const activeSeatCount = memberships.filter(
-    (m) => m.status === "ACTIVE" && m.user.isActive && !m.user.isSuspended
+  const ent = ctx.planEntitlements;
+  const seatLimit = ent.isUnlimitedOverride
+    ? 999999
+    : ent.spec.fixedEditorSeats
+      ? 1
+      : Math.max(1, ent.config.editorSeats || ctx.tenant.seatLimit || 1);
+  const memberRows = memberships.map((m) => ({
+    membershipId: m.id,
+    userId: m.user.id,
+    displayName: m.user.displayName,
+    email: m.user.email,
+    role: m.role,
+    appRole: resolveEffectiveAppRole(ctx.tenant, {
+      id: m.user.id,
+      tenantRole: m.user.tenantRole,
+    }),
+    status: m.status,
+    isSuspended: m.user.isSuspended || !m.user.isActive,
+    lastLoginAt: m.user.lastLoginAt,
+  }));
+
+  const activeSeatCount = memberRows.filter(
+    (m) => m.status === "ACTIVE" && !m.isSuspended && m.appRole === "editor"
   ).length;
 
   return NextResponse.json({
     seatLimit,
     activeSeatCount,
+    memberManageAllowed: ent.memberManageAllowed,
+    viewerAllowed: ent.viewerAllowed,
+    adminOnlyMax: ent.adminOnlyMax,
     currentUserId: ctx.user.id,
     currentRole: ctx.membershipRole,
-    members: memberships.map((m) => ({
-      membershipId: m.id,
-      userId: m.user.id,
-      displayName: m.user.displayName,
-      email: m.user.email,
-      role: m.role,
-      status: m.status,
-      isSuspended: m.user.isSuspended || !m.user.isActive,
-      lastLoginAt: m.user.lastLoginAt,
-    })),
+    members: memberRows,
   });
 }
 
 export async function POST(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx || !isOwnerOrAdmin(ctx.membershipRole)) {
+  if (!ctx || !canManageMembers(ctx)) {
     return createStealth404Response();
+  }
+
+  const ent = ctx.planEntitlements;
+  if (!ent.memberManageAllowed) {
+    return NextResponse.json(
+      {
+        error: "メンバーの追加と削除はベーシック以上のプランで利用できます。",
+        code: "PLAN_MEMBER_MANAGE_RESTRICTED",
+      },
+      { status: 403 }
+    );
   }
 
   const body = (await request.json().catch(() => ({}))) as {
     displayName?: string;
     email?: string;
     role?: MembershipRole;
+    appRole?: AppMemberRole;
   };
 
   const displayName = (body.displayName || "").trim().slice(0, 80);
@@ -80,6 +123,9 @@ export async function POST(request: NextRequest) {
     body.role === "OWNER" || body.role === "ADMIN" || body.role === "MEMBER"
       ? body.role
       : "MEMBER";
+  const appRole: AppMemberRole = isAppMemberRole(body.appRole)
+    ? body.appRole
+    : "editor";
 
   if (!displayName) {
     return NextResponse.json(
@@ -89,35 +135,78 @@ export async function POST(request: NextRequest) {
   }
   if (!email || !email.includes("@")) {
     return NextResponse.json(
-      { error: "有効なGoogleメールアドレスを入力してください。" },
+      { error: "有効なメールアドレスを入力してください。" },
       { status: 400 }
     );
   }
-  if (ctx.membershipRole !== "OWNER" && role === "OWNER") {
+  if (ctx.membershipRole !== "OWNER" && ctx.appRole !== "admin" && role === "OWNER") {
     return NextResponse.json(
       { error: "OWNER権限の付与はOWNERのみ実行できます。" },
       { status: 403 }
     );
   }
-
-  const activeSeatCount = await prisma.membership.count({
-    where: {
-      tenantId: ctx.tenant.id,
-      status: "ACTIVE",
-      user: { isActive: true, isSuspended: false },
-    },
-  });
-  const seatLimit = Math.max(
-    1,
-    ctx.tenant.seatLimit || ctx.tenant.maxBillableSeats || 1
-  );
-  if (activeSeatCount >= seatLimit) {
+  if (appRole === "viewer" && !ent.viewerAllowed) {
     return NextResponse.json(
-      {
-        error: `プランの最大ユーザー数（${seatLimit}名）に達しています。不要なメンバーを削除するか、管理者へ上限変更をご依頼ください。`,
-      },
-      { status: 400 }
+      { error: "閲覧ユーザーはベーシック以上のプランで利用できます。" },
+      { status: 403 }
     );
+  }
+  if (appRole === "admin") {
+    if (ent.adminOnlyMax === 0) {
+      return NextResponse.json(
+        { error: "管理専用ユーザーはチーム以上のプランで利用できます。" },
+        { status: 403 }
+      );
+    }
+    if (ent.adminOnlyMax !== null) {
+      const activeMembers = await prisma.membership.findMany({
+        where: { tenantId: ctx.tenant.id, status: "ACTIVE" },
+        include: { user: { select: { id: true, tenantRole: true } } },
+      });
+      const adminCount = activeMembers.filter(
+        (m) =>
+          resolveEffectiveAppRole(ctx.tenant, {
+            id: m.user.id,
+            tenantRole: m.user.tenantRole,
+          }) === "admin"
+      ).length;
+      if (adminCount >= ent.adminOnlyMax) {
+        return NextResponse.json(
+          { error: `管理専用ユーザーは最大${ent.adminOnlyMax}名までです。` },
+          { status: 400 }
+        );
+      }
+    }
+  }
+
+  // 編集シート上限チェック（閲覧ユーザー・管理専用ユーザーは編集シート枠を消費しない）
+  if (appRole === "editor" && !ent.isUnlimitedOverride) {
+    const activeMembers = await prisma.membership.findMany({
+      where: {
+        tenantId: ctx.tenant.id,
+        status: "ACTIVE",
+        user: { isActive: true, isSuspended: false },
+      },
+      include: { user: { select: { id: true, tenantRole: true } } },
+    });
+    const activeEditorCount = activeMembers.filter(
+      (m) =>
+        resolveEffectiveAppRole(ctx.tenant, {
+          id: m.user.id,
+          tenantRole: m.user.tenantRole,
+        }) === "editor"
+    ).length;
+    const seatLimit = ent.spec.fixedEditorSeats
+      ? 1
+      : Math.max(1, ent.config.editorSeats || ctx.tenant.seatLimit || 1);
+    if (activeEditorCount >= seatLimit) {
+      return NextResponse.json(
+        {
+          error: `編集ユーザーの上限（${seatLimit}名）に達しています。不要なメンバーを削除するか、管理者へ上限変更をご依頼ください。`,
+        },
+        { status: 400 }
+      );
+    }
   }
 
   const existingUser = await prisma.user.findFirst({
@@ -150,7 +239,10 @@ export async function POST(request: NextRequest) {
           tenantId: ctx.tenant.id,
           email,
           displayName,
-          tenantRole: mapMembershipRoleToTenantRole(role),
+          tenantRole:
+            appRole === "admin"
+              ? "ADMIN_ONLY"
+              : mapMembershipRoleToTenantRole(role),
           preferredLanguage: ctx.tenant.defaultLanguage || "ja",
         },
       }));
@@ -174,7 +266,32 @@ export async function POST(request: NextRequest) {
       },
     });
 
+    const freshTenant = await tx.tenant.findUniqueOrThrow({
+      where: { id: ctx.tenant.id },
+      select: { featureFlags: true },
+    });
+    const nextFlags = mergePlanControlIntoFeatureFlags(freshTenant.featureFlags, {
+      memberRoles: {
+        ...ent.config.memberRoles,
+        [targetUser.id]: appRole,
+      },
+    });
+    await tx.tenant.update({
+      where: { id: ctx.tenant.id },
+      data: { featureFlags: nextFlags as object },
+    });
+
     return { targetUser, membership };
+  });
+
+  await appendTenantAuditLog(ctx.tenant.id, {
+    actorUserId: ctx.user.id,
+    actorEmail: ctx.user.email,
+    actorName: ctx.user.displayName,
+    action: "MEMBER_ADD",
+    targetType: "user",
+    targetId: created.targetUser.id,
+    summary: `メンバー「${created.targetUser.displayName}（${created.targetUser.email}）」を追加（区分:${appRole}）`,
   });
 
   return NextResponse.json({
@@ -185,6 +302,7 @@ export async function POST(request: NextRequest) {
       displayName: created.targetUser.displayName,
       email: created.targetUser.email,
       role: created.membership.role,
+      appRole,
       status: created.membership.status,
       isSuspended: false,
       lastLoginAt: created.targetUser.lastLoginAt,

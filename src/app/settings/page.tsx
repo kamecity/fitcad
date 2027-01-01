@@ -6,6 +6,7 @@ import {
   planAllowsDesktopExe,
   planShowsAds,
 } from "@/lib/quota";
+import { serializeClientPlanEntitlements } from "@/lib/plan-entitlements";
 import { SettingsClient } from "./SettingsClient";
 
 export default async function SettingsPage() {
@@ -48,9 +49,12 @@ export default async function SettingsPage() {
         tenantCode: ctx.tenant.tenantCode,
         planType: ctx.tenant.planType,
         systemRole: ctx.user.systemRole,
+        appRole: ctx.appRole,
         impersonatedByUserId: ctx.session.impersonatedByUserId ?? null,
       }}
       membershipRole={ctx.membershipRole}
+      appRole={ctx.appRole}
+      planEntitlements={serializeClientPlanEntitlements(ctx.planEntitlements)}
       profile={{
         id: ctx.user.id,
         displayName: ctx.user.displayName,

@@ -47,6 +47,12 @@ import {
   type ContractPaymentMethod,
   type TenantContractConfig,
 } from "@/lib/tenant-contract";
+import {
+  CANONICAL_PLAN_IDS,
+  CANONICAL_PLAN_SPECS,
+  type CanonicalPlanId,
+  type ClientPlanEntitlements,
+} from "@/lib/plan-entitlements";
 import { DEFAULT_LEGAL_NOTICE, type LegalNoticeConfig } from "@/lib/legal";
 import {
   getInquiryCategoryLabel,
@@ -163,6 +169,7 @@ interface SysTenantRow {
   effectiveMaxDrawings: number;
   effectiveMaxDbMb: number;
   contractBilling?: TenantContractConfig;
+  planControl?: ClientPlanEntitlements;
   effectiveMonthlyYen?: number;
   brandProductTitle: string;
   ooicpTenantRef: string;
@@ -263,6 +270,13 @@ export function SysadminClient({
   const [editingDrwLimit, setEditingDrwLimit] = useState("");
   const [editingMbLimit, setEditingMbLimit] = useState("");
   const [editingClashLimit, setEditingClashLimit] = useState("");
+  const [editingCanonicalPlan, setEditingCanonicalPlan] =
+    useState<CanonicalPlanId>("free");
+  const [editingEditorSeats, setEditingEditorSeats] = useState("1");
+  const [editingViewerSeats, setEditingViewerSeats] = useState("0");
+  const [editingExtraQuotaUnits, setEditingExtraQuotaUnits] = useState("0");
+  const [editingUnlimitedOverride, setEditingUnlimitedOverride] =
+    useState(false);
   const [savingQuota, setSavingQuota] = useState(false);
 
   // Create Tenant Modal state
@@ -738,6 +752,15 @@ export function SysadminClient({
       tenant.clashCheckMonthlyLimit !== null && tenant.clashCheckMonthlyLimit !== undefined
         ? String(tenant.clashCheckMonthlyLimit)
         : ""
+    );
+    setEditingCanonicalPlan(tenant.planControl?.plan || "free");
+    setEditingEditorSeats(
+      String(tenant.planControl?.editorSeats ?? tenant.seatLimit ?? 1)
+    );
+    setEditingViewerSeats(String(tenant.planControl?.viewerSeats ?? 0));
+    setEditingExtraQuotaUnits(String(tenant.planControl?.extraQuotaUnits ?? 0));
+    setEditingUnlimitedOverride(
+      Boolean(tenant.planControl?.isUnlimitedOverride)
     );
   };
 
@@ -2729,6 +2752,103 @@ export function SysadminClient({
                     className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2"
                   />
                 </div>
+                <div className="sm:col-span-2 pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="font-bold text-indigo-700 dark:text-indigo-300">
+                    5プラン権限およびファイル枠制御（2Dと3D合算）
+                  </div>
+                  <div className="grid sm:grid-cols-4 gap-2">
+                    <div>
+                      <label className="block mb-1 font-semibold">新プラン</label>
+                      <select
+                        value={editingCanonicalPlan}
+                        onChange={(e) => {
+                          const next = e.target.value as CanonicalPlanId;
+                          setEditingCanonicalPlan(next);
+                          setEditingEditorSeats(
+                            String(CANONICAL_PLAN_SPECS[next].initialEditorSeats)
+                          );
+                        }}
+                        className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
+                      >
+                        {CANONICAL_PLAN_IDS.map((pid) => (
+                          <option key={pid} value={pid}>
+                            {CANONICAL_PLAN_SPECS[pid].label}（
+                            {CANONICAL_PLAN_SPECS[pid].kana}）
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block mb-1 font-semibold">
+                        編集シート数
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        disabled={
+                          CANONICAL_PLAN_SPECS[editingCanonicalPlan]
+                            .fixedEditorSeats
+                        }
+                        value={editingEditorSeats}
+                        onChange={(e) => setEditingEditorSeats(e.target.value)}
+                        className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 disabled:opacity-50"
+                      />
+                    </div>
+                    <div>
+                      <label className="block mb-1 font-semibold">
+                        閲覧シート数
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editingViewerSeats}
+                        onChange={(e) => setEditingViewerSeats(e.target.value)}
+                        className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block mb-1 font-semibold">
+                        追加ファイル枠
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editingExtraQuotaUnits}
+                        onChange={(e) =>
+                          setEditingExtraQuotaUnits(e.target.value)
+                        }
+                        className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
+                      />
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 pt-1 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editingUnlimitedOverride}
+                      onChange={(e) =>
+                        setEditingUnlimitedOverride(e.target.checked)
+                      }
+                      className="h-4 w-4 rounded border-slate-300"
+                    />
+                    <span>
+                      自社利用の無制限オーバーライド（上限および機能制限を免除）
+                    </span>
+                  </label>
+                  <div className="text-xs text-slate-500">
+                    計算上のファイル合計上限:{" "}
+                    {editingUnlimitedOverride
+                      ? "無制限"
+                      : `${(
+                          ((CANONICAL_PLAN_SPECS[editingCanonicalPlan]
+                            .fixedEditorSeats
+                            ? 1
+                            : Math.max(1, Number(editingEditorSeats) || 1)) +
+                            Math.max(0, Number(editingExtraQuotaUnits) || 0)) *
+                          CANONICAL_PLAN_SPECS[editingCanonicalPlan]
+                            .perEditorFileLimit
+                        ).toLocaleString()}件`}
+                  </div>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -2788,6 +2908,22 @@ export function SysadminClient({
                             quotaMaxDbMb: mbRaw ? Number(mbRaw) : null,
                             clashCheckMonthlyLimit:
                               clashRaw === "" ? null : Number(clashRaw),
+                            planControl: {
+                              plan: editingCanonicalPlan,
+                              editorSeats: Math.max(
+                                1,
+                                Number(editingEditorSeats) || 1
+                              ),
+                              viewerSeats: Math.max(
+                                0,
+                                Number(editingViewerSeats) || 0
+                              ),
+                              extraQuotaUnits: Math.max(
+                                0,
+                                Number(editingExtraQuotaUnits) || 0
+                              ),
+                              isUnlimitedOverride: editingUnlimitedOverride,
+                            },
                           });
                           if (ok) {
                             setEditingTenantId(null);

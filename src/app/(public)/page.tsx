@@ -304,18 +304,18 @@ export default function PublicLandingPage() {
           <div>
             <h2 className="text-2xl sm:text-3xl font-bold">プラン概要</h2>
             <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
-              現在は Trial（トライアル）のみ受け付けております。Mini、Basic、Pro は準備中です。
+              現在は Free（フリー）のみ受け付けております。Personal、Basic、Team、Pro は準備中です。
             </p>
           </div>
           <Link
             href="/pricing"
             className="text-sm font-bold text-blue-600 dark:text-blue-400 hover:underline"
           >
-            4プランの詳細比較を見る →
+            5プランの詳細比較を見る →
           </Link>
         </div>
 
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
           {PUBLIC_SHOWCASE_PLANS.map((plan) => (
             <div
               key={plan.id}
@@ -355,19 +355,19 @@ export default function PublicLandingPage() {
                 <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300 pt-1 border-t border-slate-100 dark:border-slate-800">
                   <div>
                     <span className="font-bold text-slate-800 dark:text-slate-200">
-                      初期ユーザー数:
+                      初期編集:
                     </span>{" "}
-                    {plan.initialUsersLabel}
+                    {plan.initialEditorsLabel}
                   </div>
                   <div>
                     <span className="font-bold text-slate-800 dark:text-slate-200">
-                      広告表示:
+                      初期合計枠:
                     </span>{" "}
-                    {plan.adsLabel}
+                    {plan.initialTenantTotalLabel}
                   </div>
                   <div>
                     <span className="font-bold text-slate-800 dark:text-slate-200">
-                      管理専用ユーザー:
+                      管理専用:
                     </span>{" "}
                     {plan.adminOnlyUserLabel}
                   </div>

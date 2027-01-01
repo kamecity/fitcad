@@ -2,6 +2,7 @@ import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
 import {
   getAuth,
   GoogleAuthProvider,
+  OAuthProvider,
   signInWithPopup,
   type Auth,
 } from "firebase/auth";
@@ -41,6 +42,17 @@ export async function signInWithGoogleMinimalScope(): Promise<string> {
   }
   // 共通規約 2.2: 過剰なOAuthスコープ（GoogleカレンダーやDrive等）は一切要求せず基本プロフィール/メールのみとする
   const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+  const cred = await signInWithPopup(auth, provider);
+  return cred.user.getIdToken();
+}
+
+export async function signInWithMicrosoftMinimalScope(): Promise<string> {
+  const auth = getFirebaseAuthClient();
+  if (!auth) {
+    throw new Error("FIREBASE_NOT_CONFIGURED");
+  }
+  const provider = new OAuthProvider("microsoft.com");
   provider.setCustomParameters({ prompt: "select_account" });
   const cred = await signInWithPopup(auth, provider);
   return cred.user.getIdToken();

@@ -19,7 +19,7 @@ export default async function ClashCheckPage({
   }>;
 }) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) {
+  if (!ctx || ctx.appRole === "admin") {
     notFound();
   }
   const sp = await searchParams;
@@ -35,6 +35,7 @@ export default async function ClashCheckPage({
         tenantCode: ctx.tenant.tenantCode,
         planType: ctx.tenant.planType,
         systemRole: ctx.user.systemRole,
+        appRole: ctx.appRole,
         impersonatedByUserId: ctx.session.impersonatedByUserId ?? null,
       }}
       currentUserId={ctx.user.id}

@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowUpDown,
+  Box,
   Briefcase,
   ChevronRight,
   Copy,
   Download,
+  FileText,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -26,12 +28,14 @@ import {
   Unlock,
   Upload,
   Users,
+  X,
 } from "lucide-react";
 import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
 import { AdSlot } from "@/components/AdSlot";
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
 import { formatUpdatedAtJst } from "@/lib/format-jst-date";
 import type { EffectiveQuotaSummary } from "@/lib/quota";
+import type { AppMemberRole, ClientPlanEntitlements } from "@/lib/plan-entitlements";
 import { getMaxNonWorkProjectsForPlan } from "@/lib/plans";
 import { normalizeSysadminPlanCode } from "@/lib/sysadmin-plans";
 import {
@@ -101,6 +105,23 @@ interface DrawingRow {
   updatedAt: string;
 }
 
+interface ModelFileRow {
+  id: string;
+  projectId: string;
+  folderId: string | null;
+  name: string;
+  drawingCount: number;
+  partCount: number;
+  clashCount: number;
+  isProtected?: boolean;
+  shareToken: string | null;
+  shareActive: boolean;
+  authorName: string;
+  openCommentCount: number;
+  canEditCad: boolean;
+  updatedAt: string;
+}
+
 interface DrawingCollaboratorItem {
   id: string;
   userId: string;
@@ -162,6 +183,8 @@ export function ProjectsClient({
   showsAds,
   planCode,
   externalApiEnabled = false,
+  initialAppRole = "editor",
+  initialPlanEntitlements,
 }: {
   navUser: NavUserSummary;
   hasCorporateWorkspace?: boolean;
@@ -169,11 +192,28 @@ export function ProjectsClient({
   showsAds?: boolean;
   planCode?: string;
   externalApiEnabled?: boolean;
+  initialAppRole?: AppMemberRole;
+  initialPlanEntitlements?: ClientPlanEntitlements;
 }) {
   const showDrawingNumberColumn =
     normalizeSysadminPlanCode(planCode) === "CORP_PRO";
   const [effectiveExternalApiEnabled, setEffectiveExternalApiEnabled] =
     useState(externalApiEnabled);
+  const [appRole, setAppRole] = useState<AppMemberRole>(initialAppRole);
+  const [planEntitlements, setPlanEntitlements] =
+    useState<ClientPlanEntitlements | null>(initialPlanEntitlements || null);
+  const [models, setModels] = useState<ModelFileRow[]>([]);
+  const [fileTypeFilter, setFileTypeFilter] = useState<
+    "all" | "drawing" | "model"
+  >("all");
+  const [modelShareModal, setModelShareModal] = useState<{
+    model: ModelFileRow;
+    shareUrl: string;
+    qrDataUrl: string;
+    shareActive: boolean;
+    busy: boolean;
+    copied: boolean;
+  } | null>(null);
   const { t } = useAppPreferences();
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -351,6 +391,8 @@ export function ProjectsClient({
   const applyProjectsApiPayload = useCallback(
     (json: {
       hasCadAccess: boolean;
+      appRole?: AppMemberRole;
+      planEntitlements?: ClientPlanEntitlements;
       externalApiEnabled?: boolean;
       workProjectId: string;
       nonWorkProjectCount?: number;
@@ -359,11 +401,18 @@ export function ProjectsClient({
       projects: ProjectRow[];
       folders: FolderRow[];
       drawings: DrawingRow[];
+      models?: ModelFileRow[];
       sharedWithMeCount?: number;
       tenantUsers: TenantUserOption[];
       quota: EffectiveQuotaSummary;
     }) => {
       setHasCadAccess(json.hasCadAccess);
+      if (json.appRole) {
+        setAppRole(json.appRole);
+      }
+      if (json.planEntitlements) {
+        setPlanEntitlements(json.planEntitlements);
+      }
       if (typeof json.externalApiEnabled === "boolean") {
         setEffectiveExternalApiEnabled(json.externalApiEnabled);
       }
@@ -375,6 +424,7 @@ export function ProjectsClient({
       setFolders(json.folders || []);
       const list = json.drawings || [];
       setDrawings(list);
+      setModels(json.models || []);
       setSharedWithMeCount(
         typeof json.sharedWithMeCount === "number"
           ? json.sharedWithMeCount
@@ -551,6 +601,107 @@ export function ProjectsClient({
     sortField,
     sortDirection,
   ]);
+
+  const visibleModels = useMemo(() => {
+    if (selectedProjectId === SHARED_VIRTUAL_PROJECT_ID) {
+      return [];
+    }
+    let scoped: ModelFileRow[];
+    if (selectedFolderId) {
+      scoped = models.filter((m) => m.folderId === selectedFolderId);
+    } else if (selectedProjectId) {
+      scoped = models.filter(
+        (m) => m.projectId === selectedProjectId && m.folderId === null
+      );
+    } else {
+      scoped = models;
+    }
+
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = q
+      ? scoped.filter((m) => m.name.toLowerCase().includes(q))
+      : scoped;
+
+    const dir = sortDirection === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (sortField === "title") {
+        return (
+          a.name.localeCompare(b.name, "ja", {
+            numeric: true,
+            sensitivity: "base",
+          }) * dir
+        );
+      }
+      return (
+        (new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime()) *
+        dir
+      );
+    });
+  }, [
+    models,
+    selectedProjectId,
+    selectedFolderId,
+    searchQuery,
+    sortField,
+    sortDirection,
+  ]);
+
+  const displayedDrawingRows =
+    fileTypeFilter === "model" ? [] : visibleDrawings;
+  const displayedModelRows = fileTypeFilter === "drawing" ? [] : visibleModels;
+  const totalVisibleFileCount = visibleDrawings.length + visibleModels.length;
+  const foldersAllowed = planEntitlements
+    ? planEntitlements.foldersAllowed
+    : maxNonWorkProjects === null || maxNonWorkProjects > 0;
+  const isViewerRole = appRole === "viewer";
+
+  const openShareModelModal = async (m: ModelFileRow) => {
+    setModelShareModal({
+      model: m,
+      shareUrl: "",
+      qrDataUrl: "",
+      shareActive: m.shareActive,
+      busy: true,
+      copied: false,
+    });
+    const res = await fetch(`/api/models/${m.id}/share`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ shareActive: true }),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        shareUrl?: string;
+        qrDataUrl?: string;
+        shareActive?: boolean;
+      };
+      setModelShareModal({
+        model: m,
+        shareUrl: json.shareUrl || "",
+        qrDataUrl: json.qrDataUrl || "",
+        shareActive: Boolean(json.shareActive),
+        busy: false,
+        copied: false,
+      });
+      await loadProjects();
+    } else {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      setModelShareModal(null);
+      setStatusMsg(err.error || "共有リンクの発行に失敗しました。");
+    }
+  };
+
+  const handleDeleteModelRow = async (m: ModelFileRow) => {
+    if (!window.confirm(`3Dモデル「${m.name}」を削除しますか？`)) return;
+    const res = await fetch(`/api/models/${m.id}`, { method: "DELETE" });
+    if (res.ok) {
+      setStatusMsg(`3Dモデル「${m.name}」を削除しました。`);
+      await loadProjects();
+    } else {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      setStatusMsg(err.error || "3Dモデルの削除に失敗しました。");
+    }
+  };
 
   const editableProjects = useMemo(
     () => projects.filter((p) => p.canEditCad),
@@ -1551,21 +1702,40 @@ export function ProjectsClient({
             <h1 className="text-xl font-bold">{t("projects.title")}</h1>
             {quota && (
               <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {t("projects.quotaLabel")}: 図面{" "}
-                <b>{quota.tenantUsedDrawings}</b> /{" "}
-                {quota.userEffectiveMaxDrawings.toLocaleString()}枚 | DB容量{" "}
+                {t("projects.quotaLabel")}: ファイル{" "}
+                <b>{quota.tenantUsedFiles}</b> /{" "}
+                {quota.isUnlimitedOverride || quota.tenantMaxFiles === null
+                  ? "無制限"
+                  : `${quota.tenantMaxFiles.toLocaleString()}件`}
+                （2D図面 {quota.tenantUsedDrawings2d}件 + 3Dモデル{" "}
+                {quota.tenantUsedModels3d}件）
+                {quota.userAllocatedMaxFiles !== null && (
+                  <>
+                    {" "}
+                    | 個別上限: <b>{quota.userUsedFiles}</b> /{" "}
+                    {quota.userAllocatedMaxFiles.toLocaleString()}件
+                  </>
+                )}
+                {" "}
+                | DB容量{" "}
                 <b>{(quota.tenantUsedDbBytes / (1024 * 1024)).toFixed(2)}</b> /{" "}
-                {Math.round(
-                  quota.userEffectiveMaxDbBytes / (1024 * 1024)
-                ).toLocaleString()}
-                MB | 出力既定:{" "}
+                {quota.isUnlimitedOverride
+                  ? "無制限"
+                  : `${Math.round(
+                      quota.userEffectiveMaxDbBytes / (1024 * 1024)
+                    ).toLocaleString()}MB`}{" "}
+                | 出力既定:{" "}
                 <b>
                   {userOutputDefaults.paperSize} / {userOutputDefaults.scale}
                 </b>
               </div>
             )}
             {quota &&
-              (quota.tenantUsedDrawings >= quota.userEffectiveMaxDrawings ||
+              !quota.isUnlimitedOverride &&
+              ((quota.tenantMaxFiles !== null &&
+                quota.tenantUsedFiles >= quota.tenantMaxFiles) ||
+                (quota.userAllocatedMaxFiles !== null &&
+                  quota.userUsedFiles >= quota.userAllocatedMaxFiles) ||
                 quota.tenantUsedDbBytes >= quota.userEffectiveMaxDbBytes) && (
                 <div
                   data-testid="quota-limit-guidance-banner"
@@ -1573,8 +1743,8 @@ export function ProjectsClient({
                 >
                   <span>
                     {hasCorporateWorkspace && isPersonalWorkspace
-                      ? "登録図面数または保管容量の上限に達しています。不要な図面を削除するか、上部ヘッダーから所属法人ワークスペースへ切り替えてご利用ください。"
-                      : "登録図面数または保管容量の上限に達しています。不要な図面を削除して空き枠を確保してください。"}
+                      ? "ファイル数または保管容量の上限に達しています。不要なファイルを削除するか、上部ヘッダーから所属法人ワークスペースへ切り替えてご利用ください。"
+                      : "ファイル数または保管容量の上限に達しています。不要なファイルを削除して空き枠を確保してください。"}
                   </span>
                 </div>
               )}
@@ -1584,7 +1754,17 @@ export function ProjectsClient({
             data-testid="right-top-actions"
             className="flex flex-wrap items-center gap-1.5"
           >
-            {hasCadAccess ? (
+            {/* 一括エクスポートは Free を含む全プラン共通で開放 */}
+            <button
+              type="button"
+              data-testid="projects-export-btn"
+              onClick={() => handleExportZip(false)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>一括エクスポート</span>
+            </button>
+            {hasCadAccess && !isViewerRole ? (
               <>
                 <input
                   ref={fileInputRef}
@@ -1613,15 +1793,6 @@ export function ProjectsClient({
                       : "図面取込"}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  data-testid="projects-export-btn"
-                  onClick={() => handleExportZip(false)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>図面出力</span>
-                </button>
                 {checkedDrawingIds.size > 0 && (
                   <button
                     type="button"
@@ -1630,7 +1801,7 @@ export function ProjectsClient({
                       setDeleteConfirm({
                         mode: "bulk",
                         ids,
-                        summary: `選択中の図面 ${ids.length} 件（および関連するコメント・共有QRリンク）を一括削除します。保護中の図面はスキップされます。この操作は元に戻せません。`,
+                        summary: `選択中の図面 ${ids.length} 件（および関連するコメントと共有QRリンク）を一括削除します。保護中の図面はスキップされます。この操作は元に戻せません。`,
                       });
                     }}
                     className="rounded-md border border-red-400 dark:border-red-800 bg-red-50 dark:bg-red-950/60 px-3 py-1.5 text-xs font-bold text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/60"
@@ -1651,7 +1822,7 @@ export function ProjectsClient({
               </>
             ) : (
               <span className="rounded-md bg-slate-200 dark:bg-slate-800 px-3 py-1.5 text-xs font-medium">
-                閲覧とコメントモード（CAD編集対象外ロール）
+                閲覧モード（参照とコメントおよび3D操作可）
               </span>
             )}
           </div>
@@ -1674,7 +1845,7 @@ export function ProjectsClient({
               <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                 プロジェクト / フォルダ
               </span>
-              {hasCadAccess && (
+              {hasCadAccess && !isViewerRole && foldersAllowed && (
                 <button
                   type="button"
                   data-testid="btn-add-project"
@@ -1686,6 +1857,14 @@ export function ProjectsClient({
                 </button>
               )}
             </div>
+            {!foldersAllowed && (
+              <div
+                data-testid="folders-plan-restricted-notice"
+                className="rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-1.5 text-xs text-amber-900 dark:text-amber-200"
+              >
+                フォルダとプロジェクト管理はパーソナル以上のプランで利用できます。
+              </div>
+            )}
 
             <button
               type="button"
@@ -1703,7 +1882,9 @@ export function ProjectsClient({
                 <Layers className="h-3.5 w-3.5 shrink-0" />
                 <span>{t("projects.allDrawings")}</span>
               </span>
-              <span className="text-xs opacity-80">({drawings.length})</span>
+              <span className="text-xs opacity-80">
+                ({drawings.length + models.length})
+              </span>
             </button>
 
             <button
@@ -1847,7 +2028,7 @@ export function ProjectsClient({
                         </span>
                       ) : (
                         <div className="flex items-center gap-0.5 shrink-0">
-                          {proj.canEditCad && (
+                          {proj.canEditCad && foldersAllowed && !isViewerRole && (
                             <button
                               type="button"
                               data-testid={`proj-add-folder-${proj.id}`}
@@ -2007,7 +2188,7 @@ export function ProjectsClient({
                 ) : !activeSelectedProject ? (
                   <span className="inline-flex items-center gap-1.5 text-slate-800 dark:text-slate-100">
                     <Layers className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                    <span>すべての図面</span>
+                    <span>すべてのファイル</span>
                   </span>
                 ) : (
                   <>
@@ -2065,10 +2246,57 @@ export function ProjectsClient({
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ファイル名・図番で検索..."
+                  placeholder="ファイル名や図番で検索..."
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-8 pr-2.5 py-1 text-xs"
                 />
               </div>
+            </div>
+
+            {/* Unified File Type Filter Tabs (すべて / 2D図面 / 3Dモデル) */}
+            <div
+              data-testid="file-type-filter-tabs"
+              role="tablist"
+              aria-label="ファイル種別絞り込み"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {(
+                [
+                  { id: "all", label: "すべて", count: totalVisibleFileCount },
+                  { id: "drawing", label: "2D図面", count: visibleDrawings.length },
+                  { id: "model", label: "3Dモデル", count: visibleModels.length },
+                ] as const
+              ).map((tab) => {
+                const active = fileTypeFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-testid={`file-filter-tab-${tab.id}`}
+                    onClick={() => setFileTypeFilter(tab.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+                      active
+                        ? "border-blue-600 bg-blue-600 text-white shadow-xs"
+                        : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    }`}
+                  >
+                    {tab.id === "drawing" && (
+                      <FileText className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    {tab.id === "model" && (
+                      <Box className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    {tab.id === "all" && (
+                      <Layers className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>{tab.label}</span>
+                    <span className={active ? "text-blue-100" : "text-slate-500"}>
+                      ({tab.count})
+                    </span>
+                  </button>
+                );
+              })}
             </div>
 
             {/* Child Folder Quick Pills when viewing a Project root (or parent folder) */}
@@ -2169,11 +2397,14 @@ export function ProjectsClient({
                   </p>
                 </div>
               )}
-              {visibleDrawings.length === 0 ? (
+              {displayedDrawingRows.length === 0 &&
+              displayedModelRows.length === 0 ? (
                 <div className="min-h-[200px] flex items-center justify-center p-10 text-center text-xs text-slate-500">
-                  {activeSelectedProject && !selectedFolderId
-                    ? `「${activeSelectedProject.name}」直下に図面はありません。「新規図面」または「図面取込」、このエリアへのDXF(.dxf) / JWW(.jww)ファイルのドロップ、あるいは左ツリーのプロジェクト行へのドラッグ移動で直下に配置できます。`
-                    : "この場所には図面がありません。「新規図面」または「図面取込」、このエリアへのDXF(.dxf) / JWW(.jww)ファイルのドロップ、あるいは左ツリーへのドラッグ移動で図面を配置できます。"}
+                  {fileTypeFilter === "model"
+                    ? "この場所には3Dモデルがありません。「3Dモデル」画面から新規モデルを作成できます。"
+                    : activeSelectedProject && !selectedFolderId
+                      ? `「${activeSelectedProject.name}」直下にファイルはありません。「新規図面」または「図面取込」、このエリアへのDXF(.dxf) / JWW(.jww)ファイルのドロップで配置できます。`
+                      : "この場所にはファイルがありません。「新規図面」または「図面取込」、このエリアへのDXF(.dxf) / JWW(.jww)ファイルのドロップで配置できます。"}
                 </div>
               ) : (
                 <div className="overflow-x-auto fitcad-table-scroll">
@@ -2330,7 +2561,102 @@ export function ProjectsClient({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                      {visibleDrawings.map((d) => {
+                      {displayedModelRows.map((m) => {
+                        const updatedJst = formatUpdatedAtJst(m.updatedAt);
+                        return (
+                          <tr
+                            key={`model-${m.id}`}
+                            data-model-id={m.id}
+                            className="hover:bg-indigo-50/40 dark:hover:bg-indigo-950/20 transition"
+                          >
+                            <td className="py-1.5 pl-3 pr-1 align-middle">
+                              <input
+                                type="checkbox"
+                                disabled
+                                aria-label="3Dモデル選択不可"
+                                className="h-3.5 w-3.5 rounded border-slate-300 opacity-30"
+                              />
+                            </td>
+                            {showDrawingNumberColumn && (
+                              <td className="py-1.5 px-1.5 align-middle whitespace-nowrap">
+                                <span className="rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-300 px-1.5 py-0.5 font-mono text-xs font-bold">
+                                  3D
+                                </span>
+                              </td>
+                            )}
+                            <td className="py-1.5 px-1.5 align-middle w-full max-w-[180px] sm:max-w-[220px] lg:max-w-[260px] xl:max-w-[340px]">
+                              <div className="flex items-center gap-1.5 truncate">
+                                <span className="inline-flex items-center gap-1 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-300 px-1.5 py-0.5 text-xs font-bold shrink-0">
+                                  <Box className="h-3 w-3 shrink-0" />
+                                  <span>3Dモデル</span>
+                                </span>
+                                <Link
+                                  href={`/clash-check?modelId=${m.id}`}
+                                  className="font-bold truncate hover:underline text-slate-900 dark:text-slate-100"
+                                  title={m.name}
+                                >
+                                  {m.name}
+                                </Link>
+                                {m.openCommentCount > 0 && (
+                                  <span
+                                    title={`要対応コメント ${m.openCommentCount}件`}
+                                    className="rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-xs font-bold shrink-0"
+                                  >
+                                    💬{m.openCommentCount}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-1.5 px-2 align-middle whitespace-nowrap">
+                              <span className="shrink-0 rounded border border-indigo-300 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 px-1.5 py-0.5 text-xs font-bold">
+                                オーナー
+                              </span>
+                            </td>
+                            <td
+                              title={updatedJst.fullTooltip}
+                              className="py-1.5 px-2 align-middle whitespace-nowrap text-xs text-slate-500 font-mono"
+                            >
+                              {updatedJst.display}
+                            </td>
+                            <td className="py-1.5 pr-3 pl-2 align-middle">
+                              <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+                                <Link
+                                  href={`/clash-check?modelId=${m.id}`}
+                                  className="rounded bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1 text-xs font-bold text-white"
+                                >
+                                  {m.canEditCad ? "開く" : "閲覧"}
+                                </Link>
+                                {!isViewerRole && (
+                                  <button
+                                    type="button"
+                                    data-testid={`row-model-share-btn-${m.id}`}
+                                    onClick={() => void openShareModelModal(m)}
+                                    title="共有"
+                                    aria-label="3Dモデル共有"
+                                    className="inline-flex items-center justify-center gap-1 rounded border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 p-1 xl:px-2 xl:py-1 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                                  >
+                                    <Share2 className="h-3.5 w-3.5 xl:h-3 xl:w-3" />
+                                    <span className="hidden xl:inline">共有</span>
+                                  </button>
+                                )}
+                                {m.canEditCad && !m.isProtected && (
+                                  <button
+                                    type="button"
+                                    data-testid={`row-model-delete-btn-${m.id}`}
+                                    onClick={() => void handleDeleteModelRow(m)}
+                                    title="削除"
+                                    aria-label="3Dモデル削除"
+                                    className="inline-flex items-center justify-center rounded border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 p-1 text-xs font-semibold hover:bg-rose-50 dark:hover:bg-rose-950"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {displayedDrawingRows.map((d) => {
                         const isDragging = draggedIds.includes(d.id);
                         const updatedJst = formatUpdatedAtJst(d.updatedAt);
                         const ownKind = d.ownershipKind || "OWNER";
@@ -2377,6 +2703,10 @@ export function ProjectsClient({
                             )}
                             <td className="py-1.5 px-1.5 align-middle w-full max-w-[180px] sm:max-w-[220px] lg:max-w-[260px] xl:max-w-[340px]">
                               <div className="flex items-center gap-1.5 truncate">
+                                <span className="inline-flex items-center gap-1 rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 px-1.5 py-0.5 text-xs font-bold shrink-0">
+                                  <FileText className="h-3 w-3 shrink-0" />
+                                  <span>2D図面</span>
+                                </span>
                                 <span
                                   className="font-bold truncate"
                                   title={d.title}
@@ -2601,6 +2931,73 @@ export function ProjectsClient({
           planType={navUser.planType}
           showsAds={showsAds}
         />
+
+        {modelShareModal && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setModelShareModal(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xl space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold">
+                  3Dモデル単体共有（{modelShareModal.model.name}）
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setModelShareModal(null)}
+                  className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  aria-label="閉じる"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              {modelShareModal.busy ? (
+                <div className="py-6 text-center text-xs text-slate-500">
+                  共有リンクとQRコードを生成中...
+                </div>
+              ) : (
+                <div className="space-y-3 text-xs">
+                  {modelShareModal.qrDataUrl && (
+                    <div className="flex justify-center">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={modelShareModal.qrDataUrl}
+                        alt="3Dモデル共有QRコード"
+                        className="h-44 w-44 rounded-lg border border-slate-200 bg-white p-1"
+                      />
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <input
+                      readOnly
+                      value={modelShareModal.shareUrl}
+                      className="flex-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(
+                          modelShareModal.shareUrl
+                        );
+                        setModelShareModal((prev) =>
+                          prev ? { ...prev, copied: true } : prev
+                        );
+                      }}
+                      className="rounded bg-blue-600 hover:bg-blue-700 px-3 py-1.5 text-xs font-bold text-white"
+                    >
+                      {modelShareModal.copied ? "コピー済" : "コピー"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </main>
 
       {/* Modal: Create / Edit Project (Project Name + External Code + Member Sharing) */}
@@ -3641,7 +4038,7 @@ export function ProjectsClient({
                       <span>アカウント指定で共有</span>
                     </div>
                     <p className="text-xs text-purple-800/80 dark:text-purple-300/80 mt-0.5">
-                      登録済み他アカウントのメールアドレスを指定すると、相手の図面一覧「他者から共有」に表示されます（閲覧とコメントが可能）。
+                      登録済み他アカウントのメールアドレスを指定すると、相手のファイル一覧「他者から共有」に表示されます（閲覧とコメントが可能）。
                     </p>
                   </div>
                   <form

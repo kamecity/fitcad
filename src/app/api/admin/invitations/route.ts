@@ -11,8 +11,10 @@ export async function GET(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
   if (!ctx) return createStealth404Response();
   if (
-    ctx.tenant.tenantType !== "CORPORATE" ||
-    (ctx.membershipRole !== "OWNER" && ctx.membershipRole !== "ADMIN")
+    ctx.appRole !== "admin" &&
+    ctx.membershipRole !== "OWNER" &&
+    ctx.membershipRole !== "ADMIN" &&
+    !(ctx.planEntitlements.memberManageAllowed && ctx.appRole === "editor")
   ) {
     return createStealth404Response();
   }
@@ -45,10 +47,18 @@ export async function POST(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
   if (!ctx) return createStealth404Response();
   if (
-    ctx.tenant.tenantType !== "CORPORATE" ||
-    (ctx.membershipRole !== "OWNER" && ctx.membershipRole !== "ADMIN")
+    ctx.appRole !== "admin" &&
+    ctx.membershipRole !== "OWNER" &&
+    ctx.membershipRole !== "ADMIN" &&
+    !(ctx.planEntitlements.memberManageAllowed && ctx.appRole === "editor")
   ) {
     return createStealth404Response();
+  }
+  if (!ctx.planEntitlements.memberManageAllowed) {
+    return NextResponse.json(
+      { error: "メンバーの追加と削除はベーシック以上のプランで利用できます。" },
+      { status: 403 }
+    );
   }
 
   const body = (await request.json().catch(() => ({}))) as {

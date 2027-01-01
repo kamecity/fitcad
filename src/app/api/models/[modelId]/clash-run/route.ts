@@ -17,7 +17,13 @@ export async function POST(
   context: { params: Promise<{ modelId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return createStealth404Response();
+  if (!ctx || ctx.appRole === "admin") return createStealth404Response();
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーは干渉チェックの保存ができません。" },
+      { status: 403 }
+    );
+  }
 
   const { modelId } = await context.params;
   const modelSet = await prisma.modelSet.findFirst({

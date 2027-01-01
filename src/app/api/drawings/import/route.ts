@@ -6,9 +6,11 @@ import { getAuthenticatedContext } from "@/lib/auth-guard";
 import {
   buildQuotaExceededMessage,
   computeEffectiveQuota,
+  evaluateFileCreationQuota,
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
+import { appendTenantAuditLog } from "@/lib/plan-entitlements";
 import { parseImportedCadBuffer } from "@/lib/cad/jww-dxf";
 import { resolveTargetProjectWithAccess } from "@/lib/projects-access";
 import { createStealth404Response } from "@/lib/stealth-404";
@@ -28,15 +30,32 @@ async function parseFileToCadDoc(file: File) {
 export async function POST(request: NextRequest) {
   try {
     const ctx = await getAuthenticatedContext();
-    if (!ctx || !hasCadLicenseRole(ctx.user.tenantRole)) {
+    if (!ctx || ctx.appRole === "admin" || !hasCadLicenseRole(ctx.user.tenantRole)) {
       return createStealth404Response();
+    }
+    if (ctx.appRole === "viewer") {
+      return NextResponse.json(
+        { error: "閲覧ユーザーはファイルを取り込めません。" },
+        { status: 403 }
+      );
     }
 
     const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
-    let remainingDrawings = Math.min(
-      quota.tenantMaxDrawings - quota.tenantUsedDrawings,
-      quota.userEffectiveMaxDrawings - quota.userUsedDrawings
-    );
+    const initialQuotaCheck = evaluateFileCreationQuota(quota, 1);
+    if (!initialQuotaCheck.allowed) {
+      return NextResponse.json(
+        { error: initialQuotaCheck.message },
+        { status: 400 }
+      );
+    }
+    let remainingDrawings = quota.isUnlimitedOverride
+      ? Number.MAX_SAFE_INTEGER
+      : Math.min(
+          (quota.tenantMaxFiles ?? Number.MAX_SAFE_INTEGER) - quota.tenantUsedFiles,
+          quota.userAllocatedMaxFiles !== null
+            ? quota.userAllocatedMaxFiles - quota.userUsedFiles
+            : Number.MAX_SAFE_INTEGER
+        );
     let remainingDbBytes = Math.min(
       quota.tenantMaxDbBytes - quota.tenantUsedDbBytes,
       quota.userEffectiveMaxDbBytes - quota.userUsedDbBytes
@@ -47,7 +66,7 @@ export async function POST(request: NextRequest) {
         {
           error: buildQuotaExceededMessage(
             "drawings",
-            `${quota.userEffectiveMaxDrawings}枚`
+            quota.tenantMaxFiles !== null ? `${quota.tenantMaxFiles}件` : undefined
           ),
         },
         { status: 400 }
@@ -223,6 +242,15 @@ export async function POST(request: NextRequest) {
 
     if (importedCount > 0) {
       await recalculateTenantAndUserUsage(ctx.tenant.id, ctx.user.id);
+      await appendTenantAuditLog(ctx.tenant.id, {
+        actorUserId: ctx.user.id,
+        actorEmail: ctx.user.email,
+        actorName: ctx.user.displayName,
+        action: "DRAWING_IMPORT",
+        targetType: "drawing",
+        targetId: lastDrawingId || undefined,
+        summary: `2D図面を ${importedCount}件 取り込み`,
+      });
     }
 
     if (importedCount === 0 && warnings.length > 0) {

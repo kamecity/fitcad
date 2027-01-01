@@ -30,7 +30,7 @@ export async function GET(
   context: { params: Promise<{ drawingId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return createStealth404Response();
+  if (!ctx || ctx.appRole === "admin") return createStealth404Response();
 
   const { drawingId } = await context.params;
   const drawing = await prisma.drawing.findFirst({
@@ -51,7 +51,7 @@ export async function GET(
   const projInfo = await resolveTargetProjectWithAccess(
     ctx.tenant.id,
     drawing.projectId,
-    ctx.user
+    { ...ctx.user, appRole: ctx.appRole }
   );
   if (!projInfo || !projInfo.access.canView) {
     return createStealth404Response();
@@ -134,8 +134,14 @@ export async function PATCH(
   context: { params: Promise<{ drawingId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) {
+  if (!ctx || ctx.appRole === "admin") {
     return createStealth404Response();
+  }
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーはファイルを編集できません。" },
+      { status: 403 }
+    );
   }
 
   const { drawingId } = await context.params;
@@ -147,7 +153,7 @@ export async function PATCH(
   const srcProj = await resolveTargetProjectWithAccess(
     ctx.tenant.id,
     drawing.projectId,
-    ctx.user
+    { ...ctx.user, appRole: ctx.appRole }
   );
   if (!srcProj) {
     return createStealth404Response();
@@ -559,8 +565,14 @@ export async function DELETE(
   context: { params: Promise<{ drawingId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx || !hasCadLicenseRole(ctx.user.tenantRole)) {
+  if (!ctx || ctx.appRole === "admin" || !hasCadLicenseRole(ctx.user.tenantRole)) {
     return createStealth404Response();
+  }
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーはファイルを削除できません。" },
+      { status: 403 }
+    );
   }
 
   const { drawingId } = await context.params;
@@ -572,7 +584,7 @@ export async function DELETE(
   const srcProj = await resolveTargetProjectWithAccess(
     ctx.tenant.id,
     drawing.projectId,
-    ctx.user
+    { ...ctx.user, appRole: ctx.appRole }
   );
   if (!srcProj || !srcProj.access.canEditCad) {
     return createStealth404Response();

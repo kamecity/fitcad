@@ -13,7 +13,7 @@ import { createStealth404Response } from "@/lib/stealth-404";
  */
 export async function GET() {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return createStealth404Response();
+  if (!ctx || ctx.appRole === "admin") return createStealth404Response();
 
   const workProject = await ensureTenantWorkProject(ctx.tenant.id);
 

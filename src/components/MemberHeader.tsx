@@ -27,6 +27,7 @@ export interface NavUserSummary {
   tenantCode: string;
   planType: string;
   systemRole: string;
+  appRole?: "editor" | "viewer" | "admin";
   impersonatedByUserId?: string | null;
 }
 
@@ -60,6 +61,9 @@ export function MemberHeader({
   const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
   const [currentRole, setCurrentRole] = useState<"OWNER" | "ADMIN" | "MEMBER">(
     "MEMBER"
+  );
+  const [fetchedAppRole, setFetchedAppRole] = useState<"editor" | "viewer" | "admin">(
+    user.appRole || "editor"
   );
   const [switching, setSwitching] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -95,9 +99,11 @@ export function MemberHeader({
         if (!active || !res.ok) return;
         const data = (await res.json()) as {
           currentRole?: "OWNER" | "ADMIN" | "MEMBER";
+          currentAppRole?: "editor" | "viewer" | "admin";
           workspaces?: WorkspaceOption[];
         };
         if (data.currentRole) setCurrentRole(data.currentRole);
+        if (data.currentAppRole) setFetchedAppRole(data.currentAppRole);
         if (Array.isArray(data.workspaces)) setWorkspaces(data.workspaces);
       })
       .catch(() => {});
@@ -107,10 +113,13 @@ export function MemberHeader({
   }, [user.tenantCode]);
 
   const currentWs = workspaces.find((w) => w.isCurrent);
+  const effectiveAppRole = user.appRole || fetchedAppRole;
+  const isAdminOnly = effectiveAppRole === "admin";
   const canManageContract =
-    currentRole === "OWNER" || currentRole === "ADMIN";
+    isAdminOnly || currentRole === "OWNER" || currentRole === "ADMIN";
   const isCorpAdmin =
-    currentWs?.tenantType === "CORPORATE" && canManageContract;
+    isAdminOnly ||
+    (currentWs?.tenantType === "CORPORATE" && canManageContract);
 
   const handleSwitchWorkspace = async (nextTenantId: string) => {
     if (nextTenantId === "__CREATE_NEW__") {
@@ -205,7 +214,7 @@ export function MemberHeader({
       )}
       <div className="w-full px-4 py-2 flex flex-wrap 2xl:flex-nowrap items-center justify-between gap-2">
         <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 min-w-0">
-          <Link href="/projects" className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+          <Link href={isAdminOnly ? "/admin" : "/projects"} className="flex items-center gap-2 shrink-0 whitespace-nowrap">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-blue-600 text-white font-bold text-xs">
               FC
             </span>
@@ -215,42 +224,46 @@ export function MemberHeader({
           </Link>
 
           <nav className="flex flex-wrap xl:flex-nowrap items-center gap-0.5 text-xs whitespace-nowrap">
-            <Link
-              href="/projects"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
-                activeRoute === "projects"
-                  ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
-                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
-            >
-              <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-              <span>{t("nav.projects")}</span>
-            </Link>
-            <Link
-              href="/tasks"
-              title="タスク一覧"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
-                activeRoute === "tasks"
-                  ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
-                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
-            >
-              <CheckSquare className="h-3.5 w-3.5 shrink-0" />
-              <span>タスク</span>
-            </Link>
-            <Link
-              href="/clash-check"
-              title={t("nav.model3d")}
-              data-testid="nav-clash-check"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
-                activeRoute === "clash-check"
-                  ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
-                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
-            >
-              <Box className="h-3.5 w-3.5 shrink-0" />
-              <span>{t("nav.model3d")}</span>
-            </Link>
+            {!isAdminOnly && (
+              <>
+                <Link
+                  href="/projects"
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
+                    activeRoute === "projects"
+                      ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+                      : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t("nav.projects")}</span>
+                </Link>
+                <Link
+                  href="/tasks"
+                  title="タスク一覧"
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
+                    activeRoute === "tasks"
+                      ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+                      : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  <CheckSquare className="h-3.5 w-3.5 shrink-0" />
+                  <span>タスク</span>
+                </Link>
+                <Link
+                  href="/clash-check"
+                  title={t("nav.model3d")}
+                  data-testid="nav-clash-check"
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
+                    activeRoute === "clash-check"
+                      ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+                      : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  <Box className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t("nav.model3d")}</span>
+                </Link>
+              </>
+            )}
             {isCorpAdmin && (
               <Link
                 href="/admin"
@@ -562,7 +575,7 @@ export function MemberHeader({
                   </span>
                 </div>
                 <div className="text-base font-bold text-slate-900 dark:text-slate-100">
-                  図面管理ダッシュボード
+                  ファイル一覧
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                   建築現場の施工図や3Dモデルの表示文字を読みやすいサイズに調整できます。

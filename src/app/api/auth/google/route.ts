@@ -20,6 +20,11 @@ import {
   signSessionToken,
   verifyFirebaseIdToken,
 } from "@/lib/session";
+import {
+  isUserSuspendedInTenant,
+  resolveEffectiveAppRole,
+  resolveEffectivePlanEntitlements,
+} from "@/lib/plan-entitlements";
 
 export async function POST(request: NextRequest) {
   try {
@@ -119,16 +124,25 @@ export async function POST(request: NextRequest) {
               planType: "CORPORATE_FREE",
               planCode: "CORP_FREE",
               isAdHidden: false,
-              seatLimit: 2,
-              maxBillableSeats: 2,
+              seatLimit: 1,
+              maxBillableSeats: 1,
               storageLimitMb: 10,
-              quotaMaxDrawings: 10,
+              quotaMaxDrawings: null,
               quotaMaxDbBytes: BigInt(10 * MB_BYTES),
               modelLimit: 3,
               clashCheckMonthlyLimit: 5,
               defaultLanguage: "ja",
               usedDrawingCount: 1,
               usedDbBytes: BigInt(sampleBytes * 2),
+              featureFlags: {
+                planControl: {
+                  plan: "free",
+                  editorSeats: 1,
+                  viewerSeats: 0,
+                  extraQuotaUnits: 0,
+                  isUnlimitedOverride: false,
+                },
+              } as object,
             },
           });
 
@@ -361,18 +375,58 @@ export async function POST(request: NextRequest) {
       }).catch(() => {});
     }
 
+    const targetTenantRow = await prisma.tenant.findUnique({
+      where: { id: routing.targetTenantId },
+      select: {
+        planCode: true,
+        seatLimit: true,
+        quotaMaxDrawings: true,
+        featureFlags: true,
+      },
+    });
+    if (targetTenantRow) {
+      if (isUserSuspendedInTenant(targetTenantRow, user)) {
+        return NextResponse.json(
+          {
+            error:
+              "このアカウントは現在一時停止（凍結）されています。管理者にお問い合わせください。",
+          },
+          { status: 403 }
+        );
+      }
+      if (
+        verified.signInProvider === "microsoft.com" &&
+        !resolveEffectivePlanEntitlements(targetTenantRow).microsoftAuthAllowed
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "Microsoft（Entra ID）認証はチーム以上のプランでご利用いただけます。",
+          },
+          { status: 403 }
+        );
+      }
+    }
+    const targetAppRole = targetTenantRow
+      ? resolveEffectiveAppRole(targetTenantRow, {
+          id: user.id,
+          tenantRole: routing.targetTenantRole,
+        })
+      : "editor";
+
     const token = signSessionToken({
       userId: user.id,
       tenantId: routing.targetTenantId,
       tenantCode: routing.targetTenantCode,
       email: user.email,
-      tenantRole: routing.targetTenantRole,
+      tenantRole:
+        targetAppRole === "admin" ? "ADMIN_ONLY" : routing.targetTenantRole,
       systemRole: isSysadminAccount ? "SYSADMIN" : "NONE",
     });
 
     const response = NextResponse.json({
       ok: true,
-      redirectTo: "/projects",
+      redirectTo: targetAppRole === "admin" ? "/admin" : "/projects",
       requiresWorkspaceSelection: routing.requiresWorkspaceSelection,
       workspaces: routing.workspaces,
       user: {
@@ -380,6 +434,7 @@ export async function POST(request: NextRequest) {
         displayName: user.displayName,
         email: user.email,
         tenantCode: routing.targetTenantCode,
+        appRole: targetAppRole,
       },
     });
 

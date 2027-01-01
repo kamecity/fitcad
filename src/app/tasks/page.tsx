@@ -4,7 +4,7 @@ import { TasksClient } from "./TasksClient";
 
 export default async function TasksPage() {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) {
+  if (!ctx || ctx.appRole === "admin") {
     notFound();
   }
 
@@ -17,6 +17,7 @@ export default async function TasksPage() {
         tenantCode: ctx.tenant.tenantCode,
         planType: ctx.tenant.planType,
         systemRole: ctx.user.systemRole,
+        appRole: ctx.appRole,
         impersonatedByUserId: ctx.session.impersonatedByUserId ?? null,
       }}
     />

@@ -11,8 +11,23 @@ export async function PATCH(
   context: { params: Promise<{ folderId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx || !hasCadLicenseRole(ctx.user.tenantRole)) {
+  if (!ctx || ctx.appRole === "admin" || !hasCadLicenseRole(ctx.user.tenantRole)) {
     return createStealth404Response();
+  }
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーはフォルダを編集できません。" },
+      { status: 403 }
+    );
+  }
+  if (!ctx.planEntitlements.foldersAllowed) {
+    return NextResponse.json(
+      {
+        error: "フォルダとプロジェクト管理はパーソナル以上のプランで利用できます。",
+        code: "PLAN_FOLDERS_RESTRICTED",
+      },
+      { status: 403 }
+    );
   }
 
   const { folderId } = await context.params;
@@ -94,8 +109,23 @@ export async function DELETE(
   context: { params: Promise<{ folderId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx || !hasCadLicenseRole(ctx.user.tenantRole)) {
+  if (!ctx || ctx.appRole === "admin" || !hasCadLicenseRole(ctx.user.tenantRole)) {
     return createStealth404Response();
+  }
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーはフォルダを削除できません。" },
+      { status: 403 }
+    );
+  }
+  if (!ctx.planEntitlements.foldersAllowed) {
+    return NextResponse.json(
+      {
+        error: "フォルダとプロジェクト管理はパーソナル以上のプランで利用できます。",
+        code: "PLAN_FOLDERS_RESTRICTED",
+      },
+      { status: 403 }
+    );
   }
 
   const { folderId } = await context.params;

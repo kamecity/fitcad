@@ -22,6 +22,10 @@ import {
   resolveEffectiveMonthlyYen,
 } from "@/lib/tenant-contract";
 import { normalizeLegalNoticeConfig } from "@/lib/legal";
+import {
+  resolveEffectivePlanEntitlements,
+  serializeClientPlanEntitlements,
+} from "@/lib/plan-entitlements";
 
 export async function GET() {
   const ctx = await getSysadminAuthenticatedContext();
@@ -195,6 +199,9 @@ export async function GET() {
             ? Math.round(Number(t.quotaMaxDbBytes) / MB_BYTES)
             : t.storageLimitMb || Math.round(Number(layer1.maxDbBytes) / MB_BYTES),
         contractBilling,
+        planControl: serializeClientPlanEntitlements(
+          resolveEffectivePlanEntitlements(t)
+        ),
         effectiveMonthlyYen,
         brandProductTitle: String(
           ((t.brandSettings as Record<string, unknown> | null) || {})

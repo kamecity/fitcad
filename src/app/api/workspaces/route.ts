@@ -9,6 +9,7 @@ import {
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
 import { SESSION_COOKIE_NAME, signSessionToken } from "@/lib/session";
+import { resolveEffectiveAppRole } from "@/lib/plan-entitlements";
 
 export async function GET() {
   const ctx = await getAuthenticatedContext();
@@ -31,6 +32,8 @@ export async function GET() {
           planCode: true,
           planType: true,
           seatLimit: true,
+          quotaMaxDrawings: true,
+          featureFlags: true,
         },
       },
     },
@@ -40,6 +43,7 @@ export async function GET() {
   return NextResponse.json({
     currentTenantId: ctx.tenant.id,
     currentRole: ctx.membershipRole,
+    currentAppRole: ctx.appRole,
     workspaces: memberships.map((m) => ({
       membershipId: m.id,
       tenantId: m.tenant.id,
@@ -49,6 +53,7 @@ export async function GET() {
       tenantType: m.tenant.tenantType,
       planCode: m.tenant.planCode,
       role: m.role,
+      appRole: resolveEffectiveAppRole(m.tenant, { id: ctx.user.id }),
       commentTitle: m.commentTitle || "",
       isCurrent: m.tenant.id === ctx.tenant.id,
     })),
@@ -113,14 +118,23 @@ export async function POST(request: NextRequest) {
         planType: "CORPORATE_FREE",
         planCode: "CORP_FREE",
         isAdHidden: false,
-        seatLimit: 2,
-        maxBillableSeats: 2,
+        seatLimit: 1,
+        maxBillableSeats: 1,
         storageLimitMb: 10,
-        quotaMaxDrawings: 10,
+        quotaMaxDrawings: null,
         quotaMaxDbBytes: BigInt(10 * MB_BYTES),
         modelLimit: 3,
         clashCheckMonthlyLimit: 5,
         defaultLanguage: ctx.user.preferredLanguage || "ja",
+        featureFlags: {
+          planControl: {
+            plan: "free",
+            editorSeats: 1,
+            viewerSeats: 0,
+            extraQuotaUnits: 0,
+            isUnlimitedOverride: false,
+          },
+        } as object,
       },
     });
 

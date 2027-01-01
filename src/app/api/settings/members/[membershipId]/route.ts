@@ -5,9 +5,21 @@ import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 import { mapMembershipRoleToTenantRole } from "@/lib/plans";
+import { appendTenantAuditLog, type AppMemberRole } from "@/lib/plan-entitlements";
 
-function isOwnerOrAdmin(role: MembershipRole): boolean {
-  return role === "OWNER" || role === "ADMIN";
+function canManageMembers(ctx: {
+  membershipRole: MembershipRole;
+  appRole: AppMemberRole;
+  planEntitlements: { memberManageAllowed: boolean };
+}): boolean {
+  if (
+    ctx.membershipRole === "OWNER" ||
+    ctx.membershipRole === "ADMIN" ||
+    ctx.appRole === "admin"
+  ) {
+    return true;
+  }
+  return ctx.planEntitlements.memberManageAllowed && ctx.appRole === "editor";
 }
 
 export async function PATCH(
@@ -15,8 +27,14 @@ export async function PATCH(
   context: { params: Promise<{ membershipId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx || !isOwnerOrAdmin(ctx.membershipRole)) {
+  if (!ctx || !canManageMembers(ctx)) {
     return createStealth404Response();
+  }
+  if (!ctx.planEntitlements.memberManageAllowed) {
+    return NextResponse.json(
+      { error: "メンバー管理はベーシック以上のプランで利用できます。" },
+      { status: 403 }
+    );
   }
 
   const { membershipId } = await context.params;
@@ -96,8 +114,14 @@ export async function DELETE(
   context: { params: Promise<{ membershipId: string }> }
 ) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx || !isOwnerOrAdmin(ctx.membershipRole)) {
+  if (!ctx || !canManageMembers(ctx)) {
     return createStealth404Response();
+  }
+  if (!ctx.planEntitlements.memberManageAllowed) {
+    return NextResponse.json(
+      { error: "メンバーの追加と削除はベーシック以上のプランで利用できます。" },
+      { status: 403 }
+    );
   }
 
   const { membershipId } = await context.params;
@@ -141,6 +165,16 @@ export async function DELETE(
   await prisma.membership.update({
     where: { id: target.id },
     data: { status: "REVOKED" },
+  });
+
+  await appendTenantAuditLog(ctx.tenant.id, {
+    actorUserId: ctx.user.id,
+    actorEmail: ctx.user.email,
+    actorName: ctx.user.displayName,
+    action: "MEMBER_REMOVE",
+    targetType: "user",
+    targetId: target.userId,
+    summary: `メンバー（ID:${target.userId}）をワークスペースから削除`,
   });
 
   return NextResponse.json({ ok: true });

@@ -24,6 +24,11 @@ import { resolveProjectAccess } from "@/lib/projects-access";
 import { validateActiveInvitation } from "@/lib/invitations";
 import { verifyExternalApiRequest } from "@/lib/external-api-guard";
 import { mapMembershipRoleToTenantRole } from "@/lib/plans";
+import {
+  isSessionRevokedForUser,
+  isUserSuspendedInTenant,
+  resolveEffectiveAppRole,
+} from "@/lib/plan-entitlements";
 
 // 公開固定ルート（未ログインでもアクセス可能）
 const PUBLIC_EXACT_PATHS = new Set([
@@ -39,7 +44,7 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/icon.svg",
 ]);
 const PUBLIC_API_PATTERNS = [
-  /^\/api\/auth\/(google|logout|me)$/,
+  /^\/api\/auth\/(google|microsoft|logout|me)$/,
 ];
 
 // 会員エリア（有効なセッションクッキー＋DB有効ユーザー必須。未認可時は必ず 0バイト 404 を返す）
@@ -56,7 +61,8 @@ const MEMBER_API_PATTERNS = [
   /^\/api\/projects(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/tasks$/,
   /^\/api\/workspaces(\/(switch|claim-guest))?$/,
-  /^\/api\/admin\/(members|invitations)(\/[A-Za-z0-9_-]+)?$/,
+  /^\/api\/admin\/audit-logs$/,
+  /^\/api\/admin\/(members|invitations)(\/[A-Za-z0-9_-]+(\/(force-logout|suspend))?)?$/,
   /^\/api\/billing\/(checkout|portal|cancel|seats)$/,
   /^\/api\/models$/,
   /^\/api\/models\/[A-Za-z0-9_-]+$/,
@@ -414,6 +420,10 @@ export async function proxy(request: NextRequest) {
     if (!session) {
       return createStealth404Response();
     }
+    const sessionIssuedAt =
+      typeof session.iat === "number"
+        ? session.iat
+        : session.exp - 60 * 60 * 24 * 7;
 
     const [user, drawing] = await Promise.all([
       prisma.user.findUnique({
@@ -424,13 +434,30 @@ export async function proxy(request: NextRequest) {
           isSuspended: true,
           tenantId: true,
           tenantRole: true,
-          tenant: { select: { isActive: true } },
+          tenant: {
+            select: {
+              isActive: true,
+              planCode: true,
+              seatLimit: true,
+              quotaMaxDrawings: true,
+              featureFlags: true,
+            },
+          },
           memberships: {
             where: { tenantId: session.tenantId },
             select: {
               role: true,
               status: true,
-              tenant: { select: { id: true, isActive: true } },
+              tenant: {
+                select: {
+                  id: true,
+                  isActive: true,
+                  planCode: true,
+                  seatLimit: true,
+                  quotaMaxDrawings: true,
+                  featureFlags: true,
+                },
+              },
             },
             take: 1,
           },
@@ -474,10 +501,28 @@ export async function proxy(request: NextRequest) {
       return createStealth404Response();
     }
 
+    const effectiveTenant = activeMbr ? activeMbr.tenant : user.tenant;
+    if (
+      isUserSuspendedInTenant(effectiveTenant, user) ||
+      isSessionRevokedForUser(effectiveTenant, user.id, sessionIssuedAt)
+    ) {
+      return createStealth404Response();
+    }
+
     const effectiveTenantId = activeMbr ? activeMbr.tenant.id : user.tenantId;
-    const effectiveTenantRole = activeMbr
+    const baseTenantRole = activeMbr
       ? mapMembershipRoleToTenantRole(activeMbr.role)
       : user.tenantRole;
+    const effectiveAppRole = resolveEffectiveAppRole(effectiveTenant, {
+      id: user.id,
+      tenantRole: baseTenantRole,
+    });
+    // 管理専用（admin）は図面・3Dモデルの閲覧権限を一切持たない
+    if (effectiveAppRole === "admin") {
+      return createStealth404Response();
+    }
+    const effectiveTenantRole =
+      effectiveAppRole === "viewer" ? "CAD_USER" : baseTenantRole;
 
     if (drawing.tenantId !== effectiveTenantId) {
       // Cross-tenant access: REFERENCE requires live source; SYNCED survives source deletion
@@ -499,6 +544,7 @@ export async function proxy(request: NextRequest) {
       const access = resolveProjectAccess(drawing.project, {
         id: user.id,
         tenantRole: effectiveTenantRole,
+        appRole: effectiveAppRole,
       });
       if (!access.canView) {
         return createStealth404Response();
@@ -515,19 +561,44 @@ export async function proxy(request: NextRequest) {
     if (!session) {
       return createStealth404Response();
     }
+    const sessionIssuedAt =
+      typeof session.iat === "number"
+        ? session.iat
+        : session.exp - 60 * 60 * 24 * 7;
+
     const user = await prisma.user.findUnique({
       where: { id: session.userId },
       select: {
+        id: true,
         isActive: true,
         isSuspended: true,
         tenantId: true,
-        tenant: { select: { isActive: true, tenantType: true } },
+        tenantRole: true,
+        tenant: {
+          select: {
+            isActive: true,
+            tenantType: true,
+            planCode: true,
+            seatLimit: true,
+            quotaMaxDrawings: true,
+            featureFlags: true,
+          },
+        },
         memberships: {
           where: { tenantId: session.tenantId },
           select: {
             role: true,
             status: true,
-            tenant: { select: { isActive: true, tenantType: true } },
+            tenant: {
+              select: {
+                isActive: true,
+                tenantType: true,
+                planCode: true,
+                seatLimit: true,
+                quotaMaxDrawings: true,
+                featureFlags: true,
+              },
+            },
           },
           take: 1,
         },
@@ -537,26 +608,57 @@ export async function proxy(request: NextRequest) {
       return createStealth404Response();
     }
     const activeMbr = user.memberships[0];
-    let effectiveTenantType = user.tenant.tenantType;
+    let effectiveTenant = user.tenant;
     let effectiveMbrRole: "OWNER" | "ADMIN" | "MEMBER" = "OWNER";
+    let baseTenantRole = user.tenantRole;
     if (activeMbr) {
       if (activeMbr.status !== "ACTIVE" || !activeMbr.tenant.isActive) {
         return createStealth404Response();
       }
-      effectiveTenantType = activeMbr.tenant.tenantType;
+      effectiveTenant = activeMbr.tenant;
       effectiveMbrRole = activeMbr.role;
+      baseTenantRole = mapMembershipRoleToTenantRole(activeMbr.role);
     } else if (session.tenantId !== user.tenantId || !user.tenant.isActive) {
       return createStealth404Response();
     }
 
-    // 法人管理画面（`/admin`, `/api/admin/*`）は 法人テナントの OWNER / ADMIN のみ許可（MEMBER や個人プランは 0バイト 404）
+    if (
+      isUserSuspendedInTenant(effectiveTenant, user) ||
+      isSessionRevokedForUser(effectiveTenant, user.id, sessionIssuedAt)
+    ) {
+      return createStealth404Response();
+    }
+
+    const effectiveAppRole = resolveEffectiveAppRole(effectiveTenant, {
+      id: user.id,
+      tenantRole: baseTenantRole,
+    });
+
+    // 管理専用（admin）は図面・3Dモデル・タスクへのアクセス不可（0バイト 404）
+    const isDrawingOrModelPath =
+      path === "/projects" ||
+      path === "/clash-check" ||
+      path === "/tasks" ||
+      path.startsWith("/api/projects") ||
+      path.startsWith("/api/folders") ||
+      path.startsWith("/api/drawings") ||
+      path.startsWith("/api/models") ||
+      path === "/api/tasks" ||
+      path.startsWith("/api/sync/") ||
+      path.startsWith("/api/share/");
+    if (effectiveAppRole === "admin" && isDrawingOrModelPath) {
+      return createStealth404Response();
+    }
+
+    // 管理画面（`/admin`, `/api/admin/*`）は admin ロール、または OWNER / ADMIN のみ許可
     if (
       path === "/admin" ||
       path.startsWith("/api/admin/")
     ) {
       if (
-        effectiveTenantType !== "CORPORATE" ||
-        (effectiveMbrRole !== "OWNER" && effectiveMbrRole !== "ADMIN")
+        effectiveAppRole !== "admin" &&
+        effectiveMbrRole !== "OWNER" &&
+        effectiveMbrRole !== "ADMIN"
       ) {
         return createStealth404Response();
       }

@@ -8,7 +8,10 @@ import {
   LanguageThemeControls,
   useAppPreferences,
 } from "@/components/AppPreferencesProvider";
-import { signInWithGoogleMinimalScope } from "@/lib/firebase-client";
+import {
+  signInWithGoogleMinimalScope,
+  signInWithMicrosoftMinimalScope,
+} from "@/lib/firebase-client";
 
 export const GUEST_PROMOTION_STORAGE_KEY = "fitcad_guest_promotion_v1";
 
@@ -205,6 +208,49 @@ export function LoginClient({
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Googleログインに失敗しました"
+      );
+      setLoading(false);
+    }
+  };
+
+  const handleMicrosoftLogin = async () => {
+    setErrorMsg(null);
+    if (!firebaseReady) {
+      setErrorMsg(
+        "Firebase Web APIキー（NEXT_PUBLIC_FIREBASE_*）が未設定のためMicrosoft認証を起動できません。"
+      );
+      return;
+    }
+    setLoading(true);
+    try {
+      const idToken = await signInWithMicrosoftMinimalScope();
+      const res = await fetch("/api/auth/microsoft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idToken,
+          tenantCode: tenantCodeInput.trim() || undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        redirectTo?: string;
+        requiresWorkspaceSelection?: boolean;
+        workspaces?: WorkspaceSelectionItem[];
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(
+          data.error ||
+            "Microsoft（Entra ID）認証はチーム以上のプランでご利用いただけます。"
+        );
+      }
+      processLoginResponse(data);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Microsoft（Entra ID）ログインに失敗しました"
       );
       setLoading(false);
     }
@@ -448,6 +494,15 @@ export function LoginClient({
                 className="w-full rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-4 py-3 text-sm font-bold text-white shadow transition"
               >
                 {t("login.googleBtn")}
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                data-testid="login-microsoft-btn"
+                onClick={handleMicrosoftLogin}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 px-4 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-100 shadow-xs transition"
+              >
+                Microsoftアカウントでログイン（チーム以上）
               </button>
             </div>
 

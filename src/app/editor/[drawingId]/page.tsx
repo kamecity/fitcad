@@ -28,7 +28,7 @@ export default async function EditorPage(context: {
   searchParams: Promise<{ commentId?: string }>;
 }) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) {
+  if (!ctx || ctx.appRole === "admin") {
     notFound();
   }
 
@@ -39,10 +39,10 @@ export default async function EditorPage(context: {
     context.searchParams,
   ]);
 
-  const accessInfo = await resolveAuthenticatedDrawingAccess(
-    drawingId,
-    ctx.user
-  );
+  const accessInfo = await resolveAuthenticatedDrawingAccess(drawingId, {
+    ...ctx.user,
+    appRole: ctx.appRole,
+  });
   if (!accessInfo || !accessInfo.access.canView) {
     // 閲覧権限のないプロジェクト・他テナント図面への直接アクセスは 0バイト 404
     notFound();

@@ -1,5 +1,6 @@
 import type { TenantRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import type { AppMemberRole } from "@/lib/plan-entitlements";
 import {
   resolveTargetProjectWithAccess,
   type ResolvedProjectAccess,
@@ -49,8 +50,14 @@ export async function resolveAuthenticatedDrawingAccess(
     id: string;
     tenantId: string;
     tenantRole: TenantRole;
+    appRole?: AppMemberRole;
   }
 ): Promise<AuthenticatedDrawingAccess | null> {
+  // 管理専用（admin / ADMIN_ONLY）ロールは図面・3Dモデルの閲覧権限を持たない
+  if (user.appRole === "admin" || user.tenantRole === "ADMIN_ONLY") {
+    return null;
+  }
+
   const drawing = await prisma.drawing.findFirst({
     where: {
       id: drawingId,
@@ -77,10 +84,10 @@ export async function resolveAuthenticatedDrawingAccess(
       return null;
     }
     const canToggleProtect =
-      user.tenantRole === "ADMIN_AND_USER" ||
-      user.tenantRole === "ADMIN_ONLY" ||
-      drawing.createdByUserId === user.id ||
-      projInfo.access.canManageProject;
+      user.appRole !== "viewer" &&
+      (user.tenantRole === "ADMIN_AND_USER" ||
+        drawing.createdByUserId === user.id ||
+        projInfo.access.canManageProject);
     return {
       drawing,
       ownershipKind: drawing.sourceDrawingId ? "DUPLICATED" : "OWNER",

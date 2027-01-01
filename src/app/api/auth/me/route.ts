@@ -9,6 +9,7 @@ import {
   planShowsAds,
 } from "@/lib/quota";
 import { normalizeUserDeviceSettings } from "@/lib/device-settings";
+import { serializeClientPlanEntitlements } from "@/lib/plan-entitlements";
 
 export async function GET() {
   const ctx = await getAuthenticatedContext();
@@ -53,6 +54,7 @@ export async function GET() {
       commentAuthorName: ctx.commentAuthorName,
       tenantRole: ctx.user.tenantRole,
       membershipRole: ctx.membershipRole,
+      appRole: ctx.appRole,
       systemRole: ctx.user.systemRole,
       preferredLanguage: ctx.user.preferredLanguage,
       preferredTheme: ctx.user.preferredTheme,
@@ -61,12 +63,17 @@ export async function GET() {
         preferredTheme: ctx.user.preferredTheme,
         showCanvasGrid: ctx.user.showCanvasGrid,
       }),
-      hasCadAccess: hasCadLicenseRole(ctx.user.tenantRole),
+      hasCadAccess:
+        ctx.appRole !== "admin" &&
+        ctx.appRole !== "viewer" &&
+        hasCadLicenseRole(ctx.user.tenantRole),
       hasTenantAdminAccess:
+        ctx.appRole === "admin" ||
         ctx.membershipRole === "OWNER" ||
         ctx.membershipRole === "ADMIN" ||
         hasTenantAdminRole(ctx.user.tenantRole),
     },
+    planEntitlements: serializeClientPlanEntitlements(ctx.planEntitlements),
     tenant: {
       id: ctx.tenant.id,
       tenantCode: ctx.tenant.tenantCode,

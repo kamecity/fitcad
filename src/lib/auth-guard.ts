@@ -5,6 +5,14 @@ import { prisma } from "@/lib/prisma";
 import { formatAuthenticatedCommentAuthor } from "@/lib/comment-author";
 import { mapMembershipRoleToTenantRole } from "@/lib/plans";
 import {
+  isSessionRevokedForUser,
+  isUserSuspendedInTenant,
+  resolveEffectiveAppRole,
+  resolveEffectivePlanEntitlements,
+  type AppMemberRole,
+  type EffectivePlanEntitlements,
+} from "@/lib/plan-entitlements";
+import {
   DEVICE_COOKIE_NAME,
   SESSION_COOKIE_NAME,
   SYSADMIN_SESSION_COOKIE_NAME,
@@ -150,6 +158,8 @@ export interface AuthenticatedContext {
   user: NonNullable<Awaited<ReturnType<typeof prisma.user.findUnique>>>;
   tenant: NonNullable<Awaited<ReturnType<typeof prisma.tenant.findUnique>>>;
   membershipRole: MembershipRole;
+  appRole: AppMemberRole;
+  planEntitlements: EffectivePlanEntitlements;
   membershipCommentTitle: string;
   commentAuthorName: string;
 }
@@ -159,6 +169,11 @@ export async function getAuthenticatedContext(): Promise<AuthenticatedContext | 
   const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   const session = verifySessionToken(rawToken);
   if (!session) return null;
+
+  const sessionIssuedAt =
+    typeof session.iat === "number"
+      ? session.iat
+      : session.exp - 60 * 60 * 24 * 7;
 
   const user = await prisma.user.findUnique({
     where: { id: session.userId },
@@ -185,9 +200,25 @@ export async function getAuthenticatedContext(): Promise<AuthenticatedContext | 
     ) {
       return null;
     }
-    const effectiveTenantRole = mapMembershipRoleToTenantRole(
-      matchedMembership.role
-    );
+    const targetTenant = matchedMembership.tenant;
+    if (
+      isUserSuspendedInTenant(targetTenant, user) ||
+      isSessionRevokedForUser(targetTenant, user.id, sessionIssuedAt)
+    ) {
+      return null;
+    }
+    const baseRole = mapMembershipRoleToTenantRole(matchedMembership.role);
+    const appRole = resolveEffectiveAppRole(targetTenant, {
+      id: user.id,
+      tenantRole: baseRole,
+    });
+    const effectiveTenantRole =
+      appRole === "admin"
+        ? "ADMIN_ONLY"
+        : appRole === "viewer"
+          ? "CAD_USER"
+          : baseRole;
+    const planEntitlements = resolveEffectivePlanEntitlements(targetTenant);
     const { memberships: _m, tenant: _homeT, ...baseUser } = user;
     void _m;
     void _homeT;
@@ -196,16 +227,18 @@ export async function getAuthenticatedContext(): Promise<AuthenticatedContext | 
       session,
       user: {
         ...baseUser,
-        tenantId: matchedMembership.tenant.id,
+        tenantId: targetTenant.id,
         tenantRole: effectiveTenantRole,
       },
-      tenant: matchedMembership.tenant,
+      tenant: targetTenant,
       membershipRole: matchedMembership.role,
+      appRole,
+      planEntitlements,
       membershipCommentTitle: corpTitle,
       commentAuthorName: formatAuthenticatedCommentAuthor({
         displayName: baseUser.displayName,
-        tenantType: matchedMembership.tenant.tenantType,
-        tenantName: matchedMembership.tenant.name,
+        tenantType: targetTenant.tenantType,
+        tenantName: targetTenant.name,
         personalTitle: baseUser.personalTitle,
         corporateTitle: corpTitle,
       }),
@@ -218,16 +251,33 @@ export async function getAuthenticatedContext(): Promise<AuthenticatedContext | 
   }
   const { memberships: _m, tenant: homeTenant, ...baseUser } = user;
   void _m;
+  if (
+    isUserSuspendedInTenant(homeTenant, baseUser) ||
+    isSessionRevokedForUser(homeTenant, baseUser.id, sessionIssuedAt)
+  ) {
+    return null;
+  }
+  const appRole = resolveEffectiveAppRole(homeTenant, {
+    id: baseUser.id,
+    tenantRole: baseUser.tenantRole,
+  });
+  const planEntitlements = resolveEffectivePlanEntitlements(homeTenant);
+  const effectiveRole = appRole === "admin" ? "ADMIN_ONLY" : baseUser.tenantRole;
   return {
     session,
-    user: baseUser,
+    user: {
+      ...baseUser,
+      tenantRole: effectiveRole,
+    },
     tenant: homeTenant,
     membershipRole:
-      baseUser.tenantRole === "ADMIN_AND_USER"
+      effectiveRole === "ADMIN_AND_USER"
         ? "OWNER"
-        : baseUser.tenantRole === "ADMIN_ONLY"
+        : effectiveRole === "ADMIN_ONLY"
           ? "ADMIN"
           : "MEMBER",
+    appRole,
+    planEntitlements,
     membershipCommentTitle: "",
     commentAuthorName: formatAuthenticatedCommentAuthor({
       displayName: baseUser.displayName,

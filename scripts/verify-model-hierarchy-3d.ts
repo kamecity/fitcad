@@ -82,6 +82,17 @@ import {
   PUBLIC_SHOWCASE_PLANS,
 } from "../src/lib/plans";
 import {
+  calculateTenantFileLimit,
+  CANONICAL_PLAN_SPECS,
+  isSessionRevokedForUser,
+  isUserSuspendedInTenant,
+  resolveEffectiveAppRole,
+  resolveEffectivePlanEntitlements,
+  resolveUserAllocatedFileLimit,
+} from "../src/lib/plan-entitlements";
+import { evaluateFileCreationQuota, type EffectiveQuotaSummary } from "../src/lib/quota";
+import { resolveProjectAccess } from "../src/lib/projects-access";
+import {
   FONT_SIZE_OPTIONS,
   normalizeFontSizePercent,
 } from "../src/lib/font-size";
@@ -2120,9 +2131,9 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.equal(upperBoxes16Shifted[0].zMax, 2800);
 
   // 17. Project count limits & 3D offset 2D drawing sheets with guide lines
-  assert.equal(getMaxNonWorkProjectsForPlan("PERSONAL_FREE"), 1);
-  assert.equal(getMaxNonWorkProjectsForPlan("CORP_FREE"), 1);
-  assert.equal(getMaxNonWorkProjectsForPlan(undefined), 1);
+  assert.equal(getMaxNonWorkProjectsForPlan("PERSONAL_FREE"), 0);
+  assert.equal(getMaxNonWorkProjectsForPlan("CORP_FREE"), 0);
+  assert.equal(getMaxNonWorkProjectsForPlan(undefined), 0);
   assert.equal(getMaxNonWorkProjectsForPlan("CORP_MINI"), null);
   assert.equal(getMaxNonWorkProjectsForPlan("CORP_BASIC"), null);
   assert.equal(getMaxNonWorkProjectsForPlan("CORP_PRO"), null);
@@ -2527,13 +2538,20 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(cloudBuildSrc.includes("--memory=1Gi"), "Cloud Run memory must be upgraded to 1Gi");
 }
 
-// 21. Public showcase plan drawing/storage labels show 準備中 for paid plans
+// 21. Public showcase plans (Free / Personal / Basic / Team / Pro)
 {
   const byId = new Map(PUBLIC_SHOWCASE_PLANS.map((p) => [p.id, p]));
-  assert.equal(byId.get("trial")?.drawingsAndStorageLabel, "10図面 / 10MB");
-  assert.equal(byId.get("mini")?.drawingsAndStorageLabel, "準備中");
-  assert.equal(byId.get("basic")?.drawingsAndStorageLabel, "準備中");
-  assert.equal(byId.get("pro")?.drawingsAndStorageLabel, "準備中");
+  assert.equal(PUBLIC_SHOWCASE_PLANS.length, 5);
+  assert.equal(byId.get("free")?.priceDisplay, "無料");
+  assert.equal(byId.get("personal")?.priceDisplay, "準備中");
+  assert.equal(byId.get("basic")?.priceDisplay, "準備中");
+  assert.equal(byId.get("team")?.priceDisplay, "準備中");
+  assert.equal(byId.get("pro")?.priceDisplay, "準備中");
+  assert.equal(byId.get("free")?.initialTenantTotalLabel, "5件");
+  assert.equal(byId.get("personal")?.initialTenantTotalLabel, "30件");
+  assert.equal(byId.get("basic")?.initialTenantTotalLabel, "200件");
+  assert.equal(byId.get("team")?.initialTenantTotalLabel, "2,000件");
+  assert.equal(byId.get("pro")?.initialTenantTotalLabel, "9,000件");
 }
 
 // 22. Inline Text Formatting + Analytical 2D Drawing & Editing Solvers
@@ -3752,6 +3770,217 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     rightDownIdx > -1 && clearSnapDownIdx > rightDownIdx && clearSnapDownIdx < captureIdx,
     "Right-button mousedown must clear stale activeSnapRef immediately before beginRightDragSession"
   );
+}
+
+// 32. 5-Tier Plans, Combined 2D+3D Quotas, Role Isolation, Free Gates & Pricing Matrix
+{
+  // 32a. Initial tenant totals & formula: (editorSeats + extraQuotaUnits) * perEditorFileLimit (viewer does NOT add)
+  assert.equal(CANONICAL_PLAN_SPECS.free.initialTenantTotal, 5);
+  assert.equal(CANONICAL_PLAN_SPECS.personal.initialTenantTotal, 30);
+  assert.equal(CANONICAL_PLAN_SPECS.basic.initialTenantTotal, 200);
+  assert.equal(CANONICAL_PLAN_SPECS.team.initialTenantTotal, 2000);
+  assert.equal(CANONICAL_PLAN_SPECS.pro.initialTenantTotal, 9000);
+
+  const mkCfg = (
+    plan: "free" | "personal" | "basic" | "team" | "pro",
+    editorSeats: number,
+    viewerSeats: number,
+    extraQuotaUnits: number,
+    isUnlimitedOverride = false
+  ) => ({
+    plan,
+    editorSeats,
+    viewerSeats,
+    extraQuotaUnits,
+    isUnlimitedOverride,
+    memberRoles: {},
+    memberFileQuotas: {},
+    sessionRevokedAfter: {},
+    suspendedUserIds: {},
+    auditLogs: [],
+  });
+
+  assert.equal(calculateTenantFileLimit(mkCfg("free", 1, 0, 0)), 5);
+  assert.equal(calculateTenantFileLimit(mkCfg("personal", 1, 0, 0)), 30);
+  assert.equal(calculateTenantFileLimit(mkCfg("personal", 5, 2, 1)), 60); // editorSeats fixed to 1 + extra 1 => 2 * 30
+  assert.equal(calculateTenantFileLimit(mkCfg("basic", 2, 5, 0)), 200); // viewerSeats ignored
+  assert.equal(calculateTenantFileLimit(mkCfg("team", 10, 8, 2)), 2400); // (10 + 2) * 200
+  assert.equal(calculateTenantFileLimit(mkCfg("pro", 30, 10, 0)), 9000);
+  assert.equal(calculateTenantFileLimit(mkCfg("free", 1, 0, 0, true)), null); // internal unlimited override
+
+  // 32b. Combined 2D+3D quota blocking & Team+ per-user quota
+  const mkQuota = (overrides: Partial<EffectiveQuotaSummary>): EffectiveQuotaSummary => ({
+    systemMaxDrawings: 5,
+    systemMaxDbBytes: 1000,
+    tenantMaxDrawings: 5,
+    tenantMaxDbBytes: 1000,
+    tenantHasCustomOverride: false,
+    userEffectiveMaxDrawings: 5,
+    userEffectiveMaxDbBytes: 1000,
+    userAllocatedMaxDrawings: null,
+    userAllocatedMaxDbBytes: null,
+    tenantUsedDrawings: 0,
+    tenantUsedDrawings2d: 0,
+    tenantUsedModels3d: 0,
+    tenantUsedFiles: 0,
+    tenantMaxFiles: 5,
+    tenantUsedDbBytes: 0,
+    userUsedDrawings: 0,
+    userUsedDrawings2d: 0,
+    userUsedModels3d: 0,
+    userUsedFiles: 0,
+    userAllocatedMaxFiles: null,
+    userEffectiveMaxFiles: 5,
+    userUsedDbBytes: 0,
+    isUnlimitedOverride: false,
+    billableSeatCount: 1,
+    maxBillableSeats: 1,
+    storageLimitMb: 10,
+    modelLimit: 3,
+    clashCheckMonthlyLimit: 5,
+    clashCheckUsedCount: 0,
+    clashCheckMonth: "2027-01",
+    ...overrides,
+  });
+  assert.equal(
+    evaluateFileCreationQuota(mkQuota({ tenantUsedFiles: 4, tenantMaxFiles: 5 }), 1).allowed,
+    true
+  );
+  const blockedTenant = evaluateFileCreationQuota(
+    mkQuota({ tenantUsedDrawings2d: 3, tenantUsedModels3d: 2, tenantUsedFiles: 5, tenantMaxFiles: 5 }),
+    1
+  );
+  assert.equal(blockedTenant.allowed, false);
+  if (!blockedTenant.allowed) {
+    assert.equal(blockedTenant.reason, "tenant_limit");
+  }
+  const blockedUser = evaluateFileCreationQuota(
+    mkQuota({ tenantUsedFiles: 10, tenantMaxFiles: 2000, userUsedFiles: 50, userAllocatedMaxFiles: 50 }),
+    1
+  );
+  assert.equal(blockedUser.allowed, false);
+  if (!blockedUser.allowed) {
+    assert.equal(blockedUser.reason, "user_limit");
+  }
+  assert.equal(
+    evaluateFileCreationQuota(
+      mkQuota({ tenantUsedFiles: 99999, tenantMaxFiles: null, isUnlimitedOverride: true }),
+      10
+    ).allowed,
+    true
+  );
+
+  // Per-user quota ignored on Basic, enforced on Team+
+  assert.equal(
+    resolveUserAllocatedFileLimit(
+      { featureFlags: { planControl: mkCfg("basic", 2, 0, 0) } },
+      { id: "u1", allocatedMaxDrawings: 10 }
+    ),
+    null
+  );
+  assert.equal(
+    resolveUserAllocatedFileLimit(
+      { featureFlags: { planControl: { ...mkCfg("team", 10, 0, 0), memberFileQuotas: { u1: 15 } } } },
+      { id: "u1" }
+    ),
+    15
+  );
+
+  // 32c. Free / Personal / Basic / Team / Pro entitlements & admin/viewer isolation
+  const freeEnt = resolveEffectivePlanEntitlements({ featureFlags: { planControl: mkCfg("free", 1, 0, 0) } });
+  assert.equal(freeEnt.bulkExportAllowed, true);
+  assert.equal(freeEnt.singleShareAllowed, true);
+  assert.equal(freeEnt.multiLanguageAllowed, true);
+  assert.equal(freeEnt.foldersAllowed, false);
+  assert.equal(freeEnt.memberManageAllowed, false);
+  assert.equal(freeEnt.viewerAllowed, false);
+  assert.equal(freeEnt.adminOnlyMax, 0);
+  assert.equal(freeEnt.forceLogoutFreezeAllowed, false);
+  assert.equal(freeEnt.microsoftAuthAllowed, false);
+  assert.equal(freeEnt.auditLogAllowed, false);
+
+  const personalEnt = resolveEffectivePlanEntitlements({ featureFlags: { planControl: mkCfg("personal", 1, 0, 0) } });
+  assert.equal(personalEnt.foldersAllowed, true);
+  assert.equal(personalEnt.extraQuotaAllowed, true);
+  assert.equal(personalEnt.memberManageAllowed, false);
+
+  const basicEnt = resolveEffectivePlanEntitlements({ featureFlags: { planControl: mkCfg("basic", 2, 0, 0) } });
+  assert.equal(basicEnt.memberManageAllowed, true);
+  assert.equal(basicEnt.viewerAllowed, true);
+  assert.equal(basicEnt.adminOnlyMax, 0);
+  assert.equal(basicEnt.forceLogoutFreezeAllowed, false);
+
+  const teamEnt = resolveEffectivePlanEntitlements({ featureFlags: { planControl: mkCfg("team", 10, 0, 0) } });
+  assert.equal(teamEnt.adminOnlyMax, 1);
+  assert.equal(teamEnt.perUserQuotaAllowed, true);
+  assert.equal(teamEnt.forceLogoutFreezeAllowed, true);
+  assert.equal(teamEnt.microsoftAuthAllowed, true);
+  assert.equal(teamEnt.auditLogAllowed, false);
+
+  const proEnt = resolveEffectivePlanEntitlements({ featureFlags: { planControl: mkCfg("pro", 30, 0, 0) } });
+  assert.equal(proEnt.adminOnlyMax, null);
+  assert.equal(proEnt.auditLogAllowed, true);
+
+  // Admin-only strictly blocked from drawings & 3D
+  const adminAccess = resolveProjectAccess(
+    { isDefaultWork: true, members: [] },
+    { id: "admin-u", tenantRole: "ADMIN_ONLY", appRole: "admin" }
+  );
+  assert.equal(adminAccess.canView, false);
+  assert.equal(adminAccess.canEditCad, false);
+  assert.equal(adminAccess.effectiveRole, "NONE");
+
+  // Viewer read-only (can view & comment, cannot edit)
+  const viewerAccess = resolveProjectAccess(
+    { isDefaultWork: true, members: [] },
+    { id: "viewer-u", tenantRole: "CAD_USER", appRole: "viewer" }
+  );
+  assert.equal(viewerAccess.canView, true);
+  assert.equal(viewerAccess.canComment, true);
+  assert.equal(viewerAccess.canEditCad, false);
+
+  // Session revocation & suspension checks
+  const revTenant = {
+    featureFlags: {
+      planControl: {
+        ...mkCfg("team", 10, 0, 0),
+        sessionRevokedAfter: { u1: 2000 },
+        suspendedUserIds: { u2: true },
+        memberRoles: { u3: "admin" as const },
+      },
+    },
+  };
+  assert.equal(isSessionRevokedForUser(revTenant, "u1", 1999), true);
+  assert.equal(isSessionRevokedForUser(revTenant, "u1", 2000), false);
+  assert.equal(isUserSuspendedInTenant(revTenant, { id: "u2" }), true);
+  assert.equal(isUserSuspendedInTenant(revTenant, { id: "u1" }), false);
+  assert.equal(resolveEffectiveAppRole(revTenant, { id: "u3" }), "admin");
+
+  // 32d. Public pricing page & proxy guard assertions
+  const proShowcase = PUBLIC_SHOWCASE_PLANS.find((p) => p.id === "pro");
+  assert.equal(proShowcase?.invoicePaymentLabel, "準備中（年額一括で対応予定）");
+  const pricingSrc = fs.readFileSync(
+    path.join(process.cwd(), "src/app/(public)/pricing/page.tsx"),
+    "utf8"
+  );
+  assert.ok(pricingSrc.includes("p.invoicePaymentLabel"));
+  assert.ok(pricingSrc.includes("メンバー追加と削除"));
+  assert.ok(pricingSrc.includes("強制ログアウトと一時停止（凍結）"));
+  assert.ok(pricingSrc.includes("Microsoft認証（Entra ID）"));
+  assert.ok(pricingSrc.includes("監査ログ"));
+  assert.ok(pricingSrc.includes("フォルダとプロジェクト管理"));
+  assert.ok(pricingSrc.includes("単体共有（リンクとQR）"));
+  assert.ok(pricingSrc.includes("一括エクスポート"));
+  assert.ok(pricingSrc.includes("多言語対応（9言語）"));
+  assert.ok(pricingSrc.includes("ファイル一覧（2Dと3D統合）"));
+
+  const proxySrc32 = fs.readFileSync(
+    path.join(process.cwd(), "src/proxy.ts"),
+    "utf8"
+  );
+  assert.ok(proxySrc32.includes('effectiveAppRole === "admin"'));
+  assert.ok(proxySrc32.includes("isSessionRevokedForUser"));
+  assert.ok(proxySrc32.includes("isUserSuspendedInTenant"));
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

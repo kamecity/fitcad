@@ -20,6 +20,10 @@ import {
   type SupportedLanguage,
 } from "@/i18n/dictionaries";
 import type { EffectiveQuotaSummary } from "@/lib/quota";
+import type {
+  AppMemberRole,
+  ClientPlanEntitlements,
+} from "@/lib/plan-entitlements";
 import {
   getPublicPlanPriceDisplay,
   getTenantFacingPlanDisplay,
@@ -61,6 +65,8 @@ const PERSONAL_PLAN_CODES = (
 export function SettingsClient({
   navUser,
   membershipRole,
+  appRole = "editor",
+  planEntitlements,
   profile,
   corporateMemberships = [],
   tenant,
@@ -68,6 +74,8 @@ export function SettingsClient({
 }: {
   navUser: NavUserSummary;
   membershipRole: "OWNER" | "ADMIN" | "MEMBER";
+  appRole?: AppMemberRole;
+  planEntitlements?: ClientPlanEntitlements;
   profile: {
     id: string;
     displayName: string;
@@ -153,7 +161,15 @@ export function SettingsClient({
   const tenantPlanView = getTenantFacingPlanDisplay(tenant.planCode);
   const isPersonal = tenant.tenantType === "PERSONAL";
   const canManageContract =
-    membershipRole === "OWNER" || membershipRole === "ADMIN";
+    appRole === "admin" ||
+    membershipRole === "OWNER" ||
+    membershipRole === "ADMIN";
+  const canManageMembers =
+    canManageContract ||
+    Boolean(planEntitlements?.memberManageAllowed && appRole === "editor");
+  const memberManageAllowed = planEntitlements
+    ? planEntitlements.memberManageAllowed
+    : true;
   const isCorpAdmin =
     tenant.tenantType === "CORPORATE" && canManageContract;
 
@@ -181,7 +197,7 @@ export function SettingsClient({
   const [memberError, setMemberError] = useState<string | null>(null);
 
   const loadMembers = useCallback(async () => {
-    if (!canManageContract) return;
+    if (!canManageMembers) return;
     setMemberLoading(true);
     try {
       const res = await fetch("/api/settings/members");
@@ -199,10 +215,10 @@ export function SettingsClient({
     } finally {
       setMemberLoading(false);
     }
-  }, [canManageContract]);
+  }, [canManageMembers]);
 
   useEffect(() => {
-    if (!canManageContract) return;
+    if (!canManageMembers) return;
     let active = true;
     void fetch("/api/settings/members")
       .then(async (res) => {
@@ -223,7 +239,7 @@ export function SettingsClient({
     return () => {
       active = false;
     };
-  }, [canManageContract, tenant.id]);
+  }, [canManageMembers, tenant.id]);
 
   const activeOwnerCount = members.filter(
     (m) => m.role === "OWNER" && m.status === "ACTIVE"
@@ -698,8 +714,8 @@ export function SettingsClient({
           </section>
         )}
 
-        {/* User Management Section (OWNER / ADMIN only; completely hidden from MEMBER) */}
-        {canManageContract && (
+        {/* User Management Section (OWNER / ADMIN, or Basic+ editor) */}
+        {canManageMembers && (
           <section
             data-testid="settings-user-management-section"
             className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5"
@@ -725,6 +741,12 @@ export function SettingsClient({
                 利用中 {memberActiveCount} / {memberSeatLimit ?? "-"} 名
               </span>
             </div>
+
+            {!memberManageAllowed && (
+              <div className="rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                メンバーの追加と削除はベーシック以上のプランで利用できます。
+              </div>
+            )}
 
             {memberError && (
               <div className="rounded-lg border border-rose-300 bg-rose-50 dark:bg-rose-950/60 dark:border-rose-800 px-3 py-2 text-xs text-rose-700 dark:text-rose-300 font-medium">

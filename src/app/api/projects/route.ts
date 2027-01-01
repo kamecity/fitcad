@@ -10,15 +10,17 @@ import {
 } from "@/lib/projects-access";
 import { isExternalApiEnabledForTenant } from "@/lib/external-api-guard";
 import { getMaxNonWorkProjectsForPlan } from "@/lib/plans";
+import { serializeClientPlanEntitlements } from "@/lib/plan-entitlements";
+import { computeModelSetMetrics } from "@/lib/model-set-helper";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function GET() {
   const ctx = await getAuthenticatedContext();
-  if (!ctx) return createStealth404Response();
+  if (!ctx || ctx.appRole === "admin") return createStealth404Response();
 
   const workProject = await ensureTenantWorkProject(ctx.tenant.id);
 
-  const [projectsRaw, foldersRaw, drawingsRaw, sharedCollabsRaw, tenantUsers, quota, externalApiEnabled] =
+  const [projectsRaw, foldersRaw, drawingsRaw, modelSetsRaw, sharedCollabsRaw, tenantUsers, quota, externalApiEnabled] =
     await Promise.all([
       prisma.project.findMany({
         where: { tenantId: ctx.tenant.id, deletedAt: null },
@@ -55,6 +57,18 @@ export async function GET() {
             select: {
               revisions: true,
               shareLinks: true,
+              comments: { where: { status: { in: ["OPEN", "ANSWERED"] } } },
+            },
+          },
+        },
+        orderBy: { updatedAt: "desc" },
+      }),
+      prisma.modelSet.findMany({
+        where: { tenantId: ctx.tenant.id, deletedAt: null },
+        include: {
+          createdBy: { select: { displayName: true } },
+          _count: {
+            select: {
               comments: { where: { status: { in: ["OPEN", "ANSWERED"] } } },
             },
           },
@@ -119,7 +133,10 @@ export async function GET() {
 
   const projects = projectsRaw
     .map((p) => {
-      const access = resolveProjectAccess(p, ctx.user);
+      const access = resolveProjectAccess(p, {
+        ...ctx.user,
+        appRole: ctx.appRole,
+      });
       projectAccessMap.set(p.id, access);
       if (!access.canView) return null;
       accessibleProjectIds.add(p.id);
@@ -238,11 +255,52 @@ export async function GET() {
     };
   });
 
+  const catalogForMetrics = drawingsRaw.map((d) => ({
+    id: d.id,
+    projectId: d.projectId,
+    folderId: d.folderId,
+    partCount: 0,
+  }));
+
+  const models = modelSetsRaw
+    .filter((m) =>
+      accessibleProjectIds.has(m.projectId || workProject.id)
+    )
+    .map((m) => {
+      const pid = m.projectId || workProject.id;
+      const pAccess = projectAccessMap.get(pid);
+      const metrics = computeModelSetMetrics(m, catalogForMetrics);
+      return {
+        id: m.id,
+        projectId: pid,
+        folderId: m.folderId,
+        name: m.name,
+        drawingCount: metrics.drawingCount,
+        partCount: metrics.partCount,
+        clashCount: metrics.clashCount,
+        isProtected: m.isProtected,
+        shareToken: m.shareToken,
+        shareActive: m.shareActive,
+        authorName: m.createdBy.displayName,
+        openCommentCount: m._count.comments,
+        canEditCad:
+          ctx.appRole !== "viewer" &&
+          Boolean(pAccess?.canEditCad ?? hasCadLicenseRole(ctx.user.tenantRole)),
+        updatedAt: m.updatedAt,
+      };
+    });
+
   const nonWorkProjectCount = projectsRaw.filter((p) => !p.isDefaultWork).length;
-  const maxNonWorkProjects = getMaxNonWorkProjectsForPlan(ctx.tenant.planCode);
+  const maxNonWorkProjects = getMaxNonWorkProjectsForPlan(
+    ctx.tenant.planCode,
+    ctx.tenant
+  );
 
   return NextResponse.json({
-    hasCadAccess: hasCadLicenseRole(ctx.user.tenantRole),
+    hasCadAccess:
+      ctx.appRole !== "viewer" && hasCadLicenseRole(ctx.user.tenantRole),
+    appRole: ctx.appRole,
+    planEntitlements: serializeClientPlanEntitlements(ctx.planEntitlements),
     externalApiEnabled,
     workProjectId: workProject.id,
     nonWorkProjectCount,
@@ -254,6 +312,7 @@ export async function GET() {
     projects,
     folders,
     drawings: [...ownDrawings, ...sharedDrawings],
+    models,
     sharedWithMeCount: sharedDrawings.length,
     tenantUsers,
     quota,
@@ -262,8 +321,23 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
-  if (!ctx || !hasCadLicenseRole(ctx.user.tenantRole)) {
+  if (!ctx || ctx.appRole === "admin" || !hasCadLicenseRole(ctx.user.tenantRole)) {
     return createStealth404Response();
+  }
+  if (ctx.appRole === "viewer") {
+    return NextResponse.json(
+      { error: "閲覧ユーザーはプロジェクトを作成できません。" },
+      { status: 403 }
+    );
+  }
+  if (!ctx.planEntitlements.foldersAllowed) {
+    return NextResponse.json(
+      {
+        error: "フォルダとプロジェクト管理はパーソナル以上のプランで利用できます。",
+        code: "PLAN_FOLDERS_RESTRICTED",
+      },
+      { status: 403 }
+    );
   }
 
   await ensureTenantWorkProject(ctx.tenant.id);
