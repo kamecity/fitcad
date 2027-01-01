@@ -4517,3 +4517,42 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 86. 5プラン権限制御・2D/3Dファイル一覧統合・Firebase管理制御・機能比較ページ更新（2027-01-01）
+
+### デプロイ情報
+- 実装コミット: `70b6ba2`（`main`）
+- Cloud Build: `8bf7de63-1986-4ffe-8274-c34fdf15b47a`（`asia-northeast1` / `SUCCESS` / `2027-01-01T13:08:24Z` → `13:13:11Z`）
+- Cloud Run リビジョン: `fitcad-00057-q9j`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション / 環境変数追加: なし（既存 `Tenant.featureFlags.planControl` JSON 格納によりゼロマイグレーション互換を維持）
+
+### 1. 主な実装内容
+1. **5プラン定義とクオータエンジン（`src/lib/plan-entitlements.ts`・`src/lib/plans.ts`・`src/lib/quota.ts`）**:
+   - `free`（1名 / 5件 / 合計5件）・`personal`（1名固定 / 30件 / 合計30件）・`basic`（2名 / 100件 / 合計200件）・`team`（10名 / 200件 / 合計2,000件）・`pro`（30名 / 300件 / 合計9,000件）を定義。
+   - 合計上限計算式 `(editorSeats + extraQuotaUnits) × perEditorFileLimit` を実装（`viewerSeats` は上限枠を加算しない）。
+   - 自社利用テナント（大井建設等）向けの `isUnlimitedOverride`（制限免除）フラグを実装し、`/sysadmin` の上限設定モーダルから切替可能に整備。
+   - 2D図面（`Drawing`）と3Dモデル（`ModelSet`）を **1件=1カウント** で合算集計し、`evaluateFileCreationQuota` によりテナント合計枠および `team` 以上の個別クオータ（デフォルト共有・無制限）を超過した作成・取込・複製をブロック。
+2. **ファイル一覧の統合（`src/app/projects/ProjectsClient.tsx`・`src/i18n/dictionaries.ts`）**:
+   - 全9言語のUI名称を「図面一覧」→「ファイル一覧」へ統一（`verify:i18n` 55キー同期済）。
+   - 2D図面と3Dモデルを同一テーブルに表示し、種別バッジ／アイコン（`2D図面` / `3Dモデル`）、絞り込みタブ（`すべて` / `2D図面` / `3Dモデル`）、3Dモデルの単体共有（リンク・QR）と削除操作を追加。
+   - 一括エクスポート・単体共有（リンクとQR）・9言語対応は `free` を含む全プラン開放を維持し、フォルダ・プロジェクト管理は `personal` 以上限定（UI表示制御＋API 403ブロック）。
+3. **ロール分離・Firebase Auth 管理機能（`src/lib/firebase-admin.ts`・`src/lib/auth-guard.ts`・`src/proxy.ts`・各管理/認証API）**:
+   - `editor`（作成・編集・削除）・`viewer`（閲覧・コメント・既存3D操作可／編集・枠加算不可）・`admin`（管理専用：契約・権限・クオータ割当のみ可、**図面・3Dモデル・タスクへのアクセスは proxy/page/API で0バイト HTTP 404 完全遮断**）を徹底。
+   - `basic` 以上: 編集ユーザーによるメンバー追加・削除を許可（`src/app/api/settings/members/**`・`SettingsClient.tsx`）。
+   - `team` 以上: `firebase-admin` SDK `revokeRefreshTokens`＋DBセッション発行時刻 `iat` 失効判定による **強制ログアウト**、データ保持のままログインを遮断する **一時停止（凍結）**、および **Microsoft（Entra ID）認証**（`/api/auth/microsoft`・`signInWithMicrosoftMinimalScope`）を有効化。
+   - `pro` 以上: **監査ログ**（`/api/admin/audit-logs`・`AdminClient.tsx` 監査ログ一覧）を有効化。
+4. **公開機能比較ページ（`src/app/(public)/pricing/page.tsx`・`src/app/(public)/page.tsx`）**:
+   - 5プラン構成（`Free`＝「無料」、`Personal`/`Basic`/`Team`/`Pro`＝「準備中」、`Pro` 請求書払い＝「準備中（年額一括で対応予定）」）へ更新し、必須比較項目（「メンバー追加と削除」「強制ログアウトと一時停止（凍結）」の別行表記を含む）を全反映。
+
+### 2. 検証結果
+- `npx next typegen` / `npm run generate:manual`（`sig=a99abeb0a9b3`） / `npm run verify:i18n`（全9言語 55キー同期）: PASS
+- `npx tsc --noEmit` / `npm run lint`（0エラー / 0警告）: PASS
+- `npm run verify:jww`: PASS（サンプル15件 22,564要素）
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 17/21更新＋Section 32 5プラン・合算クオータ・個別上限・admin遮断・Free制限・価格比較表検証）
+- `npm run build`: PASS（Next.js 16.5.0 Turbopack 全75ページ生成・`firebase-admin` 外部化成功）
+- 本番疎通確認（`fitcad-00057-q9j`）:
+  - `https://fitcad.app/` → HTTP `200`（`59721` bytes）
+  - `https://fitcad.app/pricing` → HTTP `200`（`146219` bytes / 全17キーワード一致確認）
+  - `/nonexistent-verify-86`・`/projects`・`/api/admin/audit-logs` → HTTP `404`（`Content-Length: 0`、`cache-control: no-store`、`x-robots-tag: noindex, nofollow, noarchive`）
