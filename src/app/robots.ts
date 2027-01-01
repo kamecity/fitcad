@@ -10,6 +10,7 @@ export default function robots(): MetadataRoute.Robots {
         disallow: [
           "/partner",
           "/partner/",
+          "/inquiry/",
           "/sysadmin",
           "/sysadmin/",
           "/api/",

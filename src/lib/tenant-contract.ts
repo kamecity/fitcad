@@ -133,8 +133,12 @@ export function resolveStandardMonthlyYen(
       return 300;
     case "CORP_BASIC":
       return getPlanDefinition("CORP_BASIC").monthlyPriceYen || 0;
+    case "CORP_STANDARD":
+      return getPlanDefinition("CORP_STANDARD").monthlyPriceYen || 0;
     case "CORP_PRO":
       return getPlanDefinition("CORP_PRO").monthlyPriceYen || 0;
+    case "PERSONAL_MAX":
+      return getPlanDefinition("PERSONAL_MAX").monthlyPriceYen || 0;
   }
 }
 

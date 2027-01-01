@@ -17,6 +17,7 @@ import {
   type PaperSize,
 } from "@/lib/cad/types";
 import { resolveTargetProjectWithAccess } from "@/lib/projects-access";
+import { appendTenantAuditLog } from "@/lib/plan-entitlements";
 import { createStealth404Response } from "@/lib/stealth-404";
 import {
   isValidDiscipline,
@@ -667,6 +668,16 @@ export async function DELETE(
   for (const uid of affectedUsers) {
     await recalculateTenantAndUserUsage(ctx.tenant.id, uid);
   }
+
+  await appendTenantAuditLog(ctx.tenant.id, {
+    actorUserId: ctx.user.id,
+    actorEmail: ctx.user.email,
+    actorName: ctx.user.displayName,
+    action: "DRAWING_DELETE",
+    targetType: "drawing",
+    targetId: drawing.id,
+    summary: `2D図面「${drawing.title}」を削除`,
+  });
 
   return NextResponse.json({ ok: true });
 }

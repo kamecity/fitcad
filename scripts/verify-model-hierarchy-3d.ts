@@ -110,6 +110,21 @@ import { cadDocumentHasImageEntities } from "../src/lib/cad/types";
 import robotsConfig from "../src/app/robots";
 import sitemapConfig from "../src/app/sitemap";
 import {
+  buildCustomerReplyNotificationEmail,
+  sanitizeInquiryForCustomer,
+} from "../src/lib/inquiry-store";
+import { isPotentialAutoReplyOrLoop } from "../src/lib/mailer";
+import {
+  getSysadminPlanLabel,
+  normalizeSysadminPlanCode,
+  SYSADMIN_PLAN_OPTIONS,
+} from "../src/lib/sysadmin-plans";
+import {
+  classifyAuditLogCategory,
+  filterAuditLogs,
+  formatAuditLogsCsv,
+} from "../src/lib/audit-log-export";
+import {
   calculateTenantFileLimit,
   CANONICAL_PLAN_SPECS,
   isSessionRevokedForUser,
@@ -4455,7 +4470,7 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
         wholesaleRates: {
           mode: "per_plan",
           uniformRatePct: 70,
-          planRatesPct: { free: 0, personal: 75, basic: 70, team: 65, pro: 60 },
+          planRatesPct: { free: 0, personal: 75, basic: 70, team: 65, pro: 60, enterprise: 55 },
         },
       },
       "pro"
@@ -4538,6 +4553,175 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
       `${pubFile} must never link to /partner`
     );
   }
+}
+
+// 36. Inquiry forwarding/loop guard & customer email hiding, sysadmin 6 plans + zero クォータ wording, and Pro audit log retention/export
+{
+  // 36a. Customer notification email hides reply body & operator real email
+  const notif = buildCustomerReplyNotificationEmail({
+    threadUrl: "https://fitcad.app/inquiry/tok_1234567890abcdef123456",
+    expiresAt: "2027-02-01T00:00:00.000Z",
+    subject: "導入について",
+  });
+  assert.ok(notif.subject.includes("返信を記載しました"));
+  assert.ok(notif.text.includes("https://fitcad.app/inquiry/tok_1234567890abcdef123456"));
+  assert.equal(notif.text.includes("SECRET_ANSWER_BODY"), false);
+  assert.equal(notif.text.includes("ryosuke.kamei@gmail.com"), false);
+
+  // 36b. Customer thread sanitization omits internal fields
+  const sanitized = sanitizeInquiryForCustomer(
+    {
+      subject: "導入について",
+      category: "CORPORATE",
+      status: "IN_PROGRESS",
+      createdAt: "2027-01-01T00:00:00.000Z",
+      body: "質問本文",
+      replies: [
+        {
+          id: "r1",
+          subject: "Re: 導入について",
+          body: "回答本文",
+          sentByEmail: "ryosuke.kamei@gmail.com",
+          deliveryStatus: "SENT",
+          sentAt: "2027-01-01T01:00:00.000Z",
+        },
+        {
+          id: "r2",
+          subject: "お客様からの追加連絡",
+          body: "追加質問",
+          sentByEmail: "CUSTOMER",
+          deliveryStatus: "CUSTOMER_POST",
+          sentAt: "2027-01-01T02:00:00.000Z",
+        },
+      ],
+    },
+    {
+      internalMemo: "社内極秘メモ",
+      threadToken: "tok_1234567890abcdef123456",
+      threadExpiresAt: "2027-02-01T00:00:00.000Z",
+      forwardLogs: [],
+    }
+  );
+  assert.equal("internalMemo" in sanitized, false);
+  assert.equal("forwardLogs" in sanitized, false);
+  assert.equal(sanitized.messages[0].senderRole, "support");
+  assert.equal(sanitized.messages[0].senderLabel, "FitCAD サポート");
+  assert.equal(JSON.stringify(sanitized).includes("ryosuke.kamei@gmail.com"), false);
+  assert.equal(sanitized.messages[1].senderRole, "customer");
+  assert.equal(sanitized.messages[1].senderLabel, "お客様");
+
+  // 36c. Auto-reply / forwarding loop detection
+  assert.equal(
+    isPotentialAutoReplyOrLoop("質問", "本文", "ops@example.com", "ops@example.com"),
+    true
+  );
+  assert.equal(
+    isPotentialAutoReplyOrLoop("[FitCAD-FORWARD] test", "body", "a@example.com", "b@example.com"),
+    true
+  );
+  assert.equal(
+    isPotentialAutoReplyOrLoop("自動応答: 不在です", "body", "a@example.com", "b@example.com"),
+    true
+  );
+  assert.equal(
+    isPotentialAutoReplyOrLoop("導入相談", "詳細希望", "customer@example.com", "ops@example.com"),
+    false
+  );
+
+  // 36d. /inquiry/ crawler defenses
+  const r36 = robotsConfig();
+  const rRule36 = Array.isArray(r36.rules) ? r36.rules[0] : r36.rules;
+  const dis36 = Array.isArray(rRule36.disallow) ? rRule36.disallow : [rRule36.disallow || ""];
+  assert.ok(dis36.includes("/inquiry/"));
+  const proxy36 = fs.readFileSync(path.join(process.cwd(), "src/proxy.ts"), "utf8");
+  assert.ok(proxy36.includes("inquiryPageMatch"));
+  assert.ok(proxy36.includes("isInquiryThreadExpired"));
+
+  // 36e. /sysadmin 6 plans & legacy mapping (Trial -> Free, Mini -> Personal, PERSONAL_MAX -> Enterprise)
+  assert.deepEqual(
+    SYSADMIN_PLAN_OPTIONS.map((o) => o.label),
+    ["Free", "Personal", "Basic", "Team", "Pro", "Enterprise"]
+  );
+  assert.equal(normalizeSysadminPlanCode("Trial"), "CORP_FREE");
+  assert.equal(normalizeSysadminPlanCode("PERSONAL_FREE"), "CORP_FREE");
+  assert.equal(getSysadminPlanLabel("Trial"), "Free");
+  assert.equal(normalizeSysadminPlanCode("Mini"), "CORP_MINI");
+  assert.equal(normalizeSysadminPlanCode("PERSONAL_MINI"), "CORP_MINI");
+  assert.equal(getSysadminPlanLabel("Mini"), "Personal");
+  assert.equal(normalizeSysadminPlanCode("CORP_STANDARD"), "CORP_STANDARD");
+  assert.equal(getSysadminPlanLabel("CORP_STANDARD"), "Team");
+  assert.equal(normalizeSysadminPlanCode("PERSONAL_MAX"), "PERSONAL_MAX");
+  assert.equal(getSysadminPlanLabel("PERSONAL_MAX"), "Enterprise");
+
+  // 36f. Zero remaining クォータ / クオータ wording across src/
+  const walk36 = (dir: string, out: string[] = []): string[] => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk36(p, out);
+      else if (/\.(ts|tsx)$/.test(entry.name)) out.push(p);
+    }
+    return out;
+  };
+  for (const file of walk36(path.join(process.cwd(), "src"))) {
+    const content = fs.readFileSync(file, "utf8");
+    assert.equal(
+      content.includes("クォータ") || content.includes("クオータ"),
+      false,
+      `Legacy クォータ/クオータ wording found in ${file}`
+    );
+  }
+
+  // 36g. Pro/Enterprise audit log retention, classification & CSV export
+  assert.equal(CANONICAL_PLAN_SPECS.pro.auditLogRetentionDays, 365);
+  assert.equal(CANONICAL_PLAN_SPECS.pro.auditLogExportAllowed, true);
+  assert.equal(CANONICAL_PLAN_SPECS.enterprise.auditLogRetentionDays, 1095);
+  assert.equal(CANONICAL_PLAN_SPECS.enterprise.auditLogExportAllowed, true);
+  assert.equal(classifyAuditLogCategory("AUTH_LOGIN"), "auth");
+  assert.equal(classifyAuditLogCategory("AUTH_LOGOUT"), "auth");
+  assert.equal(classifyAuditLogCategory("MEMBER_ADD"), "members");
+  assert.equal(classifyAuditLogCategory("MEMBER_FORCE_LOGOUT"), "security");
+  assert.equal(classifyAuditLogCategory("DRAWING_DELETE"), "files");
+  assert.equal(classifyAuditLogCategory("SHARE_LINK_ISSUE"), "files");
+
+  const sampleAudit = [
+    {
+      id: "a1",
+      timestamp: "2027-01-01T00:00:00.000Z",
+      actorUserId: "u1",
+      actorEmail: "a@example.com",
+      actorName: "太郎",
+      action: "AUTH_LOGIN",
+      targetType: "auth",
+      summary: "ログイン",
+    },
+    {
+      id: "a2",
+      timestamp: "2024-01-01T00:00:00.000Z",
+      actorUserId: "u1",
+      actorEmail: "a@example.com",
+      actorName: "太郎",
+      action: "DRAWING_DELETE",
+      targetType: "drawing",
+      summary: "古い削除",
+    },
+  ];
+  const filtered36 = filterAuditLogs(sampleAudit, {
+    retentionDays: 365,
+    category: "all",
+    now: new Date("2027-01-01T12:00:00.000Z"),
+  });
+  assert.equal(filtered36.length, 1);
+  assert.equal(filtered36[0].id, "a1");
+  const csv36 = formatAuditLogsCsv(filtered36);
+  assert.ok(csv36.startsWith("\uFEFF日時,"));
+  assert.ok(csv36.includes("AUTH_LOGIN"));
+
+  // Verify pricing page shows updated audit log note
+  const pricing36 = fs.readFileSync(
+    path.join(process.cwd(), "src/app/(public)/pricing/page.tsx"),
+    "utf8"
+  );
+  assert.ok(pricing36.includes("長期保持とCSV/JSON出力"));
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

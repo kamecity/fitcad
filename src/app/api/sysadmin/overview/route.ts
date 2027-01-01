@@ -8,6 +8,7 @@ import {
   getPlanMaxUsersConfig,
   hasCadLicenseRole,
   MB_BYTES,
+  PLAN_DEFAULTS_V2_CONFIG_ID,
   resolveLayer1PlanDefaults,
 } from "@/lib/quota";
 import {
@@ -38,10 +39,14 @@ export async function GET() {
 
   const currentMonth = getCurrentJstMonthKey();
 
-  const [sysConfig, planMaxUsers, tenants, memberships, billingRecords, ads, devices, partnerRegistry] =
+  const [sysConfig, planMaxUsers, v2DefaultsRow, tenants, memberships, billingRecords, ads, devices, partnerRegistry] =
     await Promise.all([
       getOrCreateSystemConfig(),
       getPlanMaxUsersConfig(),
+      prisma.systemConfig.findUnique({
+        where: { id: PLAN_DEFAULTS_V2_CONFIG_ID },
+        select: { legalNoticeJson: true },
+      }),
       prisma.tenant.findMany({
         include: {
           users: {
@@ -107,7 +112,15 @@ export async function GET() {
         Number(sysConfig.corporatePaidMaxDbBytes) / MB_BYTES
       ),
       defaultLanguage: sysConfig.defaultLanguage,
-      planDefaults: buildUnifiedPlanDefaultsFromConfigs(sysConfig, planMaxUsers),
+      planDefaults: buildUnifiedPlanDefaultsFromConfigs(
+        sysConfig,
+        planMaxUsers,
+        v2DefaultsRow?.legalNoticeJson &&
+          typeof v2DefaultsRow.legalNoticeJson === "object" &&
+          !Array.isArray(v2DefaultsRow.legalNoticeJson)
+          ? (v2DefaultsRow.legalNoticeJson as Record<string, { maxDrawings?: number; maxDbMb?: number; maxUsers?: number }>)
+          : undefined
+      ),
     },
     legalNotice: normalizeLegalNoticeConfig(sysConfig.legalNoticeJson),
     tenants: tenants.map((t) => {

@@ -68,7 +68,7 @@ const jaDict = {
   "projects.copyDrawing": "複製",
   "projects.qrShare": "QR共有",
   "projects.revisions": "版履歴",
-  "projects.quotaLabel": "利用クォータ状況",
+  "projects.quotaLabel": "利用上限状況",
   "editor.pcMode": "PCモード",
   "editor.tabletMode": "タブレットモード",
   "editor.autoMode": "自動判別",

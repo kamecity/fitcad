@@ -3,6 +3,12 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { isValidInquiryCategory } from "@/lib/inquiries";
+import {
+  ensureInquiryThreadMeta,
+  forwardInquiryNotification,
+  readInquiryMetaRegistry,
+  writeInquiryMetaRegistry,
+} from "@/lib/inquiry-store";
 
 const contactSchema = z.object({
   email: z.string().trim().email("有効なメールアドレスを入力してください").max(200),
@@ -42,9 +48,30 @@ export async function POST(request: NextRequest) {
     },
     select: {
       id: true,
+      email: true,
+      name: true,
+      companyName: true,
+      category: true,
+      subject: true,
+      body: true,
       createdAt: true,
     },
   });
+
+  try {
+    const registry = await readInquiryMetaRegistry();
+    ensureInquiryThreadMeta(registry, created.id);
+    if (registry.config.autoForwardEnabled && registry.config.forwardToEmail) {
+      await forwardInquiryNotification({
+        inquiry: created,
+        registry,
+        trigger: "AUTO",
+      });
+    }
+    await writeInquiryMetaRegistry(registry);
+  } catch (err) {
+    console.warn("[contact] inquiry meta/forward error:", err);
+  }
 
   return NextResponse.json({
     ok: true,

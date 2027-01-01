@@ -18,6 +18,41 @@ export interface SendEmailInput {
   subject: string;
   text: string;
   replyTo?: string;
+  fromOverride?: string;
+  headers?: Record<string, string>;
+}
+
+const LOOP_SUBJECT_OR_BODY_MARKERS = [
+  "[fitcad-forward]",
+  "auto-submitted",
+  "automatic reply",
+  "out of office",
+  "undeliverable",
+  "mail delivery subsystem",
+  "delivery status notification",
+  "自動応答",
+  "自動返信",
+  "配信不能",
+  "不在通知",
+];
+
+export function isPotentialAutoReplyOrLoop(
+  subject: string,
+  body: string,
+  senderEmail: string,
+  targetEmail: string
+): boolean {
+  const sEmail = senderEmail.trim().toLowerCase();
+  const tEmail = targetEmail.trim().toLowerCase();
+  if (!tEmail) return true;
+  if (sEmail && sEmail === tEmail) return true;
+  if (sEmail.startsWith("mailer-daemon@") || sEmail.startsWith("postmaster@")) {
+    return true;
+  }
+  const combined = `${subject}\n${body}`.toLowerCase();
+  return LOOP_SUBJECT_OR_BODY_MARKERS.some((marker) =>
+    combined.includes(marker)
+  );
 }
 
 export interface SendEmailResult {
@@ -73,9 +108,9 @@ export async function sendOutboundEmail(
 ): Promise<SendEmailResult> {
   const provider = resolveMailProvider();
   const fromAddress =
-    (process.env.MAIL_FROM || "").trim() ||
-    "FitCAD 運営事務局 <no-reply@fitcad.app>";
-  const replyTo = (input.replyTo || process.env.MAIL_REPLY_TO || "").trim();
+    (input.fromOverride || process.env.MAIL_FROM || "").trim() ||
+    "FitCAD サポート <no-reply@fitcad.app>";
+  const replyTo = (input.replyTo || "").trim();
 
   if (provider === "DISABLED") {
     return {
@@ -101,6 +136,7 @@ export async function sendOutboundEmail(
           subject: input.subject,
           text: input.text,
           ...(replyTo ? { reply_to: replyTo } : {}),
+          ...(input.headers ? { headers: input.headers } : {}),
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {
@@ -139,6 +175,7 @@ export async function sendOutboundEmail(
         personalizations: [{ to: [{ email: input.to }] }],
         from: fromObj,
         ...(replyTo ? { reply_to: { email: replyTo } } : {}),
+        ...(input.headers ? { headers: input.headers } : {}),
         subject: input.subject,
         content: [{ type: "text/plain", value: input.text }],
       }),

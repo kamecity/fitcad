@@ -14,6 +14,10 @@ import {
   type UnifiedPlanCode,
 } from "@/lib/sysadmin-plans";
 import {
+  deriveCanonicalPlanFromPlanCode,
+  mergePlanControlIntoFeatureFlags,
+} from "@/lib/plan-entitlements";
+import {
   isContractPriceIncrease,
   readTenantContractConfig,
   resolveEffectiveMonthlyYen,
@@ -214,12 +218,19 @@ export async function POST(
         })
       : {};
 
+  const updatedFlagsBase =
+    applyTiming === "immediate"
+      ? mergePlanControlIntoFeatureFlags(currentFlags, {
+          plan: deriveCanonicalPlanFromPlanCode(nextPlanCode),
+        })
+      : currentFlags;
+
   const updated = await prisma.tenant.update({
     where: { id: tenantId },
     data: {
       ...planBaseUpdate,
       featureFlags: {
-        ...currentFlags,
+        ...updatedFlagsBase,
         contractBilling: nextContractBilling,
       } as object,
       ...(memo

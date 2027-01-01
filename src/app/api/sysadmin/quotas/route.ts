@@ -7,24 +7,19 @@ import { createStealth404Response } from "@/lib/stealth-404";
 import {
   getOrCreateSystemConfig,
   MB_BYTES,
+  upsertPlanDefaultsV2Config,
   upsertPlanMaxUsersConfig,
 } from "@/lib/quota";
 import {
+  ALL_UNIFIED_PLAN_CODES,
   expandUnifiedPlanToPlanCodes,
   type UnifiedPlanCode,
 } from "@/lib/sysadmin-plans";
 
-const UNIFIED_CODES: UnifiedPlanCode[] = [
-  "CORP_FREE",
-  "CORP_MINI",
-  "CORP_BASIC",
-  "CORP_PRO",
-];
-
 function isUnifiedPlanCode(value: unknown): value is UnifiedPlanCode {
   return (
     typeof value === "string" &&
-    (UNIFIED_CODES as string[]).includes(value)
+    (ALL_UNIFIED_PLAN_CODES as string[]).includes(value)
   );
 }
 
@@ -171,11 +166,14 @@ export async function PATCH(request: NextRequest) {
           : {}),
       },
     });
+    await upsertPlanDefaultsV2Config(pd);
     await upsertPlanMaxUsersConfig({
       CORP_FREE: pd.CORP_FREE?.maxUsers,
       CORP_MINI: pd.CORP_MINI?.maxUsers,
       CORP_BASIC: pd.CORP_BASIC?.maxUsers,
+      CORP_STANDARD: pd.CORP_STANDARD?.maxUsers,
       CORP_PRO: pd.CORP_PRO?.maxUsers,
+      PERSONAL_MAX: pd.PERSONAL_MAX?.maxUsers,
     });
     return NextResponse.json({ ok: true });
   }

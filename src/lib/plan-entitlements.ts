@@ -2,7 +2,13 @@ import crypto from "node:crypto";
 import type { PlanCode } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 
-export type CanonicalPlanId = "free" | "personal" | "basic" | "team" | "pro";
+export type CanonicalPlanId =
+  | "free"
+  | "personal"
+  | "basic"
+  | "team"
+  | "pro"
+  | "enterprise";
 export type AppMemberRole = "editor" | "viewer" | "admin";
 
 export interface TenantAuditLogEntry {
@@ -52,6 +58,8 @@ export interface CanonicalPlanSpec {
   forceLogoutFreezeAllowed: boolean;
   microsoftAuthAllowed: boolean;
   auditLogAllowed: boolean;
+  auditLogRetentionDays: number;
+  auditLogExportAllowed: boolean;
   showsAds: boolean;
 }
 
@@ -61,6 +69,7 @@ export const CANONICAL_PLAN_IDS: CanonicalPlanId[] = [
   "basic",
   "team",
   "pro",
+  "enterprise",
 ];
 
 export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = {
@@ -83,6 +92,8 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     forceLogoutFreezeAllowed: false,
     microsoftAuthAllowed: false,
     auditLogAllowed: false,
+    auditLogRetentionDays: 0,
+    auditLogExportAllowed: false,
     showsAds: true,
   },
   personal: {
@@ -104,6 +115,8 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     forceLogoutFreezeAllowed: false,
     microsoftAuthAllowed: false,
     auditLogAllowed: false,
+    auditLogRetentionDays: 0,
+    auditLogExportAllowed: false,
     showsAds: false,
   },
   basic: {
@@ -125,6 +138,8 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     forceLogoutFreezeAllowed: false,
     microsoftAuthAllowed: false,
     auditLogAllowed: false,
+    auditLogRetentionDays: 0,
+    auditLogExportAllowed: false,
     showsAds: false,
   },
   team: {
@@ -146,6 +161,8 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     forceLogoutFreezeAllowed: true,
     microsoftAuthAllowed: true,
     auditLogAllowed: false,
+    auditLogRetentionDays: 0,
+    auditLogExportAllowed: false,
     showsAds: false,
   },
   pro: {
@@ -167,6 +184,31 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     forceLogoutFreezeAllowed: true,
     microsoftAuthAllowed: true,
     auditLogAllowed: true,
+    auditLogRetentionDays: 365,
+    auditLogExportAllowed: true,
+    showsAds: false,
+  },
+  enterprise: {
+    id: "enterprise",
+    label: "Enterprise",
+    kana: "エンタープライズ",
+    initialEditorSeats: 50,
+    fixedEditorSeats: false,
+    perEditorFileLimit: 500,
+    initialTenantTotal: 25000,
+    viewerAllowed: true,
+    adminOnlyMax: null,
+    perUserQuotaAllowed: true,
+    perProjectQuotaAllowed: true,
+    imageInsertAllowed: true,
+    extraQuotaAllowed: true,
+    foldersAllowed: true,
+    memberManageAllowed: true,
+    forceLogoutFreezeAllowed: true,
+    microsoftAuthAllowed: true,
+    auditLogAllowed: true,
+    auditLogRetentionDays: 1095,
+    auditLogExportAllowed: true,
     showsAds: false,
   },
 };
@@ -183,7 +225,8 @@ export function isCanonicalPlanId(val: unknown): val is CanonicalPlanId {
     val === "personal" ||
     val === "basic" ||
     val === "team" ||
-    val === "pro"
+    val === "pro" ||
+    val === "enterprise"
   );
 }
 
@@ -197,10 +240,14 @@ export function deriveCanonicalPlanFromPlanCode(
   switch (planCode) {
     case "PERSONAL_FREE":
     case "CORP_FREE":
+    case "trial":
+    case "Trial":
       return "free";
     case "PERSONAL_MINI":
     case "CORP_MINI":
     case "PERSONAL_ADFREE":
+    case "mini":
+    case "Mini":
       return "personal";
     case "PERSONAL_BASIC":
     case "CORP_BASIC":
@@ -209,8 +256,11 @@ export function deriveCanonicalPlanFromPlanCode(
       return "team";
     case "PERSONAL_PRO":
     case "CORP_PRO":
-    case "PERSONAL_MAX":
       return "pro";
+    case "PERSONAL_MAX":
+    case "enterprise":
+    case "Enterprise":
+      return "enterprise";
     default:
       return "free";
   }
@@ -230,6 +280,8 @@ export function mapCanonicalPlanToLegacyPlanCode(
       return "CORP_STANDARD";
     case "pro":
       return "CORP_PRO";
+    case "enterprise":
+      return "PERSONAL_MAX";
   }
 }
 
@@ -401,6 +453,8 @@ export interface EffectivePlanEntitlements {
   forceLogoutFreezeAllowed: boolean;
   microsoftAuthAllowed: boolean;
   auditLogAllowed: boolean;
+  auditLogRetentionDays: number;
+  auditLogExportAllowed: boolean;
   bulkExportAllowed: true;
   singleShareAllowed: true;
   multiLanguageAllowed: true;
@@ -429,6 +483,8 @@ export function resolveEffectivePlanEntitlements(
       forceLogoutFreezeAllowed: true,
       microsoftAuthAllowed: true,
       auditLogAllowed: true,
+      auditLogRetentionDays: 1095,
+      auditLogExportAllowed: true,
       bulkExportAllowed: true,
       singleShareAllowed: true,
       multiLanguageAllowed: true,
@@ -451,6 +507,8 @@ export function resolveEffectivePlanEntitlements(
     forceLogoutFreezeAllowed: spec.forceLogoutFreezeAllowed,
     microsoftAuthAllowed: spec.microsoftAuthAllowed,
     auditLogAllowed: spec.auditLogAllowed,
+    auditLogRetentionDays: spec.auditLogRetentionDays,
+    auditLogExportAllowed: spec.auditLogExportAllowed,
     bulkExportAllowed: true,
     singleShareAllowed: true,
     multiLanguageAllowed: true,
@@ -596,7 +654,13 @@ export async function appendTenantAuditLog(
       ...entry,
     };
 
-    const nextLogs = [record, ...ent.config.auditLogs].slice(0, 500);
+    const retentionDays = Math.max(1, ent.auditLogRetentionDays || 365);
+    const cutoffMs = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+    const retained = ent.config.auditLogs.filter((e) => {
+      const ts = new Date(e.timestamp).getTime();
+      return Number.isNaN(ts) || ts >= cutoffMs;
+    });
+    const nextLogs = [record, ...retained].slice(0, 2000);
     const nextFlags = mergePlanControlIntoFeatureFlags(tenant.featureFlags, {
       auditLogs: nextLogs,
     });
@@ -639,6 +703,8 @@ export function serializeClientPlanEntitlements(
     forceLogoutFreezeAllowed: ent.forceLogoutFreezeAllowed,
     microsoftAuthAllowed: ent.microsoftAuthAllowed,
     auditLogAllowed: ent.auditLogAllowed,
+    auditLogRetentionDays: ent.auditLogRetentionDays,
+    auditLogExportAllowed: ent.auditLogExportAllowed,
     bulkExportAllowed: true as const,
     singleShareAllowed: true as const,
     multiLanguageAllowed: true as const,

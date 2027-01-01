@@ -468,7 +468,7 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     defaultSeatLimit: 1,
     allowsBankTransferAnnual: false,
     stripePriceEnvKey: "STRIPE_PRICE_PERSONAL_ADFREE",
-    summary: "広告なし / クォータ（図面10枚・10MB）・干渉チェック月5回は無料枠と同一",
+    summary: "広告なし / 利用上限（図面10枚、10MB）と干渉チェック月5回は無料枠と同一",
   },
   PERSONAL_PRO: {
     code: "PERSONAL_PRO",
@@ -490,7 +490,7 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     defaultSeatLimit: 1,
     allowsBankTransferAnnual: false,
     stripePriceEnvKey: "STRIPE_PRICE_PERSONAL_PRO",
-    summary: "広告なし / 干渉チェック無制限 / 大クォータ（5,000枚・20GB）・QR共有フル利用",
+    summary: "広告なし / 干渉チェック無制限 / 大容量上限（5,000枚、20GB）とQR共有フル利用",
   },
   PERSONAL_MAX: {
     code: "PERSONAL_MAX",
@@ -512,7 +512,7 @@ export const PLAN_DEFINITIONS: Record<PlanCode, PlanDefinition> = {
     defaultSeatLimit: 1,
     allowsBankTransferAnnual: false,
     stripePriceEnvKey: "STRIPE_PRICE_PERSONAL_MAX",
-    summary: "広告なし / 干渉チェック無制限 / 大クォータ（5,000枚・20GB）・大量図面向け",
+    summary: "広告なし / 干渉チェック無制限 / 大容量上限（5,000枚、20GB）と大量図面向け",
   },
   CORP_FREE: {
     code: "CORP_FREE",

@@ -77,6 +77,7 @@ export const DEFAULT_PARTNER_WHOLESALE_RATES: PartnerWholesaleRates = {
     basic: 70,
     team: 65,
     pro: 60,
+    enterprise: 55,
   },
 };
 
@@ -125,6 +126,7 @@ export function sanitizeWholesaleRates(raw: unknown): PartnerWholesaleRates {
       basic: clampPct(pr.basic, uniformRatePct),
       team: clampPct(pr.team, uniformRatePct),
       pro: clampPct(pr.pro, uniformRatePct),
+      enterprise: clampPct(pr.enterprise, uniformRatePct),
     },
   };
 }

@@ -86,26 +86,49 @@ export async function getOrCreateSystemConfig(): Promise<SystemConfig> {
 }
 
 export const PLAN_MAX_USERS_CONFIG_ID = "plan_max_users";
+export const PLAN_DEFAULTS_V2_CONFIG_ID = "plan_defaults_v2";
 
 export async function getPlanMaxUsersConfig(): Promise<
   Record<UnifiedPlanCode, number>
 > {
-  const row = await prisma.systemConfig.findUnique({
-    where: { id: PLAN_MAX_USERS_CONFIG_ID },
-  });
-  if (!row) {
-    return {
-      CORP_FREE: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_FREE.maxUsers,
-      CORP_MINI: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_MINI.maxUsers,
-      CORP_BASIC: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_BASIC.maxUsers,
-      CORP_PRO: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_PRO.maxUsers,
-    };
-  }
+  const [row, v2Row] = await Promise.all([
+    prisma.systemConfig.findUnique({ where: { id: PLAN_MAX_USERS_CONFIG_ID } }),
+    prisma.systemConfig.findUnique({
+      where: { id: PLAN_DEFAULTS_V2_CONFIG_ID },
+      select: { legalNoticeJson: true },
+    }),
+  ]);
+  const v2 =
+    v2Row?.legalNoticeJson &&
+    typeof v2Row.legalNoticeJson === "object" &&
+    !Array.isArray(v2Row.legalNoticeJson)
+      ? (v2Row.legalNoticeJson as Record<string, { maxUsers?: number }>)
+      : {};
   return {
-    CORP_FREE: Math.max(1, row.personalFreeMaxDrawings || 2),
-    CORP_MINI: Math.max(1, row.corporateFreeMaxDrawings || 2),
-    CORP_BASIC: Math.max(1, row.personalPaidMaxDrawings || 2),
-    CORP_PRO: Math.max(1, row.corporatePaidMaxDrawings || 2),
+    CORP_FREE: Math.max(
+      1,
+      v2.CORP_FREE?.maxUsers || row?.personalFreeMaxDrawings || DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_FREE.maxUsers
+    ),
+    CORP_MINI: Math.max(
+      1,
+      v2.CORP_MINI?.maxUsers || row?.corporateFreeMaxDrawings || DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_MINI.maxUsers
+    ),
+    CORP_BASIC: Math.max(
+      1,
+      v2.CORP_BASIC?.maxUsers || row?.personalPaidMaxDrawings || DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_BASIC.maxUsers
+    ),
+    CORP_STANDARD: Math.max(
+      1,
+      v2.CORP_STANDARD?.maxUsers || DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_STANDARD.maxUsers
+    ),
+    CORP_PRO: Math.max(
+      1,
+      v2.CORP_PRO?.maxUsers || row?.corporatePaidMaxDrawings || DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_PRO.maxUsers
+    ),
+    PERSONAL_MAX: Math.max(
+      1,
+      v2.PERSONAL_MAX?.maxUsers || DEFAULT_UNIFIED_PLAN_QUOTAS.PERSONAL_MAX.maxUsers
+    ),
   };
 }
 
@@ -113,7 +136,7 @@ export async function upsertPlanMaxUsersConfig(
   maxUsers: Partial<Record<UnifiedPlanCode, number>>
 ): Promise<void> {
   const current = await getPlanMaxUsersConfig();
-  const next = {
+  const next: Record<UnifiedPlanCode, number> = {
     CORP_FREE:
       typeof maxUsers.CORP_FREE === "number" && maxUsers.CORP_FREE > 0
         ? Math.floor(maxUsers.CORP_FREE)
@@ -126,10 +149,18 @@ export async function upsertPlanMaxUsersConfig(
       typeof maxUsers.CORP_BASIC === "number" && maxUsers.CORP_BASIC > 0
         ? Math.floor(maxUsers.CORP_BASIC)
         : current.CORP_BASIC,
+    CORP_STANDARD:
+      typeof maxUsers.CORP_STANDARD === "number" && maxUsers.CORP_STANDARD > 0
+        ? Math.floor(maxUsers.CORP_STANDARD)
+        : current.CORP_STANDARD,
     CORP_PRO:
       typeof maxUsers.CORP_PRO === "number" && maxUsers.CORP_PRO > 0
         ? Math.floor(maxUsers.CORP_PRO)
         : current.CORP_PRO,
+    PERSONAL_MAX:
+      typeof maxUsers.PERSONAL_MAX === "number" && maxUsers.PERSONAL_MAX > 0
+        ? Math.floor(maxUsers.PERSONAL_MAX)
+        : current.PERSONAL_MAX,
   };
   await prisma.systemConfig.upsert({
     where: { id: PLAN_MAX_USERS_CONFIG_ID },
@@ -151,34 +182,107 @@ export async function upsertPlanMaxUsersConfig(
   });
 }
 
+export async function upsertPlanDefaultsV2Config(
+  defaults: Partial<Record<UnifiedPlanCode, { maxDrawings?: number; maxDbMb?: number; maxUsers?: number }>>
+): Promise<void> {
+  const existing = await prisma.systemConfig.findUnique({
+    where: { id: PLAN_DEFAULTS_V2_CONFIG_ID },
+    select: { legalNoticeJson: true },
+  });
+  const prev =
+    existing?.legalNoticeJson &&
+    typeof existing.legalNoticeJson === "object" &&
+    !Array.isArray(existing.legalNoticeJson)
+      ? (existing.legalNoticeJson as Record<string, Partial<UnifiedPlanQuotaDefault>>)
+      : {};
+  const next: Record<string, Partial<UnifiedPlanQuotaDefault>> = { ...prev };
+  for (const [k, v] of Object.entries(defaults)) {
+    if (!v) continue;
+    next[k] = {
+      ...(prev[k] || {}),
+      ...(typeof v.maxDrawings === "number" && v.maxDrawings > 0
+        ? { maxDrawings: Math.floor(v.maxDrawings) }
+        : {}),
+      ...(typeof v.maxDbMb === "number" && v.maxDbMb > 0
+        ? { maxDbMb: Math.floor(v.maxDbMb) }
+        : {}),
+      ...(typeof v.maxUsers === "number" && v.maxUsers > 0
+        ? { maxUsers: Math.floor(v.maxUsers) }
+        : {}),
+    };
+  }
+  await prisma.systemConfig.upsert({
+    where: { id: PLAN_DEFAULTS_V2_CONFIG_ID },
+    create: {
+      id: PLAN_DEFAULTS_V2_CONFIG_ID,
+      appCode: (process.env.FITCAD_APP_CODE || "24").slice(0, 2).padStart(2, "0"),
+      defaultLanguage: "ja",
+      legalNoticeJson: next as object,
+    },
+    update: {
+      legalNoticeJson: next as object,
+    },
+  });
+}
+
 export function buildUnifiedPlanDefaultsFromConfigs(
   sysConfig: SystemConfig,
-  maxUsersMap: Record<UnifiedPlanCode, number>
+  maxUsersMap: Record<UnifiedPlanCode, number>,
+  v2Overrides?: Record<string, Partial<UnifiedPlanQuotaDefault>>
 ): Record<UnifiedPlanCode, UnifiedPlanQuotaDefault> {
+  const v2 = v2Overrides || {};
   return {
     CORP_FREE: {
-      maxDrawings: sysConfig.personalFreeMaxDrawings,
-      maxDbMb: Math.max(1, Math.round(Number(sysConfig.personalFreeMaxDbBytes) / MB_BYTES)),
+      maxDrawings: v2.CORP_FREE?.maxDrawings ?? sysConfig.personalFreeMaxDrawings,
+      maxDbMb:
+        v2.CORP_FREE?.maxDbMb ??
+        Math.max(1, Math.round(Number(sysConfig.personalFreeMaxDbBytes) / MB_BYTES)),
       maxUsers: maxUsersMap.CORP_FREE,
       clashCheckMonthlyLimit: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_FREE.clashCheckMonthlyLimit,
     },
     CORP_MINI: {
-      maxDrawings: sysConfig.corporateFreeMaxDrawings,
-      maxDbMb: Math.max(1, Math.round(Number(sysConfig.corporateFreeMaxDbBytes) / MB_BYTES)),
+      maxDrawings: v2.CORP_MINI?.maxDrawings ?? sysConfig.corporateFreeMaxDrawings,
+      maxDbMb:
+        v2.CORP_MINI?.maxDbMb ??
+        Math.max(1, Math.round(Number(sysConfig.corporateFreeMaxDbBytes) / MB_BYTES)),
       maxUsers: maxUsersMap.CORP_MINI,
       clashCheckMonthlyLimit: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_MINI.clashCheckMonthlyLimit,
     },
     CORP_BASIC: {
-      maxDrawings: sysConfig.personalPaidMaxDrawings,
-      maxDbMb: Math.max(1, Math.round(Number(sysConfig.personalPaidMaxDbBytes) / MB_BYTES)),
+      maxDrawings: v2.CORP_BASIC?.maxDrawings ?? sysConfig.personalPaidMaxDrawings,
+      maxDbMb:
+        v2.CORP_BASIC?.maxDbMb ??
+        Math.max(1, Math.round(Number(sysConfig.personalPaidMaxDbBytes) / MB_BYTES)),
       maxUsers: maxUsersMap.CORP_BASIC,
       clashCheckMonthlyLimit: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_BASIC.clashCheckMonthlyLimit,
     },
+    CORP_STANDARD: {
+      maxDrawings:
+        v2.CORP_STANDARD?.maxDrawings ??
+        DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_STANDARD.maxDrawings,
+      maxDbMb:
+        v2.CORP_STANDARD?.maxDbMb ??
+        DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_STANDARD.maxDbMb,
+      maxUsers: maxUsersMap.CORP_STANDARD,
+      clashCheckMonthlyLimit: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_STANDARD.clashCheckMonthlyLimit,
+    },
     CORP_PRO: {
-      maxDrawings: sysConfig.corporatePaidMaxDrawings,
-      maxDbMb: Math.max(1, Math.round(Number(sysConfig.corporatePaidMaxDbBytes) / MB_BYTES)),
+      maxDrawings: v2.CORP_PRO?.maxDrawings ?? sysConfig.corporatePaidMaxDrawings,
+      maxDbMb:
+        v2.CORP_PRO?.maxDbMb ??
+        Math.max(1, Math.round(Number(sysConfig.corporatePaidMaxDbBytes) / MB_BYTES)),
       maxUsers: maxUsersMap.CORP_PRO,
       clashCheckMonthlyLimit: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_PRO.clashCheckMonthlyLimit,
+    },
+    PERSONAL_MAX: {
+      maxDrawings:
+        v2.PERSONAL_MAX?.maxDrawings ??
+        DEFAULT_UNIFIED_PLAN_QUOTAS.PERSONAL_MAX.maxDrawings,
+      maxDbMb:
+        v2.PERSONAL_MAX?.maxDbMb ??
+        DEFAULT_UNIFIED_PLAN_QUOTAS.PERSONAL_MAX.maxDbMb,
+      maxUsers: maxUsersMap.PERSONAL_MAX,
+      clashCheckMonthlyLimit: DEFAULT_UNIFIED_PLAN_QUOTAS.PERSONAL_MAX.clashCheckMonthlyLimit,
     },
   };
 }
@@ -221,10 +325,20 @@ export function resolveLayer1PlanDefaults(
           maxDrawings: config.personalPaidMaxDrawings,
           maxDbBytes: config.personalPaidMaxDbBytes,
         };
+      case "CORP_STANDARD":
+        return {
+          maxDrawings: DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_STANDARD.maxDrawings,
+          maxDbBytes: BigInt(DEFAULT_UNIFIED_PLAN_QUOTAS.CORP_STANDARD.maxDbMb * MB_BYTES),
+        };
       case "CORP_PRO":
         return {
           maxDrawings: config.corporatePaidMaxDrawings,
           maxDbBytes: config.corporatePaidMaxDbBytes,
+        };
+      case "PERSONAL_MAX":
+        return {
+          maxDrawings: DEFAULT_UNIFIED_PLAN_QUOTAS.PERSONAL_MAX.maxDrawings,
+          maxDbBytes: BigInt(DEFAULT_UNIFIED_PLAN_QUOTAS.PERSONAL_MAX.maxDbMb * MB_BYTES),
         };
     }
   }

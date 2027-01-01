@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 import { resolveModelPublicOrigin } from "@/lib/model-set-helper";
+import { appendTenantAuditLog } from "@/lib/plan-entitlements";
 
 export async function POST(
   request: NextRequest,
@@ -67,6 +68,16 @@ export async function POST(
   const qrDataUrl = updated.shareActive
     ? await QRCode.toDataURL(shareUrl, { margin: 2, width: 320 })
     : "";
+
+  await appendTenantAuditLog(ctx.tenant.id, {
+    actorUserId: ctx.user.id,
+    actorEmail: ctx.user.email,
+    actorName: ctx.user.displayName,
+    action: "SHARE_LINK_ISSUE",
+    targetType: "model",
+    targetId: modelSet.id,
+    summary: `3Dモデル「${modelSet.name}」の共有設定を更新（${updated.shareActive ? "有効" : "停止"}）`,
+  });
 
   return NextResponse.json({
     ok: true,

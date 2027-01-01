@@ -22,6 +22,7 @@ import {
   verifyFirebaseIdToken,
 } from "@/lib/session";
 import {
+  appendTenantAuditLog,
   isUserSuspendedInTenant,
   resolveEffectiveAppRole,
   resolveEffectivePlanEntitlements,
@@ -454,6 +455,16 @@ export async function POST(request: NextRequest) {
       tenantRole:
         targetAppRole === "admin" ? "ADMIN_ONLY" : routing.targetTenantRole,
       systemRole: isSysadminAccount ? "SYSADMIN" : "NONE",
+    });
+
+    await appendTenantAuditLog(routing.targetTenantId, {
+      actorUserId: user.id,
+      actorEmail: user.email,
+      actorName: user.displayName,
+      action: "AUTH_LOGIN",
+      targetType: "auth",
+      targetId: user.id,
+      summary: "Googleアカウントでログイン",
     });
 
     const response = NextResponse.json({

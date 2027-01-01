@@ -79,6 +79,22 @@ interface SysInquiryReply {
   sentAt: string;
 }
 
+interface InquiryForwardLogRow {
+  id: string;
+  sentAt: string;
+  targetEmail: string;
+  trigger: "AUTO" | "MANUAL";
+  status: "SENT" | "FAILED" | "RECORD_ONLY" | "SKIPPED_LOOP";
+  provider: string;
+  errorMessage?: string | null;
+}
+
+interface InquiryForwardConfig {
+  forwardToEmail: string;
+  autoForwardEnabled: boolean;
+  defaultThreadExpiryDays: number;
+}
+
 interface SysInquiryRow {
   id: string;
   email: string;
@@ -88,6 +104,11 @@ interface SysInquiryRow {
   subject: string;
   body: string;
   status: InquiryStatusValue;
+  internalMemo?: string;
+  threadToken?: string;
+  threadUrl?: string;
+  threadExpiresAt?: string | null;
+  forwardLogs?: InquiryForwardLogRow[];
   createdAt: string;
   updatedAt: string;
   replies: SysInquiryReply[];
@@ -97,6 +118,7 @@ interface SysInquiriesPayload {
   inquiries: SysInquiryRow[];
   counts: { ALL: number; OPEN: number; IN_PROGRESS: number; CLOSED: number };
   mailerStatus: MailerStatus;
+  forwardConfig?: InquiryForwardConfig;
 }
 
 interface SysTenantMember {
@@ -241,7 +263,9 @@ const PLAN_BADGE_STYLES: Record<UnifiedPlanCode, string> = {
   CORP_FREE: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
   CORP_MINI: "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300",
   CORP_BASIC: "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300",
+  CORP_STANDARD: "bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300",
   CORP_PRO: "bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300",
+  PERSONAL_MAX: "bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300",
 };
 
 export function SysadminClient({
@@ -376,6 +400,13 @@ export function SysadminClient({
   const [replySubject, setReplySubject] = useState("");
   const [replyBody, setReplyBody] = useState("");
   const [replyNextStatus, setReplyNextStatus] = useState<InquiryStatusValue>("IN_PROGRESS");
+  const [replyExpiryDays, setReplyExpiryDays] = useState("30");
+  const [internalMemoDraft, setInternalMemoDraft] = useState("");
+  const [forwardEmailDraft, setForwardEmailDraft] = useState("");
+  const [autoForwardDraft, setAutoForwardDraft] = useState(false);
+  const [defaultExpiryDraft, setDefaultExpiryDraft] = useState("30");
+  const [manualForwardTo, setManualForwardTo] = useState("");
+  const [copiedThreadUrl, setCopiedThreadUrl] = useState(false);
   const [sendingReply, setSendingReply] = useState(false);
   const [updatingInquiryStatus, setUpdatingInquiryStatus] = useState(false);
 
@@ -388,6 +419,11 @@ export function SysadminClient({
     if (res.ok) {
       const json = (await res.json()) as SysInquiriesPayload;
       setInquiriesData(json);
+      if (json.forwardConfig) {
+        setForwardEmailDraft(json.forwardConfig.forwardToEmail || "");
+        setAutoForwardDraft(Boolean(json.forwardConfig.autoForwardEnabled));
+        setDefaultExpiryDraft(String(json.forwardConfig.defaultThreadExpiryDays || 30));
+      }
     }
   }, [inquiryStatusFilter, inquirySearch]);
 
@@ -401,6 +437,11 @@ export function SysadminClient({
       if (!active || !res.ok) return;
       const json = (await res.json()) as SysInquiriesPayload;
       setInquiriesData(json);
+      if (json.forwardConfig) {
+        setForwardEmailDraft(json.forwardConfig.forwardToEmail || "");
+        setAutoForwardDraft(Boolean(json.forwardConfig.autoForwardEnabled));
+        setDefaultExpiryDraft(String(json.forwardConfig.defaultThreadExpiryDays || 30));
+      }
     });
     return () => {
       active = false;
@@ -417,6 +458,88 @@ export function SysadminClient({
     setReplySubject(inq.subject.startsWith("Re:") ? inq.subject : `Re: ${inq.subject}`);
     setReplyBody("");
     setReplyNextStatus(inq.status === "OPEN" ? "IN_PROGRESS" : inq.status);
+    setInternalMemoDraft(inq.internalMemo || "");
+    setCopiedThreadUrl(false);
+  };
+
+  const handleSaveForwardConfig = async () => {
+    setUpdatingInquiryStatus(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/sysadmin/inquiries", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          forwardToEmail: forwardEmailDraft.trim(),
+          autoForwardEnabled: autoForwardDraft,
+          defaultThreadExpiryDays: Math.max(1, Math.min(365, Math.floor(Number(defaultExpiryDraft) || 30))),
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setMsg(json.error || "転送設定の保存に失敗しました");
+        return;
+      }
+      setMsg("お問い合わせ転送設定を保存しました");
+      await loadInquiries();
+    } finally {
+      setUpdatingInquiryStatus(false);
+    }
+  };
+
+  const handleSaveInquiryMemo = async (inquiryId: string) => {
+    setUpdatingInquiryStatus(true);
+    setMsg(null);
+    try {
+      const res = await fetch(`/api/sysadmin/inquiries/${inquiryId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ internalMemo: internalMemoDraft }),
+      });
+      if (res.ok) {
+        setMsg("内部メモを保存しました");
+        await loadInquiries();
+      } else {
+        setMsg("内部メモの保存に失敗しました");
+      }
+    } finally {
+      setUpdatingInquiryStatus(false);
+    }
+  };
+
+  const handleManualForward = async (inquiryId: string) => {
+    setUpdatingInquiryStatus(true);
+    setMsg(null);
+    try {
+      const res = await fetch(`/api/sysadmin/inquiries/${inquiryId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "forward",
+          ...(manualForwardTo.trim() ? { forwardToEmail: manualForwardTo.trim() } : {}),
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        forwardResult?: { status: string; errorMessage?: string | null };
+      };
+      if (res.ok) {
+        const st = json.forwardResult?.status;
+        setMsg(
+          st === "SENT"
+            ? "指定アドレスへ転送通知を送信しました（DBデータ保持）"
+            : st === "SKIPPED_LOOP"
+              ? "ループまたは自動応答を検知したため転送をスキップしました"
+              : st === "FAILED"
+                ? `転送に失敗しました（${json.forwardResult?.errorMessage || "エラー"}）`
+                : "転送ログを記録しました（メール送信未設定）"
+        );
+        await loadInquiries();
+      } else {
+        setMsg("手動転送の実行に失敗しました");
+      }
+    } finally {
+      setUpdatingInquiryStatus(false);
+    }
   };
 
   const handleUpdateInquiryStatus = async (
@@ -455,6 +578,7 @@ export function SysadminClient({
           subject: replySubject.trim(),
           body: replyBody.trim(),
           nextStatus: replyNextStatus,
+          threadExpiryDays: Math.max(1, Math.min(365, Math.floor(Number(replyExpiryDays) || 30))),
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {
@@ -745,7 +869,7 @@ export function SysadminClient({
       }),
     });
     if (res.ok) {
-      setMsg("システム全体デフォルトクォータ（第1層）を更新しました。");
+      setMsg("システム全体デフォルト上限（第1層）を更新しました。");
       await loadOverview();
     }
   };
@@ -763,7 +887,7 @@ export function SysadminClient({
     });
     if (res.ok) {
       setMsg(
-        `${getSysadminPlanLabel(bulkPlan)} テナントへ第2層クォータ一括変更を適用しました。`
+        `${getSysadminPlanLabel(bulkPlan)} テナントへ第2層上限の一括変更を適用しました。`
       );
       await loadOverview();
     }
@@ -1132,7 +1256,7 @@ export function SysadminClient({
               ["partners", "販売会社一覧"],
               ["inquiries", "問い合わせ管理"],
               ["api_gateway", "外部API公開制御 / ooicp連携窓口"],
-              ["quotas", "3層クォータ規定値"],
+              ["quotas", "利用上限規定値"],
               ["billing", "法人入金消込履歴"],
               ["ads", "無料枠広告管理"],
               ["devices", "承認済み端末管理"],
@@ -1234,7 +1358,7 @@ export function SysadminClient({
                         <th className="p-3">テナント (6桁番号)</th>
                         <th className="p-3">プラン</th>
                         <th className="p-3">ユーザー数</th>
-                        <th className="p-3">利用クォータ / 干渉回数</th>
+                        <th className="p-3">利用状況 / 干渉回数</th>
                         <th className="p-3">Stripe状態</th>
                         <th className="p-3 text-right">操作</th>
                       </tr>
@@ -1727,7 +1851,7 @@ export function SysadminClient({
               <div className="space-y-6 text-xs">
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
                   <div className="font-bold text-sm">
-                    第1層：システム全体デフォルトクォータ
+                    第1層：システム全体デフォルト上限
                   </div>
                   <div className="overflow-x-auto fitcad-table-scroll">
                     <table className="w-full text-left text-xs border-collapse">
@@ -2476,6 +2600,53 @@ export function SysadminClient({
                       />
                     </div>
                   </div>
+
+                  {/* Forwarding & Thread Defaults Bar */}
+                  <div className="border-t border-slate-100 dark:border-slate-800 pt-3 flex flex-wrap items-end gap-3">
+                    <div className="flex-1 min-w-[200px]">
+                      <label className="block mb-1 font-semibold text-slate-600 dark:text-slate-300">
+                        転送先メールアドレス（DBデータ保持）
+                      </label>
+                      <input
+                        type="email"
+                        data-testid="inquiry-forward-email-input"
+                        value={forwardEmailDraft}
+                        onChange={(e) => setForwardEmailDraft(e.target.value)}
+                        placeholder="ops@example.com"
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-1.5"
+                      />
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 pb-1.5 cursor-pointer font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={autoForwardDraft}
+                        onChange={(e) => setAutoForwardDraft(e.target.checked)}
+                      />
+                      <span>新規受信時に自動転送</span>
+                    </label>
+                    <div className="w-28">
+                      <label className="block mb-1 font-semibold text-slate-600 dark:text-slate-300">
+                        スレッド期限（日）
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={defaultExpiryDraft}
+                        onChange={(e) => setDefaultExpiryDraft(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={updatingInquiryStatus}
+                      data-testid="inquiry-save-forward-config-btn"
+                      onClick={() => void handleSaveForwardConfig()}
+                      className="rounded-lg bg-slate-800 dark:bg-slate-700 hover:bg-slate-900 text-white px-3.5 py-1.5 font-bold"
+                    >
+                      転送設定を保存
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid lg:grid-cols-12 gap-4 items-start">
@@ -2600,6 +2771,114 @@ export function SysadminClient({
                           <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5 whitespace-pre-wrap text-slate-800 dark:text-slate-200 leading-relaxed">
                             {selectedInquiry.body}
                           </div>
+
+                          {/* Thread URL + Internal Memo + Manual Forward */}
+                          <div className="grid sm:grid-cols-2 gap-3 pt-2">
+                            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-2">
+                              <div className="font-bold text-slate-700 dark:text-slate-200">
+                                顧客向け専用スレッドURL（ログイン不要）
+                              </div>
+                              {selectedInquiry.threadUrl ? (
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    readOnly
+                                    value={selectedInquiry.threadUrl}
+                                    className="flex-1 min-w-0 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 font-mono text-xs"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void navigator.clipboard.writeText(
+                                        selectedInquiry.threadUrl || ""
+                                      );
+                                      setCopiedThreadUrl(true);
+                                      setTimeout(() => setCopiedThreadUrl(false), 1800);
+                                    }}
+                                    className="rounded border border-slate-300 dark:border-slate-700 px-2 py-1 font-semibold shrink-0"
+                                  >
+                                    {copiedThreadUrl ? "済" : "コピー"}
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="text-slate-500">未発行</div>
+                              )}
+                              {selectedInquiry.threadExpiresAt && (
+                                <div className="text-xs text-slate-500">
+                                  期限:{" "}
+                                  {new Date(selectedInquiry.threadExpiresAt).toLocaleDateString(
+                                    "ja-JP",
+                                    { timeZone: "Asia/Tokyo" }
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-2">
+                              <div className="font-bold text-slate-700 dark:text-slate-200">
+                                指定アドレスへの手動転送（データ保持）
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="email"
+                                  value={manualForwardTo}
+                                  onChange={(e) => setManualForwardTo(e.target.value)}
+                                  placeholder={forwardEmailDraft || "既定転送先を使用"}
+                                  className="flex-1 min-w-0 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={updatingInquiryStatus}
+                                  data-testid="inquiry-manual-forward-btn"
+                                  onClick={() => void handleManualForward(selectedInquiry.id)}
+                                  className="rounded bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1 font-bold shrink-0"
+                                >
+                                  転送
+                                </button>
+                              </div>
+                              {selectedInquiry.forwardLogs && selectedInquiry.forwardLogs.length > 0 && (
+                                <div className="space-y-1 max-h-20 overflow-y-auto">
+                                  {selectedInquiry.forwardLogs.slice(0, 5).map((fl) => (
+                                    <div key={fl.id} className="text-xs text-slate-500 flex justify-between gap-2">
+                                      <span className="truncate font-mono">{fl.targetEmail || "-"}</span>
+                                      <span className="shrink-0 font-bold">
+                                        {fl.status === "SENT"
+                                          ? "成功"
+                                          : fl.status === "SKIPPED_LOOP"
+                                            ? "ループ抑止"
+                                            : fl.status === "FAILED"
+                                              ? "失敗"
+                                              : "記録のみ"}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5 pt-2">
+                            <label className="block font-bold text-slate-700 dark:text-slate-300">
+                              内部メモ（顧客には非公開）
+                            </label>
+                            <div className="flex gap-2">
+                              <textarea
+                                rows={2}
+                                value={internalMemoDraft}
+                                onChange={(e) => setInternalMemoDraft(e.target.value)}
+                                placeholder="調査状況や社内申し送り事項"
+                                className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5"
+                              />
+                              <button
+                                type="button"
+                                disabled={updatingInquiryStatus}
+                                data-testid="inquiry-save-memo-btn"
+                                onClick={() => void handleSaveInquiryMemo(selectedInquiry.id)}
+                                className="self-end rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                              >
+                                メモ保存
+                              </button>
+                            </div>
+                          </div>
                         </div>
 
                         {/* Reply history thread */}
@@ -2625,18 +2904,22 @@ export function SysadminClient({
                                     <div className="flex items-center gap-1.5">
                                       <span
                                         className={`rounded px-1.5 py-0.5 font-bold ${
-                                          rep.deliveryStatus === "SENT"
-                                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
-                                            : rep.deliveryStatus === "FAILED"
-                                              ? "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300"
-                                              : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                                          rep.deliveryStatus === "CUSTOMER_POST"
+                                            ? "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300"
+                                            : rep.deliveryStatus === "SENT"
+                                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                                              : rep.deliveryStatus === "FAILED"
+                                                ? "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300"
+                                                : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
                                         }`}
                                       >
-                                        {rep.deliveryStatus === "SENT"
-                                          ? "メール送信済"
-                                          : rep.deliveryStatus === "FAILED"
-                                            ? "送信失敗"
-                                            : "履歴保存のみ"}
+                                        {rep.deliveryStatus === "CUSTOMER_POST"
+                                          ? "お客様からの追加連絡"
+                                          : rep.deliveryStatus === "SENT"
+                                            ? "通知メール送信済"
+                                            : rep.deliveryStatus === "FAILED"
+                                              ? "送信失敗"
+                                              : "履歴保存のみ"}
                                       </span>
                                       <span className="font-mono">
                                         {new Date(rep.sentAt).toLocaleString("ja-JP", {
@@ -2665,8 +2948,13 @@ export function SysadminClient({
                           data-testid="sysadmin-inquiry-reply-form"
                           className="space-y-3 border-t border-slate-100 dark:border-slate-800 pt-4"
                         >
-                          <div className="font-bold text-slate-800 dark:text-slate-200">
-                            返信を作成（宛先: {selectedInquiry.email}）
+                          <div className="space-y-1">
+                            <div className="font-bold text-slate-800 dark:text-slate-200">
+                              返信を作成（通知宛先: {selectedInquiry.email}）
+                            </div>
+                            <div className="text-xs text-slate-500">
+                              顧客メールには「返信を記載しました」通知と専用スレッドURLのみ送信され、回答本文と担当者アドレスは含まれません。
+                            </div>
                           </div>
                           <input
                             type="text"
@@ -2685,20 +2973,33 @@ export function SysadminClient({
                             className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 leading-relaxed"
                           />
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <label className="inline-flex items-center gap-2 text-xs">
-                              <span className="text-slate-500">送信後ステータス</span>
-                              <select
-                                value={replyNextStatus}
-                                onChange={(e) =>
-                                  setReplyNextStatus(e.target.value as InquiryStatusValue)
-                                }
-                                className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1"
-                              >
-                                <option value="IN_PROGRESS">対応中</option>
-                                <option value="CLOSED">完了</option>
-                                <option value="OPEN">未対応</option>
-                              </select>
-                            </label>
+                            <div className="flex flex-wrap items-center gap-3">
+                              <label className="inline-flex items-center gap-2 text-xs">
+                                <span className="text-slate-500">送信後ステータス</span>
+                                <select
+                                  value={replyNextStatus}
+                                  onChange={(e) =>
+                                    setReplyNextStatus(e.target.value as InquiryStatusValue)
+                                  }
+                                  className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1"
+                                >
+                                  <option value="IN_PROGRESS">対応中</option>
+                                  <option value="CLOSED">完了</option>
+                                  <option value="OPEN">未対応</option>
+                                </select>
+                              </label>
+                              <label className="inline-flex items-center gap-1.5 text-xs">
+                                <span className="text-slate-500">URL期限（日）</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={365}
+                                  value={replyExpiryDays}
+                                  onChange={(e) => setReplyExpiryDays(e.target.value)}
+                                  className="w-16 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1"
+                                />
+                              </label>
+                            </div>
                             <button
                               type="submit"
                               disabled={sendingReply}

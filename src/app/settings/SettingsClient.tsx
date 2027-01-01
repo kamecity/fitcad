@@ -609,7 +609,7 @@ export function SettingsClient({
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4">
           <h2 className="font-bold text-base">
             {isPersonal
-              ? "契約プランおよび利用クォータ状況"
+              ? "契約プランおよび利用上限状況"
               : "現在の所属ワークスペース確認"}
           </h2>
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 text-xs">

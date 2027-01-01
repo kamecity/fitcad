@@ -1,7 +1,7 @@
 {
   "productName": "FitCAD",
   "editionNote": "操作ガイド",
-  "sourceSignature": "7983f757ef00",
+  "sourceSignature": "0116fa156155",
   "tabs": [
     {
       "id": "cad",
@@ -26,7 +26,7 @@
     {
       "id": "settings",
       "label": "設定",
-      "description": "契約設定、表示言語と文字サイズ、クオータと法人ロール、端末設定"
+      "description": "契約設定、表示言語と文字サイズ、利用上限と法人ロール、端末設定"
     }
   ],
   "cadGuides": [
@@ -262,7 +262,7 @@
     },
     {
       "id": "settings-quota",
-      "title": "クオータと法人ロール",
+      "title": "利用上限と法人ロール",
       "summary": "契約設定と管理画面で、図面数、保存容量、月間干渉チェック実行回数の利用状況を確認します。",
       "points": [
         "無料トライアルの上限は10図面、10MB、月5回の干渉チェック実行です（毎月1日に回数リセット）。",

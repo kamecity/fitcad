@@ -90,6 +90,11 @@ export function AdminClient({
   const [planEntitlements, setPlanEntitlements] =
     useState<ClientPlanEntitlements | null>(initialPlanEntitlements || null);
   const [auditLogs, setAuditLogs] = useState<TenantAuditLogEntry[]>([]);
+  const [auditRetentionDays, setAuditRetentionDays] = useState<number>(365);
+  const [auditCategory, setAuditCategory] = useState<
+    "all" | "auth" | "members" | "files" | "security"
+  >("all");
+  const [auditSearch, setAuditSearch] = useState("");
   const [quotaDrafts, setQuotaDrafts] = useState<Record<string, string>>({});
   const [projectLimits, setProjectLimits] = useState<
     Array<{ id: string; name: string; isDefaultWork: boolean; usedFileCount: number; fileLimit: number | null }>
@@ -142,8 +147,12 @@ export function AdminClient({
         if (aRes.ok) {
           const aJson = (await aRes.json()) as {
             logs?: TenantAuditLogEntry[];
+            retentionDays?: number;
           };
           setAuditLogs(aJson.logs || []);
+          if (typeof aJson.retentionDays === "number") {
+            setAuditRetentionDays(aJson.retentionDays);
+          }
         }
       }
     }
@@ -1081,58 +1090,143 @@ export function AdminClient({
         </section>
 
         {/* 5. Audit Logs (Pro plan+) */}
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4">
+        <section
+          data-testid="admin-audit-logs-section"
+          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold">監査ログ</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                メンバー権限変更、強制ログアウト、一時停止、認証およびファイル操作の履歴を記録します。
+                ログイン/ログアウト、権限変更、メンバー追加/削除、ファイル作成/削除/共有リンク発行、強制ログアウト/一時停止の履歴を記録します。
               </p>
             </div>
-            {!planEntitlements?.auditLogAllowed && (
+            {planEntitlements?.auditLogAllowed ? (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-full bg-indigo-100 dark:bg-indigo-950 px-3 py-1 font-semibold text-indigo-800 dark:text-indigo-300">
+                  保持期間: {auditRetentionDays}日
+                </span>
+                {planEntitlements.auditLogExportAllowed && (
+                  <>
+                    <a
+                      href={`/api/admin/audit-logs?format=csv&category=${auditCategory}&q=${encodeURIComponent(auditSearch)}`}
+                      data-testid="audit-export-csv-btn"
+                      className="rounded-lg border border-blue-300 dark:border-blue-800 px-3 py-1 font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950 whitespace-nowrap"
+                    >
+                      CSV出力
+                    </a>
+                    <a
+                      href={`/api/admin/audit-logs?format=json&download=1&category=${auditCategory}&q=${encodeURIComponent(auditSearch)}`}
+                      data-testid="audit-export-json-btn"
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      JSON出力
+                    </a>
+                  </>
+                )}
+              </div>
+            ) : (
               <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-500">
-                プロプラン限定
+                Pro以上限定
               </span>
             )}
           </div>
           {!planEntitlements?.auditLogAllowed ? (
             <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-4 text-xs text-slate-500">
-              監査ログ機能はプロプランでご利用いただけます。
+              監査ログ機能（長期保持とCSV/JSON出力）はPro以上のプランでご利用いただけます。
             </div>
-          ) : auditLogs.length === 0 ? (
-            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-4 text-xs text-slate-500">
-              まだ監査ログの記録がありません。
-            </div>
-          ) : (
-            <div className="overflow-x-auto fitcad-table-scroll">
-              <table className="w-full min-w-[620px] text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 whitespace-nowrap">
-                    <th className="py-2 pr-3 whitespace-nowrap">日時</th>
-                    <th className="py-2 pr-3 whitespace-nowrap">操作者</th>
-                    <th className="py-2 pr-3 whitespace-nowrap">操作種別</th>
-                    <th className="py-2">内容</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {auditLogs.map((log) => (
-                    <tr key={log.id}>
-                      <td className="py-2 pr-3 font-mono whitespace-nowrap text-slate-500">
-                        {new Date(log.timestamp).toLocaleString("ja-JP")}
-                      </td>
-                      <td className="py-2 pr-3 whitespace-nowrap">
-                        {log.actorName} ({log.actorEmail})
-                      </td>
-                      <td className="py-2 pr-3 font-mono whitespace-nowrap">
-                        {log.action}
-                      </td>
-                      <td className="py-2">{log.summary}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          ) : (() => {
+            const visibleLogs = auditLogs.filter((log) => {
+              const upper = log.action.toUpperCase();
+              const cat =
+                upper.includes("FORCE_LOGOUT") || upper.includes("SUSPEND")
+                  ? "security"
+                  : upper.startsWith("AUTH_") || upper.includes("LOGIN") || upper.includes("LOGOUT")
+                    ? "auth"
+                    : upper.includes("MEMBER") || upper.includes("ROLE") || upper.includes("USER_")
+                      ? "members"
+                      : "files";
+              if (auditCategory !== "all" && cat !== auditCategory) return false;
+              const q = auditSearch.trim().toLowerCase();
+              if (q) {
+                return `${log.action} ${log.actorName} ${log.actorEmail} ${log.summary}`
+                  .toLowerCase()
+                  .includes(q);
+              }
+              return true;
+            });
+            return (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ["all", "全て"],
+                        ["auth", "認証"],
+                        ["members", "権限とメンバー"],
+                        ["files", "ファイルと共有"],
+                        ["security", "セキュリティ統制"],
+                      ] as const
+                    ).map(([code, label]) => (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => setAuditCategory(code)}
+                        className={`rounded-full border px-2.5 py-1 font-bold transition ${
+                          auditCategory === code
+                            ? "border-blue-600 bg-blue-600 text-white"
+                            : "border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="search"
+                    value={auditSearch}
+                    onChange={(e) => setAuditSearch(e.target.value)}
+                    placeholder="操作者や内容で絞り込み"
+                    className="w-full sm:w-56 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1 text-xs"
+                  />
+                </div>
+                {visibleLogs.length === 0 ? (
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-4 text-xs text-slate-500">
+                    該当する監査ログがありません。
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto fitcad-table-scroll">
+                    <table className="w-full min-w-[620px] text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 whitespace-nowrap">
+                          <th className="py-2 pr-3 whitespace-nowrap">日時</th>
+                          <th className="py-2 pr-3 whitespace-nowrap">操作者</th>
+                          <th className="py-2 pr-3 whitespace-nowrap">操作種別</th>
+                          <th className="py-2">内容</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {visibleLogs.map((log) => (
+                          <tr key={log.id}>
+                            <td className="py-2 pr-3 font-mono whitespace-nowrap text-slate-500">
+                              {new Date(log.timestamp).toLocaleString("ja-JP")}
+                            </td>
+                            <td className="py-2 pr-3 whitespace-nowrap">
+                              {log.actorName} ({log.actorEmail})
+                            </td>
+                            <td className="py-2 pr-3 font-mono whitespace-nowrap">
+                              {log.action}
+                            </td>
+                            <td className="py-2">{log.summary}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </section>
       </main>
     </div>

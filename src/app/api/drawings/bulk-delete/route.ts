@@ -12,6 +12,7 @@ import {
   resolveProjectAccess,
 } from "@/lib/projects-access";
 import { createStealth404Response } from "@/lib/stealth-404";
+import { appendTenantAuditLog } from "@/lib/plan-entitlements";
 
 export async function POST(request: NextRequest) {
   const ctx = await getAuthenticatedContext();
@@ -158,6 +159,16 @@ export async function POST(request: NextRequest) {
     prisma.user.findUniqueOrThrow({ where: { id: ctx.user.id } }),
   ]);
   const quota = await computeEffectiveQuota(freshTenant, freshUser);
+
+  await appendTenantAuditLog(ctx.tenant.id, {
+    actorUserId: ctx.user.id,
+    actorEmail: ctx.user.email,
+    actorName: ctx.user.displayName,
+    action: "DRAWING_DELETE",
+    targetType: "drawing",
+    targetId: validIds[0],
+    summary: `2D図面 ${validIds.length}件を一括削除`,
+  });
 
   return NextResponse.json({
     ok: true,

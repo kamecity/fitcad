@@ -6,6 +6,7 @@ import { getSysadminAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 import { generateUniqueTenantCode, MB_BYTES } from "@/lib/quota";
 import { getPlanDefinition, PLAN_DEFINITIONS } from "@/lib/plans";
+import { deriveCanonicalPlanFromPlanCode } from "@/lib/plan-entitlements";
 
 export async function POST(request: NextRequest) {
   const ctx = await getSysadminAuthenticatedContext();
@@ -115,6 +116,15 @@ export async function POST(request: NextRequest) {
           typeof body.quotaMaxDbMb === "number" && body.quotaMaxDbMb > 0
             ? BigInt(Math.round(body.quotaMaxDbMb * MB_BYTES))
             : null,
+        featureFlags: {
+          planControl: {
+            plan: deriveCanonicalPlanFromPlanCode(resolvedPlanCode),
+            editorSeats: seats,
+            viewerSeats: 0,
+            extraQuotaUnits: 0,
+            isUnlimitedOverride: false,
+          },
+        } as object,
       },
     });
 

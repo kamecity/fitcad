@@ -148,7 +148,10 @@ const COMPARISON_ROWS: ComparisonRow[] = [
   {
     key: "audit-log",
     label: "監査ログ",
-    getValue: (p) => ({ main: p.auditLogLabel }),
+    getValue: (p) =>
+      p.auditLogLabel === "〇"
+        ? { main: "〇", sub: "（長期保持とCSV/JSON出力）" }
+        : { main: p.auditLogLabel },
   },
   {
     key: "ads",

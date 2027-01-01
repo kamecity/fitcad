@@ -25,6 +25,10 @@ import { GUEST_COOKIE_NAME } from "@/lib/guest-device";
 import { resolveProjectAccess } from "@/lib/projects-access";
 import { validateActiveInvitation } from "@/lib/invitations";
 import { verifyExternalApiRequest } from "@/lib/external-api-guard";
+import {
+  isInquiryThreadExpired,
+  readInquiryMetaRegistry,
+} from "@/lib/inquiry-store";
 import { mapMembershipRoleToTenantRole } from "@/lib/plans";
 import {
   isSessionRevokedForUser,
@@ -204,6 +208,36 @@ export async function proxy(request: NextRequest) {
       return createStealth404Response();
     }
     return NextResponse.next();
+  }
+
+  // 1a-2. お問い合わせ専用スレッド (`/inquiry/[token]`, `/api/public/inquiry/[token]`):
+  // ログイン不要、トークン＋有効期限必須、無効時は 0バイト 404、有効時は noindex, nofollow
+  const inquiryPageMatch = path.match(/^\/inquiry\/([A-Za-z0-9_-]{20,128})$/);
+  const inquiryApiMatch = path.match(
+    /^\/api\/public\/inquiry\/([A-Za-z0-9_-]{20,128})$/
+  );
+  if (inquiryPageMatch || inquiryApiMatch) {
+    if (
+      inquiryApiMatch &&
+      request.method !== "GET" &&
+      request.method !== "POST"
+    ) {
+      return createStealth404Response();
+    }
+    if (inquiryPageMatch && request.method !== "GET") {
+      return createStealth404Response();
+    }
+    const inqToken = inquiryPageMatch ? inquiryPageMatch[1] : inquiryApiMatch![1];
+    const reg = await readInquiryMetaRegistry().catch(() => null);
+    const inqId = reg?.inquiryIdByToken[inqToken];
+    const meta = inqId ? reg?.byInquiryId[inqId] : null;
+    if (!meta || isInquiryThreadExpired(meta)) {
+      return createStealth404Response();
+    }
+    const res = NextResponse.next();
+    res.headers.set("x-robots-tag", "noindex, nofollow, noarchive");
+    res.headers.set("cache-control", "no-store");
+    return res;
   }
 
   // 1b. Stripe Webhook (`/api/stripe/webhook` および互換 `/api/webhooks/stripe`): POST + Stripe-Signature 必須（未付与時は 0バイト 404）

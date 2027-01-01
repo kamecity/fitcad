@@ -61,7 +61,7 @@ function summarizeRates(rates: PartnerWholesaleRates): string {
   if (rates.mode === "uniform") {
     return `一律 ${rates.uniformRatePct}%`;
   }
-  return `Personal ${rates.planRatesPct.personal}% / Basic ${rates.planRatesPct.basic}% / Team ${rates.planRatesPct.team}% / Pro ${rates.planRatesPct.pro}%`;
+  return `Personal ${rates.planRatesPct.personal}% / Basic ${rates.planRatesPct.basic}% / Team ${rates.planRatesPct.team}% / Pro ${rates.planRatesPct.pro}% / Enterprise ${rates.planRatesPct.enterprise ?? rates.uniformRatePct}%`;
 }
 
 export function SysadminPartnersPanel({
@@ -646,7 +646,7 @@ export function SysadminPartnersPanel({
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-3">
-                  {(["personal", "basic", "team", "pro"] as const).map((pid) => (
+                  {(["personal", "basic", "team", "pro", "enterprise"] as const).map((pid) => (
                     <div key={pid}>
                       <label className="block font-semibold mb-1 uppercase">
                         {pid} (%)

@@ -1350,7 +1350,7 @@ export function ProjectsClient({
           return next;
         });
         setEditModalDrawing(null);
-        setStatusMsg("図面を削除し、利用クォータを更新しました。");
+        setStatusMsg("図面を削除し、利用件数を更新しました。");
       } else {
         const res = await fetch("/api/drawings/bulk-delete", {
           method: "POST",
@@ -1371,7 +1371,7 @@ export function ProjectsClient({
             ? `（保護中の ${out.skippedProtectedCount} 件はスキップ）`
             : "";
         setStatusMsg(
-          `選択した${out.deletedCount ?? deleteConfirm.ids.length}件の図面を一括削除し、利用クォータを更新しました。${skipNote}`
+          `選択した${out.deletedCount ?? deleteConfirm.ids.length}件の図面を一括削除し、利用件数を更新しました。${skipNote}`
         );
       }
       setDeleteConfirm(null);

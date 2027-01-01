@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { resolveAuthenticatedDrawingAccess } from "@/lib/drawing-access";
 import { createStealth404Response } from "@/lib/stealth-404";
+import { appendTenantAuditLog } from "@/lib/plan-entitlements";
 
 function hashPasscode(passcode: string): string {
   return crypto
@@ -135,6 +136,16 @@ export async function POST(
 
   const url = `${resolvePublicOrigin(request)}/v/${created.token}`;
   const qrDataUrl = await QRCode.toDataURL(url, { margin: 2, width: 320 });
+
+  await appendTenantAuditLog(ctx.tenant.id, {
+    actorUserId: ctx.user.id,
+    actorEmail: ctx.user.email,
+    actorName: ctx.user.displayName,
+    action: "SHARE_LINK_ISSUE",
+    targetType: "drawing",
+    targetId: drawing.id,
+    summary: `2D図面「${drawing.title}」の共有リンクを発行`,
+  });
 
   return NextResponse.json({
     ok: true,
