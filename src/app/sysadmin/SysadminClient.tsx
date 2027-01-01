@@ -51,6 +51,7 @@ import {
   type TenantContractConfig,
 } from "@/lib/tenant-contract";
 import { SysadminPartnersPanel } from "./SysadminPartnersPanel";
+import { SysadminAnalyticsPanel } from "./SysadminAnalyticsPanel";
 import {
   CANONICAL_PLAN_IDS,
   CANONICAL_PLAN_SPECS,
@@ -279,7 +280,7 @@ export function SysadminClient({
   const router = useRouter();
   const [data, setData] = useState<SysOverview | null>(null);
   const [activeTab, setActiveTab] = useState<
-    "directory" | "partners" | "inquiries" | "api_gateway" | "quotas" | "billing" | "ads" | "devices" | "legal"
+    "directory" | "partners" | "inquiries" | "analytics" | "api_gateway" | "quotas" | "billing" | "ads" | "devices" | "legal"
   >("directory");
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -1255,6 +1256,7 @@ export function SysadminClient({
               ["directory", "テナントとユーザー管理"],
               ["partners", "販売会社一覧"],
               ["inquiries", "問い合わせ管理"],
+              ["analytics", "アクセス利用状況"],
               ["api_gateway", "外部API公開制御 / ooicp連携窓口"],
               ["quotas", "利用上限規定値"],
               ["billing", "法人入金消込履歴"],
@@ -1291,6 +1293,11 @@ export function SysadminClient({
             {/* TAB: Partners Management */}
             {activeTab === "partners" && (
               <SysadminPartnersPanel onNotice={(m) => setMsg(m)} />
+            )}
+
+            {/* TAB: Access & Usage Analytics + GA4 Config */}
+            {activeTab === "analytics" && (
+              <SysadminAnalyticsPanel onNotice={(m) => setMsg(m)} />
             )}
 
             {/* TAB 1: Unified User / Tenant / Membership 4-Category Search */}

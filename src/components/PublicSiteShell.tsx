@@ -4,6 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LanguageThemeControls } from "@/components/AppPreferencesProvider";
+import { PublicGa4Tag } from "@/components/PublicGa4Tag";
 import { LEGAL_INFO } from "@/lib/legal";
 
 const NAV_LINKS = [
@@ -19,6 +20,7 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen flex flex-col overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <PublicGa4Tag />
       <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur">
         <div className="mx-auto w-full max-w-screen-2xl px-3 sm:px-4 lg:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-3 min-w-0">
           <div className="flex items-center gap-3 xl:gap-6 min-w-0">

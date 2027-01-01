@@ -103,7 +103,7 @@ const SYSADMIN_AUTH_API_PATHS = new Set([
   "/api/sysadmin/auth/dev-login",
 ]);
 const SYSADMIN_API_PATTERNS = [
-  /^\/api\/sysadmin\/(overview|tenants|quotas|billing|ads|devices|impersonate|stop-impersonate|api-config|legal|inquiries|partners)$/,
+  /^\/api\/sysadmin\/(overview|tenants|quotas|billing|ads|devices|impersonate|stop-impersonate|api-config|legal|inquiries|partners|analytics)$/,
   /^\/api\/sysadmin\/partners\/[A-Za-z0-9_-]+$/,
   /^\/api\/sysadmin\/inquiries\/[A-Za-z0-9_-]+(\/reply)?$/,
   /^\/api\/sysadmin\/tenants\/[A-Za-z0-9_-]+(\/(contract|users))?$/,
@@ -204,6 +204,20 @@ export async function proxy(request: NextRequest) {
 
   // 1a. 公開お問い合わせ送信 API (`/api/public/contact`): POST のみ許可
   if (path === "/api/public/contact") {
+    if (request.method !== "POST") {
+      return createStealth404Response();
+    }
+    return NextResponse.next();
+  }
+
+  // 1a-analytics. 公開GA4設定取得APIおよび軽量利用状況記録API
+  if (path === "/api/public/analytics-config") {
+    if (request.method !== "GET") {
+      return createStealth404Response();
+    }
+    return NextResponse.next();
+  }
+  if (path === "/api/public/analytics/event") {
     if (request.method !== "POST") {
       return createStealth404Response();
     }

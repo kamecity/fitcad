@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { AppPreferencesProvider } from "@/components/AppPreferencesProvider";
+import { AnalyticsTracker } from "@/components/AnalyticsTracker";
 
 export const metadata: Metadata = {
   title: "FitCAD | 建築現場での実務特化CAD",
@@ -23,7 +24,10 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-screen antialiased">
-        <AppPreferencesProvider>{children}</AppPreferencesProvider>
+        <AppPreferencesProvider>
+          <AnalyticsTracker />
+          {children}
+        </AppPreferencesProvider>
       </body>
     </html>
   );
