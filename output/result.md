@@ -4720,3 +4720,43 @@
 - 本番ヘッドレス Chrome CDP 実測検証（`https://fitcad.app`）:
   - `/`・`/pricing`・`/partner` × `1280×800` / `390×844` / `360×800` / `320×568` 全12パターンで **`overflowPx <= 0`・`hdrOverflow: 0`・`overlaps: []`・`hasNoPartnerLink: true`**
   - `/pricing` DOM: `tableFontSize: "14px"`、`hasTenantWord: false`、`hasQuotaWord: false`、`hasAllKanji: true`、`hasImageInsert: true`、`hasPerUserLimit: true`、`hasPerProjectLimit: true`、`hasForceLogout: true`、`hasAuditExportNote: true`
+
+---
+
+## 91. UI表記・料金比較表整理・モデル共有制御・Basic作成者消費型ルール（`1814a43` / `fitcad-00062-gbs`）
+
+- **実施日**: 2027-01-02
+- **実装コミット**: `1814a43`
+- **Cloud Build**: `b6bd89c9-6eb5-41e7-9298-3d0afcb20a63` (`SUCCESS`)
+- **Cloud Run リビジョン**: `fitcad-00062-gbs` (`100%`)
+- **DBスキーマ変更**: なし
+
+### 1. 主な変更内容
+1. **ヘッダーとメタデータのタグライン統一**:
+   - `src/components/PublicSiteShell.tsx`、`src/app/layout.tsx`、`src/i18n/dictionaries.ts` のタグラインを `建築現場での実務特化 2D CAD` → `建築現場での実務特化CAD` へ更新。
+2. **料金比較表（`/pricing` および `src/lib/plans.ts`）の整理**:
+   - 比較表のリード文を「`初期ユーザーは全員「編集ユーザー」です。編集ユーザーの人数に応じて、ファイルの保存上限が増えます。`」へ簡素化。
+   - `月額料金` の下に `年額料金` 行（`Free`: `—`、有料プラン: `準備中`）を追加し、`請求書払い` を `お支払い方法` に改称。
+   - `初期ユーザー数` のサブテキスト削除、`管理ユーザー追加` の見出し側 `無料` 削除（セル側を通常色で `1名まで（無料）` / `無制限（無料）`）、`ファイル上限` サブテキスト削除、`ファイル一覧` → `ファイル管理`（サブ削除）、`単体共有` → `図面共有`（サブ削除）、`強制ログアウト/一時停止（凍結）` のサブ削除、`多言語対応` サブ括弧外しを実施。
+   - `モデル共有` 行（`Free`: `—`、`Personal` 以上: `〇`）と `Google認証` 行（全プラン `〇`）を追加し、`Microsoft認証（Entra ID）` は比較表から削除してマニュアル（`settings-auth`）へ集約。
+   - 薄灰色のサブ情報から括弧 `()` を完全に除去（`mutedWithParens: []`）。
+3. **モデル共有のプラン制御（`Free` 制限 / `Personal` 以上許可）**:
+   - `src/lib/plan-entitlements.ts` に `modelShareAllowed` を追加。
+   - `src/app/api/models/[modelId]/share/route.ts` で未許可時 `403` ガードを追加し、`ProjectsClient.tsx`（見出しを `3Dモデル共有` へ更新）および `clash-check/page.tsx` / `ClashCheckClient.tsx` のボタンを無効化・エラー通知対応。
+4. **`Basic` プランの作成者消費型ファイル枠ルール統一**:
+   - `src/lib/quota.ts` の `user_limit` メッセージを「作成者の個人別ファイル上限（全プロジェクトの2D図面と3Dモデル合算）」へ明確化（`Basic` では `resolveProjectAllocatedFileLimit` が常に `null`）。
+   - `src/app/api/drawings/[drawingId]/sync/route.ts`、`src/app/api/drawings/import/route.ts`、`src/app/api/sync/push/route.ts` の上限判定を共通ルールへ統一（単位 `枚` → `件`）。
+   - `src/app/api/admin/members/route.ts` で同期図面数も個人別使用件数へ合算。
+   - `AdminClient.tsx`、`SettingsClient.tsx`、`scripts/generate-manual.ts`（`manual-data.json` 再生成 `sig=4bfe7ec3bfb5`）に作成者消費型ルールおよび認証要件（`Microsoft認証（Entra ID）`）を反映。
+
+### 2. 検証結果
+- `npx tsx scripts/generate-manual.ts` / `npx next typegen` / `npm run verify:i18n`（全9言語55キー） / `npx tsc --noEmit` / `npm run lint`（0エラー / 0警告） / `npm run verify:jww` / `npx tsx scripts/verify-model-hierarchy-3d.ts`（Section 37追加・全PASS） / `npm run build`（全86ページ）: **全て PASS**
+- ポリシー監査（`git diff` 追加行）: 中黒（`・`）`0件`、`クォータ`/`クオータ` `0件`、他社商標 `0件`、`12px`未満フォント `0件`
+- 本番 HTTP 検証（`fitcad-00062-gbs`）:
+  - `/` (`200`, `hasNewTagline: true`, `hasOldTagline: false`)、`/pricing` (`200`, `hasNewTagline: true`, `hasOldTagline: false`)
+  - `/robots.txt` (`200`, `Disallow: /partner` & `Disallow: /inquiry/`)、`/sitemap.xml` (`200`, `/partner` & `/inquiry` 不含)
+  - `/projects`, `/api/partner/dashboard`, `/__nonexistent_check__`: 全て `404`, `0 bytes`, `Content-Length: 0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`
+- 本番ヘッドレス Chrome CDP 実測検証（`https://fitcad.app`）:
+  - `/` および `/pricing` × `1280×800` / `390×844` / `360×800` / `320×568` 全8パターンで **`overflowPx <= 0`・`hdrOverflow: 0`**
+  - `/pricing` DOM（全4幅）: `tableFontSize: "14px"`、`rowCount: 24`、`stickyPos: "sticky"`、`stickyLeft: "0px"`、`hasLeadCopy: true`、`hasAnnualPrice: true`、`hasPaymentMethod: true`、`hasFileMgmt: true`、`hasDrawingShare: true`、`hasModelShare: true`、`hasGoogleAuth: true`、`hasTeamAdminFree: true`、`hasProAdminFree: true`、`hasMicrosoftAuth: false`、`hasEntraId: false`、`hasOldSingleShare: false`、`hasOldNonBillable: false`、`hasQuotaWord: false`、`mutedWithParens: []`
+  - モバイル3幅（`390`/`360`/`320`）の比較表内部横スクロール: `scrollW: 680` / `clientW: 364, 334, 294`
