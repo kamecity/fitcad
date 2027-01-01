@@ -4459,3 +4459,61 @@
 - `scripts/verify-model-hierarchy-3d.ts`
 - `..\common\ENVIRONMENT.md`
 - `output/result.md`
+
+
+## 85. JWモード右ドラッグ最近接・他イベント上書き完全遮断 ＋ 4領域現状監査（2027-01-01）
+
+### デプロイ情報
+- 実装コミット: `2f318d3`（`main`）
+- Cloud Build: `8820574e-10e1-4273-8cb1-2874d1621d5c`（`asia-northeast1` / `SUCCESS` / `2027-01-01T06:33:06Z` → `06:38:41Z`）
+- Cloud Run リビジョン: `fitcad-00056-x4x`（トラフィック 100%）
+- 本番URL: `https://fitcad.app`
+- DBマイグレーション / 環境変数追加: なし
+
+### 1. 実装修正内容（最近接スナップ・他イベント上書き完全遮断）
+- **`src/lib/cad/radial-menu.ts`**:
+  - `RIGHT_DRAG_COOLDOWN_MS = 250` および `isRightDragBlocked(session, lastActionCloseTsMs, nowMs, cooldownMs)` を追加し、`pending` / `open` 中およびメニュー終了直後 `250ms` の間を一括遮断。
+- **`src/app/editor/[drawingId]/CadEditorClient.tsx`**:
+  - `computeSnappedWorldPoint` 先頭で `isRightDragBlocked` を判定し、ブロック中は `activeSnapRef.current = null` にして `findBestSnapPoint` 自体を実行せず生座標を返却。
+  - `<canvas>` `onMouseDown` で右ボタン捕捉時に `activeSnapRef.current = null`・`hoveredCommentIdRef.current = null` を即時クリアし、直後に `scheduleOverlayRender()` を実行して残存スナップマーカーをフレーム0で消去。
+  - `window` capture-phase リスナーに `pointerdown` / `pointermove` / `pointerup` / `click` を追加（既存の `mousemove` / `mouseup` / `contextmenu` と合わせて完全排他）。
+  - メニュー `open` からの終了時（`select` / `cancel`）に `lastRadialActionCloseTsRef.current = now` を記録し、解放直後の `click` / `pointerup` / `contextmenu` および `handleRightClickTap`（互換入力モードの端点・交点拾い）を完全抑止（通常 `12px` 未満タップはクールダウン対象外で即時応答維持）。
+  - `<canvas>` の `onClick` / `onDoubleClick` / `onMouseMove` / `onMouseUp` および `drawOverlayNow` の `suppressToolOverlay` も `isRightDragBlocked` に統一。
+
+### 2. 4領域 現状監査サマリ（コード確認のみ・未実装の大型機能は未変更）
+1. **背景画像（下絵）差し込み機能**:
+   - **現状**: **未実装**。`prisma/schema.prisma` の `Drawing` モデルや `CadDocument` に背景画像フィールドなし。ただし `src/lib/client-image-compress.ts`（ブラウザ側 `canvas.toBlob` リサイズ＋WebP/JPEG変換ヘルパー、既定 `maxLongEdgePx: 1600`, `quality: 0.82`）が既存で存在。
+   - **不足点・追加設計案**: 外部オブジェクトストレージ（Cloudflare R2 等）への署名付き直送＋`Drawing` メタ情報（配置座標・回転・スケール・透過度・前後順・ロック）追加。長辺 `2048px〜4096px` 選択、白黒スキャン図面向けの可逆WebP（または高画質PNGフォールバック）オプション、1図面あたり枚数上限（例: Free 1枚 / Mini 2枚 / Basic 5枚 / Pro 10枚）のガードレール導入。
+2. **履歴機能（版管理・復元）**:
+   - **現状**: **DB・API層は実装済み、UI導線のみ廃止状態**。`DrawingRevision` テーブル（`@@unique([drawingId, revisionNo])`）、`GET/POST /api/drawings/[drawingId]/revisions`（一覧取得・保護ロック検証・指定リビジョンへの復元切替）、`ShareLink.pinnedRevisionNo`、`DrawingCollaborator.syncedRevisionNo`、`quota.ts` の容量集計は既存。一方、`PATCH /api/drawings/[drawingId]` は `body.saveAsNewRevision` が true のときのみスナップショットを作成し、現在のエディタ「保存」一本化 UI からは版履歴モーダル・復元ボタンが撤去済み（`dictionaries.ts` に `projects.revisions` キーのみ残存）。
+   - **拡張方針**: プラン別に保持世代上限（例: Free 最新1〜2世代 / Mini 直近5世代 / Basic 直近20世代 / Pro 直近50世代または無制限）を設定し、`saveAsNewRevision` の保存導線・ワンクリック復元・差分ハイライト表示を段階的に開放。
+3. **請求書表示機能**:
+   - **現状**: **Stripe Customer Portal 遷移のみ実装済み、アプリ内請求書一覧・独自PDF生成は未実装**。`Tenant` に `stripeCustomerId` / `stripeSubscriptionId` / `stripeStatus` を保持し、`POST /api/billing/portal` 経由で `AdminClient.tsx` / `SettingsClient.tsx` に「カード変更 / 領収書ダウンロード」ボタンあり（`PAID_PLANS_COMING_SOON = true` により現在は非表示）。`src/lib/tenant-contract.ts` に `"card" | "invoice"` 支払い区分定義あり。
+   - **境界整理**: カード決済の領収書・請求書は Stripe Invoicing / Customer Portal へ委譲し、法人年額の銀行振込（請求書払い）のみアプリ内または外部請求基盤で適格請求書PDF・入金ステータス管理を分離する構成が最小コスト。
+4. **広告表示・Freeプラン枠・Stripe下地**:
+   - **現状**: **実装済み（環境変数で表示制御）**。
+     - `src/components/AdSlot.tsx` に `EditorWideSideAdColumn`（`min-[1440px]:flex w-[180px]`、サブツールと反対側の外端に自動配置。右サブツール既定時は **左枠** に配置）および `AdSlot`（図面管理下部）あり。
+     - `isAdPlanEligible` で `PERSONAL_FREE` / `CORP_FREE` のみ `true`、全有料系（`Mini` / `Basic` / `Pro` 等）は `false`（`null` 返却で余白なし）。`src/lib/plans.ts` に `isAdHidden`・`stripePriceEnvKey` 定義、`/api/billing/{checkout,portal,cancel,seats}`、`/api/stripe/webhook`（互換 `/api/webhooks/stripe`）完備。
+   - **差分メモ**: 現在の `EditorWideSideAdColumn` は幅 **`180px`**・`min-[1440px]` のみ表示・`NEXT_PUBLIC_ENABLE_ADS !== "true"` 時でもプレースホルダー枠を表示する実装。仕様に合わせて左固定 `160px` 幅・通常PC幅対応・環境フラグOFF時 `null` 化を検討余地あり。
+
+### 検証結果
+- `npx tsx scripts/verify-model-hierarchy-3d.ts`: PASS（Section 31: `isRightDragBlocked`、`250ms` クールダウン、`pointerdown`/`pointermove`/`pointerup`/`click`/`contextmenu` capture-phase、`computeSnappedWorldPoint` の `findBestSnapPoint` 前遮断、`mousedown` 先頭での `activeSnapRef` クリアを検証。Section 28/29/30 も PASS）
+- `npx next typegen`: PASS
+- `npm run verify:i18n`: PASS（全9言語 55キー同期）
+- `npx tsc --noEmit`: PASS
+- `npm run lint`: PASS（0エラー / 0警告）
+- `npm run verify:jww`: PASS（Ver.600 / Ver.803 / DXF / 公式サンプル15件 22,564要素）
+- `npm run build`: PASS（全73ルート生成、マニュアル `sig=a88587e3085b` 最新）
+- 差分ポリシー監査（`git diff src/`）: UI中黒（`・`）追加 **0件**、他社製品名・登録商標 **0件**、本文中の生URLパス **0件**、`12px` 未満フォント指定 **0件**
+- 本番疎通確認（`fitcad-00056-x4x`）:
+  - `https://fitcad.app/` → HTTP `200`（`57012` bytes）
+  - `https://fitcad.app/pricing` → HTTP `200`（`104653` bytes）
+  - `https://fitcad.app/faq` → HTTP `200`（`32393` bytes）
+  - `/projects` / `/clash-check` / `/manual` / `/nonexistent-stealth-check-85` → HTTP `404`（`Content-Length: 0`, `cache-control: no-store`, `x-robots-tag: noindex, nofollow, noarchive`）
+
+### 変更ファイル
+- `src/lib/cad/radial-menu.ts`
+- `src/app/editor/[drawingId]/CadEditorClient.tsx`
+- `scripts/verify-model-hierarchy-3d.ts`
+- `..\common\ENVIRONMENT.md`
+- `output/result.md`
