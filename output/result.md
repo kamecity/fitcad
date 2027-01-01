@@ -4643,3 +4643,44 @@
   - `/`・`/pricing` × `1280×800` / `390×844` / `360×800` / `320×568` 全8パターンで **`overflowPx <= 0`・`hdrOverflow: 0`・`overlaps: []`・`clippedHeaderItems: []`**
   - `/pricing` DOM 検証: `hasTenantWord: false`、`hasFreeCard..hasProCard: true`、`hasUserRoles: true`、`hasCombinedLimitRow: true`、`hasUnifiedFileListFilter: true`
   - `/pricing` 比較表（モバイル3幅）: 内部横スクロール有効（`scrollW: 680` / `clientW: 364, 334, 294`）＋先頭列 `position: sticky`（`left: 13px` 固定）
+
+---
+
+## 89. 料金表14px刷新・AND上限割当・画像挿入制限・個別値引き・販売会社管理と `/partner` ポータル実装（`807b8bd` / `fitcad-00060-drp`）
+
+- **実施日**: 2027-01-01
+- **実装コミット**: `807b8bd`
+- **Cloud Build**: `d3eee99b-63b8-4e99-9e99-5162f7c59c19` (`SUCCESS`)
+- **Cloud Run リビジョン**: `fitcad-00060-drp` (`100%`)
+
+### 1. 主な変更内容
+1. **料金・プラン比較表の改修（`src/lib/plans.ts` / `src/app/(public)/pricing/page.tsx`）**:
+   - カウント単位を「件」へ統一し、`クォータ`/`クオータ`/`テナント` を完全排除。「すべて」を「全て」へ統一。
+   - 比較表を `14px`（`text-sm`）に統一し、カッコ内補足を改行表示（`subLabel` / `{ main, sub }`）。
+   - 行構成を「編集 → 閲覧 → 管理」順に整理（`初期ユーザー数（全て編集ユーザー）` / `編集ユーザー追加` / `閲覧ユーザー追加`（無料表記なし） / `管理ユーザー追加（無料）`）し、`画像挿入` / `ファイル枠の共有` / `個人別上限の割当` / `プロジェクト別上限の割当` / `強制ログアウト/一時停止（凍結）（課金対象外）` を反映。
+2. **機能制限・AND上限割当・ワークスペース初期値・画像挿入（`src/lib/plan-entitlements.ts` / `src/lib/quota.ts` / `src/lib/cad/*` / `/editor/[drawingId]` / `/admin` / `/settings`）**:
+   - `imageInsertAllowed`（`Free`: 制限、`Personal+`: 許可）を `ImageEntity`（`src/lib/cad/types.ts`、`geometry.ts`、`operations.ts`、`renderer.ts`）と保存API（`/api/drawings/[drawingId]`、`/api/models/[modelId]`）およびエディタUI（`画像挿入` ボタン）に実装。
+   - `Basic`: 個人別上限のみ可、`Team`/`Pro`: 個人別上限とプロジェクト別上限の併用可。`evaluateFileCreationQuotaForProject` により「全体上限」「個人別上限」「PJ別上限」のうち最も厳しい上限（AND条件）で新規作成を停止（`drawings` / `import` / `copy` / `batch-transfer` / `models` 全作成系に適用）。
+   - ワークスペース設定（`/settings`、`PATCH /api/settings/tenant`）へ個人別・PJ別の初期上限設定を追加し、新規メンバー追加（`settings/members` / `settings/users` / `public/invitations`）および新規PJ作成（`api/projects`）時に自動適用。`/admin` には `admin` ロールでも操作可能な `プロジェクト別ファイル上限管理`（`/api/admin/project-limits`）を追加。
+3. **個別値引き機能（`src/lib/tenant-contract.ts` / `/api/sysadmin/tenants/[tenantId]/contract` / `SysadminClient.tsx`）**:
+   - 値引き種別（`金額（円）` / `率（%）`）、適用期間（`継続` / `指定ヶ月数` / `期限日指定`）、適用理由メモ、計算順（`定価 − 個別値引き ＝ 売価` → `売価 × 仕切り率` または `仕切り額上書き`）を実装。
+4. **販売会社管理機能（`src/lib/partners.ts` / `/api/sysadmin/partners*` / `SysadminPartnersPanel.tsx`）**:
+   - `SystemConfig`（`id = "partner_registry_v1"`、スキーママイグレーション不要）で販社情報・仕切り率履歴・顧客紐付けを永続化。
+   - `/sysadmin` に `販売会社一覧` タブを追加し、新規登録・承認・停止・解除・仕切り率編集/履歴・顧客紐付け・月次一括請求予定額の集計・請求書発行代行ON/OFFを実装。
+5. **非公開販社ポータル `/partner` とクローラー対策（`src/app/partner/*` / `src/app/api/partner/*` / `src/lib/partner-auth.ts` / `src/lib/session.ts` / `src/proxy.ts` / `src/app/robots.ts` / `src/app/sitemap.ts`）**:
+   - `robots.txt` に `Disallow: /partner`、`sitemap.xml` から除外、`/partner` 全レスポンスに `X-Robots-Tag: noindex, nofollow, noarchive` および `<meta name="robots" content="noindex, nofollow, nocache"/>` を付与、公開ページからのリンクを一切配置しない。
+   - `fitcad_partner_session`（HMAC `"partner:"` ドメイン分離）でサービス本体・システム管理とセッションを完全分離。
+   - 申込（Web規約同意必須 → 承認待ち）、承認後ダッシュボード（自社顧客のみスコープ制限、売価・仕入・粗利表示、紹介リンク・QRコード、`?partner=<slug>` 経由の新規登録自動紐付け）、請求書/領収書発行代行ON/OFF（ON時の顧客向け帳票は `/api/partner/invoices/[tenantId]` および `/api/billing/partner-document` ともに「売価」のみ記載し「仕入」「粗利」を構造上除外）。
+
+### 2. 検証結果
+- `npx next typegen` / `npm run verify:i18n`（全9言語 55キー同期） / `npx tsc --noEmit` / `npm run lint`（0エラー / 0警告） / `npm run verify:jww` / `npx tsx scripts/verify-model-hierarchy-3d.ts`（Section 35追加、全PASS） / `npm run build`（全86ページ生成）: **すべて PASS**
+- 差分ポリシー監査（追跡差分＋新規ファイル）: 中黒（`・`）追加 `0件`、他社商標 `0件`、`12px`未満フォント `0件`
+- 本番 HTTP 検証（`fitcad-00060-drp`）:
+  - `/robots.txt`: `200`, `Disallow: /partner` 確認
+  - `/sitemap.xml`: `200`, `/partner` 不含確認
+  - `/partner`: `200`, `X-Robots-Tag: noindex, nofollow, noarchive`, `<meta name="robots" content="noindex, nofollow, nocache"/>` 確認
+  - `/api/partner/dashboard`, `/projects`, `/__nonexistent_check__`: すべて `404`, `0 bytes`, `Content-Length: 0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`
+- 本番実測検証（独立ヘッドレス Chrome CDP、`https://fitcad.app`）:
+  - `/`・`/pricing`・`/partner` × `1280×800` / `390×844` / `360×800` / `320×568` 全12パターンで **`overflowPx <= 0`・`hdrOverflow: 0`・`overlaps: []`・`hasNoPartnerLink: true`**
+  - `/pricing` DOM 検証: `tableFontSize: "14px"`、`hasTenantWord: false`、`hasQuotaWord: false`、`hasAllKanji: true`、`hasImageInsert: true`、`hasPerUserLimit: true`、`hasPerProjectLimit: true`、`hasForceLogout: true`
+  - `/pricing` 比較表（モバイル3幅）: 内部横スクロール有効（`scrollW: 680` / `clientW: 364, 334, 294`）＋先頭列 `position: sticky`（`left: 13px` 固定）
