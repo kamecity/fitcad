@@ -468,16 +468,16 @@ export function SettingsClient({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <MemberHeader user={navUser} activeRoute="settings" />
 
-      <main className="mx-auto max-w-6xl px-4 py-8 space-y-8">
+      <main className="mx-auto max-w-6xl px-3 sm:px-4 py-6 sm:py-8 space-y-6 sm:space-y-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold">
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold">
               {canManageContract ? t("settings.title") : "個人設定"}
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 break-words">
               6桁テナント番号:{" "}
               <span className="font-mono font-bold">{tenant.tenantNumber}</span>{" "}
               （8桁テナントコード: {tenant.tenantCode}） / 所属ロール:{" "}
@@ -514,23 +514,23 @@ export function SettingsClient({
 
         {/* Overview & Quota Status (Contract/Billing info visible to OWNER / ADMIN only) */}
         {canManageContract && (
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4">
           <h2 className="font-bold text-base">
             {isPersonal
               ? "契約プランおよび利用クォータ状況"
               : "現在の所属ワークスペース確認"}
           </h2>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-            <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 text-xs">
+            <div className="min-w-0 rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
               <div className="text-slate-500">ワークスペース / プラン</div>
-              <div className="font-bold text-sm mt-1">{tenant.name}</div>
-              <div className="mt-1 text-slate-500">
+              <div className="font-bold text-sm mt-1 break-words">{tenant.name}</div>
+              <div className="mt-1 text-slate-500 break-words">
                 {tenantPlanView.displayName} ({membershipRole})
               </div>
             </div>
-            <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
+            <div className="min-w-0 rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
               <div className="text-slate-500">今月の干渉チェック</div>
-              <div className="font-bold text-sm mt-1">
+              <div className="font-bold text-sm mt-1 whitespace-nowrap">
                 {quota.clashCheckUsedCount} /{" "}
                 {quota.clashCheckMonthlyLimit === null
                   ? "無制限"
@@ -540,22 +540,25 @@ export function SettingsClient({
                 広告表示: {tenant.showsAds ? "あり" : "非表示"}
               </div>
             </div>
-            <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
-              <div className="text-slate-500">登録図面数</div>
-              <div className="font-bold text-sm mt-1">
-                {quota.tenantUsedDrawings} /{" "}
-                {quota.tenantMaxDrawings.toLocaleString()} 枚
+            <div className="min-w-0 rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-500">登録ファイル数（2Dと3D合算）</div>
+              <div className="font-bold text-sm mt-1 whitespace-nowrap">
+                {quota.tenantUsedFiles} /{" "}
+                {quota.isUnlimitedOverride || quota.tenantMaxFiles === null
+                  ? "無制限"
+                  : `${quota.tenantMaxFiles.toLocaleString()} 件`}
               </div>
               <div className="mt-1 text-slate-500">
-                あなたの有効上限:{" "}
-                {quota.userEffectiveMaxDrawings.toLocaleString()} 枚
+                2D図面 {quota.tenantUsedDrawings2d}件 / 3Dモデル {quota.tenantUsedModels3d}件
               </div>
             </div>
-            <div className="rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
+            <div className="min-w-0 rounded-lg bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200 dark:border-slate-800">
               <div className="text-slate-500">保管容量</div>
-              <div className="font-bold text-sm mt-1">
+              <div className="font-bold text-sm mt-1 break-words">
                 {(quota.tenantUsedDbBytes / (1024 * 1024)).toFixed(2)} MB /{" "}
-                {quota.storageLimitMb.toLocaleString()} MB
+                {quota.isUnlimitedOverride
+                  ? "無制限"
+                  : `${quota.storageLimitMb.toLocaleString()} MB`}
               </div>
               <div className="mt-1 text-slate-500">
                 デスクトップ(.exe): {tenant.allowsDesktopExe ? "対応" : "上位限定"}
@@ -718,7 +721,7 @@ export function SettingsClient({
         {canManageMembers && (
           <section
             data-testid="settings-user-management-section"
-            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5"
+            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -817,17 +820,17 @@ export function SettingsClient({
                 type="submit"
                 data-testid="settings-add-member-btn"
                 disabled={busy || memberLimitReached}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed px-4 py-2 font-bold text-white"
+                className="w-full sm:w-auto min-h-[40px] whitespace-nowrap inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed px-4 py-2 font-bold text-white"
               >
-                <UserPlus className="h-3.5 w-3.5" />
+                <UserPlus className="h-3.5 w-3.5 shrink-0" />
                 <span>メンバーを追加</span>
               </button>
             </form>
 
             <div className="overflow-x-auto fitcad-table-scroll rounded-lg border border-slate-200 dark:border-slate-800">
-              <table className="w-full text-left text-xs border-collapse">
+              <table className="w-full min-w-[540px] text-left text-xs border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-500">
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-500 whitespace-nowrap">
                     <th className="p-2.5">表示名</th>
                     <th className="p-2.5">Google メール</th>
                     <th className="p-2.5">ロール</th>
@@ -926,7 +929,7 @@ export function SettingsClient({
         )}
 
         {/* Personal Account, Comment Titles & Default Output Settings (Visible to ALL roles including Corporate MEMBER) */}
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="font-bold text-base">アカウントとコメント肩書、出力既定設定</h2>
@@ -1123,7 +1126,7 @@ export function SettingsClient({
               type="button"
               data-testid="save-profile-settings-btn"
               onClick={saveProfile}
-              className="rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 text-xs font-bold text-white"
+              className="w-full sm:w-auto min-h-[40px] whitespace-nowrap rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 text-xs font-bold text-white"
             >
               {t("settings.save")}
             </button>

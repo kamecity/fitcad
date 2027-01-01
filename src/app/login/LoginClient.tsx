@@ -290,11 +290,11 @@ export function LoginClient({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex flex-col overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-        <div className="mx-auto max-w-5xl px-4 py-3 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 font-bold text-lg">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white text-sm">
+        <div className="mx-auto max-w-5xl px-3 sm:px-4 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
+          <Link href="/" className="flex items-center gap-2 font-bold text-base sm:text-lg shrink-0 whitespace-nowrap">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white text-sm shrink-0">
               FC
             </span>
             <span>{t("app.title")}</span>
@@ -303,11 +303,11 @@ export function LoginClient({
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center p-4">
+      <main className="flex-1 flex items-center justify-center p-3 sm:p-4">
         {workspaceChoices ? (
           <div
             data-testid="workspace-selector-card"
-            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 shadow-lg space-y-5"
+            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-7 shadow-lg space-y-5"
           >
             <div className="space-y-1.5">
               <h1 className="text-xl font-bold">
@@ -437,7 +437,7 @@ export function LoginClient({
             </div>
           </div>
         ) : (
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 shadow-lg space-y-6">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-7 shadow-lg space-y-6">
             <div className="space-y-2 text-center">
               <h1 className="text-2xl font-bold">{t("login.title")}</h1>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
@@ -491,7 +491,7 @@ export function LoginClient({
                 type="button"
                 disabled={loading}
                 onClick={handleGoogleLogin}
-                className="w-full rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-4 py-3 text-sm font-bold text-white shadow transition"
+                className="w-full min-h-[44px] leading-snug rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-4 py-3 text-sm font-bold text-white shadow transition"
               >
                 {t("login.googleBtn")}
               </button>
@@ -500,7 +500,7 @@ export function LoginClient({
                 disabled={loading}
                 data-testid="login-microsoft-btn"
                 onClick={handleMicrosoftLogin}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 px-4 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-100 shadow-xs transition"
+                className="w-full min-h-[44px] leading-snug rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 px-4 py-2.5 text-xs font-bold text-slate-800 dark:text-slate-100 shadow-xs transition"
               >
                 Microsoftアカウントでログイン（チーム以上）
               </button>

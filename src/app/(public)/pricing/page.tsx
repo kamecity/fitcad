@@ -119,7 +119,7 @@ const COMPARISON_ROWS: ComparisonRow[] = [
 
 export default function PricingPage() {
   return (
-    <div className="mx-auto max-w-7xl px-4 py-12 space-y-12">
+    <div className="mx-auto max-w-7xl overflow-x-clip px-3 sm:px-4 py-8 sm:py-12 space-y-8 sm:space-y-12">
       <div className="space-y-3 max-w-3xl">
         <span className="inline-block rounded-full bg-blue-100 dark:bg-blue-950 px-3 py-1 text-xs font-bold text-blue-700 dark:text-blue-300">
           Free（フリー）受付中（有料プランは準備中）
@@ -276,33 +276,37 @@ export default function PricingPage() {
           </p>
         </div>
 
-        {/* PC / Tablet */}
+        <p className="md:hidden text-xs font-medium text-slate-500 dark:text-slate-400">
+          横スクロールで5プランを比較できます（比較項目列は左端に固定）。
+        </p>
+
+        {/* Unified scrollable comparison table (all viewports, sticky col 1) */}
         <div
           data-testid="pricing-table-wrapper"
-          className="hidden md:block overflow-x-auto fitcad-table-scroll rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+          className="overflow-x-auto fitcad-table-scroll rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
         >
-          <table className="table-fixed w-full min-w-[860px] text-xs border-collapse">
+          <table className="table-fixed w-full min-w-[680px] md:min-w-[860px] text-xs border-collapse">
             <colgroup>
-              <col className="w-[25%]" />
-              <col className="w-[15%]" />
-              <col className="w-[15%]" />
-              <col className="w-[15%]" />
-              <col className="w-[15%]" />
-              <col className="w-[15%]" />
+              <col className="w-[152px] sm:w-[190px] md:w-[25%]" />
+              <col className="md:w-[15%]" />
+              <col className="md:w-[15%]" />
+              <col className="md:w-[15%]" />
+              <col className="md:w-[15%]" />
+              <col className="md:w-[15%]" />
             </colgroup>
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-left">
-                <th className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 p-3.5 font-bold">
+                <th className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 p-3 md:p-3.5 font-bold whitespace-nowrap">
                   比較項目
                 </th>
                 {PUBLIC_SHOWCASE_PLANS.map((p) => (
-                  <th key={p.id} className="p-3.5 font-bold">
+                  <th key={p.id} className="p-3 md:p-3.5 font-bold min-w-[100px] whitespace-nowrap">
                     <div className="leading-tight">{p.name}</div>
                     <div className="text-xs font-normal text-slate-500 dark:text-slate-400">
                       {p.kana}
                     </div>
                     <div
-                      className={`text-xs font-semibold mt-1 ${
+                      className={`text-xs font-semibold mt-1 whitespace-nowrap ${
                         p.availableNow
                           ? "text-blue-600 dark:text-blue-400"
                           : "text-slate-500 dark:text-slate-400"
@@ -317,15 +321,18 @@ export default function PricingPage() {
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {COMPARISON_ROWS.map((row) => (
                 <tr key={row.key} data-testid={`pricing-row-${row.key}`}>
-                  <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-100 dark:border-slate-800 p-3 font-semibold">
+                  <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-2.5 md:p-3 font-semibold leading-snug">
                     {row.label}
                   </td>
                   {PUBLIC_SHOWCASE_PLANS.map((p) => {
                     const value = row.getValue(p);
+                    const isLong = value.length > 8;
                     return (
                       <td
                         key={`${row.key}-${p.id}`}
-                        className={`p-3 leading-relaxed ${
+                        className={`p-2.5 md:p-3 leading-relaxed min-w-[100px] ${
+                          isLong ? "" : "whitespace-nowrap"
+                        } ${
                           value === "〇"
                             ? "font-bold text-emerald-700 dark:text-emerald-400"
                             : value === "—"
@@ -340,63 +347,17 @@ export default function PricingPage() {
                 </tr>
               ))}
               <tr>
-                <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-100 dark:border-slate-800 p-3 font-semibold">
+                <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-2.5 md:p-3 font-semibold">
                   サポート体制
                 </td>
                 {PUBLIC_SHOWCASE_PLANS.map((p) => (
-                  <td key={`sup-${p.id}`} className="p-3 text-slate-500">
+                  <td key={`sup-${p.id}`} className="p-2.5 md:p-3 text-slate-500 leading-snug">
                     FAQ / 自動操作マニュアル
                   </td>
                 ))}
               </tr>
             </tbody>
           </table>
-        </div>
-
-        {/* Mobile */}
-        <div data-testid="pricing-mobile-comparison" className="md:hidden space-y-4">
-          {PUBLIC_SHOWCASE_PLANS.map((p) => (
-            <div
-              key={`m-${p.id}`}
-              className={`rounded-2xl border p-4 bg-white dark:bg-slate-900 space-y-3 ${
-                p.availableNow
-                  ? "border-blue-600"
-                  : "border-slate-200 dark:border-slate-800"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
-                <div>
-                  <div className="font-bold text-base leading-tight">{p.name}</div>
-                  <div className="text-xs text-slate-500">{p.kana}</div>
-                </div>
-                <div className="text-right">
-                  <div
-                    className={`font-bold text-sm ${
-                      p.availableNow ? "text-blue-600 dark:text-blue-400" : "text-slate-500"
-                    }`}
-                  >
-                    {p.priceDisplay}
-                  </div>
-                  <div className="text-xs text-slate-500">
-                    {p.availableNow ? "受付中" : "準備中"}
-                  </div>
-                </div>
-              </div>
-              <dl className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                {COMPARISON_ROWS.map((row) => (
-                  <div
-                    key={`m-${p.id}-${row.key}`}
-                    className="flex justify-between gap-3 py-1.5"
-                  >
-                    <dt className="text-slate-500">{row.label}</dt>
-                    <dd className="font-semibold text-right">
-                      {row.getValue(p)}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          ))}
         </div>
       </section>
 

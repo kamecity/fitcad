@@ -3983,4 +3983,52 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(proxySrc32.includes("isUserSuspendedInTenant"));
 }
 
+// 33. Mobile responsive layout & overflow guards across public and app pages
+{
+  const readSrc = (rel: string) =>
+    fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+
+  const publicShell = readSrc("src/components/PublicSiteShell.tsx");
+  assert.ok(publicShell.includes("overflow-x-clip"));
+  assert.ok(publicShell.includes("hidden md:flex items-center gap-2"));
+  assert.ok(publicShell.includes("flex flex-wrap items-center gap-1.5 text-xs"));
+
+  const prefsSrc = readSrc("src/components/AppPreferencesProvider.tsx");
+  assert.ok(prefsSrc.includes("flex flex-wrap items-center gap-1.5 min-w-0 max-w-full"));
+
+  const lpSrc = readSrc("src/app/(public)/page.tsx");
+  assert.ok(lpSrc.includes("overflow-x-clip"));
+  assert.ok(lpSrc.includes("aspect-[420/260]"));
+
+  const pricingSrc33 = readSrc("src/app/(public)/pricing/page.tsx");
+  assert.ok(pricingSrc33.includes("overflow-x-clip"));
+  assert.ok(pricingSrc33.includes("min-w-[680px]"));
+  assert.ok(pricingSrc33.includes("sticky left-0 z-10"));
+  assert.ok(!pricingSrc33.includes("hidden md:block overflow-x-auto"));
+
+  const memberHeader = readSrc("src/components/MemberHeader.tsx");
+  assert.ok(memberHeader.includes("overflow-x-clip"));
+  assert.ok(memberHeader.includes("order-3 w-full lg:order-none lg:w-auto"));
+  assert.ok(memberHeader.includes("max-w-[7rem]"));
+
+  const projectsSrc = readSrc("src/app/projects/ProjectsClient.tsx");
+  assert.ok(projectsSrc.includes("overflow-x-clip"));
+  assert.ok(projectsSrc.includes("min-w-[620px]"));
+  assert.ok(projectsSrc.includes("flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto"));
+
+  const adminSrc = readSrc("src/app/admin/AdminClient.tsx");
+  assert.ok(adminSrc.includes("overflow-x-clip"));
+  assert.ok(adminSrc.includes("min-w-[820px]"));
+  assert.ok(adminSrc.includes("min-w-[620px]"));
+  assert.ok(adminSrc.includes("sticky left-0 z-10"));
+
+  const settingsSrc = readSrc("src/app/settings/SettingsClient.tsx");
+  assert.ok(settingsSrc.includes("overflow-x-clip"));
+  assert.ok(settingsSrc.includes("min-w-[540px]"));
+
+  const loginSrc = readSrc("src/app/login/LoginClient.tsx");
+  assert.ok(loginSrc.includes("overflow-x-clip"));
+  assert.ok(loginSrc.includes("flex flex-wrap items-center justify-between gap-2"));
+}
+
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

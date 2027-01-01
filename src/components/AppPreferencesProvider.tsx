@@ -586,12 +586,12 @@ export function LanguageThemeControls() {
   const { language, setLanguage, theme, setTheme, t } = useAppPreferences();
 
   return (
-    <div className="flex items-center gap-2 shrink-0">
+    <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
       <select
         aria-label="Language selector"
         value={language}
         onChange={(e) => setLanguage(e.target.value as SupportedLanguage)}
-        className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+        className="max-w-[9.5rem] sm:max-w-none min-w-0 truncate rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 sm:py-1 text-xs font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
       >
         {SUPPORTED_LANGUAGES.map((code) => (
           <option key={code} value={code}>

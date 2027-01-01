@@ -364,17 +364,17 @@ export function AdminClient({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <MemberHeader user={navUser} activeRoute="admin" />
 
-      <main className="mx-auto max-w-6xl px-4 py-8 space-y-8">
+      <main className="mx-auto max-w-6xl px-3 sm:px-4 py-6 sm:py-8 space-y-6 sm:space-y-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold flex items-center gap-2">
-              <ShieldCheck className="h-6 w-6 text-indigo-600" />
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
+              <ShieldCheck className="h-6 w-6 text-indigo-600 shrink-0" />
               <span>法人テナント管理画面</span>
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 break-words">
               6桁テナント番号:{" "}
               <span className="font-mono font-bold">{tenant.tenantNumber}</span>{" "}
               （8桁識別コード: {tenant.tenantCode}） / あなたのロール:{" "}
@@ -389,7 +389,7 @@ export function AdminClient({
         </div>
 
         {/* 1. Contract Plan, Seats & Stripe Billing */}
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold flex items-center gap-2">
@@ -460,13 +460,13 @@ export function AdminClient({
                   type="text"
                   value={tenantNameInput}
                   onChange={(e) => setTenantNameInput(e.target.value)}
-                  className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm"
+                  className="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-sm"
                 />
                 <button
                   type="button"
                   disabled={busy}
                   onClick={handleSaveCompanyName}
-                  className="rounded-lg bg-slate-800 hover:bg-slate-700 text-white px-3.5 py-1.5 font-bold"
+                  className="rounded-lg bg-slate-800 hover:bg-slate-700 text-white px-3.5 py-1.5 font-bold whitespace-nowrap shrink-0"
                 >
                   保存
                 </button>
@@ -591,7 +591,7 @@ export function AdminClient({
         </section>
 
         {/* 2. Invitation Links */}
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4">
           <div>
             <h2 className="text-base font-bold flex items-center gap-2">
               <Link2 className="h-4 w-4 text-emerald-600" />
@@ -667,9 +667,9 @@ export function AdminClient({
 
           {invitations.length > 0 && (
             <div className="overflow-x-auto fitcad-table-scroll">
-              <table className="w-full text-xs border-collapse">
+              <table className="w-full min-w-[600px] text-xs border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 whitespace-nowrap">
                     <th className="py-2 pr-3">招待URL</th>
                     <th className="py-2 pr-3">ロール / 制限</th>
                     <th className="py-2 pr-3">使用数</th>
@@ -745,7 +745,7 @@ export function AdminClient({
         </section>
 
         {/* 3. Corporate Membership & Offboarding (REVOKED) */}
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4">
           <div>
             <h2 className="text-base font-bold flex items-center gap-2">
               <Users className="h-4 w-4 text-indigo-600" />
@@ -757,25 +757,25 @@ export function AdminClient({
           </div>
 
           <div className="overflow-x-auto fitcad-table-scroll">
-            <table className="w-full text-xs border-collapse">
+            <table className="w-full min-w-[820px] text-xs border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
-                  <th className="py-2 pr-3">氏名 / メール</th>
-                  <th className="py-2 pr-3">利用区分</th>
-                  <th className="py-2 pr-3">ロール</th>
-                  <th className="py-2 pr-3">個別ファイル上限</th>
-                  <th className="py-2 pr-3">状態</th>
-                  <th className="py-2 pr-3">最終ログイン</th>
-                  <th className="py-2 text-right">操作</th>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 whitespace-nowrap">
+                  <th className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-100 dark:border-slate-800 py-2 pr-3 min-w-[160px]">氏名 / メール</th>
+                  <th className="py-2 px-3">利用区分</th>
+                  <th className="py-2 px-3">ロール</th>
+                  <th className="py-2 px-3">個別ファイル上限</th>
+                  <th className="py-2 px-3">状態</th>
+                  <th className="py-2 px-3">最終ログイン</th>
+                  <th className="py-2 pl-3 text-right">操作</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {members.map((m) => (
                   <tr key={m.membershipId}>
-                    <td className="py-2.5 pr-3">
-                      <div className="font-semibold">{m.displayName}</div>
-                      <div className="text-slate-500">{m.email}</div>
-                      <div className="text-xs text-slate-400">
+                    <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-100 dark:border-slate-800 py-2.5 pr-3 min-w-[160px] max-w-[210px]">
+                      <div className="font-semibold truncate">{m.displayName}</div>
+                      <div className="text-slate-500 truncate">{m.email}</div>
+                      <div className="text-xs text-slate-400 whitespace-nowrap">
                         作成済: {m.usedFileCount ?? m.usedDrawingCount}件（2D {m.usedDrawings2d ?? m.usedDrawingCount} / 3D {m.usedModels3d ?? 0}）
                       </div>
                     </td>
@@ -862,9 +862,9 @@ export function AdminClient({
                         <span className="text-slate-400">共有</span>
                       )}
                     </td>
-                    <td className="py-2.5 pr-3">
+                    <td className="py-2.5 px-3">
                       <span
-                        className={`rounded-full px-2.5 py-0.5 font-bold ${
+                        className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 font-bold ${
                           m.isSuspended
                             ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
                             : m.status === "ACTIVE"
@@ -881,12 +881,13 @@ export function AdminClient({
                               : "利用停止"}
                       </span>
                     </td>
-                    <td className="py-2.5 pr-3 text-slate-500">
+                    <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">
                       {m.lastLoginAt
                         ? new Date(m.lastLoginAt).toLocaleString("ja-JP")
                         : "-"}
                     </td>
-                    <td className="py-2.5 text-right space-x-1 whitespace-nowrap">
+                    <td className="py-2.5 pl-3 text-right whitespace-nowrap">
+                      <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                       {planEntitlements?.forceLogoutFreezeAllowed &&
                         m.status === "ACTIVE" && (
                           <>
@@ -894,7 +895,7 @@ export function AdminClient({
                               type="button"
                               data-testid={`force-logout-${m.userId}`}
                               onClick={() => void handleForceLogout(m)}
-                              className="inline-flex items-center rounded border border-amber-400 text-amber-800 dark:text-amber-300 px-2 py-1 font-semibold hover:bg-amber-50 dark:hover:bg-amber-950"
+                              className="inline-flex items-center min-h-[32px] whitespace-nowrap rounded border border-amber-400 text-amber-800 dark:text-amber-300 px-2.5 py-1 font-semibold hover:bg-amber-50 dark:hover:bg-amber-950"
                             >
                               強制ログアウト
                             </button>
@@ -904,7 +905,7 @@ export function AdminClient({
                               onClick={() =>
                                 void handleToggleSuspend(m, !m.isSuspended)
                               }
-                              className="inline-flex items-center rounded border border-slate-300 dark:border-slate-700 px-2 py-1 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                              className="inline-flex items-center min-h-[32px] whitespace-nowrap rounded border border-slate-300 dark:border-slate-700 px-2.5 py-1 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
                             >
                               {m.isSuspended ? "再開" : "一時停止"}
                             </button>
@@ -919,9 +920,9 @@ export function AdminClient({
                               status: "REVOKED",
                             })
                           }
-                          className="inline-flex items-center gap-1 rounded border border-rose-300 text-rose-700 dark:text-rose-300 px-2.5 py-1 font-semibold hover:bg-rose-50 dark:hover:bg-rose-950"
+                          className="inline-flex items-center gap-1 min-h-[32px] whitespace-nowrap rounded border border-rose-300 text-rose-700 dark:text-rose-300 px-2.5 py-1 font-semibold hover:bg-rose-50 dark:hover:bg-rose-950"
                         >
-                          <UserMinus className="h-3 w-3" />
+                          <UserMinus className="h-3 w-3 shrink-0" />
                           <span>アクセス停止</span>
                         </button>
                       ) : (
@@ -932,11 +933,12 @@ export function AdminClient({
                               status: "ACTIVE",
                             })
                           }
-                          className="rounded border border-emerald-400 text-emerald-700 px-2.5 py-1 font-semibold hover:bg-emerald-50"
+                          className="min-h-[32px] whitespace-nowrap rounded border border-emerald-400 text-emerald-700 px-2.5 py-1 font-semibold hover:bg-emerald-50"
                         >
                           再有効化
                         </button>
                       )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -946,7 +948,7 @@ export function AdminClient({
         </section>
 
         {/* 4. Audit Logs (Pro plan+) */}
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold">監査ログ</h2>
@@ -970,9 +972,9 @@ export function AdminClient({
             </div>
           ) : (
             <div className="overflow-x-auto fitcad-table-scroll">
-              <table className="w-full text-xs border-collapse">
+              <table className="w-full min-w-[620px] text-xs border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500">
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 whitespace-nowrap">
                     <th className="py-2 pr-3 whitespace-nowrap">日時</th>
                     <th className="py-2 pr-3 whitespace-nowrap">操作者</th>
                     <th className="py-2 pr-3 whitespace-nowrap">操作種別</th>

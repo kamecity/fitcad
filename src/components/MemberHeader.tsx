@@ -196,26 +196,26 @@ export function MemberHeader({
   };
 
   return (
-    <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+    <header className="overflow-x-clip border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
       {user.impersonatedByUserId && (
-        <div className="bg-amber-600 text-white px-4 py-1.5 text-xs flex items-center justify-between">
-          <span>
+        <div className="bg-amber-600 text-white px-3 sm:px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2">
+          <span className="min-w-0 break-words">
             システム管理者による代理ログイン中: {user.tenantName} (
             {user.tenantCode}) / {user.displayName} ({user.email})
           </span>
           <button
             type="button"
             onClick={handleStopImpersonate}
-            className="rounded bg-white px-2.5 py-0.5 text-amber-800 font-semibold hover:bg-amber-50"
+            className="rounded bg-white px-2.5 py-1 text-amber-800 font-semibold hover:bg-amber-50 whitespace-nowrap shrink-0"
           >
             代理ログイン終了
           </button>
         </div>
       )}
-      <div className="w-full px-4 py-2 flex flex-wrap 2xl:flex-nowrap items-center justify-between gap-2">
-        <div className="flex flex-wrap xl:flex-nowrap items-center gap-2 min-w-0">
+      <div className="w-full px-3 sm:px-4 py-2 flex flex-wrap 2xl:flex-nowrap items-center justify-between gap-2 min-w-0">
+        <div className="contents lg:flex lg:flex-wrap xl:flex-nowrap lg:items-center lg:gap-2 min-w-0">
           <Link href={isAdminOnly ? "/admin" : "/projects"} className="flex items-center gap-2 shrink-0 whitespace-nowrap">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-blue-600 text-white font-bold text-xs">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-blue-600 text-white font-bold text-xs shrink-0">
               FC
             </span>
             <div className="font-bold text-sm leading-tight text-slate-900 dark:text-white">
@@ -223,12 +223,15 @@ export function MemberHeader({
             </div>
           </Link>
 
-          <nav className="flex flex-wrap xl:flex-nowrap items-center gap-0.5 text-xs whitespace-nowrap">
+          <nav
+            aria-label="アプリナビゲーション"
+            className="order-3 w-full lg:order-none lg:w-auto flex flex-nowrap lg:flex-wrap xl:flex-nowrap items-center gap-1 lg:gap-0.5 overflow-x-auto fitcad-table-scroll pt-1.5 lg:pt-0 border-t border-slate-100 dark:border-slate-800 lg:border-t-0 text-xs whitespace-nowrap"
+          >
             {!isAdminOnly && (
               <>
                 <Link
                   href="/projects"
-                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-2 lg:px-2 lg:py-1.5 min-h-[36px] lg:min-h-0 shrink-0 font-medium transition whitespace-nowrap ${
                     activeRoute === "projects"
                       ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
                       : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -240,7 +243,7 @@ export function MemberHeader({
                 <Link
                   href="/tasks"
                   title="タスク一覧"
-                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-2 lg:px-2 lg:py-1.5 min-h-[36px] lg:min-h-0 shrink-0 font-medium transition whitespace-nowrap ${
                     activeRoute === "tasks"
                       ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
                       : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -253,7 +256,7 @@ export function MemberHeader({
                   href="/clash-check"
                   title={t("nav.model3d")}
                   data-testid="nav-clash-check"
-                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-2 lg:px-2 lg:py-1.5 min-h-[36px] lg:min-h-0 shrink-0 font-medium transition whitespace-nowrap ${
                     activeRoute === "clash-check"
                       ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
                       : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -268,7 +271,7 @@ export function MemberHeader({
               <Link
                 href="/admin"
                 data-testid="nav-admin"
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-bold transition whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-2 lg:px-2 lg:py-1.5 min-h-[36px] lg:min-h-0 shrink-0 font-bold transition whitespace-nowrap ${
                   activeRoute === "admin"
                     ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
                     : "text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50/70 dark:hover:bg-slate-800"
@@ -281,7 +284,7 @@ export function MemberHeader({
             <Link
               href="/settings"
               data-testid="nav-settings"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-2 lg:px-2 lg:py-1.5 min-h-[36px] lg:min-h-0 shrink-0 font-medium transition whitespace-nowrap ${
                 activeRoute === "settings"
                   ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
                   : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -293,7 +296,7 @@ export function MemberHeader({
             <Link
               href="/device-settings"
               data-testid="nav-device-settings"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-2 lg:px-2 lg:py-1.5 min-h-[36px] lg:min-h-0 shrink-0 font-medium transition whitespace-nowrap ${
                 activeRoute === "device-settings"
                   ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
                   : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -304,7 +307,7 @@ export function MemberHeader({
             </Link>
             <Link
               href="/manual"
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1.5 font-medium transition whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-2 lg:px-2 lg:py-1.5 min-h-[36px] lg:min-h-0 shrink-0 font-medium transition whitespace-nowrap ${
                 activeRoute === "manual"
                   ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
                   : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -316,8 +319,8 @@ export function MemberHeader({
           </nav>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 ml-auto">
-          <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 min-w-0 ml-auto max-w-full">
+          <div className="flex items-center gap-1 min-w-0">
             {workspaces.length > 0 && (
               <>
                 <Building2 className="h-3.5 w-3.5 text-slate-400 hidden xl:block shrink-0" />
@@ -327,7 +330,7 @@ export function MemberHeader({
                   disabled={switching}
                   value={currentWs?.tenantId || ""}
                   onChange={(e) => void handleSwitchWorkspace(e.target.value)}
-                  className="max-w-[10.5rem] xl:max-w-[12rem] min-w-0 truncate rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                  className="max-w-[7rem] sm:max-w-[10.5rem] xl:max-w-[12rem] min-w-0 truncate rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1.5 sm:py-1 text-xs font-semibold text-slate-800 dark:text-slate-100"
                 >
                   {workspaces.map((ws) => (
                     <option key={ws.tenantId} value={ws.tenantId}>
@@ -350,7 +353,7 @@ export function MemberHeader({
                 setNewWsName("");
                 setCreateOpen(true);
               }}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-blue-50 hover:border-blue-400 hover:text-blue-700 dark:hover:bg-slate-700 transition"
+              className="inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-blue-50 hover:border-blue-400 hover:text-blue-700 dark:hover:bg-slate-700 transition"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
@@ -365,7 +368,7 @@ export function MemberHeader({
               setFontSizeSavedNotice(false);
               setPersonalSettingsOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 max-w-[9.5rem] shrink-0 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-blue-50 hover:border-blue-300 dark:hover:bg-slate-800 px-2 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 transition whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 max-w-[9.5rem] min-h-[34px] shrink-0 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-blue-50 hover:border-blue-300 dark:hover:bg-slate-800 px-2 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 transition whitespace-nowrap"
           >
             <User className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
             <span className="truncate hidden sm:inline">{user.displayName}</span>
@@ -373,7 +376,7 @@ export function MemberHeader({
           <button
             type="button"
             onClick={handleLogout}
-            className="shrink-0 whitespace-nowrap rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="min-h-[34px] shrink-0 whitespace-nowrap rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             {t("nav.logout")}
           </button>

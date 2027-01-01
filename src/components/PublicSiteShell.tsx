@@ -18,17 +18,17 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex flex-col overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur">
-        <div className="mx-auto w-full max-w-screen-2xl px-4 lg:px-6 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-4 xl:gap-6 min-w-0">
-            <Link href="/" className="flex items-center gap-2.5 shrink-0">
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-white font-bold shadow-sm">
+        <div className="mx-auto w-full max-w-screen-2xl px-3 sm:px-4 lg:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-3 xl:gap-6 min-w-0">
+            <Link href="/" className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+              <span className="inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg bg-blue-600 text-white font-bold text-sm sm:text-base shadow-sm shrink-0">
                 FC
               </span>
               <div className="whitespace-nowrap">
-                <div className="font-bold text-lg leading-tight">FitCAD</div>
-                <div className="text-xs text-slate-500 dark:text-slate-400">
+                <div className="font-bold text-base sm:text-lg leading-tight">FitCAD</div>
+                <div className="hidden sm:block text-xs text-slate-500 dark:text-slate-400">
                   建築現場での実務特化 2D CAD
                 </div>
               </div>
@@ -58,37 +58,45 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <LanguageThemeControls />
+            <div className="hidden md:flex items-center gap-2">
+              <LanguageThemeControls />
+            </div>
             <Link
               href="/login"
-              className="whitespace-nowrap shrink-0 rounded-lg bg-blue-600 hover:bg-blue-700 px-3.5 py-2 text-xs sm:text-sm font-bold text-white shadow-sm transition"
+              className="inline-flex items-center justify-center min-h-[36px] whitespace-nowrap shrink-0 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm font-bold text-white shadow-sm transition"
             >
-              ログイン / 無料開始
+              <span className="sm:hidden">ログイン</span>
+              <span className="hidden sm:inline">ログイン / 無料開始</span>
             </Link>
           </div>
         </div>
 
-        <nav
-          aria-label="モバイル公開ナビゲーション"
-          className="lg:hidden border-t border-slate-100 dark:border-slate-800 px-4 py-2 flex flex-wrap items-center gap-1.5 text-xs"
-        >
-          {NAV_LINKS.map((item) => {
-            const active = pathname === item.href;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`whitespace-nowrap rounded-md px-2.5 py-1 font-medium ${
-                  active
-                    ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
-                    : "text-slate-600 dark:text-slate-300"
-                }`}
-              >
-                {item.label}
-              </Link>
-            );
-          })}
-        </nav>
+        <div className="lg:hidden border-t border-slate-100 dark:border-slate-800 px-3 sm:px-4 py-2 space-y-2">
+          <nav
+            aria-label="モバイル公開ナビゲーション"
+            className="flex flex-wrap items-center gap-1.5 text-xs"
+          >
+            {NAV_LINKS.map((item) => {
+              const active = pathname === item.href;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`inline-flex items-center min-h-[34px] shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 font-medium ${
+                    active
+                      ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+                      : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
+          <div className="md:hidden flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800">
+            <LanguageThemeControls />
+          </div>
+        </div>
       </header>
 
       <main className="flex-1">{children}</main>

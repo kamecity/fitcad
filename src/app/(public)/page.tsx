@@ -38,57 +38,57 @@ const FEATURE_CARDS = [
 
 export default function PublicLandingPage() {
   return (
-    <div>
+    <div className="overflow-x-clip">
       {/* Hero */}
-      <section className="mx-auto max-w-7xl px-4 py-14 lg:py-20 grid lg:grid-cols-12 gap-10 items-center">
-        <div className="lg:col-span-7 space-y-6">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-100 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 px-3.5 py-1 text-xs font-bold text-blue-700 dark:text-blue-300">
-            <Sparkles className="h-3.5 w-3.5" />
+      <section className="mx-auto max-w-7xl px-4 py-8 sm:py-14 lg:py-20 grid lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+        <div className="lg:col-span-7 space-y-5 sm:space-y-6 min-w-0">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-100 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 px-3 sm:px-3.5 py-1 text-xs font-bold text-blue-700 dark:text-blue-300">
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
             <span>建築現場での実務に特化したクラウド 2D CAD</span>
           </span>
 
-          <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-tight">
+          <h1 className="text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-tight">
             現場の納まり検討、3Dモデル確認、QR図面共有をブラウザひとつに集約
           </h1>
 
-          <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed">
-            FitCAD は、プラン図や施工図の作成から通り芯基準の3Dモデルと干渉チェック、ピン留め質疑応答、協力会社へのQRコード図面共有までをシームレスにつなぐ建設実務向けクラウド CAD です。個人の Google アカウントですぐに無料プラン（10図面 / 10MB）から始められます。
+          <p className="text-sm sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed">
+            FitCAD は、プラン図や施工図の作成から通り芯基準の3Dモデルと干渉チェック、ピン留め質疑応答、協力会社へのQRコード図面共有までをシームレスにつなぐ建設実務向けクラウド CAD です。個人の Google アカウントですぐに無料プラン（Free）から始められます。
           </p>
 
-          <div className="flex flex-wrap items-center gap-3 pt-2">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 pt-2">
             <Link
               href="/login"
-              className="rounded-xl bg-blue-600 hover:bg-blue-700 px-6 py-3.5 text-base font-bold text-white shadow-md transition"
+              className="w-full sm:w-auto text-center whitespace-nowrap rounded-xl bg-blue-600 hover:bg-blue-700 px-6 py-3.5 text-sm sm:text-base font-bold text-white shadow-md transition"
             >
-              無料で始める（10図面 / 10MB）
+              無料で始める（Free）
             </Link>
             <Link
               href="/pricing"
-              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 px-6 py-3.5 text-base font-bold transition"
+              className="w-full sm:w-auto text-center whitespace-nowrap rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 px-6 py-3.5 text-sm sm:text-base font-bold transition"
             >
               プラン詳細を見る
             </Link>
           </div>
 
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            クレジットカード登録不要で無料プラン（図面10枚 / 10MB / 月5回の干渉チェック）をご利用いただけます（有料プランは現在準備中です）。
+            クレジットカード登録不要で無料プラン（Free）をご利用いただけます（有料プランは現在準備中です）。
           </div>
         </div>
 
         {/* Schematic CAD + Clash Illustration */}
-        <div className="lg:col-span-5">
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-900 p-4 shadow-xl text-slate-100">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 mb-3 text-xs">
-              <span className="font-mono text-blue-400">
+        <div className="lg:col-span-5 min-w-0">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-900 p-3.5 sm:p-4 shadow-xl text-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800 pb-2.5 mb-3 text-xs">
+              <span className="font-mono text-blue-400 min-w-0 truncate">
                 S-101 | 1階 躯体納まり施工図 (1:50)
               </span>
-              <span className="rounded bg-emerald-500/20 text-emerald-300 px-2 py-0.5 font-semibold">
+              <span className="rounded bg-emerald-500/20 text-emerald-300 px-2 py-0.5 font-semibold whitespace-nowrap shrink-0">
                 自動干渉検出
               </span>
             </div>
             <svg
               viewBox="0 0 420 260"
-              className="w-full h-60 rounded-lg bg-slate-950 border border-slate-800"
+              className="w-full h-auto aspect-[420/260] max-h-60 rounded-lg bg-slate-950 border border-slate-800"
               role="img"
               aria-label="FitCAD 施工図および干渉検出プレビュー"
             >
@@ -291,7 +291,7 @@ export default function PublicLandingPage() {
           </div>
           <Link
             href="/faq"
-            className="rounded-xl bg-indigo-600 hover:bg-indigo-700 px-5 py-3 text-sm font-bold text-white whitespace-nowrap transition"
+            className="w-full sm:w-auto text-center rounded-xl bg-indigo-600 hover:bg-indigo-700 px-5 py-3 text-sm font-bold text-white whitespace-nowrap transition"
           >
             よくある質問を見る
           </Link>
