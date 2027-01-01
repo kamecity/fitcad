@@ -91,6 +91,10 @@ export function AdminClient({
     useState<ClientPlanEntitlements | null>(initialPlanEntitlements || null);
   const [auditLogs, setAuditLogs] = useState<TenantAuditLogEntry[]>([]);
   const [quotaDrafts, setQuotaDrafts] = useState<Record<string, string>>({});
+  const [projectLimits, setProjectLimits] = useState<
+    Array<{ id: string; name: string; isDefaultWork: boolean; usedFileCount: number; fileLimit: number | null }>
+  >([]);
+  const [projectLimitDrafts, setProjectLimitDrafts] = useState<Record<string, string>>({});
   const [activeSeatCount, setActiveSeatCount] = useState(
     quota.billableSeatCount
   );
@@ -108,9 +112,10 @@ export function AdminClient({
   const tenantPlanView = getTenantFacingPlanDisplay(tenant.planCode);
 
   const loadData = useCallback(async () => {
-    const [mRes, iRes] = await Promise.all([
+    const [mRes, iRes, pRes] = await Promise.all([
       fetch("/api/admin/members"),
       fetch("/api/admin/invitations"),
+      fetch("/api/admin/project-limits"),
     ]);
     if (mRes.ok) {
       const mJson = (await mRes.json()) as {
@@ -145,6 +150,27 @@ export function AdminClient({
     if (iRes.ok) {
       const iJson = (await iRes.json()) as { invitations: InvitationRow[] };
       setInvitations(iJson.invitations || []);
+    }
+    if (pRes.ok) {
+      const pJson = (await pRes.json()) as {
+        projects?: Array<{
+          id: string;
+          name: string;
+          isDefaultWork: boolean;
+          usedFileCount: number;
+          fileLimit: number | null;
+        }>;
+      };
+      const prows = pJson.projects || [];
+      setProjectLimits(prows);
+      const nextPDrafts: Record<string, string> = {};
+      for (const p of prows) {
+        nextPDrafts[p.id] =
+          typeof p.fileLimit === "number" && p.fileLimit > 0
+            ? String(p.fileLimit)
+            : "";
+      }
+      setProjectLimitDrafts(nextPDrafts);
     }
   }, []);
 
@@ -947,7 +973,114 @@ export function AdminClient({
           </div>
         </section>
 
-        {/* 4. Audit Logs (Pro plan+) */}
+        {/* 4. Project File Limits (Team / Pro plan) */}
+        <section
+          data-testid="admin-project-limits-section"
+          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold">プロジェクト別ファイル上限管理</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                空欄の場合は上限なし（全体枠を共有）です。個人別上限、プロジェクト別上限、全体上限のうち最も厳しい上限で新規作成を停止します。
+              </p>
+            </div>
+            {!planEntitlements?.perProjectQuotaAllowed && (
+              <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-500">
+                Team以上限定
+              </span>
+            )}
+          </div>
+          {!planEntitlements?.perProjectQuotaAllowed ? (
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-4 text-xs text-slate-500">
+              プロジェクト別上限の割当はTeam以上のプランでご利用いただけます（Basicは個人別上限のみ設定可能です）。
+            </div>
+          ) : projectLimits.length === 0 ? (
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-4 text-xs text-slate-500">
+              登録されているプロジェクトがありません。
+            </div>
+          ) : (
+            <div className="overflow-x-auto fitcad-table-scroll">
+              <table className="w-full min-w-[540px] text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 whitespace-nowrap">
+                    <th className="py-2 pr-3">プロジェクト名</th>
+                    <th className="py-2 pr-3">使用ファイル数</th>
+                    <th className="py-2">上限件数（空欄で全体共有）</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {projectLimits.map((p) => (
+                    <tr key={p.id}>
+                      <td className="py-2 pr-3 font-semibold">
+                        {p.name}
+                        {p.isDefaultWork && (
+                          <span className="ml-1.5 rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-xs font-normal text-slate-500">
+                            既定
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 pr-3 whitespace-nowrap font-mono">
+                        {p.usedFileCount} 件
+                      </td>
+                      <td className="py-2">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={1}
+                            placeholder="共有"
+                            value={projectLimitDrafts[p.id] ?? ""}
+                            onChange={(e) =>
+                              setProjectLimitDrafts((prev) => ({
+                                ...prev,
+                                [p.id]: e.target.value,
+                              }))
+                            }
+                            className="w-24 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs"
+                          />
+                          <button
+                            type="button"
+                            data-testid={`save-project-limit-${p.id}`}
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              setMsg(null);
+                              try {
+                                const raw = (projectLimitDrafts[p.id] ?? "").trim();
+                                const res = await fetch("/api/admin/project-limits", {
+                                  method: "PATCH",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({
+                                    projectId: p.id,
+                                    fileLimit: raw ? Math.max(1, Math.floor(Number(raw))) : null,
+                                  }),
+                                });
+                                const json = (await res.json().catch(() => ({}))) as { error?: string };
+                                if (!res.ok) {
+                                  setMsg(json.error || "プロジェクト上限の更新に失敗しました。");
+                                  return;
+                                }
+                                setMsg(`「${p.name}」の上限設定を保存しました。`);
+                                await loadData();
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                            className="rounded border border-blue-300 dark:border-blue-800 px-2.5 py-1 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950"
+                          >
+                            保存
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* 5. Audit Logs (Pro plan+) */}
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>

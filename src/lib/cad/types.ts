@@ -32,7 +32,8 @@ export type CadEntityType =
   | "leader"
   | "cloud"
   | "hatch"
-  | "text";
+  | "text"
+  | "image";
 
 export interface CadEntityBase {
   id: string;
@@ -150,6 +151,28 @@ export interface TextEntity extends CadEntityBase {
   alignV?: TextAlignV;
 }
 
+export interface ImageEntity extends CadEntityBase {
+  type: "image";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dataUrl: string;
+  fileName?: string;
+}
+
+export function cadDocumentHasImageEntities(doc: unknown): boolean {
+  if (!doc || typeof doc !== "object") return false;
+  const entities = (doc as { entities?: unknown }).entities;
+  if (!Array.isArray(entities)) return false;
+  return entities.some(
+    (e) =>
+      Boolean(e) &&
+      typeof e === "object" &&
+      (e as { type?: unknown }).type === "image"
+  );
+}
+
 export type CadEntity =
   | LineEntity
   | PolylineEntity
@@ -162,7 +185,8 @@ export type CadEntity =
   | LeaderEntity
   | CloudEntity
   | HatchEntity
-  | TextEntity;
+  | TextEntity
+  | ImageEntity;
 
 export interface TitleBlockParamRow {
   key: string;

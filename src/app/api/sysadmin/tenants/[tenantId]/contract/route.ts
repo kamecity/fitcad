@@ -17,6 +17,8 @@ import {
   isContractPriceIncrease,
   readTenantContractConfig,
   resolveEffectiveMonthlyYen,
+  sanitizeDiscountConfig,
+  sanitizePartnerContractConfig,
   type ContractApplyTiming,
   type ContractAuditLogEntry,
   type ContractBillingCycle,
@@ -43,6 +45,8 @@ export async function POST(
     applyTiming?: ContractApplyTiming;
     customerNotifiedConfirmed?: boolean;
     memo?: string;
+    discount?: unknown;
+    partnerContract?: unknown;
   };
 
   const beforeConfig = readTenantContractConfig(existing.featureFlags);
@@ -170,6 +174,14 @@ export async function POST(
           customMonthlyPriceYen: nextCustomPriceYen,
           paymentMethod: nextPaymentMethod,
           billingCycle: nextBillingCycle,
+          discount:
+            body.discount !== undefined
+              ? sanitizeDiscountConfig(body.discount)
+              : beforeConfig.discount,
+          partnerContract:
+            body.partnerContract !== undefined
+              ? sanitizePartnerContractConfig(body.partnerContract)
+              : beforeConfig.partnerContract,
           pendingChange: null,
           auditLogs: [auditEntry, ...beforeConfig.auditLogs].slice(0, 50),
         }
@@ -177,6 +189,14 @@ export async function POST(
           customMonthlyPriceYen: beforeConfig.customMonthlyPriceYen,
           paymentMethod: beforeConfig.paymentMethod,
           billingCycle: beforeConfig.billingCycle,
+          discount:
+            body.discount !== undefined
+              ? sanitizeDiscountConfig(body.discount)
+              : beforeConfig.discount,
+          partnerContract:
+            body.partnerContract !== undefined
+              ? sanitizePartnerContractConfig(body.partnerContract)
+              : beforeConfig.partnerContract,
           pendingChange: {
             requestedAt: nowIso,
             requestedBy: ctx.user.email,

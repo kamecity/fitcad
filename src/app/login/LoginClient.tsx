@@ -69,6 +69,7 @@ export function LoginClient({
   const [tenantCodeInput, setTenantCodeInput] = useState("");
   const [hasTenantUrlParam, setHasTenantUrlParam] = useState(false);
   const [inviteToken, setInviteToken] = useState("");
+  const [partnerSlug, setPartnerSlug] = useState("");
   const [isPromoteFlow, setIsPromoteFlow] = useState(false);
   const [workspaceChoices, setWorkspaceChoices] = useState<
     WorkspaceSelectionItem[] | null
@@ -81,6 +82,7 @@ export function LoginClient({
     const sp = new URLSearchParams(window.location.search);
     const tenantParam = (sp.get("tenant") || "").trim();
     const inv = (sp.get("invite") || "").trim();
+    const pSlug = (sp.get("partner") || "").trim();
     const promote = sp.get("promote") === "1";
     queueMicrotask(() => {
       if (tenantParam) {
@@ -88,6 +90,7 @@ export function LoginClient({
         setHasTenantUrlParam(true);
       }
       if (inv) setInviteToken(inv);
+      if (pSlug) setPartnerSlug(pSlug);
       if (promote) setIsPromoteFlow(true);
     });
   }, []);
@@ -190,6 +193,7 @@ export function LoginClient({
           idToken,
           tenantCode: tenantCodeInput.trim() || undefined,
           inviteToken: inviteToken || undefined,
+          partnerSlug: partnerSlug || undefined,
           claimDrawingTokens: guestTokens.drawingTokens,
           claimModelTokens: guestTokens.modelTokens,
         }),
@@ -268,6 +272,7 @@ export function LoginClient({
           preset,
           tenantCode: tenantCodeInput.trim() || undefined,
           inviteToken: inviteToken || undefined,
+          partnerSlug: partnerSlug || undefined,
           claimDrawingTokens: guestTokens.drawingTokens,
           claimModelTokens: guestTokens.modelTokens,
         }),

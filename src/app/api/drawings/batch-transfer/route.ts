@@ -5,8 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import {
   buildQuotaExceededMessage,
-  computeEffectiveQuota,
-  evaluateFileCreationQuota,
+  evaluateFileCreationQuotaForProject,
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
@@ -177,14 +176,19 @@ export async function POST(request: NextRequest) {
   }
 
   // mode === "copy"
-  const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
-  const fileLimitCheck = evaluateFileCreationQuota(quota, sources.length);
+  const fileLimitCheck = await evaluateFileCreationQuotaForProject(
+    ctx.tenant,
+    ctx.user,
+    dstProj.project.id,
+    sources.length
+  );
   if (!fileLimitCheck.allowed) {
     return NextResponse.json(
       { error: fileLimitCheck.message },
       { status: 400 }
     );
   }
+  const quota = fileLimitCheck.quota;
 
   const totalCopyBytes = sources.reduce(
     (sum, s) => sum + s.dataSizeBytes * 2,

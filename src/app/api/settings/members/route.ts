@@ -270,11 +270,20 @@ export async function POST(request: NextRequest) {
       where: { id: ctx.tenant.id },
       select: { featureFlags: true },
     });
+    const nextMemberFileQuotas = { ...ent.config.memberFileQuotas };
+    if (
+      ent.perUserQuotaAllowed &&
+      ent.config.defaultMemberFileLimit !== null &&
+      nextMemberFileQuotas[targetUser.id] === undefined
+    ) {
+      nextMemberFileQuotas[targetUser.id] = ent.config.defaultMemberFileLimit;
+    }
     const nextFlags = mergePlanControlIntoFeatureFlags(freshTenant.featureFlags, {
       memberRoles: {
         ...ent.config.memberRoles,
         [targetUser.id]: appRole,
       },
+      memberFileQuotas: nextMemberFileQuotas,
     });
     await tx.tenant.update({
       where: { id: ctx.tenant.id },

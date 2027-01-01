@@ -8,6 +8,7 @@ import {
   hasTenantAdminRole,
   MB_BYTES,
 } from "@/lib/quota";
+import { resolveDefaultMemberFileLimit } from "@/lib/plan-entitlements";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function GET() {
@@ -104,6 +105,13 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const defaultMemberLimit = resolveDefaultMemberFileLimit(ctx.tenant);
+  const effectiveAllocatedDrawings =
+    typeof body.allocatedMaxDrawings === "number" &&
+    body.allocatedMaxDrawings > 0
+      ? Math.floor(body.allocatedMaxDrawings)
+      : defaultMemberLimit;
+
   const created = await prisma.user.create({
     data: {
       tenantId: ctx.tenant.id,
@@ -111,11 +119,7 @@ export async function POST(request: NextRequest) {
       displayName,
       tenantRole: role,
       preferredLanguage: ctx.tenant.defaultLanguage,
-      allocatedMaxDrawings:
-        typeof body.allocatedMaxDrawings === "number" &&
-        body.allocatedMaxDrawings > 0
-          ? body.allocatedMaxDrawings
-          : null,
+      allocatedMaxDrawings: effectiveAllocatedDrawings,
       allocatedMaxDbBytes:
         typeof body.allocatedMaxDbMb === "number" && body.allocatedMaxDbMb > 0
           ? BigInt(Math.round(body.allocatedMaxDbMb * MB_BYTES))

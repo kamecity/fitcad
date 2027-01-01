@@ -15,6 +15,7 @@ import {
 } from "@/lib/invitations";
 import { createDefaultCadDocument } from "@/lib/cad/types";
 import { resolvePostLoginWorkspaceRouting } from "@/lib/workspace-login";
+import { normalizePartnerSlug, readPartnerRegistry } from "@/lib/partners";
 import {
   SESSION_COOKIE_NAME,
   signSessionToken,
@@ -32,6 +33,7 @@ export async function POST(request: NextRequest) {
       idToken?: string;
       tenantCode?: string;
       inviteToken?: string;
+      partnerSlug?: string;
       claimDrawingTokens?: string[];
       claimModelTokens?: string[];
     };
@@ -113,6 +115,21 @@ export async function POST(request: NextRequest) {
           .update(JSON.stringify(sampleCad))
           .digest("hex");
 
+        let referredPartnerId: string | null = null;
+        if (body.partnerSlug) {
+          const normalizedSlug = normalizePartnerSlug(body.partnerSlug);
+          if (normalizedSlug) {
+            const reg = await readPartnerRegistry().catch(() => ({
+              version: 1 as const,
+              partners: [],
+            }));
+            const matchedPartner = reg.partners.find(
+              (p) => p.slug === normalizedSlug && p.status === "ACTIVE"
+            );
+            if (matchedPartner) referredPartnerId = matchedPartner.id;
+          }
+        }
+
         user = await prisma.$transaction(async (tx) => {
           const createdTenant = await tx.tenant.create({
             data: {
@@ -142,6 +159,21 @@ export async function POST(request: NextRequest) {
                   extraQuotaUnits: 0,
                   isUnlimitedOverride: false,
                 },
+                ...(referredPartnerId
+                  ? {
+                      contractBilling: {
+                        customMonthlyPriceYen: null,
+                        paymentMethod: "card",
+                        billingCycle: "month_end",
+                        partnerContract: {
+                          partnerId: referredPartnerId,
+                          wholesaleOverrideYen: null,
+                          invoiceIssuanceEnabled: false,
+                          linkedAt: new Date().toISOString(),
+                        },
+                      },
+                    }
+                  : {}),
               } as object,
             },
           });

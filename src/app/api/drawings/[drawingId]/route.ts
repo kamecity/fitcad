@@ -11,6 +11,7 @@ import {
 } from "@/lib/quota";
 import {
   applyDynamicFrameMetadata,
+  cadDocumentHasImageEntities,
   resolveEffectiveDrawingTitle,
   type CadDocument,
   type PaperSize,
@@ -329,6 +330,19 @@ export async function PATCH(
       : drawing.drawingNumber;
 
   const baseCad = body.cadData ?? (drawing.cadData as unknown as CadDocument);
+  if (
+    body.cadData &&
+    cadDocumentHasImageEntities(body.cadData) &&
+    !ctx.planEntitlements.imageInsertAllowed
+  ) {
+    return NextResponse.json(
+      {
+        error: "画像挿入機能はPersonal以上のプランで利用できます。",
+        code: "PLAN_IMAGE_INSERT_RESTRICTED",
+      },
+      { status: 403 }
+    );
+  }
   const nextCad: CadDocument = {
     ...baseCad,
     titleBlock: baseCad.titleBlock

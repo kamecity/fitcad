@@ -6,8 +6,10 @@ import { createStealth404Response } from "@/lib/stealth-404";
 import {
   DEVICE_COOKIE_NAME,
   isLocalDevLoginEnabled,
+  PARTNER_SESSION_COOKIE_NAME,
   SESSION_COOKIE_NAME,
   SYSADMIN_SESSION_COOKIE_NAME,
+  verifyPartnerSessionToken,
   verifySessionToken,
   verifySysadminSessionToken,
 } from "@/lib/session";
@@ -42,6 +44,8 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/login",
   "/favicon.ico",
   "/icon.svg",
+  "/robots.txt",
+  "/sitemap.xml",
 ]);
 const PUBLIC_API_PATTERNS = [
   /^\/api\/auth\/(google|microsoft|logout|me)$/,
@@ -62,8 +66,9 @@ const MEMBER_API_PATTERNS = [
   /^\/api\/tasks$/,
   /^\/api\/workspaces(\/(switch|claim-guest))?$/,
   /^\/api\/admin\/audit-logs$/,
+  /^\/api\/admin\/project-limits$/,
   /^\/api\/admin\/(members|invitations)(\/[A-Za-z0-9_-]+(\/(force-logout|suspend))?)?$/,
-  /^\/api\/billing\/(checkout|portal|cancel|seats)$/,
+  /^\/api\/billing\/(checkout|portal|cancel|seats|partner-document)$/,
   /^\/api\/models$/,
   /^\/api\/models\/[A-Za-z0-9_-]+$/,
   /^\/api\/models\/[A-Za-z0-9_-]+\/(share|comments|clash-run)$/,
@@ -94,7 +99,8 @@ const SYSADMIN_AUTH_API_PATHS = new Set([
   "/api/sysadmin/auth/dev-login",
 ]);
 const SYSADMIN_API_PATTERNS = [
-  /^\/api\/sysadmin\/(overview|tenants|quotas|billing|ads|devices|impersonate|stop-impersonate|api-config|legal|inquiries)$/,
+  /^\/api\/sysadmin\/(overview|tenants|quotas|billing|ads|devices|impersonate|stop-impersonate|api-config|legal|inquiries|partners)$/,
+  /^\/api\/sysadmin\/partners\/[A-Za-z0-9_-]+$/,
   /^\/api\/sysadmin\/inquiries\/[A-Za-z0-9_-]+(\/reply)?$/,
   /^\/api\/sysadmin\/tenants\/[A-Za-z0-9_-]+(\/(contract|users))?$/,
   /^\/api\/sysadmin\/users\/[A-Za-z0-9_-]+$/,
@@ -156,9 +162,40 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 1. 公開固定ルート（LP `/`, `/login`, 認証API）
+  // 1. 公開固定ルート（LP `/`, `/login`, 認証API, `/robots.txt`, `/sitemap.xml`）
   if (isPublicFixedPath(path)) {
     return NextResponse.next();
+  }
+
+  // 1-partner. 販社ポータルおよび申込ページ（`/partner` と `/api/partner/*`）
+  // 非公開とクローラー完全対策（X-Robots-Tag: noindex, nofollow, noarchive）＋通常セッション完全分離
+  if (path === "/partner" || path.startsWith("/partner/") || path.startsWith("/api/partner/")) {
+    const withNoindex = (res: NextResponse) => {
+      res.headers.set("x-robots-tag", "noindex, nofollow, noarchive");
+      res.headers.set("cache-control", "no-store");
+      return res;
+    };
+    if (
+      path === "/partner" ||
+      path === "/api/partner/auth/google" ||
+      path === "/api/partner/auth/logout"
+    ) {
+      return withNoindex(NextResponse.next());
+    }
+    const isPartnerProtectedApi =
+      path === "/api/partner/me" ||
+      path === "/api/partner/apply" ||
+      path === "/api/partner/dashboard" ||
+      path === "/api/partner/profile" ||
+      /^\/api\/partner\/(contracts|invoices)\/[A-Za-z0-9_-]+$/.test(path);
+    if (isPartnerProtectedApi) {
+      const pToken = request.cookies.get(PARTNER_SESSION_COOKIE_NAME)?.value;
+      if (!verifyPartnerSessionToken(pToken)) {
+        return createStealth404Response();
+      }
+      return withNoindex(NextResponse.next());
+    }
+    return createStealth404Response();
   }
 
   // 1a. 公開お問い合わせ送信 API (`/api/public/contact`): POST のみ許可
@@ -667,7 +704,7 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 6. その他の未定義パス（/robots.txt, /sitemap.xml, 未知のURLすべて）は 0バイト HTTP 404
+  // 6. その他の未定義パス（未知のURLすべて）は 0バイト HTTP 404
   return createStealth404Response();
 }
 

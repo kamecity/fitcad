@@ -19,8 +19,7 @@ import {
 } from "@/lib/cad/model-parts-isolation";
 import { getCurrentJstMonthKey } from "@/lib/plans";
 import {
-  computeEffectiveQuota,
-  evaluateFileCreationQuota,
+  evaluateFileCreationQuotaForProject,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
 import { appendTenantAuditLog } from "@/lib/plan-entitlements";
@@ -153,15 +152,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
-  const fileLimitCheck = evaluateFileCreationQuota(quota, 1);
-  if (!fileLimitCheck.allowed) {
-    return NextResponse.json(
-      { error: fileLimitCheck.message },
-      { status: 400 }
-    );
-  }
-
   const body = (await request.json().catch(() => ({}))) as {
     name?: string;
     projectId?: string | null;
@@ -196,6 +186,19 @@ export async function POST(request: NextRequest) {
       select: { id: true },
     });
     if (project) validProjectId = project.id;
+  }
+
+  const fileLimitCheck = await evaluateFileCreationQuotaForProject(
+    ctx.tenant,
+    ctx.user,
+    validProjectId,
+    1
+  );
+  if (!fileLimitCheck.allowed) {
+    return NextResponse.json(
+      { error: fileLimitCheck.message },
+      { status: 400 }
+    );
   }
 
   const rawIds = normalizeStringArray(body.drawingIds);

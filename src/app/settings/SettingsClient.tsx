@@ -151,6 +151,102 @@ export function SettingsClient({
 
   const [tenantName, setTenantName] = useState(tenant.name);
   const [tenantLang, setTenantLang] = useState(tenant.defaultLanguage);
+  const [defaultMemberFileLimitInput, setDefaultMemberFileLimitInput] = useState(
+    planEntitlements?.defaultMemberFileLimit
+      ? String(planEntitlements.defaultMemberFileLimit)
+      : ""
+  );
+  const [defaultProjectFileLimitInput, setDefaultProjectFileLimitInput] =
+    useState(
+      planEntitlements?.defaultProjectFileLimit
+        ? String(planEntitlements.defaultProjectFileLimit)
+        : ""
+    );
+  const [partnerDocPreview, setPartnerDocPreview] = useState<{
+    documentNo: string;
+    documentType: string;
+    issuedDate: string;
+    billingMonth: string;
+    issuerCompanyName: string;
+    issuerAddress: string;
+    issuerInvoiceNumber: string;
+    customerName: string;
+    customerCode: string;
+    planLabel: string;
+    sellingPriceYen: number;
+    taxNote: string;
+  } | null>(null);
+  const [partnerDocAvailable, setPartnerDocAvailable] = useState(false);
+
+  const canManageContract =
+    appRole === "admin" ||
+    membershipRole === "OWNER" ||
+    membershipRole === "ADMIN";
+
+  useEffect(() => {
+    if (!canManageContract) return;
+    let active = true;
+    void fetch("/api/billing/partner-document?type=invoice")
+      .then((res) => {
+        if (!active) return;
+        setPartnerDocAvailable(res.ok);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [canManageContract]);
+
+  const handleOpenPartnerDoc = async (docType: "invoice" | "receipt") => {
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch(`/api/billing/partner-document?type=${docType}`);
+      if (!res.ok) {
+        setStatusMsg("現在、帳票の発行は無効になっています。");
+        return;
+      }
+      const data = await res.json();
+      if (data?.document) {
+        setPartnerDocPreview(data.document);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveDefaultLimits = async () => {
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const payload: {
+        defaultMemberFileLimit?: number | null;
+        defaultProjectFileLimit?: number | null;
+      } = {};
+      if (planEntitlements?.perUserQuotaAllowed) {
+        const trimmed = defaultMemberFileLimitInput.trim();
+        payload.defaultMemberFileLimit = trimmed ? Number(trimmed) : null;
+      }
+      if (planEntitlements?.perProjectQuotaAllowed) {
+        const trimmed = defaultProjectFileLimitInput.trim();
+        payload.defaultProjectFileLimit = trimmed ? Number(trimmed) : null;
+      }
+      const res = await fetch("/api/settings/tenant", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setStatusMsg(json.error || "初期上限設定の保存に失敗しました。");
+        return;
+      }
+      setStatusMsg("ファイル上限の初期値設定を保存しました。");
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // Personal -> Corporate Creation
   const [newCorpName, setNewCorpName] = useState("");
@@ -160,10 +256,6 @@ export function SettingsClient({
 
   const tenantPlanView = getTenantFacingPlanDisplay(tenant.planCode);
   const isPersonal = tenant.tenantType === "PERSONAL";
-  const canManageContract =
-    appRole === "admin" ||
-    membershipRole === "OWNER" ||
-    membershipRole === "ADMIN";
   const canManageMembers =
     canManageContract ||
     Boolean(planEntitlements?.memberManageAllowed && appRole === "editor");
@@ -1132,6 +1224,154 @@ export function SettingsClient({
             </button>
           </div>
         </section>
+
+        {/* Workspace Default File Limits (Basic+: member default, Team+: project default) */}
+        {canManageContract && (
+          <section
+            data-testid="settings-default-limits-section"
+            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4"
+          >
+            <div>
+              <h2 className="font-bold text-base">ファイル上限の初期値設定</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                空欄の場合は上限なし（ワークスペース全体枠を共有）として適用されます。設定後もメンバー別、プロジェクト別に個別変更できます。
+              </p>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-4 text-xs">
+              <div className="min-w-0 space-y-1">
+                <label className="block font-medium">
+                  個人別の初期値（件、新規メンバー追加時に適用）
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  disabled={!planEntitlements?.perUserQuotaAllowed}
+                  data-testid="default-member-limit-input"
+                  placeholder="空欄で上限なし（全体枠共有）"
+                  value={defaultMemberFileLimitInput}
+                  onChange={(e) => setDefaultMemberFileLimitInput(e.target.value)}
+                  className="w-full min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                />
+                {!planEntitlements?.perUserQuotaAllowed && (
+                  <p className="text-xs text-slate-500">
+                    Basic以上のプランで設定できます。
+                  </p>
+                )}
+              </div>
+              <div className="min-w-0 space-y-1">
+                <label className="block font-medium">
+                  プロジェクト別の初期値（件、新規プロジェクト作成時に適用）
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  disabled={!planEntitlements?.perProjectQuotaAllowed}
+                  data-testid="default-project-limit-input"
+                  placeholder="空欄で上限なし（全体枠共有）"
+                  value={defaultProjectFileLimitInput}
+                  onChange={(e) => setDefaultProjectFileLimitInput(e.target.value)}
+                  className="w-full min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                />
+                {!planEntitlements?.perProjectQuotaAllowed && (
+                  <p className="text-xs text-slate-500">
+                    Team以上のプランで設定できます。
+                  </p>
+                )}
+              </div>
+            </div>
+            {(planEntitlements?.perUserQuotaAllowed ||
+              planEntitlements?.perProjectQuotaAllowed) && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="save-default-limits-btn"
+                  onClick={() => void handleSaveDefaultLimits()}
+                  className="w-full sm:w-auto min-h-[40px] rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 text-xs font-bold whitespace-nowrap"
+                >
+                  初期上限を保存
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Partner-Issued Customer Invoice / Receipt (only visible when partner toggle is ON) */}
+        {canManageContract && partnerDocAvailable && (
+          <section
+            data-testid="settings-partner-docs-section"
+            className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-3"
+          >
+            <h2 className="font-bold text-base">請求書と領収書</h2>
+            <p className="text-xs text-slate-500">
+              販売会社情報に基づく顧客向け帳票を確認、印刷できます。
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleOpenPartnerDoc("invoice")}
+                className="min-h-[40px] rounded-lg border border-emerald-400 text-emerald-700 dark:text-emerald-300 px-4 py-2 text-xs font-bold hover:bg-emerald-50 dark:hover:bg-emerald-950/50"
+              >
+                請求書を表示
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleOpenPartnerDoc("receipt")}
+                className="min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                領収書を表示
+              </button>
+            </div>
+            {partnerDocPreview && (
+              <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-4 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+                  <div className="font-bold text-sm">
+                    {partnerDocPreview.documentType === "receipt" ? "領収書" : "請求書"} ({partnerDocPreview.documentNo})
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="rounded border border-slate-300 dark:border-slate-700 px-2.5 py-1 font-semibold hover:bg-slate-200 dark:hover:bg-slate-800"
+                    >
+                      印刷
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPartnerDocPreview(null)}
+                      className="rounded border border-slate-300 dark:border-slate-700 px-2.5 py-1 font-semibold hover:bg-slate-200 dark:hover:bg-slate-800"
+                    >
+                      閉じる
+                    </button>
+                  </div>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="text-slate-500">宛先</div>
+                    <div className="font-bold">{partnerDocPreview.customerName} 御中</div>
+                    <div className="text-slate-500">顧客コード: {partnerDocPreview.customerCode}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-500">発行元</div>
+                    <div className="font-bold">{partnerDocPreview.issuerCompanyName}</div>
+                    <div>{partnerDocPreview.issuerAddress}</div>
+                    {partnerDocPreview.issuerInvoiceNumber && (
+                      <div className="font-mono">登録番号: {partnerDocPreview.issuerInvoiceNumber}</div>
+                    )}
+                  </div>
+                </div>
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap justify-between gap-2">
+                  <span>対象: FitCAD {partnerDocPreview.planLabel} ({partnerDocPreview.billingMonth})</span>
+                  <span className="font-bold text-sm">
+                    請求金額: ¥{partnerDocPreview.sellingPriceYen.toLocaleString()} ({partnerDocPreview.taxNote})
+                  </span>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Personal Workspace Basic Name */}
         {canManageContract && isPersonal && (

@@ -9,6 +9,7 @@ import {
   resolveProjectAccess,
 } from "@/lib/projects-access";
 import { isExternalApiEnabledForTenant } from "@/lib/external-api-guard";
+import { mergePlanControlIntoFeatureFlags } from "@/lib/plan-entitlements";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function PATCH(
@@ -42,6 +43,55 @@ export async function PATCH(
   });
   if (!project) return createStealth404Response();
 
+  const body = (await request.json().catch(() => ({}))) as {
+    name?: string;
+    externalCode?: string | null;
+    members?: { userId?: string; role?: ProjectMemberRole }[] | null;
+    fileLimit?: number | null;
+  };
+
+  const isFileLimitOnly =
+    body.fileLimit !== undefined &&
+    body.name === undefined &&
+    body.externalCode === undefined &&
+    body.members === undefined;
+
+  if (body.fileLimit !== undefined) {
+    if (!ctx.planEntitlements.perProjectQuotaAllowed) {
+      return NextResponse.json(
+        { error: "プロジェクト別ファイル上限の割当はTeam以上のプランで利用できます。" },
+        { status: 403 }
+      );
+    }
+    const nextVal =
+      body.fileLimit === null
+        ? null
+        : typeof body.fileLimit === "number" &&
+            Number.isFinite(body.fileLimit) &&
+            body.fileLimit >= 1
+          ? Math.floor(body.fileLimit)
+          : undefined;
+    if (nextVal === undefined) {
+      return NextResponse.json(
+        { error: "プロジェクト別上限は1以上の整数、または空欄（上限なし）で指定してください。" },
+        { status: 400 }
+      );
+    }
+    const nextFlags = mergePlanControlIntoFeatureFlags(ctx.tenant.featureFlags, {
+      projectFileLimits: {
+        ...ctx.planEntitlements.config.projectFileLimits,
+        [project.id]: nextVal,
+      },
+    });
+    await prisma.tenant.update({
+      where: { id: ctx.tenant.id },
+      data: { featureFlags: nextFlags as object },
+    });
+    if (isFileLimitOnly) {
+      return NextResponse.json({ ok: true, fileLimit: nextVal });
+    }
+  }
+
   if (project.isDefaultWork) {
     return NextResponse.json(
       { error: "既定の「作業用」プロジェクトは名称変更・外部コード紐付け・共有制限できません。" },
@@ -59,12 +109,6 @@ export async function PATCH(
   if (!access.canManageProject) {
     return createStealth404Response();
   }
-
-  const body = (await request.json().catch(() => ({}))) as {
-    name?: string;
-    externalCode?: string | null;
-    members?: { userId?: string; role?: ProjectMemberRole }[] | null;
-  };
 
   if (body.name !== undefined) {
     const trimmed = body.name.trim();

@@ -26,6 +26,18 @@ import {
 import { resolveEntityPrintColor } from "./print-color";
 import type { CadSpatialIndex } from "./spatial-index";
 
+const cadImageCache = new Map<string, HTMLImageElement>();
+
+function getCachedCadImage(dataUrl: string): HTMLImageElement | null {
+  if (typeof window === "undefined" || !dataUrl) return null;
+  const cached = cadImageCache.get(dataUrl);
+  if (cached) return cached;
+  const img = new window.Image();
+  img.src = dataUrl;
+  cadImageCache.set(dataUrl, img);
+  return img;
+}
+
 export interface ViewportTransform {
   panX: number; // screen pixels
   panY: number; // screen pixels
@@ -533,6 +545,25 @@ function drawSingleCadEntity(
   const resolvedWidth = resolveDisplayLineWidth(baseWidth, lineWidthMode);
 
   // Text culling: skip fillText when rendered height is under 3px (screen) or 1px (print/PDF)
+  if (ent.type === "image") {
+    const img = getCachedCadImage(ent.dataUrl);
+    const tl = worldToScreen({ x: ent.x, y: ent.y + ent.height }, vp);
+    const br = worldToScreen({ x: ent.x + ent.width, y: ent.y }, vp);
+    const drawW = br.x - tl.x;
+    const drawH = br.y - tl.y;
+    ctx.save();
+    if (isPreview) ctx.globalAlpha = 0.7;
+    if (img && img.complete && img.naturalWidth > 0) {
+      ctx.drawImage(img, tl.x, tl.y, drawW, drawH);
+    } else {
+      ctx.strokeStyle = strokeColor;
+      ctx.setLineDash([4, 4]);
+      ctx.strokeRect(tl.x, tl.y, drawW, drawH);
+    }
+    ctx.restore();
+    return;
+  }
+
   if (ent.type === "text") {
     const rawPx = ent.fontSize * vp.zoom;
     if (rawPx < (printColorMode ? 1 : 3)) {

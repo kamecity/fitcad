@@ -25,6 +25,9 @@ export interface TenantPlanControlConfig {
   isUnlimitedOverride: boolean;
   memberRoles: Record<string, AppMemberRole>;
   memberFileQuotas: Record<string, number | null>;
+  projectFileLimits: Record<string, number | null>;
+  defaultMemberFileLimit: number | null;
+  defaultProjectFileLimit: number | null;
   sessionRevokedAfter: Record<string, number>;
   suspendedUserIds: Record<string, boolean>;
   auditLogs: TenantAuditLogEntry[];
@@ -41,6 +44,8 @@ export interface CanonicalPlanSpec {
   viewerAllowed: boolean;
   adminOnlyMax: number | null; // 0 = 不可, 1 = 1名まで, null = 無制限
   perUserQuotaAllowed: boolean;
+  perProjectQuotaAllowed: boolean;
+  imageInsertAllowed: boolean;
   extraQuotaAllowed: boolean;
   foldersAllowed: boolean;
   memberManageAllowed: boolean;
@@ -70,6 +75,8 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     viewerAllowed: false,
     adminOnlyMax: 0,
     perUserQuotaAllowed: false,
+    perProjectQuotaAllowed: false,
+    imageInsertAllowed: false,
     extraQuotaAllowed: false,
     foldersAllowed: false,
     memberManageAllowed: false,
@@ -89,6 +96,8 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     viewerAllowed: false,
     adminOnlyMax: 0,
     perUserQuotaAllowed: false,
+    perProjectQuotaAllowed: false,
+    imageInsertAllowed: true,
     extraQuotaAllowed: true,
     foldersAllowed: true,
     memberManageAllowed: false,
@@ -107,7 +116,9 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     initialTenantTotal: 200,
     viewerAllowed: true,
     adminOnlyMax: 0,
-    perUserQuotaAllowed: false,
+    perUserQuotaAllowed: true,
+    perProjectQuotaAllowed: false,
+    imageInsertAllowed: true,
     extraQuotaAllowed: true,
     foldersAllowed: true,
     memberManageAllowed: true,
@@ -127,6 +138,8 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     viewerAllowed: true,
     adminOnlyMax: 1,
     perUserQuotaAllowed: true,
+    perProjectQuotaAllowed: true,
+    imageInsertAllowed: true,
     extraQuotaAllowed: true,
     foldersAllowed: true,
     memberManageAllowed: true,
@@ -146,6 +159,8 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     viewerAllowed: true,
     adminOnlyMax: null,
     perUserQuotaAllowed: true,
+    perProjectQuotaAllowed: true,
+    imageInsertAllowed: true,
     extraQuotaAllowed: true,
     foldersAllowed: true,
     memberManageAllowed: true,
@@ -292,6 +307,30 @@ export function readTenantPlanControl(
     }
   }
 
+  const rawProjLimits = asPlainObject(raw.projectFileLimits);
+  const projectFileLimits: Record<string, number | null> = {};
+  for (const [k, v] of Object.entries(rawProjLimits)) {
+    if (v === null) {
+      projectFileLimits[k] = null;
+    } else if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+      projectFileLimits[k] = Math.floor(v);
+    }
+  }
+
+  const defaultMemberFileLimit =
+    typeof raw.defaultMemberFileLimit === "number" &&
+    Number.isFinite(raw.defaultMemberFileLimit) &&
+    raw.defaultMemberFileLimit > 0
+      ? Math.floor(raw.defaultMemberFileLimit)
+      : null;
+
+  const defaultProjectFileLimit =
+    typeof raw.defaultProjectFileLimit === "number" &&
+    Number.isFinite(raw.defaultProjectFileLimit) &&
+    raw.defaultProjectFileLimit > 0
+      ? Math.floor(raw.defaultProjectFileLimit)
+      : null;
+
   const rawRevoked = asPlainObject(raw.sessionRevokedAfter);
   const sessionRevokedAfter: Record<string, number> = {};
   for (const [k, v] of Object.entries(rawRevoked)) {
@@ -322,6 +361,9 @@ export function readTenantPlanControl(
     isUnlimitedOverride,
     memberRoles,
     memberFileQuotas,
+    projectFileLimits,
+    defaultMemberFileLimit,
+    defaultProjectFileLimit,
     sessionRevokedAfter,
     suspendedUserIds,
     auditLogs,
@@ -352,6 +394,8 @@ export interface EffectivePlanEntitlements {
   viewerAllowed: boolean;
   adminOnlyMax: number | null;
   perUserQuotaAllowed: boolean;
+  perProjectQuotaAllowed: boolean;
+  imageInsertAllowed: boolean;
   extraQuotaAllowed: boolean;
   memberManageAllowed: boolean;
   forceLogoutFreezeAllowed: boolean;
@@ -378,6 +422,8 @@ export function resolveEffectivePlanEntitlements(
       viewerAllowed: true,
       adminOnlyMax: null,
       perUserQuotaAllowed: true,
+      perProjectQuotaAllowed: true,
+      imageInsertAllowed: true,
       extraQuotaAllowed: true,
       memberManageAllowed: true,
       forceLogoutFreezeAllowed: true,
@@ -398,6 +444,8 @@ export function resolveEffectivePlanEntitlements(
     viewerAllowed: spec.viewerAllowed,
     adminOnlyMax: spec.adminOnlyMax,
     perUserQuotaAllowed: spec.perUserQuotaAllowed,
+    perProjectQuotaAllowed: spec.perProjectQuotaAllowed,
+    imageInsertAllowed: spec.imageInsertAllowed,
     extraQuotaAllowed: spec.extraQuotaAllowed,
     memberManageAllowed: spec.memberManageAllowed,
     forceLogoutFreezeAllowed: spec.forceLogoutFreezeAllowed,
@@ -443,6 +491,42 @@ export function resolveUserAllocatedFileLimit(
     return Math.floor(user.allocatedMaxDrawings);
   }
   return null;
+}
+
+export function resolveProjectAllocatedFileLimit(
+  tenant: TenantPlanControlInput,
+  projectId: string | null | undefined
+): number | null {
+  if (!projectId) return null;
+  const ent = resolveEffectivePlanEntitlements(tenant);
+  if (ent.isUnlimitedOverride || !ent.perProjectQuotaAllowed) {
+    return null;
+  }
+  const mapVal = ent.config.projectFileLimits[projectId];
+  if (typeof mapVal === "number" && Number.isFinite(mapVal) && mapVal > 0) {
+    return Math.floor(mapVal);
+  }
+  return null;
+}
+
+export function resolveDefaultMemberFileLimit(
+  tenant: TenantPlanControlInput
+): number | null {
+  const ent = resolveEffectivePlanEntitlements(tenant);
+  if (ent.isUnlimitedOverride || !ent.perUserQuotaAllowed) {
+    return null;
+  }
+  return ent.config.defaultMemberFileLimit;
+}
+
+export function resolveDefaultProjectFileLimit(
+  tenant: TenantPlanControlInput
+): number | null {
+  const ent = resolveEffectivePlanEntitlements(tenant);
+  if (ent.isUnlimitedOverride || !ent.perProjectQuotaAllowed) {
+    return null;
+  }
+  return ent.config.defaultProjectFileLimit;
 }
 
 export function isUserSuspendedInTenant(
@@ -546,6 +630,10 @@ export function serializeClientPlanEntitlements(
     viewerAllowed: ent.viewerAllowed,
     adminOnlyMax: ent.adminOnlyMax,
     perUserQuotaAllowed: ent.perUserQuotaAllowed,
+    perProjectQuotaAllowed: ent.perProjectQuotaAllowed,
+    imageInsertAllowed: ent.imageInsertAllowed,
+    defaultMemberFileLimit: ent.config.defaultMemberFileLimit,
+    defaultProjectFileLimit: ent.config.defaultProjectFileLimit,
     extraQuotaAllowed: ent.extraQuotaAllowed,
     memberManageAllowed: ent.memberManageAllowed,
     forceLogoutFreezeAllowed: ent.forceLogoutFreezeAllowed,

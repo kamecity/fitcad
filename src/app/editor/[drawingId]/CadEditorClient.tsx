@@ -19,6 +19,7 @@ import {
   EyeOff,
   FileText,
   Frame,
+  ImagePlus,
   Lock,
   Maximize,
   Maximize2,
@@ -171,6 +172,7 @@ const EDITOR_CARRYOVER_STORAGE_KEY = "fitcad_editor_carryover_v1";
 export function CadEditorClient({
   drawingId,
   tenantPlanType = "PERSONAL_FREE",
+  imageInsertAllowed = false,
   showsAds = true,
   currentProject = {
     id: "work",
@@ -196,6 +198,7 @@ export function CadEditorClient({
 }: {
   drawingId: string;
   tenantPlanType?: string;
+  imageInsertAllowed?: boolean;
   showsAds?: boolean;
   currentProject?: {
     id: string;
@@ -590,6 +593,7 @@ export function CadEditorClient({
   // Independent Print / PDF Export Modal & Live QR Image for Frame Embedding
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [printBusy, setPrintBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const printPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [printCfg, setPrintCfg] = useState<PrintConfig>(() => ({
     paperSize:
@@ -5253,6 +5257,94 @@ export function CadEditorClient({
                   </button>
                 </>
               )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file || !imageInsertAllowed) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    const rawDataUrl =
+                      typeof reader.result === "string" ? reader.result : "";
+                    if (!rawDataUrl) return;
+                    const img = new window.Image();
+                    img.onload = () => {
+                      const maxSide = 1200;
+                      const scale = Math.min(
+                        1,
+                        maxSide / Math.max(img.width || 1, img.height || 1)
+                      );
+                      const cw = Math.max(1, Math.round(img.width * scale));
+                      const ch = Math.max(1, Math.round(img.height * scale));
+                      const off = document.createElement("canvas");
+                      off.width = cw;
+                      off.height = ch;
+                      const octx = off.getContext("2d");
+                      if (!octx) return;
+                      octx.drawImage(img, 0, 0, cw, ch);
+                      const compressedUrl = off.toDataURL("image/jpeg", 0.82);
+                      const aspect = ch / cw;
+                      const worldW = 3000;
+                      const worldH = Math.round(worldW * aspect);
+                      const worldCenter = screenToWorld(
+                        {
+                          x: (canvasRef.current?.clientWidth || 800) / 2,
+                          y: (canvasRef.current?.clientHeight || 600) / 2,
+                        },
+                        vp
+                      );
+                      const nextEnt: CadEntity = {
+                        id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                        type: "image",
+                        layerId: doc.activeLayerId,
+                        color: "BYLAYER",
+                        lineStyle: "BYLAYER",
+                        lineWidth: 0,
+                        x: Math.round(worldCenter.x - worldW / 2),
+                        y: Math.round(worldCenter.y - worldH / 2),
+                        width: worldW,
+                        height: worldH,
+                        dataUrl: compressedUrl,
+                        fileName: file.name,
+                      };
+                      commitDocUpdate((prev) => ({
+                        ...prev,
+                        entities: [...prev.entities, nextEnt],
+                      }));
+                      setStatusNotice(`画像「${file.name}」を挿入しました`);
+                    };
+                    img.src = rawDataUrl;
+                  };
+                  reader.readAsDataURL(file);
+                }}
+              />
+              <button
+                type="button"
+                data-testid="cad-image-insert-btn"
+                disabled={!imageInsertAllowed}
+                onClick={() => {
+                  if (!imageInsertAllowed) {
+                    setStatusNotice(
+                      "画像挿入機能はPersonal以上のプランで利用できます。"
+                    );
+                    return;
+                  }
+                  fileInputRef.current?.click();
+                }}
+                title={
+                  imageInsertAllowed
+                    ? "図面へ画像を挿入します"
+                    : "画像挿入はPersonal以上のプランで利用できます"
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                <ImagePlus className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">画像挿入</span>
+              </button>
               <button
                 type="button"
                 data-testid="editor-save-btn"

@@ -315,6 +315,14 @@ export function getEntityBoundingBox(ent: CadEntity): BoundingBox2D {
       maxY: Math.max(...ys),
     };
   }
+  if (ent.type === "image") {
+    return {
+      minX: ent.x,
+      minY: ent.y,
+      maxX: ent.x + ent.width,
+      maxY: ent.y + ent.height,
+    };
+  }
   const textLines = ent.text.split(/\r?\n/);
   const estimateUnits = (s: string) => {
     let u = 0;
@@ -883,6 +891,12 @@ export function translateEntity(
         ...ent,
         position: { x: ent.position.x + dx, y: ent.position.y + dy },
       };
+    case "image":
+      return {
+        ...ent,
+        x: ent.x + dx,
+        y: ent.y + dy,
+      };
   }
 }
 
@@ -1186,6 +1200,16 @@ export function scaleEntityAround(
         position: scalePointAround(ent.position, origin, factor),
         fontSize: ent.fontSize * factor,
       };
+    case "image": {
+      const p1 = scalePointAround({ x: ent.x, y: ent.y }, origin, factor);
+      return {
+        ...ent,
+        x: p1.x,
+        y: p1.y,
+        width: ent.width * factor,
+        height: ent.height * factor,
+      };
+    }
     default:
       return ent;
   }

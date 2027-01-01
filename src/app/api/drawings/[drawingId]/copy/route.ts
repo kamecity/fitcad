@@ -5,8 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import {
   buildQuotaExceededMessage,
-  computeEffectiveQuota,
-  evaluateFileCreationQuota,
+  evaluateFileCreationQuotaForProject,
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
@@ -41,29 +40,6 @@ export async function POST(
   const source = srcAccess.drawing;
   const isCrossTenantCopy = source.tenantId !== ctx.tenant.id;
   const dataSizeBytes = source.dataSizeBytes || 0;
-
-  const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
-  const fileLimitCheck = evaluateFileCreationQuota(quota, 1);
-  if (!fileLimitCheck.allowed) {
-    return NextResponse.json(
-      { error: fileLimitCheck.message },
-      { status: 400 }
-    );
-  }
-  if (
-    quota.tenantUsedDbBytes + dataSizeBytes > quota.tenantMaxDbBytes ||
-    quota.userUsedDbBytes + dataSizeBytes > quota.userEffectiveMaxDbBytes
-  ) {
-    return NextResponse.json(
-      {
-        error: buildQuotaExceededMessage(
-          "storage",
-          `${quota.storageLimitMb}MB`
-        ),
-      },
-      { status: 400 }
-    );
-  }
 
   const body = (await request.json().catch(() => ({}))) as {
     targetProjectId?: string | null;
@@ -109,6 +85,34 @@ export async function POST(
     return NextResponse.json(
       { error: "コピー先プロジェクトの編集権限がありません。" },
       { status: 403 }
+    );
+  }
+
+  const fileLimitCheck = await evaluateFileCreationQuotaForProject(
+    ctx.tenant,
+    ctx.user,
+    dstProj.project.id,
+    1
+  );
+  if (!fileLimitCheck.allowed) {
+    return NextResponse.json(
+      { error: fileLimitCheck.message },
+      { status: 400 }
+    );
+  }
+  const quota = fileLimitCheck.quota;
+  if (
+    quota.tenantUsedDbBytes + dataSizeBytes > quota.tenantMaxDbBytes ||
+    quota.userUsedDbBytes + dataSizeBytes > quota.userEffectiveMaxDbBytes
+  ) {
+    return NextResponse.json(
+      {
+        error: buildQuotaExceededMessage(
+          "storage",
+          `${quota.storageLimitMb}MB`
+        ),
+      },
+      { status: 400 }
     );
   }
 

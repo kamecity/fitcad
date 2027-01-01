@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { getCurrentJstMonthKey, getPlanDefinition } from "@/lib/plans";
 import {
   resolveEffectivePlanEntitlements,
+  resolveProjectAllocatedFileLimit,
   resolveUserAllocatedFileLimit,
 } from "@/lib/plan-entitlements";
 import {
@@ -290,12 +291,24 @@ export interface EffectiveQuotaSummary {
   clashCheckMonth: string;
 }
 
+export interface ProjectFileLimitCheckContext {
+  projectId?: string | null;
+  projectName?: string | null;
+  projectUsedFiles?: number;
+  projectMaxFiles?: number | null;
+}
+
 export function evaluateFileCreationQuota(
   quota: EffectiveQuotaSummary,
-  addCount = 1
+  addCount = 1,
+  projectLimitCtx?: ProjectFileLimitCheckContext
 ):
   | { allowed: true }
-  | { allowed: false; reason: "tenant_limit" | "user_limit"; message: string } {
+  | {
+      allowed: false;
+      reason: "tenant_limit" | "user_limit" | "project_limit";
+      message: string;
+    } {
   if (quota.isUnlimitedOverride) {
     return { allowed: true };
   }
@@ -307,7 +320,7 @@ export function evaluateFileCreationQuota(
     return {
       allowed: false,
       reason: "tenant_limit",
-      message: `テナントのファイル上限（${quota.tenantMaxFiles.toLocaleString()}件、2D図面と3Dモデル合算）に達しています。不要なファイルを削除するか、プラン上限の見直しを行ってください。`,
+      message: `ワークスペース全体のファイル上限（${quota.tenantMaxFiles.toLocaleString()}件、2D図面と3Dモデル合算）に達しています。不要なファイルを削除するか、プラン上限の見直しを行ってください。`,
     };
   }
   if (
@@ -317,10 +330,99 @@ export function evaluateFileCreationQuota(
     return {
       allowed: false,
       reason: "user_limit",
-      message: `ユーザーの個別ファイル上限（${quota.userAllocatedMaxFiles.toLocaleString()}件、2D図面と3Dモデル合算）に達しています。不要なファイルを削除するか、管理者に個別クオータの変更を依頼してください。`,
+      message: `個人別ファイル上限（${quota.userAllocatedMaxFiles.toLocaleString()}件、2D図面と3Dモデル合算）に達しています。不要なファイルを削除するか、管理者に上限設定の変更を依頼してください。`,
+    };
+  }
+  if (
+    projectLimitCtx &&
+    typeof projectLimitCtx.projectMaxFiles === "number" &&
+    projectLimitCtx.projectMaxFiles > 0 &&
+    typeof projectLimitCtx.projectUsedFiles === "number" &&
+    projectLimitCtx.projectUsedFiles + inc > projectLimitCtx.projectMaxFiles
+  ) {
+    const pName = projectLimitCtx.projectName?.trim()
+      ? `「${projectLimitCtx.projectName.trim()}」`
+      : "このプロジェクト";
+    return {
+      allowed: false,
+      reason: "project_limit",
+      message: `${pName}のプロジェクト別ファイル上限（${projectLimitCtx.projectMaxFiles.toLocaleString()}件、2D図面と3Dモデル合算）に達しています。不要なファイルを削除するか、管理者に上限設定の変更を依頼してください。`,
     };
   }
   return { allowed: true };
+}
+
+export async function computeProjectFileUsage(
+  tenantId: string,
+  projectId: string
+): Promise<number> {
+  const [drawingsCount, modelsCount] = await Promise.all([
+    prisma.drawing.count({
+      where: { tenantId, projectId, deletedAt: null },
+    }),
+    prisma.modelSet.count({
+      where: { tenantId, projectId, deletedAt: null },
+    }),
+  ]);
+  return drawingsCount + modelsCount;
+}
+
+export async function evaluateFileCreationQuotaForProject(
+  tenant: Tenant,
+  user: User,
+  projectId: string | null | undefined,
+  addCount = 1
+): Promise<
+  | { allowed: true; quota: EffectiveQuotaSummary; projectUsedFiles: number; projectMaxFiles: number | null }
+  | {
+      allowed: false;
+      reason: "tenant_limit" | "user_limit" | "project_limit";
+      message: string;
+      quota: EffectiveQuotaSummary;
+      projectUsedFiles: number;
+      projectMaxFiles: number | null;
+    }
+> {
+  const quota = await computeEffectiveQuota(tenant, user);
+  let projectUsedFiles = 0;
+  let projectMaxFiles: number | null = null;
+  let projectName: string | null = null;
+
+  if (projectId) {
+    projectMaxFiles = resolveProjectAllocatedFileLimit(tenant, projectId);
+    if (projectMaxFiles !== null) {
+      const [used, proj] = await Promise.all([
+        computeProjectFileUsage(tenant.id, projectId),
+        prisma.project.findFirst({
+          where: { id: projectId, tenantId: tenant.id, deletedAt: null },
+          select: { name: true },
+        }),
+      ]);
+      projectUsedFiles = used;
+      projectName = proj?.name ?? null;
+    }
+  }
+
+  const check = evaluateFileCreationQuota(quota, addCount, {
+    projectId,
+    projectName,
+    projectUsedFiles,
+    projectMaxFiles,
+  });
+  if (!check.allowed) {
+    return {
+      ...check,
+      quota,
+      projectUsedFiles,
+      projectMaxFiles,
+    };
+  }
+  return {
+    allowed: true,
+    quota,
+    projectUsedFiles,
+    projectMaxFiles,
+  };
 }
 
 export async function computeEffectiveQuota(

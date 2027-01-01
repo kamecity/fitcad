@@ -34,6 +34,7 @@ import {
   type UnifiedPlanQuotaDefault,
 } from "@/lib/sysadmin-plans";
 import {
+  calculateContractPricingBreakdown,
   CONTRACT_APPLY_TIMING_LABELS,
   CONTRACT_BILLING_CYCLE_LABELS,
   CONTRACT_PAYMENT_LABELS,
@@ -45,8 +46,11 @@ import {
   type ContractApplyTiming,
   type ContractBillingCycle,
   type ContractPaymentMethod,
+  type DiscountDurationType,
+  type DiscountKind,
   type TenantContractConfig,
 } from "@/lib/tenant-contract";
+import { SysadminPartnersPanel } from "./SysadminPartnersPanel";
 import {
   CANONICAL_PLAN_IDS,
   CANONICAL_PLAN_SPECS,
@@ -251,7 +255,7 @@ export function SysadminClient({
   const router = useRouter();
   const [data, setData] = useState<SysOverview | null>(null);
   const [activeTab, setActiveTab] = useState<
-    "directory" | "inquiries" | "api_gateway" | "quotas" | "billing" | "ads" | "devices" | "legal"
+    "directory" | "partners" | "inquiries" | "api_gateway" | "quotas" | "billing" | "ads" | "devices" | "legal"
   >("directory");
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -298,6 +302,37 @@ export function SysadminClient({
     useState<ContractPaymentMethod>("card");
   const [contractBillingCycle, setContractBillingCycle] =
     useState<ContractBillingCycle>("month_end");
+  const [contractDiscountKind, setContractDiscountKind] =
+    useState<DiscountKind>("none");
+  const [contractDiscountValue, setContractDiscountValue] = useState("0");
+  const [contractDiscountDuration, setContractDiscountDuration] =
+    useState<DiscountDurationType>("forever");
+  const [contractDiscountMonths, setContractDiscountMonths] = useState("6");
+  const [contractDiscountExpiresAt, setContractDiscountExpiresAt] = useState("");
+  const [contractDiscountReason, setContractDiscountReason] = useState("");
+  const [contractPartnerId, setContractPartnerId] = useState("");
+  const [contractWholesaleOverride, setContractWholesaleOverride] = useState("");
+  const [contractInvoiceEnabled, setContractInvoiceEnabled] = useState(false);
+  const [partnerOptions, setPartnerOptions] = useState<
+    Array<{ id: string; companyName: string; slug: string }>
+  >([]);
+
+  useEffect(() => {
+    void fetch("/api/sysadmin/partners")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { partners?: Array<{ id: string; companyName: string; slug: string }> } | null) => {
+        if (json?.partners) {
+          setPartnerOptions(
+            json.partners.map((p) => ({
+              id: p.id,
+              companyName: p.companyName,
+              slug: p.slug,
+            }))
+          );
+        }
+      })
+      .catch(() => {});
+  }, [activeTab, contractModalTenantId]);
   const [contractApplyTiming, setContractApplyTiming] =
     useState<ContractApplyTiming>("immediate");
   const [contractNotifiedConfirmed, setContractNotifiedConfirmed] =
@@ -865,6 +900,20 @@ export function SysadminClient({
     );
     setContractPaymentMethod(cb?.paymentMethod ?? "card");
     setContractBillingCycle(cb?.billingCycle ?? "month_end");
+    setContractDiscountKind(cb?.discount?.kind ?? "none");
+    setContractDiscountValue(String(cb?.discount?.value ?? 0));
+    setContractDiscountDuration(cb?.discount?.durationType ?? "forever");
+    setContractDiscountMonths(String(cb?.discount?.durationMonths ?? 6));
+    setContractDiscountExpiresAt(cb?.discount?.expiresAt ?? "");
+    setContractDiscountReason(cb?.discount?.reason ?? "");
+    setContractPartnerId(cb?.partnerContract?.partnerId ?? "");
+    setContractWholesaleOverride(
+      cb?.partnerContract?.wholesaleOverrideYen !== null &&
+        cb?.partnerContract?.wholesaleOverrideYen !== undefined
+        ? String(cb.partnerContract.wholesaleOverrideYen)
+        : ""
+    );
+    setContractInvoiceEnabled(Boolean(cb?.partnerContract?.invoiceIssuanceEnabled));
     setContractApplyTiming("immediate");
     setContractNotifiedConfirmed(false);
     setContractMemo("");
@@ -893,6 +942,31 @@ export function SysadminClient({
             applyTiming: contractApplyTiming,
             customerNotifiedConfirmed: contractNotifiedConfirmed,
             memo: contractMemo,
+            discount: {
+              kind: contractDiscountKind,
+              value: Math.max(0, Number(contractDiscountValue) || 0),
+              durationType: contractDiscountDuration,
+              durationMonths:
+                contractDiscountDuration === "months"
+                  ? Math.max(1, Math.floor(Number(contractDiscountMonths) || 1))
+                  : null,
+              startedAt:
+                contractDiscountKind !== "none"
+                  ? new Date().toISOString()
+                  : null,
+              expiresAt:
+                contractDiscountDuration === "until_date"
+                  ? contractDiscountExpiresAt || null
+                  : null,
+              reason: contractDiscountReason,
+            },
+            partnerContract: {
+              partnerId: contractPartnerId || null,
+              wholesaleOverrideYen: contractWholesaleOverride.trim()
+                ? Math.max(0, Math.round(Number(contractWholesaleOverride)))
+                : null,
+              invoiceIssuanceEnabled: contractInvoiceEnabled,
+            },
           }),
         }
       );
@@ -1055,6 +1129,7 @@ export function SysadminClient({
           {(
             [
               ["directory", "テナントとユーザー管理"],
+              ["partners", "販売会社一覧"],
               ["inquiries", "問い合わせ管理"],
               ["api_gateway", "外部API公開制御 / ooicp連携窓口"],
               ["quotas", "3層クォータ規定値"],
@@ -1089,6 +1164,11 @@ export function SysadminClient({
           <div className="text-sm text-slate-500">読み込み中...</div>
         ) : (
           <>
+            {/* TAB: Partners Management */}
+            {activeTab === "partners" && (
+              <SysadminPartnersPanel onNotice={(m) => setMsg(m)} />
+            )}
+
             {/* TAB 1: Unified User / Tenant / Membership 4-Category Search */}
             {activeTab === "directory" && (
               <div className="space-y-6">
@@ -3445,6 +3525,159 @@ export function SysadminClient({
                       </label>
                     </div>
                   </div>
+                  </div>
+                </div>
+
+                {/* Individual Discount & Partner Wholesale Section */}
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 p-4 space-y-3">
+                  <div className="font-bold text-slate-800 dark:text-slate-100">
+                    個別値引き設定
+                  </div>
+                  <div className="grid sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block mb-1 font-semibold">値引き種別</label>
+                      <select
+                        data-testid="contract-discount-kind"
+                        value={contractDiscountKind}
+                        onChange={(e) =>
+                          setContractDiscountKind(e.target.value as DiscountKind)
+                        }
+                        className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
+                      >
+                        <option value="none">値引きなし</option>
+                        <option value="amount">金額（円）</option>
+                        <option value="percent">率（%）</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block mb-1 font-semibold">
+                        値引き値{contractDiscountKind === "percent" ? "（%）" : "（円）"}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={contractDiscountKind === "percent" ? 100 : undefined}
+                        disabled={contractDiscountKind === "none"}
+                        data-testid="contract-discount-value"
+                        value={contractDiscountValue}
+                        onChange={(e) => setContractDiscountValue(e.target.value)}
+                        className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 disabled:opacity-50"
+                      />
+                    </div>
+                    <div>
+                      <label className="block mb-1 font-semibold">適用期間</label>
+                      <select
+                        disabled={contractDiscountKind === "none"}
+                        data-testid="contract-discount-duration"
+                        value={contractDiscountDuration}
+                        onChange={(e) =>
+                          setContractDiscountDuration(
+                            e.target.value as DiscountDurationType
+                          )
+                        }
+                        className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 disabled:opacity-50"
+                      >
+                        <option value="forever">継続（ずっと）</option>
+                        <option value="months">指定ヶ月数</option>
+                        <option value="until_date">期限日指定</option>
+                      </select>
+                    </div>
+                  </div>
+                  {contractDiscountKind !== "none" &&
+                    contractDiscountDuration === "months" && (
+                      <div className="max-w-[180px]">
+                        <label className="block mb-1 font-semibold">適用ヶ月数</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={contractDiscountMonths}
+                          onChange={(e) => setContractDiscountMonths(e.target.value)}
+                          className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
+                        />
+                      </div>
+                    )}
+                  {contractDiscountKind !== "none" &&
+                    contractDiscountDuration === "until_date" && (
+                      <div className="max-w-[200px]">
+                        <label className="block mb-1 font-semibold">適用期限日</label>
+                        <input
+                          type="date"
+                          value={contractDiscountExpiresAt.slice(0, 10)}
+                          onChange={(e) => setContractDiscountExpiresAt(e.target.value)}
+                          className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
+                        />
+                      </div>
+                    )}
+                  <div>
+                    <label className="block mb-1 font-semibold">適用理由（社内メモ）</label>
+                    <input
+                      type="text"
+                      value={contractDiscountReason}
+                      onChange={(e) => setContractDiscountReason(e.target.value)}
+                      placeholder="例: 初期導入キャンペーン値引き"
+                      className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
+                    />
+                  </div>
+                  {contractDiscountKind !== "none" && (() => {
+                    const preview = calculateContractPricingBreakdown({
+                      listPriceYen: afterMonthlyYen,
+                      discount: {
+                        kind: contractDiscountKind,
+                        value: Math.max(0, Number(contractDiscountValue) || 0),
+                        durationType: "forever",
+                        durationMonths: null,
+                        startedAt: null,
+                        expiresAt: null,
+                        reason: "",
+                      },
+                      wholesaleOverrideYen: contractWholesaleOverride.trim()
+                        ? Number(contractWholesaleOverride)
+                        : null,
+                    });
+                    return (
+                      <div className="rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2 font-mono">
+                        定価 {formatYen(preview.listPriceYen)} − 値引き {formatYen(preview.discountAmountYen)} ＝ 顧客向け請求ベース {formatYen(preview.customerPriceYen)}
+                      </div>
+                    );
+                  })()}
+
+                  <div className="border-t border-slate-200 dark:border-slate-800 pt-3 grid sm:grid-cols-3 gap-3 items-end">
+                    <div>
+                      <label className="block mb-1 font-semibold">販売会社紐付け</label>
+                      <select
+                        value={contractPartnerId}
+                        onChange={(e) => setContractPartnerId(e.target.value)}
+                        className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
+                      >
+                        <option value="">直販（販社なし）</option>
+                        {partnerOptions.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.companyName} ({p.slug})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block mb-1 font-semibold">仕切り額上書き（円）</label>
+                      <input
+                        type="number"
+                        min={0}
+                        disabled={!contractPartnerId}
+                        value={contractWholesaleOverride}
+                        onChange={(e) => setContractWholesaleOverride(e.target.value)}
+                        placeholder="空欄で仕切り率計算"
+                        className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5 disabled:opacity-50"
+                      />
+                    </div>
+                    <label className="inline-flex items-center gap-2 pb-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        disabled={!contractPartnerId}
+                        checked={contractInvoiceEnabled}
+                        onChange={(e) => setContractInvoiceEnabled(e.target.checked)}
+                      />
+                      <span className="font-semibold">請求書発行代行 ON</span>
+                    </label>
                   </div>
                 </div>
 

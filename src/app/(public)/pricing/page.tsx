@@ -13,102 +13,147 @@ export const metadata: Metadata = {
     "FitCADのFree（フリー）、Personal（パーソナル）、Basic（ベーシック）、Team（チーム）、Pro（プロ）の機能比較一覧",
 };
 
+interface ComparisonCellValue {
+  main: string;
+  sub?: string;
+}
+
 interface ComparisonRow {
   key: string;
   label: string;
-  getValue: (plan: (typeof PUBLIC_SHOWCASE_PLANS)[number]) => string;
+  subLabel?: string;
+  getValue: (plan: (typeof PUBLIC_SHOWCASE_PLANS)[number]) => ComparisonCellValue;
+}
+
+function splitParenthetical(value: string): ComparisonCellValue {
+  const m = value.match(/^([^（]+)(（.+）)$/);
+  if (m) {
+    return { main: m[1].trim(), sub: m[2].trim() };
+  }
+  return { main: value };
 }
 
 const COMPARISON_ROWS: ComparisonRow[] = [
   {
     key: "monthly-price",
     label: "月額料金",
-    getValue: (p) => p.priceDisplay,
+    getValue: (p) => ({ main: p.priceDisplay }),
   },
   {
     key: "invoice-payment",
     label: "請求書払い",
-    getValue: (p) => p.invoicePaymentLabel,
+    getValue: (p) => splitParenthetical(p.invoicePaymentLabel),
   },
   {
-    key: "initial-editors",
-    label: "初期編集ユーザー数",
-    getValue: (p) => p.initialEditorsLabel,
+    key: "initial-users",
+    label: "初期ユーザー数",
+    subLabel: "（全て編集ユーザー）",
+    getValue: (p) => ({ main: p.initialEditorsLabel }),
+  },
+  {
+    key: "editor-users",
+    label: "編集ユーザー追加",
+    getValue: (p) => ({ main: p.editorAddLabel }),
   },
   {
     key: "viewer-users",
     label: "閲覧ユーザー追加",
-    getValue: (p) => p.viewerAddLabel,
+    getValue: (p) => ({ main: p.viewerAddLabel }),
   },
   {
     key: "admin-only-users",
-    label: "管理専用ユーザー",
-    getValue: (p) => p.adminOnlyUserLabel,
+    label: "管理ユーザー追加",
+    subLabel: "（無料）",
+    getValue: (p) => ({ main: p.adminOnlyUserLabel }),
   },
   {
     key: "file-limit",
-    label: "ファイル上限（2Dと3D合算）",
-    getValue: (p) => p.fileLimitSummaryLabel,
+    label: "ファイル上限",
+    subLabel: "（2Dと3D合算）",
+    getValue: (p) => ({
+      main: p.fileLimitMainLabel,
+      sub: p.fileLimitSubLabel,
+    }),
   },
   {
     key: "pool-management",
-    label: "ファイル枠の共有と管理",
-    getValue: (p) => p.poolManagementLabel,
+    label: "ファイル枠の共有",
+    getValue: (p) => ({ main: p.poolManagementLabel }),
+  },
+  {
+    key: "per-user-limit-alloc",
+    label: "個人別上限の割当",
+    getValue: (p) => ({ main: p.perUserLimitAllocLabel }),
+  },
+  {
+    key: "per-project-limit-alloc",
+    label: "プロジェクト別上限の割当",
+    getValue: (p) => ({ main: p.perProjectLimitAllocLabel }),
   },
   {
     key: "extra-quota-option",
     label: "ファイル枠の追加オプション",
-    getValue: (p) => p.extraQuotaOptionLabel,
+    getValue: (p) => splitParenthetical(p.extraQuotaOptionLabel),
+  },
+  {
+    key: "image-insert",
+    label: "画像挿入",
+    getValue: (p) => ({ main: p.imageInsertLabel }),
   },
   {
     key: "unified-file-list",
-    label: "ファイル一覧（2Dと3D統合）",
-    getValue: () => "〇（種別フィルタ対応）",
+    label: "ファイル一覧",
+    subLabel: "（2Dと3D統合）",
+    getValue: () => ({ main: "〇", sub: "（種別フィルタ対応）" }),
   },
   {
     key: "bulk-export",
     label: "一括エクスポート",
-    getValue: () => "〇",
+    getValue: () => ({ main: "〇" }),
   },
   {
     key: "single-share",
-    label: "単体共有（リンクとQR）",
-    getValue: () => "〇",
+    label: "単体共有",
+    subLabel: "（リンクとQR）",
+    getValue: () => ({ main: "〇" }),
   },
   {
     key: "multi-language",
-    label: "多言語対応（9言語）",
-    getValue: () => "〇",
+    label: "多言語対応",
+    subLabel: "（9言語）",
+    getValue: () => ({ main: "〇" }),
   },
   {
     key: "folder-project",
     label: "フォルダとプロジェクト管理",
-    getValue: (p) => p.folderManagementLabel,
+    getValue: (p) => ({ main: p.folderManagementLabel }),
   },
   {
     key: "member-manage",
     label: "メンバー追加と削除",
-    getValue: (p) => p.memberManageLabel,
+    getValue: (p) => ({ main: p.memberManageLabel }),
   },
   {
     key: "force-logout-freeze",
-    label: "強制ログアウトと一時停止（凍結）",
-    getValue: (p) => p.forceLogoutFreezeLabel,
+    label: "強制ログアウト/一時停止（凍結）",
+    subLabel: "（課金対象外）",
+    getValue: (p) => ({ main: p.forceLogoutFreezeLabel }),
   },
   {
     key: "microsoft-auth",
-    label: "Microsoft認証（Entra ID）",
-    getValue: (p) => p.microsoftAuthLabel,
+    label: "Microsoft認証",
+    subLabel: "（Entra ID）",
+    getValue: (p) => ({ main: p.microsoftAuthLabel }),
   },
   {
     key: "audit-log",
     label: "監査ログ",
-    getValue: (p) => p.auditLogLabel,
+    getValue: (p) => ({ main: p.auditLogLabel }),
   },
   {
     key: "ads",
     label: "広告表示",
-    getValue: (p) => p.adsLabel,
+    getValue: (p) => ({ main: p.adsLabel }),
   },
 ];
 
@@ -123,19 +168,19 @@ export default function PricingPage() {
           プランと機能比較
         </h1>
         <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
-          単体利用の Free から、個人向けの Personal、チーム共有の Basic、個別クオータや端末統制を備えた Team、監査ログ対応の Pro まで5つのプランを用意しています。現在は Free のみ新規受付中で、有料プランの料金は準備中です。
+          単体利用の Free から、個人向けの Personal、チーム共有の Basic、個別上限や端末統制を備えた Team、監査ログ対応の Pro まで5つのプランを用意しています。現在は Free のみ新規受付中で、有料プランの料金は準備中です。
         </p>
       </div>
 
       <div
         data-testid="pricing-coming-soon-banner"
-        className="rounded-xl border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 p-4 text-xs sm:text-sm font-semibold text-blue-900 dark:text-blue-200"
+        className="rounded-xl border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 p-4 text-sm font-semibold text-blue-900 dark:text-blue-200"
       >
         現在お申し込み可能なのは Free（無料）のみです。Personal、Basic、Team、Pro は公開準備中です（Pro の請求書払いは準備中、年額一括で対応予定です）。
       </div>
 
       {/* Self-service support policy */}
-      <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 text-xs sm:text-sm font-medium text-amber-900 dark:text-amber-200">
+      <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 text-sm font-medium text-amber-900 dark:text-amber-200">
         {SELF_SERVICE_SUPPORT_POLICY_TEXT}
       </div>
 
@@ -183,24 +228,32 @@ export default function PricingPage() {
                   </div>
                   {plan.id === "pro" && (
                     <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                      請求書払い: {plan.invoicePaymentLabel}
+                      請求書払い: 準備中
+                      <div>（年額一括で対応予定）</div>
                     </div>
                   )}
                 </div>
 
-                <ul className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300">
+                <ul className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800 text-sm text-slate-700 dark:text-slate-300">
                   <li className="flex items-start gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                    <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
                     <span className="font-semibold text-slate-900 dark:text-slate-100">
                       {plan.cardUsersLabel}
                     </span>
                   </li>
                   <li className="flex items-start gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                    <span className="leading-relaxed">{plan.cardFilesLabel}</span>
+                    <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span className="leading-relaxed">
+                      ファイル数 {plan.fileLimitMainLabel}
+                      {plan.fileLimitSubLabel && (
+                        <span className="block text-xs text-slate-500 dark:text-slate-400">
+                          {plan.fileLimitSubLabel}
+                        </span>
+                      )}
+                    </span>
                   </li>
                   <li className="flex items-start gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                    <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
                     <span className="leading-relaxed text-slate-600 dark:text-slate-400">
                       {plan.cardUseCaseLabel}
                     </span>
@@ -212,7 +265,7 @@ export default function PricingPage() {
                 <Link
                   href="/login"
                   data-testid="pricing-start-free-btn"
-                  className="block text-center rounded-xl bg-blue-600 hover:bg-blue-700 text-white py-2.5 text-xs font-bold transition"
+                  className="block text-center rounded-xl bg-blue-600 hover:bg-blue-700 text-white py-2.5 text-sm font-bold transition"
                 >
                   無料で始める
                 </Link>
@@ -221,7 +274,7 @@ export default function PricingPage() {
                   type="button"
                   disabled
                   data-testid={`pricing-coming-soon-${plan.id}`}
-                  className="w-full rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 py-2.5 text-xs font-bold cursor-not-allowed"
+                  className="w-full rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 py-2.5 text-sm font-bold cursor-not-allowed"
                 >
                   準備中
                 </button>
@@ -239,13 +292,16 @@ export default function PricingPage() {
         <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
           ユーザー種別について
         </h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-1">
             <div className="font-bold text-blue-700 dark:text-blue-400">
               編集ユーザー
             </div>
             <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-              図面と3Dモデルの作成、編集、削除が可能（人数に応じて上限枠が増える）
+              図面と3Dモデルの作成、編集、削除が可能
+              <span className="block text-slate-500 dark:text-slate-400">
+                （人数に応じて上限枠が増える）
+              </span>
             </p>
           </div>
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-1">
@@ -253,15 +309,21 @@ export default function PricingPage() {
               閲覧ユーザー
             </div>
             <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-              閲覧、コメント、操作のみ（編集不可、上限枠は増えない）
+              閲覧、コメント、操作のみ
+              <span className="block text-slate-500 dark:text-slate-400">
+                （編集不可、上限枠は増えない）
+              </span>
             </p>
           </div>
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-1">
             <div className="font-bold text-slate-800 dark:text-slate-200">
-              管理専用ユーザー
+              管理ユーザー
             </div>
             <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-              契約、権限、メンバー管理のみ（図面と3Dモデルの閲覧は不可）
+              契約、権限、メンバー管理のみ
+              <span className="block text-slate-500 dark:text-slate-400">
+                （図面と3Dモデルの閲覧は不可）
+              </span>
             </p>
           </div>
         </div>
@@ -271,8 +333,8 @@ export default function PricingPage() {
       <section className="space-y-4">
         <div className="space-y-1.5">
           <h2 className="text-xl font-bold">5プラン機能比較表</h2>
-          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            2D図面と3Dモデルは独立一覧ではなく「ファイル一覧」に統合され、種別フィルタ（すべて / 2D図面 / 3Dモデル）で絞り込めます。保存上限は2Dと3Dの合算（1件=1カウント）で、編集ユーザーの人数に応じて上限枠が増えます。
+          <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            2D図面と3Dモデルは独立一覧ではなく「ファイル一覧」に統合され、種別フィルタ（全て / 2D図面 / 3Dモデル）で絞り込めます。保存上限は2Dと3Dの合算（1件=1カウント）で、編集ユーザーの人数に応じて上限枠が増えます。
           </p>
         </div>
 
@@ -280,33 +342,33 @@ export default function PricingPage() {
           横スクロールで5プランを比較できます（比較項目列は左端に固定）。
         </p>
 
-        {/* Unified scrollable comparison table (all viewports, sticky col 1) */}
+        {/* Unified scrollable comparison table (14px text-sm, sticky col 1) */}
         <div
           data-testid="pricing-table-wrapper"
           className="overflow-x-auto fitcad-table-scroll rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
         >
-          <table className="table-fixed w-full min-w-[680px] md:min-w-[860px] text-xs border-collapse">
+          <table className="table-fixed w-full min-w-[680px] md:min-w-[920px] text-sm border-collapse">
             <colgroup>
-              <col className="w-[152px] sm:w-[190px] md:w-[25%]" />
-              <col className="md:w-[15%]" />
-              <col className="md:w-[15%]" />
-              <col className="md:w-[15%]" />
-              <col className="md:w-[15%]" />
-              <col className="md:w-[15%]" />
+              <col className="w-[180px] sm:w-[220px] md:w-[26%]" />
+              <col className="md:w-[14.8%]" />
+              <col className="md:w-[14.8%]" />
+              <col className="md:w-[14.8%]" />
+              <col className="md:w-[14.8%]" />
+              <col className="md:w-[14.8%]" />
             </colgroup>
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-left">
-                <th className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 p-3 md:p-3.5 font-bold whitespace-nowrap">
+                <th className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 p-3 md:p-3.5 text-sm font-bold whitespace-nowrap">
                   比較項目
                 </th>
                 {PUBLIC_SHOWCASE_PLANS.map((p) => (
-                  <th key={p.id} className="p-3 md:p-3.5 font-bold min-w-[100px] whitespace-nowrap">
+                  <th key={p.id} className="p-3 md:p-3.5 text-sm font-bold min-w-[100px] whitespace-nowrap">
                     <div className="leading-tight">{p.name}</div>
-                    <div className="text-xs font-normal text-slate-500 dark:text-slate-400">
+                    <div className="text-sm font-normal text-slate-500 dark:text-slate-400">
                       {p.kana}
                     </div>
                     <div
-                      className={`text-xs font-semibold mt-1 whitespace-nowrap ${
+                      className={`text-sm font-semibold mt-1 whitespace-nowrap ${
                         p.availableNow
                           ? "text-blue-600 dark:text-blue-400"
                           : "text-slate-500 dark:text-slate-400"
@@ -321,37 +383,46 @@ export default function PricingPage() {
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {COMPARISON_ROWS.map((row) => (
                 <tr key={row.key} data-testid={`pricing-row-${row.key}`}>
-                  <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-2.5 md:p-3 font-semibold leading-snug">
-                    {row.label}
+                  <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-3 text-sm font-semibold leading-snug">
+                    <div>{row.label}</div>
+                    {row.subLabel && (
+                      <div className="font-normal text-slate-500 dark:text-slate-400">
+                        {row.subLabel}
+                      </div>
+                    )}
                   </td>
                   {PUBLIC_SHOWCASE_PLANS.map((p) => {
-                    const value = row.getValue(p);
-                    const isLong = value.length > 8;
+                    const cell = row.getValue(p);
+                    const isCircle = cell.main.startsWith("〇");
+                    const isDash = cell.main === "—";
                     return (
                       <td
                         key={`${row.key}-${p.id}`}
-                        className={`p-2.5 md:p-3 leading-relaxed min-w-[100px] ${
-                          isLong ? "" : "whitespace-nowrap"
-                        } ${
-                          value.startsWith("〇")
+                        className={`p-3 text-sm leading-snug min-w-[100px] ${
+                          isCircle
                             ? "font-bold text-emerald-700 dark:text-emerald-400"
-                            : value === "—"
+                            : isDash
                               ? "text-slate-400"
                               : "font-medium"
                         }`}
                       >
-                        {value}
+                        <div>{cell.main}</div>
+                        {cell.sub && (
+                          <div className="font-normal text-slate-500 dark:text-slate-400">
+                            {cell.sub}
+                          </div>
+                        )}
                       </td>
                     );
                   })}
                 </tr>
               ))}
               <tr>
-                <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-2.5 md:p-3 font-semibold">
+                <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-3 text-sm font-semibold">
                   サポート体制
                 </td>
                 {PUBLIC_SHOWCASE_PLANS.map((p) => (
-                  <td key={`sup-${p.id}`} className="p-2.5 md:p-3 text-slate-500 leading-snug">
+                  <td key={`sup-${p.id}`} className="p-3 text-sm text-slate-500 leading-snug">
                     FAQ / 自動操作マニュアル
                   </td>
                 ))}
@@ -361,7 +432,7 @@ export default function PricingPage() {
         </div>
       </section>
 
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-sm">
         <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
           <HelpCircle className="h-4 w-4 text-blue-600 shrink-0" />
           <span>

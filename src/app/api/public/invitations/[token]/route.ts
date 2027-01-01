@@ -8,6 +8,12 @@ import {
 } from "@/lib/invitations";
 import { mapMembershipRoleToTenantRole } from "@/lib/plans";
 import { SESSION_COOKIE_NAME, signSessionToken } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import {
+  mergePlanControlIntoFeatureFlags,
+  readTenantPlanControl,
+  resolveDefaultMemberFileLimit,
+} from "@/lib/plan-entitlements";
 
 export async function GET(
   _request: NextRequest,
@@ -60,6 +66,40 @@ export async function POST(
       { error: accepted.error },
       { status: accepted.status }
     );
+  }
+
+  // Apply workspace default per-member file limit for newly invited members
+  const invTenant = await prisma.tenant.findUnique({
+    where: { id: accepted.tenantId },
+    select: {
+      id: true,
+      planCode: true,
+      seatLimit: true,
+      quotaMaxDrawings: true,
+      featureFlags: true,
+    },
+  });
+  if (invTenant) {
+    const defaultMemberLimit = resolveDefaultMemberFileLimit(invTenant);
+    const planCtrl = readTenantPlanControl(invTenant);
+    if (
+      defaultMemberLimit !== null &&
+      planCtrl.memberFileQuotas[ctx.user.id] === undefined
+    ) {
+      const nextFlags = mergePlanControlIntoFeatureFlags(
+        invTenant.featureFlags,
+        {
+          memberFileQuotas: {
+            ...planCtrl.memberFileQuotas,
+            [ctx.user.id]: defaultMemberLimit,
+          },
+        }
+      );
+      await prisma.tenant.update({
+        where: { id: invTenant.id },
+        data: { featureFlags: nextFlags as object },
+      });
+    }
   }
 
   const nextSession = signSessionToken({

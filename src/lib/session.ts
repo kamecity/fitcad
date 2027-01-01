@@ -2,9 +2,11 @@ import crypto from "node:crypto";
 
 export const SESSION_COOKIE_NAME = "fitcad_session";
 export const SYSADMIN_SESSION_COOKIE_NAME = "fitcad_sysadmin_session";
+export const PARTNER_SESSION_COOKIE_NAME = "fitcad_partner_session";
 export const DEVICE_COOKIE_NAME = "fitcad_device_id";
 const SESSION_TTL_SEC = 60 * 60 * 24 * 7; // 7 days
 const SYSADMIN_SESSION_TTL_SEC = 60 * 60 * 12; // 12 hours
+const PARTNER_SESSION_TTL_SEC = 60 * 60 * 24 * 7; // 7 days
 
 export interface FitcadSessionPayload {
   userId: string;
@@ -24,6 +26,14 @@ export interface FitcadSysadminSessionPayload {
   googleSub: string;
   displayName: string;
   userId?: string;
+  exp: number;
+}
+
+export interface FitcadPartnerSessionPayload {
+  scope: "PARTNER";
+  email: string;
+  googleSub: string;
+  displayName: string;
   exp: number;
 }
 
@@ -130,6 +140,57 @@ export function verifySysadminSessionToken(
       Buffer.from(encoded, "base64url").toString("utf8")
     ) as FitcadSysadminSessionPayload;
     if (!parsed || parsed.scope !== "SYSADMIN") return null;
+    if (typeof parsed.exp !== "number") return null;
+    if (parsed.exp < Math.floor(Date.now() / 1000)) return null;
+    if (!parsed.email) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function signPartnerSessionToken(
+  payload: Omit<FitcadPartnerSessionPayload, "exp" | "scope">
+): string {
+  const fullPayload: FitcadPartnerSessionPayload = {
+    scope: "PARTNER",
+    email: payload.email.trim().toLowerCase(),
+    googleSub: payload.googleSub,
+    displayName: payload.displayName,
+    exp: Math.floor(Date.now() / 1000) + PARTNER_SESSION_TTL_SEC,
+  };
+  const encoded = toBase64Url(JSON.stringify(fullPayload));
+  const sig = crypto
+    .createHmac("sha256", getSessionSecret())
+    .update(`partner:${encoded}`)
+    .digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+export function verifyPartnerSessionToken(
+  token: string | undefined | null
+): FitcadPartnerSessionPayload | null {
+  if (!token || !token.includes(".")) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac("sha256", getSessionSecret())
+    .update(`partner:${encoded}`)
+    .digest("base64url");
+
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encoded, "base64url").toString("utf8")
+    ) as FitcadPartnerSessionPayload;
+    if (!parsed || parsed.scope !== "PARTNER") return null;
     if (typeof parsed.exp !== "number") return null;
     if (parsed.exp < Math.floor(Date.now() / 1000)) return null;
     if (!parsed.email) return null;

@@ -129,12 +129,12 @@ export async function PATCH(
     }
   }
 
-  // Validate per-user file quota allocation (Team+)
+  // Validate per-user file quota allocation (Basic+)
   if (body.allocatedMaxFiles !== undefined) {
     if (!ent.perUserQuotaAllowed) {
       return NextResponse.json(
         {
-          error: "個別ファイル上限の割当はチーム以上のプランで利用できます。",
+          error: "個人別ファイル上限の割当はBasic以上のプランで利用できます。",
         },
         { status: 403 }
       );

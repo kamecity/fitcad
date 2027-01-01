@@ -18,9 +18,14 @@ import {
 } from "@/lib/plans";
 import { getSysadminPlanLabel } from "@/lib/sysadmin-plans";
 import {
+  calculateContractPricingBreakdown,
   readTenantContractConfig,
   resolveEffectiveMonthlyYen,
 } from "@/lib/tenant-contract";
+import {
+  readPartnerRegistry,
+  resolvePartnerWholesaleRatePct,
+} from "@/lib/partners";
 import { normalizeLegalNoticeConfig } from "@/lib/legal";
 import {
   resolveEffectivePlanEntitlements,
@@ -33,7 +38,7 @@ export async function GET() {
 
   const currentMonth = getCurrentJstMonthKey();
 
-  const [sysConfig, planMaxUsers, tenants, memberships, billingRecords, ads, devices] =
+  const [sysConfig, planMaxUsers, tenants, memberships, billingRecords, ads, devices, partnerRegistry] =
     await Promise.all([
       getOrCreateSystemConfig(),
       getPlanMaxUsersConfig(),
@@ -77,7 +82,9 @@ export async function GET() {
       prisma.adminApprovedDevice.findMany({
         orderBy: { createdAt: "desc" },
       }),
+      readPartnerRegistry(),
     ]);
+  const partnerById = new Map(partnerRegistry.partners.map((p) => [p.id, p]));
 
   return NextResponse.json({
     systemConfig: {
@@ -110,6 +117,18 @@ export async function GET() {
         t.planCode,
         contractBilling.customMonthlyPriceYen
       );
+      const planControlEnt = resolveEffectivePlanEntitlements(t);
+      const linkedPartner = contractBilling.partnerContract.partnerId
+        ? partnerById.get(contractBilling.partnerContract.partnerId) || null
+        : null;
+      const pricingBreakdown = calculateContractPricingBreakdown({
+        listPriceYen: effectiveMonthlyYen,
+        discount: contractBilling.discount,
+        wholesaleRatePct: linkedPartner
+          ? resolvePartnerWholesaleRatePct(linkedPartner, planControlEnt.config.plan)
+          : null,
+        wholesaleOverrideYen: contractBilling.partnerContract.wholesaleOverrideYen,
+      });
       const category = resolveFourCategory(t.tenantType, t.planCode);
       const activeMbrSeats = t.memberships.filter(
         (m) => m.status === "ACTIVE" && m.user.isActive && !m.user.isSuspended
@@ -199,10 +218,10 @@ export async function GET() {
             ? Math.round(Number(t.quotaMaxDbBytes) / MB_BYTES)
             : t.storageLimitMb || Math.round(Number(layer1.maxDbBytes) / MB_BYTES),
         contractBilling,
-        planControl: serializeClientPlanEntitlements(
-          resolveEffectivePlanEntitlements(t)
-        ),
+        planControl: serializeClientPlanEntitlements(planControlEnt),
         effectiveMonthlyYen,
+        pricingBreakdown,
+        linkedPartnerName: linkedPartner?.companyName || null,
         brandProductTitle: String(
           ((t.brandSettings as Record<string, unknown> | null) || {})
             .productTitle || "FitCAD"

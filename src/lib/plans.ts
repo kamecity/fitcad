@@ -144,9 +144,12 @@ export interface PublicShowcasePlan {
   availableNow: boolean;
   initialUsersLabel: string;
   initialEditorsLabel: string;
+  editorAddLabel: string;
   cardUsersLabel: string;
   cardFilesLabel: string;
   cardUseCaseLabel: string;
+  fileLimitMainLabel: string;
+  fileLimitSubLabel?: string;
   fileLimitSummaryLabel: string;
   viewerAddLabel: string;
   adminOnlyUserLabel: string;
@@ -154,6 +157,9 @@ export interface PublicShowcasePlan {
   initialTenantTotalLabel: string;
   drawingsAndStorageLabel: string;
   poolManagementLabel: string;
+  perUserLimitAllocLabel: string;
+  perProjectLimitAllocLabel: string;
+  imageInsertLabel: string;
   extraQuotaOptionLabel: string;
   projectLimitLabel: string;
   folderManagementLabel: string;
@@ -180,10 +186,12 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     invoicePaymentLabel: "—",
     availableNow: true,
     initialUsersLabel: "編集1名",
-    initialEditorsLabel: "1名",
+    initialEditorsLabel: "1名固定",
+    editorAddLabel: "—",
     cardUsersLabel: "ユーザー数 1名固定",
     cardFilesLabel: "ファイル数 5件まで",
     cardUseCaseLabel: "機能確認と単体共有の体験向け",
+    fileLimitMainLabel: "5件まで",
     fileLimitSummaryLabel: "5件まで",
     viewerAddLabel: "—",
     adminOnlyUserLabel: "—",
@@ -191,6 +199,9 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     initialTenantTotalLabel: "5件",
     drawingsAndStorageLabel: "5件（2Dと3D合算）",
     poolManagementLabel: "—",
+    perUserLimitAllocLabel: "—",
+    perProjectLimitAllocLabel: "—",
+    imageInsertLabel: "—",
     extraQuotaOptionLabel: "—",
     projectLimitLabel: "作業用のみ",
     folderManagementLabel: "—",
@@ -216,9 +227,11 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     availableNow: false,
     initialUsersLabel: "編集1名固定",
     initialEditorsLabel: "1名固定",
+    editorAddLabel: "—",
     cardUsersLabel: "ユーザー数 1名固定",
     cardFilesLabel: "ファイル数 30件まで",
     cardUseCaseLabel: "個人実務の図面整理とフォルダ管理向け",
+    fileLimitMainLabel: "30件まで",
     fileLimitSummaryLabel: "30件まで",
     viewerAddLabel: "—",
     adminOnlyUserLabel: "—",
@@ -226,6 +239,9 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     initialTenantTotalLabel: "30件",
     drawingsAndStorageLabel: "30件（2Dと3D合算）",
     poolManagementLabel: "—",
+    perUserLimitAllocLabel: "—",
+    perProjectLimitAllocLabel: "—",
+    imageInsertLabel: "〇",
     extraQuotaOptionLabel: "〇（準備中）",
     projectLimitLabel: "無制限",
     folderManagementLabel: "〇",
@@ -251,9 +267,12 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     availableNow: false,
     initialUsersLabel: "編集2名（追加可）",
     initialEditorsLabel: "2名",
+    editorAddLabel: "〇",
     cardUsersLabel: "ユーザー数 2名〜",
     cardFilesLabel: "ファイル数 200件まで（1名追加ごと+100件）",
     cardUseCaseLabel: "少人数チームでの図面共有向け",
+    fileLimitMainLabel: "200件まで",
+    fileLimitSubLabel: "（1名追加ごと+100件）",
     fileLimitSummaryLabel: "200件まで（1名追加ごと+100件）",
     viewerAddLabel: "〇",
     adminOnlyUserLabel: "—",
@@ -261,6 +280,9 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     initialTenantTotalLabel: "200件",
     drawingsAndStorageLabel: "200件（2Dと3D合算）",
     poolManagementLabel: "全員で共有",
+    perUserLimitAllocLabel: "〇",
+    perProjectLimitAllocLabel: "—",
+    imageInsertLabel: "〇",
     extraQuotaOptionLabel: "〇（準備中）",
     projectLimitLabel: "無制限",
     folderManagementLabel: "〇",
@@ -286,16 +308,22 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     availableNow: false,
     initialUsersLabel: "編集10名（追加可）",
     initialEditorsLabel: "10名",
+    editorAddLabel: "〇",
     cardUsersLabel: "ユーザー数 10名〜",
     cardFilesLabel: "ファイル数 2,000件まで（1名追加ごと+200件）",
     cardUseCaseLabel: "組織利用とアカウント統制向け",
+    fileLimitMainLabel: "2,000件まで",
+    fileLimitSubLabel: "（1名追加ごと+200件）",
     fileLimitSummaryLabel: "2,000件まで（1名追加ごと+200件）",
     viewerAddLabel: "〇",
     adminOnlyUserLabel: "1名まで",
     perEditorLimitLabel: "200件",
     initialTenantTotalLabel: "2,000件",
     drawingsAndStorageLabel: "2,000件（2Dと3D合算）",
-    poolManagementLabel: "全員で共有（個別上限の割当可）",
+    poolManagementLabel: "全員で共有",
+    perUserLimitAllocLabel: "〇",
+    perProjectLimitAllocLabel: "〇",
+    imageInsertLabel: "〇",
     extraQuotaOptionLabel: "〇（準備中）",
     projectLimitLabel: "無制限",
     folderManagementLabel: "〇",
@@ -321,16 +349,22 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     availableNow: false,
     initialUsersLabel: "編集30名（追加可）",
     initialEditorsLabel: "30名",
+    editorAddLabel: "〇",
     cardUsersLabel: "ユーザー数 30名〜",
     cardFilesLabel: "ファイル数 9,000件まで（1名追加ごと+300件）",
     cardUseCaseLabel: "大規模運用と監査ログ対応向け",
+    fileLimitMainLabel: "9,000件まで",
+    fileLimitSubLabel: "（1名追加ごと+300件）",
     fileLimitSummaryLabel: "9,000件まで（1名追加ごと+300件）",
     viewerAddLabel: "〇",
     adminOnlyUserLabel: "無制限",
     perEditorLimitLabel: "300件",
     initialTenantTotalLabel: "9,000件",
     drawingsAndStorageLabel: "9,000件（2Dと3D合算）",
-    poolManagementLabel: "全員で共有（個別上限の割当可）",
+    poolManagementLabel: "全員で共有",
+    perUserLimitAllocLabel: "〇",
+    perProjectLimitAllocLabel: "〇",
+    imageInsertLabel: "〇",
     extraQuotaOptionLabel: "〇（準備中）",
     projectLimitLabel: "無制限",
     folderManagementLabel: "〇",

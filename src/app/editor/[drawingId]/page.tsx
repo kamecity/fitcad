@@ -155,6 +155,7 @@ export default async function EditorPage(context: {
     <CadEditorClient
       drawingId={drawing.id}
       tenantPlanType={ctx.tenant.planType}
+      imageInsertAllowed={ctx.planEntitlements.imageInsertAllowed}
       showsAds={planShowsAds(ctx.tenant.planType, {
         isAdHidden: ctx.tenant.isAdHidden,
         planCode: ctx.tenant.planCode,

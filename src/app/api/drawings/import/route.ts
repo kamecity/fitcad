@@ -6,11 +6,15 @@ import { getAuthenticatedContext } from "@/lib/auth-guard";
 import {
   buildQuotaExceededMessage,
   computeEffectiveQuota,
+  computeProjectFileUsage,
   evaluateFileCreationQuota,
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
-import { appendTenantAuditLog } from "@/lib/plan-entitlements";
+import {
+  appendTenantAuditLog,
+  resolveProjectAllocatedFileLimit,
+} from "@/lib/plan-entitlements";
 import { parseImportedCadBuffer } from "@/lib/cad/jww-dxf";
 import { resolveTargetProjectWithAccess } from "@/lib/projects-access";
 import { createStealth404Response } from "@/lib/stealth-404";
@@ -134,6 +138,27 @@ export async function POST(request: NextRequest) {
         { error: "選択中のプロジェクトへ図面を取り込む権限がありません。" },
         { status: 403 }
       );
+    }
+
+    const projectMaxFiles = resolveProjectAllocatedFileLimit(
+      ctx.tenant,
+      targetProj.project.id
+    );
+    if (projectMaxFiles !== null) {
+      const projectUsedFiles = await computeProjectFileUsage(
+        ctx.tenant.id,
+        targetProj.project.id
+      );
+      const projRemaining = projectMaxFiles - projectUsedFiles;
+      if (projRemaining <= 0) {
+        return NextResponse.json(
+          {
+            error: `「${targetProj.project.name}」のプロジェクト別ファイル上限（${projectMaxFiles.toLocaleString()}件、2D図面と3Dモデル合算）に達しています。`,
+          },
+          { status: 400 }
+        );
+      }
+      remainingDrawings = Math.min(remainingDrawings, projRemaining);
     }
 
     let importedCount = 0;

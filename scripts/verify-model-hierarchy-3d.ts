@@ -91,6 +91,25 @@ import {
   type FilterableProject,
 } from "../src/lib/file-list-filter";
 import {
+  calculateContractPricingBreakdown,
+  isDiscountCurrentlyActive,
+} from "../src/lib/tenant-contract";
+import {
+  buildCustomerFacingPartnerDocument,
+  normalizePartnerSlug,
+  resolvePartnerWholesaleRatePct,
+} from "../src/lib/partners";
+import {
+  signPartnerSessionToken,
+  signSessionToken,
+  signSysadminSessionToken,
+  verifyPartnerSessionToken,
+  verifySessionToken,
+} from "../src/lib/session";
+import { cadDocumentHasImageEntities } from "../src/lib/cad/types";
+import robotsConfig from "../src/app/robots";
+import sitemapConfig from "../src/app/sitemap";
+import {
   calculateTenantFileLimit,
   CANONICAL_PLAN_SPECS,
   isSessionRevokedForUser,
@@ -3804,6 +3823,9 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     isUnlimitedOverride,
     memberRoles: {},
     memberFileQuotas: {},
+    projectFileLimits: {},
+    defaultMemberFileLimit: null,
+    defaultProjectFileLimit: null,
     sessionRevokedAfter: {},
     suspendedUserIds: {},
     auditLogs: [],
@@ -3879,13 +3901,20 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     true
   );
 
-  // Per-user quota ignored on Basic, enforced on Team+
+  // Per-user quota ignored on Personal, enabled on Basic/Team/Pro
+  assert.equal(
+    resolveUserAllocatedFileLimit(
+      { featureFlags: { planControl: mkCfg("personal", 1, 0, 0) } },
+      { id: "u1", allocatedMaxDrawings: 10 }
+    ),
+    null
+  );
   assert.equal(
     resolveUserAllocatedFileLimit(
       { featureFlags: { planControl: mkCfg("basic", 2, 0, 0) } },
       { id: "u1", allocatedMaxDrawings: 10 }
     ),
-    null
+    10
   );
   assert.equal(
     resolveUserAllocatedFileLimit(
@@ -3974,14 +4003,18 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   );
   assert.ok(pricingSrc.includes("p.invoicePaymentLabel"));
   assert.ok(pricingSrc.includes("メンバー追加と削除"));
-  assert.ok(pricingSrc.includes("強制ログアウトと一時停止（凍結）"));
-  assert.ok(pricingSrc.includes("Microsoft認証（Entra ID）"));
+  assert.ok(pricingSrc.includes("強制ログアウト/一時停止（凍結）"));
+  assert.ok(pricingSrc.includes("Microsoft認証"));
+  assert.ok(pricingSrc.includes("（Entra ID）"));
   assert.ok(pricingSrc.includes("監査ログ"));
   assert.ok(pricingSrc.includes("フォルダとプロジェクト管理"));
-  assert.ok(pricingSrc.includes("単体共有（リンクとQR）"));
+  assert.ok(pricingSrc.includes("単体共有"));
+  assert.ok(pricingSrc.includes("（リンクとQR）"));
   assert.ok(pricingSrc.includes("一括エクスポート"));
-  assert.ok(pricingSrc.includes("多言語対応（9言語）"));
-  assert.ok(pricingSrc.includes("ファイル一覧（2Dと3D統合）"));
+  assert.ok(pricingSrc.includes("多言語対応"));
+  assert.ok(pricingSrc.includes("（9言語）"));
+  assert.ok(pricingSrc.includes("ファイル一覧"));
+  assert.ok(pricingSrc.includes("（2Dと3D統合）"));
 
   const proxySrc32 = fs.readFileSync(
     path.join(process.cwd(), "src/proxy.ts"),
@@ -4107,15 +4140,23 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   // 34b. Pricing & LP page assertions
   const pricingSrc34 = readSrc34("src/app/(public)/pricing/page.tsx");
   assert.equal(pricingSrc34.includes("テナント"), false, "pricing page must avoid テナント wording");
+  assert.equal(pricingSrc34.includes("クォータ"), false, "pricing page must avoid クォータ wording");
+  assert.equal(pricingSrc34.includes("クオータ"), false, "pricing page must avoid クオータ wording");
   assert.ok(pricingSrc34.includes("pricing-user-roles"));
   assert.ok(pricingSrc34.includes("編集ユーザー"));
   assert.ok(pricingSrc34.includes("閲覧ユーザー"));
-  assert.ok(pricingSrc34.includes("管理専用ユーザー"));
-  assert.ok(pricingSrc34.includes("ファイル上限（2Dと3D合算）"));
-  assert.ok(pricingSrc34.includes("〇（種別フィルタ対応）"));
-  assert.ok(pricingSrc34.includes("ファイル一覧（2Dと3D統合）"));
+  assert.ok(pricingSrc34.includes("管理ユーザー"));
+  assert.ok(pricingSrc34.includes("ファイル上限"));
+  assert.ok(pricingSrc34.includes("（2Dと3D合算）"));
+  assert.ok(pricingSrc34.includes("（種別フィルタ対応）"));
+  assert.ok(pricingSrc34.includes("ファイル一覧"));
+  assert.ok(pricingSrc34.includes("（2Dと3D統合）"));
+  assert.ok(pricingSrc34.includes("text-sm border-collapse"));
+  assert.ok(pricingSrc34.includes("（全て編集ユーザー）"));
+  assert.ok(pricingSrc34.includes("画像挿入"));
+  assert.ok(pricingSrc34.includes("個人別上限の割当"));
+  assert.ok(pricingSrc34.includes("プロジェクト別上限の割当"));
   assert.ok(pricingSrc34.includes("plan.cardUsersLabel"));
-  assert.ok(pricingSrc34.includes("plan.cardFilesLabel"));
   assert.ok(pricingSrc34.includes("plan.cardUseCaseLabel"));
 
   const lpSrc34 = readSrc34("src/app/(public)/page.tsx");
@@ -4275,6 +4316,228 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     { id: "admin-34", tenantRole: "ADMIN_ONLY", appRole: "admin" }
   );
   assert.equal(adminAccess34.canView, false);
+}
+
+// 35. Image insert plan gate, AND 3-way file limit, discount/wholesale pricing, partner session isolation & crawler defenses
+{
+  // 35a. Plan gates: imageInsertAllowed, perUserQuotaAllowed (Basic+), perProjectQuotaAllowed (Team+)
+  assert.equal(CANONICAL_PLAN_SPECS.free.imageInsertAllowed, false);
+  assert.equal(CANONICAL_PLAN_SPECS.personal.imageInsertAllowed, true);
+  assert.equal(CANONICAL_PLAN_SPECS.basic.imageInsertAllowed, true);
+  assert.equal(CANONICAL_PLAN_SPECS.team.imageInsertAllowed, true);
+  assert.equal(CANONICAL_PLAN_SPECS.pro.imageInsertAllowed, true);
+
+  assert.equal(CANONICAL_PLAN_SPECS.free.perUserQuotaAllowed, false);
+  assert.equal(CANONICAL_PLAN_SPECS.personal.perUserQuotaAllowed, false);
+  assert.equal(CANONICAL_PLAN_SPECS.basic.perUserQuotaAllowed, true);
+  assert.equal(CANONICAL_PLAN_SPECS.team.perUserQuotaAllowed, true);
+  assert.equal(CANONICAL_PLAN_SPECS.pro.perUserQuotaAllowed, true);
+
+  assert.equal(CANONICAL_PLAN_SPECS.basic.perProjectQuotaAllowed, false);
+  assert.equal(CANONICAL_PLAN_SPECS.team.perProjectQuotaAllowed, true);
+  assert.equal(CANONICAL_PLAN_SPECS.pro.perProjectQuotaAllowed, true);
+
+  assert.equal(cadDocumentHasImageEntities({ entities: [{ type: "line" }] }), false);
+  assert.equal(cadDocumentHasImageEntities({ entities: [{ type: "image", dataUrl: "data:image/jpeg;base64,a" }] }), true);
+
+  // 35b. Strictest AND-condition evaluation (workspace, user, project)
+  const baseQ35: EffectiveQuotaSummary = {
+    systemMaxDrawings: 2000,
+    systemMaxDbBytes: 100000,
+    tenantMaxDrawings: 2000,
+    tenantMaxDbBytes: 100000,
+    tenantHasCustomOverride: false,
+    userEffectiveMaxDrawings: 100,
+    userEffectiveMaxDbBytes: 100000,
+    userAllocatedMaxDrawings: 100,
+    userAllocatedMaxDbBytes: null,
+    tenantUsedDrawings: 10,
+    tenantUsedDrawings2d: 8,
+    tenantUsedModels3d: 2,
+    tenantUsedFiles: 10,
+    tenantMaxFiles: 2000,
+    tenantUsedDbBytes: 0,
+    userUsedDrawings: 5,
+    userUsedDrawings2d: 4,
+    userUsedModels3d: 1,
+    userUsedFiles: 5,
+    userAllocatedMaxFiles: 100,
+    userEffectiveMaxFiles: 100,
+    userUsedDbBytes: 0,
+    isUnlimitedOverride: false,
+    billableSeatCount: 2,
+    maxBillableSeats: 10,
+    storageLimitMb: 100,
+    modelLimit: 100,
+    clashCheckMonthlyLimit: null,
+    clashCheckUsedCount: 0,
+    clashCheckMonth: "2027-01",
+  };
+  const projBlocked = evaluateFileCreationQuota(baseQ35, 1, {
+    projectId: "p1",
+    projectName: "渋谷工事",
+    projectUsedFiles: 20,
+    projectMaxFiles: 20,
+  });
+  assert.equal(projBlocked.allowed, false);
+  if (!projBlocked.allowed) {
+    assert.equal(projBlocked.reason, "project_limit");
+    assert.ok(projBlocked.message.includes("渋谷工事"));
+  }
+  assert.equal(
+    evaluateFileCreationQuota(baseQ35, 1, {
+      projectId: "p1",
+      projectName: "渋谷工事",
+      projectUsedFiles: 19,
+      projectMaxFiles: 20,
+    }).allowed,
+    true
+  );
+
+  // 35c. Individual discount & wholesale pricing calculation
+  const pctBreakdown = calculateContractPricingBreakdown({
+    listPriceYen: 10000,
+    discount: {
+      kind: "percent",
+      value: 20,
+      durationType: "forever",
+      durationMonths: null,
+      startedAt: null,
+      expiresAt: null,
+      reason: "キャンペーン",
+    },
+    wholesaleRatePct: 70,
+  });
+  assert.equal(pctBreakdown.discountAmountYen, 2000);
+  assert.equal(pctBreakdown.customerPriceYen, 8000);
+  assert.equal(pctBreakdown.wholesaleCostYen, 5600);
+  assert.equal(pctBreakdown.grossProfitYen, 2400);
+
+  const overrideBreakdown = calculateContractPricingBreakdown({
+    listPriceYen: 10000,
+    discount: {
+      kind: "amount",
+      value: 1500,
+      durationType: "until_date",
+      durationMonths: null,
+      startedAt: null,
+      expiresAt: "2099-12-31",
+      reason: "個別契約",
+    },
+    wholesaleRatePct: 70,
+    wholesaleOverrideYen: 5000,
+  });
+  assert.equal(overrideBreakdown.customerPriceYen, 8500);
+  assert.equal(overrideBreakdown.wholesaleCostYen, 5000);
+  assert.equal(overrideBreakdown.grossProfitYen, 3500);
+
+  assert.equal(
+    isDiscountCurrentlyActive(
+      {
+        kind: "amount",
+        value: 500,
+        durationType: "until_date",
+        durationMonths: null,
+        startedAt: null,
+        expiresAt: "2020-01-01",
+        reason: "期限切れ",
+      },
+      new Date("2027-01-01T00:00:00Z")
+    ),
+    false
+  );
+
+  // 35d. Partner slug normalization, rate resolution & customer document hides wholesale cost
+  assert.equal(normalizePartnerSlug(" My Partner_01! "), "my-partner-01");
+  assert.equal(
+    resolvePartnerWholesaleRatePct(
+      {
+        wholesaleRates: {
+          mode: "per_plan",
+          uniformRatePct: 70,
+          planRatesPct: { free: 0, personal: 75, basic: 70, team: 65, pro: 60 },
+        },
+      },
+      "pro"
+    ),
+    60
+  );
+  const custDoc = buildCustomerFacingPartnerDocument({
+    partner: {
+      companyName: "株式会社テスト販社",
+      address: "東京都品川区",
+      invoiceRegistrationNo: "T1234567890123",
+      slug: "test-ptn",
+    },
+    tenantName: "顧客建設",
+    tenantCode: "24123456",
+    planLabel: "Team",
+    sellingPriceYen: 8000,
+    billingMonth: "2027-01",
+    documentType: "invoice",
+  });
+  assert.equal(custDoc.sellingPriceYen, 8000);
+  assert.equal(custDoc.issuerInvoiceNumber, "T1234567890123");
+  assert.equal("wholesaleCostYen" in custDoc, false);
+  assert.equal("grossProfitYen" in custDoc, false);
+
+  // 35e. Strict session token separation (member vs sysadmin vs partner)
+  const memberTok = signSessionToken({
+    userId: "u1",
+    tenantId: "t1",
+    tenantCode: "24000001",
+    email: "user@example.com",
+    tenantRole: "ADMIN_AND_USER",
+    systemRole: "NONE",
+  });
+  const sysTok = signSysadminSessionToken({
+    email: "ryosuke.kamei@gmail.com",
+    googleSub: "sub-sys",
+    displayName: "Admin",
+  });
+  const partnerTok = signPartnerSessionToken({
+    email: "user@example.com",
+    googleSub: "sub-ptn",
+    displayName: "Partner",
+  });
+  assert.ok(verifyPartnerSessionToken(partnerTok));
+  assert.equal(verifySessionToken(partnerTok), null);
+  assert.equal(verifyPartnerSessionToken(memberTok), null);
+  assert.equal(verifyPartnerSessionToken(sysTok), null);
+
+  // 35f. Crawler defenses: robots.txt, sitemap.xml, noindex headers/meta, zero public links to /partner
+  const robots = robotsConfig();
+  const firstRule = Array.isArray(robots.rules) ? robots.rules[0] : robots.rules;
+  const disallowed = Array.isArray(firstRule.disallow)
+    ? firstRule.disallow
+    : [firstRule.disallow || ""];
+  assert.ok(disallowed.includes("/partner"));
+  assert.ok(disallowed.includes("/partner/"));
+
+  const sitemap = sitemapConfig();
+  assert.equal(
+    sitemap.some((entry) => entry.url.includes("/partner")),
+    false
+  );
+
+  const read35 = (rel: string) =>
+    fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+  assert.ok(read35("src/app/partner/layout.tsx").includes("index: false"));
+  assert.ok(read35("src/app/partner/layout.tsx").includes("follow: false"));
+  assert.ok(
+    read35("src/proxy.ts").includes('res.headers.set("x-robots-tag", "noindex, nofollow, noarchive")')
+  );
+  for (const pubFile of [
+    "src/components/PublicSiteShell.tsx",
+    "src/app/(public)/page.tsx",
+    "src/app/(public)/pricing/page.tsx",
+  ]) {
+    assert.equal(
+      read35(pubFile).includes('href="/partner"'),
+      false,
+      `${pubFile} must never link to /partner`
+    );
+  }
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

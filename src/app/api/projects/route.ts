@@ -10,7 +10,12 @@ import {
 } from "@/lib/projects-access";
 import { isExternalApiEnabledForTenant } from "@/lib/external-api-guard";
 import { getMaxNonWorkProjectsForPlan } from "@/lib/plans";
-import { serializeClientPlanEntitlements } from "@/lib/plan-entitlements";
+import {
+  mergePlanControlIntoFeatureFlags,
+  resolveDefaultProjectFileLimit,
+  resolveProjectAllocatedFileLimit,
+  serializeClientPlanEntitlements,
+} from "@/lib/plan-entitlements";
 import { computeModelSetMetrics } from "@/lib/model-set-helper";
 import { createStealth404Response } from "@/lib/stealth-404";
 
@@ -131,6 +136,20 @@ export async function GET() {
     ReturnType<typeof resolveProjectAccess>
   >();
 
+  const projectUsedCountMap = new Map<string, number>();
+  for (const d of drawingsRaw) {
+    const pid = d.projectId || workProject.id;
+    projectUsedCountMap.set(pid, (projectUsedCountMap.get(pid) ?? 0) + 1);
+  }
+  for (const m of modelSetsRaw) {
+    if (m.projectId) {
+      projectUsedCountMap.set(
+        m.projectId,
+        (projectUsedCountMap.get(m.projectId) ?? 0) + 1
+      );
+    }
+  }
+
   const projects = projectsRaw
     .map((p) => {
       const access = resolveProjectAccess(p, {
@@ -147,6 +166,8 @@ export async function GET() {
         isDefaultWork: p.isDefaultWork,
         isExternallyManaged: access.isExternallyManaged,
         externalSyncedAt: p.externalSyncedAt,
+        fileLimit: resolveProjectAllocatedFileLimit(ctx.tenant, p.id),
+        usedFileCount: projectUsedCountMap.get(p.id) ?? 0,
         canEditCad: access.canEditCad,
         canComment: access.canComment,
         canManageProject: access.canManageProject,
@@ -499,6 +520,28 @@ export async function POST(request: NextRequest) {
     },
   });
 
+  const defaultProjLimit = resolveDefaultProjectFileLimit(ctx.tenant);
+  const explicitFileLimit =
+    ctx.planEntitlements.perProjectQuotaAllowed &&
+    typeof (body as { fileLimit?: unknown }).fileLimit === "number" &&
+    Number.isFinite((body as { fileLimit?: number }).fileLimit) &&
+    (body as { fileLimit: number }).fileLimit > 0
+      ? Math.floor((body as { fileLimit: number }).fileLimit)
+      : null;
+  const initialProjectLimit = explicitFileLimit ?? defaultProjLimit;
+  if (initialProjectLimit !== null) {
+    const nextFlags = mergePlanControlIntoFeatureFlags(ctx.tenant.featureFlags, {
+      projectFileLimits: {
+        ...ctx.planEntitlements.config.projectFileLimits,
+        [created.id]: initialProjectLimit,
+      },
+    });
+    await prisma.tenant.update({
+      where: { id: ctx.tenant.id },
+      data: { featureFlags: nextFlags as object },
+    });
+  }
+
   return NextResponse.json({
     ok: true,
     project: {
@@ -507,6 +550,8 @@ export async function POST(request: NextRequest) {
       externalCode: created.externalSiteCode || created.externalProjectId || "",
       isDefaultWork: created.isDefaultWork,
       isExternallyManaged: Boolean(externalCode),
+      fileLimit: initialProjectLimit,
+      usedFileCount: 0,
       members: created.members.map((m) => ({
         userId: m.userId,
         role: m.role,

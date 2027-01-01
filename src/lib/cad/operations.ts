@@ -1020,6 +1020,22 @@ export function mirrorEntityAcrossAxis(
         id: newId,
         position: reflectPointAcrossAxis(ent.position, axisA, axisB),
       };
+    case "image": {
+      const c1 = reflectPointAcrossAxis({ x: ent.x, y: ent.y }, axisA, axisB);
+      const c2 = reflectPointAcrossAxis(
+        { x: ent.x + ent.width, y: ent.y + ent.height },
+        axisA,
+        axisB
+      );
+      return {
+        ...ent,
+        id: newId,
+        x: Math.min(c1.x, c2.x),
+        y: Math.min(c1.y, c2.y),
+        width: Math.abs(c2.x - c1.x),
+        height: Math.abs(c2.y - c1.y),
+      };
+    }
   }
 }
 
