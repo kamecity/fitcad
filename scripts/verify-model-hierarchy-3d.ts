@@ -82,6 +82,15 @@ import {
   PUBLIC_SHOWCASE_PLANS,
 } from "../src/lib/plans";
 import {
+  filterDrawingsByScopeAndQuery,
+  filterModelsByScopeAndQuery,
+  resolveFileLocationLabel,
+  type FilterableDrawing,
+  type FilterableFolder,
+  type FilterableModel,
+  type FilterableProject,
+} from "../src/lib/file-list-filter";
+import {
   calculateTenantFileLimit,
   CANONICAL_PLAN_SPECS,
   isSessionRevokedForUser,
@@ -4029,6 +4038,243 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   const loginSrc = readSrc("src/app/login/LoginClient.tsx");
   assert.ok(loginSrc.includes("overflow-x-clip"));
   assert.ok(loginSrc.includes("flex flex-wrap items-center justify-between gap-2"));
+}
+
+// 34. Simplified public plan cards, pricing terminology (no テナント), user role explanation, and cross-project file list search
+{
+  const readSrc34 = (rel: string) =>
+    fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+
+  // 34a. PUBLIC_SHOWCASE_PLANS copy & zero middle dots / zero テナント
+  const expectedCards: Record<
+    string,
+    { users: string; files: string; useCase: string; fileLimit: string }
+  > = {
+    free: {
+      users: "ユーザー数 1名固定",
+      files: "ファイル数 5件まで",
+      useCase: "機能確認と単体共有の体験向け",
+      fileLimit: "5件まで",
+    },
+    personal: {
+      users: "ユーザー数 1名固定",
+      files: "ファイル数 30件まで",
+      useCase: "個人実務の図面整理とフォルダ管理向け",
+      fileLimit: "30件まで",
+    },
+    basic: {
+      users: "ユーザー数 2名〜",
+      files: "ファイル数 200件まで（1名追加ごと+100件）",
+      useCase: "少人数チームでの図面共有向け",
+      fileLimit: "200件まで（1名追加ごと+100件）",
+    },
+    team: {
+      users: "ユーザー数 10名〜",
+      files: "ファイル数 2,000件まで（1名追加ごと+200件）",
+      useCase: "組織利用とアカウント統制向け",
+      fileLimit: "2,000件まで（1名追加ごと+200件）",
+    },
+    pro: {
+      users: "ユーザー数 30名〜",
+      files: "ファイル数 9,000件まで（1名追加ごと+300件）",
+      useCase: "大規模運用と監査ログ対応向け",
+      fileLimit: "9,000件まで（1名追加ごと+300件）",
+    },
+  };
+
+  for (const plan of PUBLIC_SHOWCASE_PLANS) {
+    const exp = expectedCards[plan.id];
+    assert.ok(exp, `missing expected card spec for ${plan.id}`);
+    assert.equal(plan.cardUsersLabel, exp.users);
+    assert.equal(plan.cardFilesLabel, exp.files);
+    assert.equal(plan.cardUseCaseLabel, exp.useCase);
+    assert.equal(plan.fileLimitSummaryLabel, exp.fileLimit);
+    assert.equal(plan.poolManagementLabel.includes("テナント"), false);
+    assert.equal(plan.cardUsersLabel.includes("テナント"), false);
+    assert.equal(plan.cardFilesLabel.includes("テナント"), false);
+    assert.equal(plan.fileLimitSummaryLabel.includes("テナント"), false);
+    for (const [k, v] of Object.entries(plan)) {
+      if (typeof v === "string") {
+        assert.equal(
+          v.includes("・"),
+          false,
+          `PUBLIC_SHOWCASE_PLANS.${plan.id}.${k} must not contain middle dot: ${v}`
+        );
+      }
+    }
+  }
+
+  // 34b. Pricing & LP page assertions
+  const pricingSrc34 = readSrc34("src/app/(public)/pricing/page.tsx");
+  assert.equal(pricingSrc34.includes("テナント"), false, "pricing page must avoid テナント wording");
+  assert.ok(pricingSrc34.includes("pricing-user-roles"));
+  assert.ok(pricingSrc34.includes("編集ユーザー"));
+  assert.ok(pricingSrc34.includes("閲覧ユーザー"));
+  assert.ok(pricingSrc34.includes("管理専用ユーザー"));
+  assert.ok(pricingSrc34.includes("ファイル上限（2Dと3D合算）"));
+  assert.ok(pricingSrc34.includes("〇（種別フィルタ対応）"));
+  assert.ok(pricingSrc34.includes("ファイル一覧（2Dと3D統合）"));
+  assert.ok(pricingSrc34.includes("plan.cardUsersLabel"));
+  assert.ok(pricingSrc34.includes("plan.cardFilesLabel"));
+  assert.ok(pricingSrc34.includes("plan.cardUseCaseLabel"));
+
+  const lpSrc34 = readSrc34("src/app/(public)/page.tsx");
+  assert.ok(lpSrc34.includes("plan.cardUsersLabel"));
+  assert.ok(lpSrc34.includes("plan.cardFilesLabel"));
+  assert.ok(lpSrc34.includes("plan.cardUseCaseLabel"));
+
+  // 34c. Cross-project file list filter unit tests
+  const projA: FilterableProject = { id: "proj-a", name: "大井町新築工事" };
+  const projB: FilterableProject = { id: "proj-b", name: "品川改修工事" };
+  const folderA1: FilterableFolder = {
+    id: "fol-a1",
+    name: "01_構造図",
+    projectId: "proj-a",
+  };
+  const projectMap34 = new Map([
+    [projA.id, projA],
+    [projB.id, projB],
+  ]);
+  const folderMap34 = new Map([[folderA1.id, folderA1]]);
+
+  const sampleDrawings34: FilterableDrawing[] = [
+    {
+      id: "d1",
+      title: "平面図.dxf",
+      drawingTitle: "1階平面図",
+      drawingNumber: "A-001",
+      projectId: "proj-a",
+      folderId: "fol-a1",
+      ownershipKind: "OWNER",
+    },
+    {
+      id: "d2",
+      title: "平面図.dxf",
+      drawingTitle: "2階平面図",
+      drawingNumber: "A-002",
+      projectId: "proj-b",
+      folderId: null,
+      ownershipKind: "OWNER",
+    },
+    {
+      id: "d3",
+      title: "断面詳細.jww",
+      drawingTitle: "断面詳細図",
+      drawingNumber: "S-010",
+      projectId: "proj-a",
+      folderId: null,
+      ownershipKind: "REFERENCE",
+      ownerTenantName: "協力会社A",
+    },
+  ];
+
+  const sampleModels34: FilterableModel[] = [
+    { id: "m1", name: "躯体3Dモデル", projectId: "proj-a", folderId: "fol-a1" },
+    { id: "m2", name: "躯体3Dモデル", projectId: "proj-b", folderId: null },
+  ];
+
+  // Identical filename across projects in all_projects scope returns both with distinct location badges
+  const crossNameDrawings = filterDrawingsByScopeAndQuery(sampleDrawings34, {
+    scope: "all_projects",
+    selectedProjectId: "proj-a",
+    selectedFolderId: "fol-a1",
+    sharedVirtualProjectId: "__SHARED_WITH_ME__",
+    query: "平面図",
+    projectMap: projectMap34,
+    folderMap: folderMap34,
+  });
+  assert.deepEqual(crossNameDrawings.map((d) => d.id), ["d1", "d2"]);
+  assert.equal(
+    resolveFileLocationLabel(crossNameDrawings[0], projectMap34, folderMap34).badgeText,
+    "大井町新築工事 / 01_構造図"
+  );
+  assert.equal(
+    resolveFileLocationLabel(crossNameDrawings[1], projectMap34, folderMap34).badgeText,
+    "品川改修工事"
+  );
+
+  // Project-name keyword matches both drawings & models in that project
+  const byProjNameDrawings = filterDrawingsByScopeAndQuery(sampleDrawings34, {
+    scope: "all_projects",
+    selectedProjectId: null,
+    selectedFolderId: null,
+    sharedVirtualProjectId: "__SHARED_WITH_ME__",
+    query: "品川",
+    projectMap: projectMap34,
+    folderMap: folderMap34,
+  });
+  assert.deepEqual(byProjNameDrawings.map((d) => d.id), ["d2"]);
+  const byProjNameModels = filterModelsByScopeAndQuery(sampleModels34, {
+    scope: "all_projects",
+    selectedProjectId: null,
+    selectedFolderId: null,
+    sharedVirtualProjectId: "__SHARED_WITH_ME__",
+    query: "品川",
+    projectMap: projectMap34,
+    folderMap: folderMap34,
+  });
+  assert.deepEqual(byProjNameModels.map((m) => m.id), ["m2"]);
+
+  // Folder-name keyword matches files in that folder
+  const byFolderModels = filterModelsByScopeAndQuery(sampleModels34, {
+    scope: "all_projects",
+    selectedProjectId: null,
+    selectedFolderId: null,
+    sharedVirtualProjectId: "__SHARED_WITH_ME__",
+    query: "01_構造",
+    projectMap: projectMap34,
+    folderMap: folderMap34,
+  });
+  assert.deepEqual(byFolderModels.map((m) => m.id), ["m1"]);
+
+  // current_project scope restricts to selected project (and searches subfolders when query non-empty)
+  const currentProjDrawings = filterDrawingsByScopeAndQuery(sampleDrawings34, {
+    scope: "current_project",
+    selectedProjectId: "proj-a",
+    selectedFolderId: null,
+    sharedVirtualProjectId: "__SHARED_WITH_ME__",
+    query: "平面図",
+    projectMap: projectMap34,
+    folderMap: folderMap34,
+  });
+  assert.deepEqual(currentProjDrawings.map((d) => d.id), ["d1"]);
+
+  const currentFolderModels = filterModelsByScopeAndQuery(sampleModels34, {
+    scope: "current_project",
+    selectedProjectId: "proj-b",
+    selectedFolderId: null,
+    sharedVirtualProjectId: "__SHARED_WITH_ME__",
+    query: "躯体",
+    projectMap: projectMap34,
+    folderMap: folderMap34,
+  });
+  assert.deepEqual(currentFolderModels.map((m) => m.id), ["m2"]);
+
+  // Shared drawing badge
+  assert.equal(
+    resolveFileLocationLabel(sampleDrawings34[2], projectMap34, folderMap34).badgeText,
+    "他者から共有 / 協力会社A"
+  );
+
+  // 34d. ProjectsClient UI hooks & admin block preservation
+  const projectsSrc34 = readSrc34("src/app/projects/ProjectsClient.tsx");
+  assert.ok(projectsSrc34.includes("file-search-scope-toggle"));
+  assert.ok(projectsSrc34.includes("search-scope-all"));
+  assert.ok(projectsSrc34.includes("search-scope-current"));
+  assert.ok(projectsSrc34.includes("file-search-input"));
+  assert.ok(projectsSrc34.includes("drawing-location-badge-"));
+  assert.ok(projectsSrc34.includes("model-location-badge-"));
+  assert.ok(projectsSrc34.includes("filterDrawingsByScopeAndQuery"));
+  assert.ok(projectsSrc34.includes("filterModelsByScopeAndQuery"));
+
+  const apiProjectsSrc34 = readSrc34("src/app/api/projects/route.ts");
+  assert.ok(apiProjectsSrc34.includes('ctx.appRole === "admin"'));
+  assert.ok(apiProjectsSrc34.includes("createStealth404Response()"));
+  const adminAccess34 = resolveProjectAccess(
+    { isDefaultWork: true, members: [] },
+    { id: "admin-34", tenantRole: "ADMIN_ONLY", appRole: "admin" }
+  );
+  assert.equal(adminAccess34.canView, false);
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

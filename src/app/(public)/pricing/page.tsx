@@ -46,14 +46,9 @@ const COMPARISON_ROWS: ComparisonRow[] = [
     getValue: (p) => p.adminOnlyUserLabel,
   },
   {
-    key: "per-editor-limit",
-    label: "ファイル上限（1名あたり / 2Dと3D合算）",
-    getValue: (p) => p.perEditorLimitLabel,
-  },
-  {
-    key: "initial-tenant-total",
-    label: "初期テナント合計枠（2Dと3D合算）",
-    getValue: (p) => p.initialTenantTotalLabel,
+    key: "file-limit",
+    label: "ファイル上限（2Dと3D合算）",
+    getValue: (p) => p.fileLimitSummaryLabel,
   },
   {
     key: "pool-management",
@@ -68,7 +63,7 @@ const COMPARISON_ROWS: ComparisonRow[] = [
   {
     key: "unified-file-list",
     label: "ファイル一覧（2Dと3D統合）",
-    getValue: () => "〇",
+    getValue: () => "〇（種別フィルタ対応）",
   },
   {
     key: "bulk-export",
@@ -193,55 +188,24 @@ export default function PricingPage() {
                   )}
                 </div>
 
-                <dl className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300">
-                  <div className="flex items-start gap-1.5">
+                <ul className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300">
+                  <li className="flex items-start gap-1.5">
                     <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                    <div>
-                      <dt className="font-bold text-slate-800 dark:text-slate-200">
-                        初期編集ユーザー数
-                      </dt>
-                      <dd>{plan.initialEditorsLabel}</dd>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-1.5">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      {plan.cardUsersLabel}
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-1.5">
                     <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                    <div>
-                      <dt className="font-bold text-slate-800 dark:text-slate-200">
-                        初期テナント合計枠
-                      </dt>
-                      <dd>
-                        {plan.initialTenantTotalLabel}（1名あたり {plan.perEditorLimitLabel}）
-                      </dd>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-1.5">
+                    <span className="leading-relaxed">{plan.cardFilesLabel}</span>
+                  </li>
+                  <li className="flex items-start gap-1.5">
                     <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                    <div>
-                      <dt className="font-bold text-slate-800 dark:text-slate-200">
-                        管理専用ユーザー
-                      </dt>
-                      <dd>{plan.adminOnlyUserLabel}</dd>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                    <div>
-                      <dt className="font-bold text-slate-800 dark:text-slate-200">
-                        広告表示
-                      </dt>
-                      <dd>{plan.adsLabel}</dd>
-                    </div>
-                  </div>
-                  <div className="flex items-start gap-1.5">
-                    <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                    <div>
-                      <dt className="font-bold text-slate-800 dark:text-slate-200">
-                        想定利用シーン
-                      </dt>
-                      <dd className="leading-relaxed">{plan.useCase}</dd>
-                    </div>
-                  </div>
-                </dl>
+                    <span className="leading-relaxed text-slate-600 dark:text-slate-400">
+                      {plan.cardUseCaseLabel}
+                    </span>
+                  </li>
+                </ul>
               </div>
 
               {plan.availableNow ? (
@@ -267,12 +231,48 @@ export default function PricingPage() {
         </div>
       </section>
 
+      {/* User Role Explanation */}
+      <section
+        data-testid="pricing-user-roles"
+        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 p-4 sm:p-5 space-y-3"
+      >
+        <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+          ユーザー種別について
+        </h2>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-1">
+            <div className="font-bold text-blue-700 dark:text-blue-400">
+              編集ユーザー
+            </div>
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+              図面と3Dモデルの作成、編集、削除が可能（人数に応じて上限枠が増える）
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-1">
+            <div className="font-bold text-emerald-700 dark:text-emerald-400">
+              閲覧ユーザー
+            </div>
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+              閲覧、コメント、操作のみ（編集不可、上限枠は増えない）
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-1">
+            <div className="font-bold text-slate-800 dark:text-slate-200">
+              管理専用ユーザー
+            </div>
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+              契約、権限、メンバー管理のみ（図面と3Dモデルの閲覧は不可）
+            </p>
+          </div>
+        </div>
+      </section>
+
       {/* 5-Plan Comparison Table */}
       <section className="space-y-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="space-y-1.5">
           <h2 className="text-xl font-bold">5プラン機能比較表</h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            ファイル上限は2D図面と3Dモデルの合算（1件=1カウント）です。閲覧ユーザーはファイル上限枠を増やしません。
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+            2D図面と3Dモデルは独立一覧ではなく「ファイル一覧」に統合され、種別フィルタ（すべて / 2D図面 / 3Dモデル）で絞り込めます。保存上限は2Dと3Dの合算（1件=1カウント）で、編集ユーザーの人数に応じて上限枠が増えます。
           </p>
         </div>
 
@@ -333,7 +333,7 @@ export default function PricingPage() {
                         className={`p-2.5 md:p-3 leading-relaxed min-w-[100px] ${
                           isLong ? "" : "whitespace-nowrap"
                         } ${
-                          value === "〇"
+                          value.startsWith("〇")
                             ? "font-bold text-emerald-700 dark:text-emerald-400"
                             : value === "—"
                               ? "text-slate-400"

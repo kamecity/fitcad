@@ -34,6 +34,13 @@ import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
 import { AdSlot } from "@/components/AdSlot";
 import { useAppPreferences } from "@/components/AppPreferencesProvider";
 import { formatUpdatedAtJst } from "@/lib/format-jst-date";
+import {
+  filterDrawingsByScopeAndQuery,
+  filterModelsByScopeAndQuery,
+  resolveFileLocationLabel,
+  type FileSearchScope,
+  type FileTypeFilter,
+} from "@/lib/file-list-filter";
 import type { EffectiveQuotaSummary } from "@/lib/quota";
 import type { AppMemberRole, ClientPlanEntitlements } from "@/lib/plan-entitlements";
 import { getMaxNonWorkProjectsForPlan } from "@/lib/plans";
@@ -203,9 +210,9 @@ export function ProjectsClient({
   const [planEntitlements, setPlanEntitlements] =
     useState<ClientPlanEntitlements | null>(initialPlanEntitlements || null);
   const [models, setModels] = useState<ModelFileRow[]>([]);
-  const [fileTypeFilter, setFileTypeFilter] = useState<
-    "all" | "drawing" | "model"
-  >("all");
+  const [fileTypeFilter, setFileTypeFilter] = useState<FileTypeFilter>("all");
+  const [searchScope, setSearchScope] =
+    useState<FileSearchScope>("all_projects");
   const [modelShareModal, setModelShareModal] = useState<{
     model: ModelFileRow;
     shareUrl: string;
@@ -518,35 +525,15 @@ export function ProjectsClient({
   }, [folders, selectedProjectId, selectedFolderId]);
 
   const visibleDrawings = useMemo(() => {
-    let scoped: DrawingRow[];
-    if (selectedProjectId === SHARED_VIRTUAL_PROJECT_ID) {
-      scoped = drawings.filter(
-        (d) => d.ownershipKind === "REFERENCE" || d.ownershipKind === "SYNCED"
-      );
-    } else if (selectedFolderId) {
-      scoped = drawings.filter((d) => d.folderId === selectedFolderId);
-    } else if (selectedProjectId) {
-      // プロジェクト直下（folderId === null）の図面を表示
-      scoped = drawings.filter(
-        (d) =>
-          d.ownershipKind !== "REFERENCE" &&
-          d.ownershipKind !== "SYNCED" &&
-          d.projectId === selectedProjectId &&
-          d.folderId === null
-      );
-    } else {
-      scoped = drawings;
-    }
-
-    const q = searchQuery.trim().toLowerCase();
-    const filtered = q
-      ? scoped.filter(
-          (d) =>
-            d.title.toLowerCase().includes(q) ||
-            d.drawingTitle.toLowerCase().includes(q) ||
-            d.drawingNumber.toLowerCase().includes(q)
-        )
-      : scoped;
+    const filtered = filterDrawingsByScopeAndQuery(drawings, {
+      scope: searchScope,
+      selectedProjectId,
+      selectedFolderId,
+      sharedVirtualProjectId: SHARED_VIRTUAL_PROJECT_ID,
+      query: searchQuery,
+      projectMap,
+      folderMap,
+    });
 
     const dir = sortDirection === "asc" ? 1 : -1;
     const sorted = [...filtered].sort((a, b) => {
@@ -595,32 +582,26 @@ export function ProjectsClient({
     return sorted;
   }, [
     drawings,
+    searchScope,
     selectedProjectId,
     selectedFolderId,
     searchQuery,
+    projectMap,
+    folderMap,
     sortField,
     sortDirection,
   ]);
 
   const visibleModels = useMemo(() => {
-    if (selectedProjectId === SHARED_VIRTUAL_PROJECT_ID) {
-      return [];
-    }
-    let scoped: ModelFileRow[];
-    if (selectedFolderId) {
-      scoped = models.filter((m) => m.folderId === selectedFolderId);
-    } else if (selectedProjectId) {
-      scoped = models.filter(
-        (m) => m.projectId === selectedProjectId && m.folderId === null
-      );
-    } else {
-      scoped = models;
-    }
-
-    const q = searchQuery.trim().toLowerCase();
-    const filtered = q
-      ? scoped.filter((m) => m.name.toLowerCase().includes(q))
-      : scoped;
+    const filtered = filterModelsByScopeAndQuery(models, {
+      scope: searchScope,
+      selectedProjectId,
+      selectedFolderId,
+      sharedVirtualProjectId: SHARED_VIRTUAL_PROJECT_ID,
+      query: searchQuery,
+      projectMap,
+      folderMap,
+    });
 
     const dir = sortDirection === "asc" ? 1 : -1;
     return [...filtered].sort((a, b) => {
@@ -639,12 +620,21 @@ export function ProjectsClient({
     });
   }, [
     models,
+    searchScope,
     selectedProjectId,
     selectedFolderId,
     searchQuery,
+    projectMap,
+    folderMap,
     sortField,
     sortDirection,
   ]);
+
+  const hasTreeSelection = Boolean(selectedProjectId || selectedFolderId);
+  const showLocationBadge =
+    searchScope === "all_projects" ||
+    !hasTreeSelection ||
+    searchQuery.trim().length > 0;
 
   const displayedDrawingRows =
     fileTypeFilter === "model" ? [] : visibleDrawings;
@@ -1871,6 +1861,7 @@ export function ProjectsClient({
               onClick={() => {
                 setSelectedProjectId(null);
                 setSelectedFolderId(null);
+                setSearchScope("all_projects");
               }}
               className={`w-full text-left rounded-md px-2.5 py-1.5 text-xs font-semibold flex items-center justify-between transition ${
                 selectedProjectId === null && selectedFolderId === null
@@ -1893,6 +1884,7 @@ export function ProjectsClient({
               onClick={() => {
                 setSelectedProjectId(SHARED_VIRTUAL_PROJECT_ID);
                 setSelectedFolderId(null);
+                setSearchScope("current_project");
               }}
               className={`w-full text-left rounded-md px-2.5 py-1.5 text-xs font-semibold flex items-center justify-between transition ${
                 selectedProjectId === SHARED_VIRTUAL_PROJECT_ID
@@ -1979,6 +1971,7 @@ export function ProjectsClient({
                           onClick={() => {
                             setSelectedProjectId(proj.id);
                             setSelectedFolderId(null);
+                            setSearchScope("current_project");
                           }}
                           className="flex-1 min-w-0 text-left flex items-center gap-1.5 text-xs font-bold truncate"
                         >
@@ -2122,6 +2115,7 @@ export function ProjectsClient({
                                 onClick={() => {
                                   setSelectedProjectId(proj.id);
                                   setSelectedFolderId(folder.id);
+                                  setSearchScope("current_project");
                                 }}
                                 className="flex-1 min-w-0 flex items-center gap-1.5 text-left py-0.5 text-xs font-medium truncate"
                               >
@@ -2198,6 +2192,7 @@ export function ProjectsClient({
                       onClick={() => {
                         setSelectedProjectId(activeSelectedProject.id);
                         setSelectedFolderId(null);
+                        setSearchScope("current_project");
                       }}
                       title="クリックでこのプロジェクト直下へ戻る"
                       className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 transition ${
@@ -2223,6 +2218,7 @@ export function ProjectsClient({
                             onClick={() => {
                               setSelectedProjectId(activeSelectedProject.id);
                               setSelectedFolderId(bf.id);
+                              setSearchScope("current_project");
                             }}
                             className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 ${
                               isLast
@@ -2238,17 +2234,71 @@ export function ProjectsClient({
                     })}
                   </>
                 )}
+                {searchScope === "all_projects" && hasTreeSelection && (
+                  <span className="inline-flex items-center rounded-full bg-blue-100 dark:bg-blue-950 px-2 py-0.5 text-xs font-bold text-blue-700 dark:text-blue-300 shrink-0">
+                    全プロジェクト横断中
+                  </span>
+                )}
               </nav>
 
-              <div className="relative w-full sm:w-56">
-                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ファイル名や図番で検索..."
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-8 pr-2.5 py-1 text-xs"
-                />
+              <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+                <div
+                  data-testid="file-search-scope-toggle"
+                  role="group"
+                  aria-label="検索対象範囲"
+                  className="inline-flex flex-wrap items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 max-w-full"
+                >
+                  <button
+                    type="button"
+                    data-testid="search-scope-all"
+                    aria-pressed={searchScope === "all_projects"}
+                    onClick={() => setSearchScope("all_projects")}
+                    className={`min-h-[36px] rounded-md px-2.5 py-1 text-xs font-bold whitespace-nowrap transition ${
+                      searchScope === "all_projects"
+                        ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-xs"
+                        : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100"
+                    }`}
+                  >
+                    全プロジェクト横断
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="search-scope-current"
+                    aria-pressed={searchScope === "current_project"}
+                    disabled={!hasTreeSelection}
+                    title={
+                      hasTreeSelection
+                        ? "選択中のプロジェクトまたはフォルダ内のみ表示"
+                        : "左ツリーでプロジェクトまたはフォルダを選択すると絞り込めます"
+                    }
+                    onClick={() => {
+                      if (hasTreeSelection) {
+                        setSearchScope("current_project");
+                      }
+                    }}
+                    className={`min-h-[36px] rounded-md px-2.5 py-1 text-xs font-bold whitespace-nowrap transition ${
+                      !hasTreeSelection
+                        ? "text-slate-400 dark:text-slate-500 cursor-not-allowed"
+                        : searchScope === "current_project"
+                          ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-xs"
+                          : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100"
+                    }`}
+                  >
+                    現在のプロジェクト内
+                  </button>
+                </div>
+
+                <div className="relative w-full sm:w-64 min-w-0">
+                  <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                  <input
+                    type="search"
+                    data-testid="file-search-input"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="ファイル名、プロジェクト名、図番で検索..."
+                    className="w-full min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-8 pr-2.5 py-1.5 text-xs"
+                  />
+                </div>
               </div>
             </div>
 
@@ -2317,6 +2367,7 @@ export function ProjectsClient({
                       onClick={() => {
                         setSelectedProjectId(activeSelectedProject.id);
                         setSelectedFolderId(cf.id);
+                        setSearchScope("current_project");
                       }}
                       onDragOver={(e) =>
                         handleContainerDragOver(
@@ -2400,11 +2451,13 @@ export function ProjectsClient({
               {displayedDrawingRows.length === 0 &&
               displayedModelRows.length === 0 ? (
                 <div className="min-h-[200px] flex items-center justify-center p-10 text-center text-xs text-slate-500">
-                  {fileTypeFilter === "model"
-                    ? "この場所には3Dモデルがありません。「3Dモデル」画面から新規モデルを作成できます。"
-                    : activeSelectedProject && !selectedFolderId
-                      ? `「${activeSelectedProject.name}」直下にファイルはありません。「新規図面」または「図面取込」、このエリアへのDXF(.dxf) / JWW(.jww)ファイルのドロップで配置できます。`
-                      : "この場所にはファイルがありません。「新規図面」または「図面取込」、このエリアへのDXF(.dxf) / JWW(.jww)ファイルのドロップで配置できます。"}
+                  {searchQuery.trim().length > 0
+                    ? "検索条件に一致するファイルが見つかりません。"
+                    : fileTypeFilter === "model"
+                      ? "この場所には3Dモデルがありません。「3Dモデル」画面から新規モデルを作成できます。"
+                      : activeSelectedProject && !selectedFolderId
+                        ? `「${activeSelectedProject.name}」直下にファイルはありません。「新規図面」または「図面取込」、このエリアへのDXF(.dxf) / JWW(.jww)ファイルのドロップで配置できます。`
+                        : "この場所にはファイルがありません。「新規図面」または「図面取込」、このエリアへのDXF(.dxf) / JWW(.jww)ファイルのドロップで配置できます。"}
                 </div>
               ) : (
                 <>
@@ -2567,6 +2620,11 @@ export function ProjectsClient({
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                       {displayedModelRows.map((m) => {
                         const updatedJst = formatUpdatedAtJst(m.updatedAt);
+                        const modelLoc = resolveFileLocationLabel(
+                          m,
+                          projectMap,
+                          folderMap
+                        );
                         return (
                           <tr
                             key={`model-${m.id}`}
@@ -2589,24 +2647,38 @@ export function ProjectsClient({
                               </td>
                             )}
                             <td className="py-1.5 px-1.5 align-middle min-w-[200px] max-w-[260px] lg:max-w-[340px]">
-                              <div className="flex items-center gap-1.5 truncate">
-                                <span className="inline-flex items-center gap-1 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-300 px-1.5 py-0.5 text-xs font-bold shrink-0">
-                                  <Box className="h-3 w-3 shrink-0" />
-                                  <span>3Dモデル</span>
-                                </span>
-                                <Link
-                                  href={`/clash-check?modelId=${m.id}`}
-                                  className="font-bold truncate hover:underline text-slate-900 dark:text-slate-100"
-                                  title={m.name}
-                                >
-                                  {m.name}
-                                </Link>
-                                {m.openCommentCount > 0 && (
-                                  <span
-                                    title={`要対応コメント ${m.openCommentCount}件`}
-                                    className="rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-xs font-bold shrink-0"
+                              <div className="flex flex-col gap-1 min-w-0">
+                                <div className="flex items-center gap-1.5 truncate">
+                                  <span className="inline-flex items-center gap-1 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-300 px-1.5 py-0.5 text-xs font-bold shrink-0">
+                                    <Box className="h-3 w-3 shrink-0" />
+                                    <span>3Dモデル</span>
+                                  </span>
+                                  <Link
+                                    href={`/clash-check?modelId=${m.id}`}
+                                    className="font-bold truncate hover:underline text-slate-900 dark:text-slate-100"
+                                    title={m.name}
                                   >
-                                    💬{m.openCommentCount}
+                                    {m.name}
+                                  </Link>
+                                  {m.openCommentCount > 0 && (
+                                    <span
+                                      title={`要対応コメント ${m.openCommentCount}件`}
+                                      className="rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-xs font-bold shrink-0"
+                                    >
+                                      💬{m.openCommentCount}
+                                    </span>
+                                  )}
+                                </div>
+                                {showLocationBadge && (
+                                  <span
+                                    data-testid={`model-location-badge-${m.id}`}
+                                    title={modelLoc.badgeText}
+                                    className="inline-flex items-center gap-1 self-start rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-xs font-medium text-slate-600 dark:text-slate-300 max-w-full"
+                                  >
+                                    <Briefcase className="h-3 w-3 shrink-0 text-slate-500 dark:text-slate-400" />
+                                    <span className="truncate">
+                                      {modelLoc.badgeText}
+                                    </span>
                                   </span>
                                 )}
                               </div>
@@ -2668,6 +2740,11 @@ export function ProjectsClient({
                           ownKind === "REFERENCE" || ownKind === "SYNCED";
                         const canDragRow =
                           hasCadAccess && !isExternalShare && !d.isProtected;
+                        const drawingLoc = resolveFileLocationLabel(
+                          d,
+                          projectMap,
+                          folderMap
+                        );
 
                         return (
                           <tr
@@ -2706,33 +2783,55 @@ export function ProjectsClient({
                               </td>
                             )}
                             <td className="py-1.5 px-1.5 align-middle min-w-[200px] max-w-[260px] lg:max-w-[340px]">
-                              <div className="flex items-center gap-1.5 truncate">
-                                <span className="inline-flex items-center gap-1 rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 px-1.5 py-0.5 text-xs font-bold shrink-0">
-                                  <FileText className="h-3 w-3 shrink-0" />
-                                  <span>2D図面</span>
-                                </span>
-                                <span
-                                  className="font-bold truncate"
-                                  title={d.title}
-                                >
-                                  {d.title}
-                                </span>
-                                {d.isProtected && (
-                                  <span
-                                    data-testid={`protected-badge-${d.id}`}
-                                    title="保護中（編集と削除はロックされています）"
-                                    className="inline-flex items-center gap-0.5 rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-xs font-bold shrink-0"
-                                  >
-                                    <Lock className="h-2.5 w-2.5" />
-                                    <span>保護</span>
+                              <div className="flex flex-col gap-1 min-w-0">
+                                <div className="flex items-center gap-1.5 truncate">
+                                  <span className="inline-flex items-center gap-1 rounded bg-blue-100 dark:bg-blue-950 text-blue-800 dark:text-blue-300 px-1.5 py-0.5 text-xs font-bold shrink-0">
+                                    <FileText className="h-3 w-3 shrink-0" />
+                                    <span>2D図面</span>
                                   </span>
-                                )}
-                                {d.openCommentCount > 0 && (
                                   <span
-                                    title={`要対応ピンコメント ${d.openCommentCount}件`}
-                                    className="rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-xs font-bold shrink-0"
+                                    className="font-bold truncate"
+                                    title={d.title}
                                   >
-                                    💬{d.openCommentCount}
+                                    {d.title}
+                                  </span>
+                                  {d.isProtected && (
+                                    <span
+                                      data-testid={`protected-badge-${d.id}`}
+                                      title="保護中（編集と削除はロックされています）"
+                                      className="inline-flex items-center gap-0.5 rounded border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-xs font-bold shrink-0"
+                                    >
+                                      <Lock className="h-2.5 w-2.5" />
+                                      <span>保護</span>
+                                    </span>
+                                  )}
+                                  {d.openCommentCount > 0 && (
+                                    <span
+                                      title={`要対応ピンコメント ${d.openCommentCount}件`}
+                                      className="rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 px-1.5 py-0.2 text-xs font-bold shrink-0"
+                                    >
+                                      💬{d.openCommentCount}
+                                    </span>
+                                  )}
+                                </div>
+                                {showLocationBadge && (
+                                  <span
+                                    data-testid={`drawing-location-badge-${d.id}`}
+                                    title={drawingLoc.badgeText}
+                                    className={`inline-flex items-center gap-1 self-start rounded px-1.5 py-0.5 text-xs font-medium max-w-full ${
+                                      drawingLoc.isShared
+                                        ? "bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300"
+                                        : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                                    }`}
+                                  >
+                                    {drawingLoc.isShared ? (
+                                      <Users className="h-3 w-3 shrink-0" />
+                                    ) : (
+                                      <Briefcase className="h-3 w-3 shrink-0 text-slate-500 dark:text-slate-400" />
+                                    )}
+                                    <span className="truncate">
+                                      {drawingLoc.badgeText}
+                                    </span>
                                   </span>
                                 )}
                               </div>

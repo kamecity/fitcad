@@ -352,26 +352,16 @@ export default function PublicLandingPage() {
                 >
                   {plan.priceDisplay}
                 </div>
-                <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300 pt-1 border-t border-slate-100 dark:border-slate-800">
-                  <div>
-                    <span className="font-bold text-slate-800 dark:text-slate-200">
-                      初期編集:
-                    </span>{" "}
-                    {plan.initialEditorsLabel}
+                <div className="space-y-1.5 text-xs text-slate-700 dark:text-slate-300 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <div className="font-semibold text-slate-900 dark:text-slate-100">
+                    {plan.cardUsersLabel}
                   </div>
-                  <div>
-                    <span className="font-bold text-slate-800 dark:text-slate-200">
-                      初期合計枠:
-                    </span>{" "}
-                    {plan.initialTenantTotalLabel}
+                  <div className="leading-relaxed">
+                    {plan.cardFilesLabel}
                   </div>
-                  <div>
-                    <span className="font-bold text-slate-800 dark:text-slate-200">
-                      管理専用:
-                    </span>{" "}
-                    {plan.adminOnlyUserLabel}
-                  </div>
-                  <p className="leading-relaxed pt-0.5">{plan.useCase}</p>
+                  <p className="text-slate-600 dark:text-slate-400 leading-relaxed pt-0.5">
+                    {plan.cardUseCaseLabel}
+                  </p>
                 </div>
               </div>
               {plan.availableNow ? (
