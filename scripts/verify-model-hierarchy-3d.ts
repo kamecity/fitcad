@@ -5,11 +5,13 @@ import {
   RADIAL_MENU_CANCEL_RADIUS_PX,
   RADIAL_MENU_ITEMS,
   RADIAL_MENU_TRIGGER_PX,
+  RIGHT_DRAG_COOLDOWN_MS,
   beginRightDragSession,
   buildSectorArcPath,
   computeClampedRadialLabelPositions,
   createIdleRightDragSession,
   finishRightDragSession,
+  isRightDragBlocked,
   isRightDragSessionActive,
   resolveRadialMenuSelection,
   updateRightDragSession,
@@ -3678,6 +3680,22 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     "Window mouseup must be registered in capture phase"
   );
   assert.ok(
+    editorSrc31.includes('window.addEventListener("pointerdown", onWindowPointerDown, true)'),
+    "Window pointerdown must be registered in capture phase"
+  );
+  assert.ok(
+    editorSrc31.includes('window.addEventListener("pointermove", onWindowPointerMove, true)'),
+    "Window pointermove must be registered in capture phase"
+  );
+  assert.ok(
+    editorSrc31.includes('window.addEventListener("pointerup", onWindowPointerUp, true)'),
+    "Window pointerup must be registered in capture phase"
+  );
+  assert.ok(
+    editorSrc31.includes('window.addEventListener("click", onWindowClick, true)'),
+    "Window click must be registered in capture phase"
+  );
+  assert.ok(
     editorSrc31.includes('window.addEventListener("contextmenu", onWindowContextMenu, true)'),
     "Window contextmenu must be registered in capture phase"
   );
@@ -3696,13 +3714,43 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     "Right-button menu capture must run before both-button drag handler"
   );
   assert.ok(
-    editorSrc31.includes('const suppressToolOverlay =\n      isViewMode || rightDragMenuRef.current.phase === "open";') ||
-      editorSrc31.includes('isViewMode || rightDragMenuRef.current.phase === "open"'),
-    "drawOverlayNow must suppress tool overlays while radial menu is open"
+    editorSrc31.includes("isRightDragBlocked(\n        rightDragMenuRef.current,\n        lastRadialActionCloseTsRef.current\n      )") ||
+      editorSrc31.includes("isRightDragBlocked("),
+    "CadEditorClient must gate snap/overlay/click/pointer handlers with isRightDragBlocked"
   );
   assert.ok(
     editorSrc31.includes("activeSnap: suppressToolOverlay ? null : activeSnapRef.current"),
-    "activeSnap must be suppressed while radial menu is open"
+    "activeSnap must be suppressed while radial menu is active or cooling down"
+  );
+
+  // 31f. Even with a pre-existing nearest snap candidate, pending/open/cooldown strictly block snap & click overrides
+  assert.equal(isRightDragBlocked(idle31, 0, 1000), false);
+  assert.equal(isRightDragBlocked(started31, 0, 1000), true, "Pending session blocks nearest snap");
+  assert.equal(isRightDragBlocked(opened31.session, 0, 1000), true, "Open session blocks nearest snap");
+  assert.equal(
+    isRightDragBlocked(idle31, 1000, 1000 + RIGHT_DRAG_COOLDOWN_MS - 1),
+    true,
+    "Post-action cooldown must block trailing click/pointerup/snap"
+  );
+  assert.equal(
+    isRightDragBlocked(idle31, 1000, 1000 + RIGHT_DRAG_COOLDOWN_MS),
+    false,
+    "Cooldown expires cleanly after RIGHT_DRAG_COOLDOWN_MS"
+  );
+  // Ensure computeSnappedWorldPoint explicitly clears activeSnapRef when blocked
+  const snapFnIdx = editorSrc31.indexOf("const computeSnappedWorldPoint = useCallback(");
+  const findBestSnapIdx = editorSrc31.indexOf("findBestSnapPoint(");
+  const snapGuardIdx = editorSrc31.indexOf("isRightDragBlocked(", snapFnIdx);
+  assert.ok(
+    snapFnIdx > -1 && snapGuardIdx > snapFnIdx && snapGuardIdx < findBestSnapIdx,
+    "computeSnappedWorldPoint must short-circuit via isRightDragBlocked before findBestSnapPoint"
+  );
+  // Ensure mousedown clears stale activeSnapRef BEFORE beginning right-drag session
+  const rightDownIdx = editorSrc31.indexOf("// Highest-priority right-button capture");
+  const clearSnapDownIdx = editorSrc31.indexOf("activeSnapRef.current = null;", rightDownIdx);
+  assert.ok(
+    rightDownIdx > -1 && clearSnapDownIdx > rightDownIdx && clearSnapDownIdx < captureIdx,
+    "Right-button mousedown must clear stale activeSnapRef immediately before beginRightDragSession"
   );
 }
 

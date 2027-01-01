@@ -86,6 +86,7 @@ export const RADIAL_MENU_TRIGGER_PX = 12;
 export const RADIAL_MENU_CANCEL_RADIUS_PX = 10;
 export const RADIAL_MENU_RING_RADIUS_PX = 84;
 export const RADIAL_MENU_LABEL_RADIUS_PX = 104;
+export const RIGHT_DRAG_COOLDOWN_MS = 250;
 
 export function createIdleRightDragSession(): RightDragMenuSession {
   return {
@@ -100,6 +101,19 @@ export function createIdleRightDragSession(): RightDragMenuSession {
 
 export function isRightDragSessionActive(session: RightDragMenuSession): boolean {
   return session.phase !== "idle";
+}
+
+export function isRightDragBlocked(
+  session: RightDragMenuSession,
+  lastActionCloseTsMs: number,
+  nowMs = Date.now(),
+  cooldownMs = RIGHT_DRAG_COOLDOWN_MS
+): boolean {
+  if (session.phase !== "idle") return true;
+  if (lastActionCloseTsMs > 0 && nowMs - lastActionCloseTsMs < cooldownMs) {
+    return true;
+  }
+  return false;
 }
 
 export function beginRightDragSession(
