@@ -39,6 +39,7 @@ export default async function ClashCheckPage({
         impersonatedByUserId: ctx.session.impersonatedByUserId ?? null,
       }}
       currentUserId={ctx.user.id}
+      modelShareAllowed={ctx.planEntitlements.modelShareAllowed}
       initialProjectId={sp.projectId || null}
       initialFolderId={sp.folderId || null}
       initialModelId={sp.modelId || null}

@@ -3,9 +3,9 @@ import "./globals.css";
 import { AppPreferencesProvider } from "@/components/AppPreferencesProvider";
 
 export const metadata: Metadata = {
-  title: "FitCAD | 建築現場での実務特化 2D CAD",
+  title: "FitCAD | 建築現場での実務特化CAD",
   description:
-    "プラン図、施工図、納まり図の作成、通り芯基準の3Dモデルと干渉チェック、ピン連携、DXF形式とJWW形式の入出力、QR図面共有を備えた建築現場での実務特化 2D CAD",
+    "プラン図、施工図、納まり図の作成、通り芯基準の3Dモデルと干渉チェック、ピン連携、DXF形式とJWW形式の入出力、QR図面共有を備えた建築現場での実務特化CAD",
 };
 
 export default function RootLayout({

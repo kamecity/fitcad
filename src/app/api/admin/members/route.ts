@@ -42,10 +42,15 @@ export async function GET() {
     orderBy: [{ status: "asc" }, { createdAt: "asc" }],
   });
 
-  const [drawingsByUser, modelsByUser] = await Promise.all([
+  const [drawingsByUser, syncedByUser, modelsByUser] = await Promise.all([
     prisma.drawing.groupBy({
       by: ["createdByUserId"],
       where: { tenantId: ctx.tenant.id, deletedAt: null },
+      _count: { _all: true },
+    }),
+    prisma.drawingCollaborator.groupBy({
+      by: ["userId"],
+      where: { isSynced: true, user: { tenantId: ctx.tenant.id } },
       _count: { _all: true },
     }),
     prisma.modelSet.groupBy({
@@ -58,6 +63,9 @@ export async function GET() {
   const drawingCountMap = new Map(
     drawingsByUser.map((r) => [r.createdByUserId, r._count._all])
   );
+  const syncedCountMap = new Map(
+    syncedByUser.map((r) => [r.userId, r._count._all])
+  );
   const modelCountMap = new Map(
     modelsByUser.map((r) => [r.createdByUserId, r._count._all])
   );
@@ -69,7 +77,9 @@ export async function GET() {
       tenantRole: m.user.tenantRole,
     });
     const allocatedMaxFiles = resolveUserAllocatedFileLimit(ctx.tenant, m.user);
-    const usedDrawings2d = drawingCountMap.get(m.user.id) ?? 0;
+    const usedDrawings2d =
+      (drawingCountMap.get(m.user.id) ?? 0) +
+      (syncedCountMap.get(m.user.id) ?? 0);
     const usedModels3d = modelCountMap.get(m.user.id) ?? 0;
     const usedFileCount = usedDrawings2d + usedModels3d;
     const suspended = isUserSuspendedInTenant(ctx.tenant, m.user);

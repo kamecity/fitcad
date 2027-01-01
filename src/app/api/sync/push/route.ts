@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedContext } from "@/lib/auth-guard";
 import {
+  evaluateFileCreationQuotaForProject,
   hasCadLicenseRole,
   planAllowsDesktopExe,
   recalculateTenantAndUserUsage,
@@ -63,6 +64,31 @@ export async function POST(request: NextRequest) {
         serverSyncVersion: existing.syncVersion,
       });
       continue;
+    }
+
+    if (!existing) {
+      let itemProjectId: string | null = null;
+      if (item.folderId) {
+        const f = await prisma.folder.findFirst({
+          where: { id: item.folderId, tenantId: ctx.tenant.id, deletedAt: null },
+          select: { projectId: true },
+        });
+        itemProjectId = f?.projectId ?? null;
+      }
+      const fileLimitCheck = await evaluateFileCreationQuotaForProject(
+        ctx.tenant,
+        ctx.user,
+        itemProjectId,
+        1
+      );
+      if (!fileLimitCheck.allowed) {
+        results.push({
+          id: item.id,
+          status: "CONFLICT",
+          serverSyncVersion: 0,
+        });
+        continue;
+      }
     }
 
     const bytes = Buffer.byteLength(JSON.stringify(item.cadData), "utf8");

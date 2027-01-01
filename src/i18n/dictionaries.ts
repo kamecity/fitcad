@@ -26,7 +26,7 @@ export const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
 
 const jaDict = {
   "app.title": "FitCAD",
-  "app.subtitle": "建築現場での実務特化 2D CAD",
+  "app.subtitle": "建築現場での実務特化CAD",
   "nav.login": "ログイン",
   "nav.logout": "ログアウト",
   "nav.projects": "ファイル一覧",

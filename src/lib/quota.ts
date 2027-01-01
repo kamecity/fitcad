@@ -444,7 +444,7 @@ export function evaluateFileCreationQuota(
     return {
       allowed: false,
       reason: "user_limit",
-      message: `個人別ファイル上限（${quota.userAllocatedMaxFiles.toLocaleString()}件、2D図面と3Dモデル合算）に達しています。不要なファイルを削除するか、管理者に上限設定の変更を依頼してください。`,
+      message: `作成者の個人別ファイル上限（${quota.userAllocatedMaxFiles.toLocaleString()}件、全プロジェクトの2D図面と3Dモデル合算）に達しています。不要なファイルを削除するか、管理者に上限設定の変更を依頼してください。`,
     };
   }
   if (

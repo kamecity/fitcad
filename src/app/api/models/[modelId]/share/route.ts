@@ -20,6 +20,12 @@ export async function POST(
       { status: 403 }
     );
   }
+  if (!ctx.planEntitlements.modelShareAllowed) {
+    return NextResponse.json(
+      { error: "3Dモデルの共有機能はPersonal以上のプランでご利用いただけます。" },
+      { status: 403 }
+    );
+  }
 
   const { modelId } = await context.params;
   const modelSet = await prisma.modelSet.findFirst({

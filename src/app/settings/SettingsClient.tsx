@@ -1252,11 +1252,15 @@ export function SettingsClient({
                   onChange={(e) => setDefaultMemberFileLimitInput(e.target.value)}
                   className="w-full min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 />
-                {!planEntitlements?.perUserQuotaAllowed && (
+                {!planEntitlements?.perUserQuotaAllowed ? (
                   <p className="text-xs text-slate-500">
                     Basic以上のプランで設定できます。
                   </p>
-                )}
+                ) : !planEntitlements?.perProjectQuotaAllowed ? (
+                  <p className="text-xs text-slate-500">
+                    Basicではどのプロジェクトに作成しても作成者本人の個人枠を消費し、個人別上限またはワークスペース全体上限の厳しい方で停止します。
+                  </p>
+                ) : null}
               </div>
               <div className="min-w-0 space-y-1">
                 <label className="block font-medium">

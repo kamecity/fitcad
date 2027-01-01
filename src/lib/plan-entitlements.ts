@@ -57,6 +57,7 @@ export interface CanonicalPlanSpec {
   memberManageAllowed: boolean;
   forceLogoutFreezeAllowed: boolean;
   microsoftAuthAllowed: boolean;
+  modelShareAllowed: boolean;
   auditLogAllowed: boolean;
   auditLogRetentionDays: number;
   auditLogExportAllowed: boolean;
@@ -91,6 +92,7 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     memberManageAllowed: false,
     forceLogoutFreezeAllowed: false,
     microsoftAuthAllowed: false,
+    modelShareAllowed: false,
     auditLogAllowed: false,
     auditLogRetentionDays: 0,
     auditLogExportAllowed: false,
@@ -114,6 +116,7 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     memberManageAllowed: false,
     forceLogoutFreezeAllowed: false,
     microsoftAuthAllowed: false,
+    modelShareAllowed: true,
     auditLogAllowed: false,
     auditLogRetentionDays: 0,
     auditLogExportAllowed: false,
@@ -137,6 +140,7 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     memberManageAllowed: true,
     forceLogoutFreezeAllowed: false,
     microsoftAuthAllowed: false,
+    modelShareAllowed: true,
     auditLogAllowed: false,
     auditLogRetentionDays: 0,
     auditLogExportAllowed: false,
@@ -160,6 +164,7 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     memberManageAllowed: true,
     forceLogoutFreezeAllowed: true,
     microsoftAuthAllowed: true,
+    modelShareAllowed: true,
     auditLogAllowed: false,
     auditLogRetentionDays: 0,
     auditLogExportAllowed: false,
@@ -183,6 +188,7 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     memberManageAllowed: true,
     forceLogoutFreezeAllowed: true,
     microsoftAuthAllowed: true,
+    modelShareAllowed: true,
     auditLogAllowed: true,
     auditLogRetentionDays: 365,
     auditLogExportAllowed: true,
@@ -206,6 +212,7 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     memberManageAllowed: true,
     forceLogoutFreezeAllowed: true,
     microsoftAuthAllowed: true,
+    modelShareAllowed: true,
     auditLogAllowed: true,
     auditLogRetentionDays: 1095,
     auditLogExportAllowed: true,
@@ -452,6 +459,7 @@ export interface EffectivePlanEntitlements {
   memberManageAllowed: boolean;
   forceLogoutFreezeAllowed: boolean;
   microsoftAuthAllowed: boolean;
+  modelShareAllowed: boolean;
   auditLogAllowed: boolean;
   auditLogRetentionDays: number;
   auditLogExportAllowed: boolean;
@@ -482,6 +490,7 @@ export function resolveEffectivePlanEntitlements(
       memberManageAllowed: true,
       forceLogoutFreezeAllowed: true,
       microsoftAuthAllowed: true,
+      modelShareAllowed: true,
       auditLogAllowed: true,
       auditLogRetentionDays: 1095,
       auditLogExportAllowed: true,
@@ -506,6 +515,7 @@ export function resolveEffectivePlanEntitlements(
     memberManageAllowed: spec.memberManageAllowed,
     forceLogoutFreezeAllowed: spec.forceLogoutFreezeAllowed,
     microsoftAuthAllowed: spec.microsoftAuthAllowed,
+    modelShareAllowed: spec.modelShareAllowed,
     auditLogAllowed: spec.auditLogAllowed,
     auditLogRetentionDays: spec.auditLogRetentionDays,
     auditLogExportAllowed: spec.auditLogExportAllowed,
@@ -702,6 +712,7 @@ export function serializeClientPlanEntitlements(
     memberManageAllowed: ent.memberManageAllowed,
     forceLogoutFreezeAllowed: ent.forceLogoutFreezeAllowed,
     microsoftAuthAllowed: ent.microsoftAuthAllowed,
+    modelShareAllowed: ent.modelShareAllowed,
     auditLogAllowed: ent.auditLogAllowed,
     auditLogRetentionDays: ent.auditLogRetentionDays,
     auditLogExportAllowed: ent.auditLogExportAllowed,

@@ -26,7 +26,7 @@ interface ComparisonRow {
 }
 
 function splitParenthetical(value: string): ComparisonCellValue {
-  const m = value.match(/^([^（]+)(（.+）)$/);
+  const m = value.match(/^([^（]+)（(.+)）$/);
   if (m) {
     return { main: m[1].trim(), sub: m[2].trim() };
   }
@@ -40,14 +40,21 @@ const COMPARISON_ROWS: ComparisonRow[] = [
     getValue: (p) => ({ main: p.priceDisplay }),
   },
   {
-    key: "invoice-payment",
-    label: "請求書払い",
-    getValue: (p) => splitParenthetical(p.invoicePaymentLabel),
+    key: "annual-price",
+    label: "年額料金",
+    getValue: (p) => ({ main: p.annualPriceDisplay }),
+  },
+  {
+    key: "payment-method",
+    label: "お支払い方法",
+    getValue: (p) => ({
+      main: p.paymentMethodMainLabel,
+      sub: p.paymentMethodSubLabel,
+    }),
   },
   {
     key: "initial-users",
     label: "初期ユーザー数",
-    subLabel: "（全て編集ユーザー）",
     getValue: (p) => ({ main: p.initialEditorsLabel }),
   },
   {
@@ -63,13 +70,11 @@ const COMPARISON_ROWS: ComparisonRow[] = [
   {
     key: "admin-only-users",
     label: "管理ユーザー追加",
-    subLabel: "（無料）",
     getValue: (p) => ({ main: p.adminOnlyUserLabel }),
   },
   {
     key: "file-limit",
     label: "ファイル上限",
-    subLabel: "（2Dと3D合算）",
     getValue: (p) => ({
       main: p.fileLimitMainLabel,
       sub: p.fileLimitSubLabel,
@@ -101,10 +106,9 @@ const COMPARISON_ROWS: ComparisonRow[] = [
     getValue: (p) => ({ main: p.imageInsertLabel }),
   },
   {
-    key: "unified-file-list",
-    label: "ファイル一覧",
-    subLabel: "（2Dと3D統合）",
-    getValue: () => ({ main: "〇", sub: "（種別フィルタ対応）" }),
+    key: "file-management",
+    label: "ファイル管理",
+    getValue: () => ({ main: "〇" }),
   },
   {
     key: "bulk-export",
@@ -112,15 +116,19 @@ const COMPARISON_ROWS: ComparisonRow[] = [
     getValue: () => ({ main: "〇" }),
   },
   {
-    key: "single-share",
-    label: "単体共有",
-    subLabel: "（リンクとQR）",
+    key: "drawing-share",
+    label: "図面共有",
     getValue: () => ({ main: "〇" }),
+  },
+  {
+    key: "model-share",
+    label: "モデル共有",
+    getValue: (p) => ({ main: p.modelShareLabel }),
   },
   {
     key: "multi-language",
     label: "多言語対応",
-    subLabel: "（9言語）",
+    subLabel: "9言語",
     getValue: () => ({ main: "〇" }),
   },
   {
@@ -136,21 +144,19 @@ const COMPARISON_ROWS: ComparisonRow[] = [
   {
     key: "force-logout-freeze",
     label: "強制ログアウト/一時停止（凍結）",
-    subLabel: "（課金対象外）",
     getValue: (p) => ({ main: p.forceLogoutFreezeLabel }),
   },
   {
-    key: "microsoft-auth",
-    label: "Microsoft認証",
-    subLabel: "（Entra ID）",
-    getValue: (p) => ({ main: p.microsoftAuthLabel }),
+    key: "google-auth",
+    label: "Google認証",
+    getValue: (p) => ({ main: p.googleAuthLabel }),
   },
   {
     key: "audit-log",
     label: "監査ログ",
     getValue: (p) =>
       p.auditLogLabel === "〇"
-        ? { main: "〇", sub: "（長期保持とCSV/JSON出力）" }
+        ? { main: "〇", sub: "長期保持とCSV/JSON出力" }
         : { main: p.auditLogLabel },
   },
   {
@@ -179,7 +185,7 @@ export default function PricingPage() {
         data-testid="pricing-coming-soon-banner"
         className="rounded-xl border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 p-4 text-sm font-semibold text-blue-900 dark:text-blue-200"
       >
-        現在お申し込み可能なのは Free（無料）のみです。Personal、Basic、Team、Pro は公開準備中です（Pro の請求書払いは準備中、年額一括で対応予定です）。
+        現在お申し込み可能なのは Free（無料）のみです。Personal、Basic、Team、Pro は公開準備中です（お支払い方法や年額一括の請求書払い対象範囲は公開時に別途ご案内します）。
       </div>
 
       {/* Self-service support policy */}
@@ -231,8 +237,8 @@ export default function PricingPage() {
                   </div>
                   {plan.id === "pro" && (
                     <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                      請求書払い: 準備中
-                      <div>（年額一括で対応予定）</div>
+                      お支払い方法: 準備中
+                      <div>年額一括の請求書払いに対応予定</div>
                     </div>
                   )}
                 </div>
@@ -303,7 +309,7 @@ export default function PricingPage() {
             <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
               図面と3Dモデルの作成、編集、削除が可能
               <span className="block text-slate-500 dark:text-slate-400">
-                （人数に応じて上限枠が増える）
+                人数に応じて上限枠が増える
               </span>
             </p>
           </div>
@@ -314,7 +320,7 @@ export default function PricingPage() {
             <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
               閲覧、コメント、操作のみ
               <span className="block text-slate-500 dark:text-slate-400">
-                （編集不可、上限枠は増えない）
+                編集不可、上限枠は増えない
               </span>
             </p>
           </div>
@@ -325,7 +331,7 @@ export default function PricingPage() {
             <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
               契約、権限、メンバー管理のみ
               <span className="block text-slate-500 dark:text-slate-400">
-                （図面と3Dモデルの閲覧は不可）
+                図面と3Dモデルの閲覧は不可
               </span>
             </p>
           </div>
@@ -337,7 +343,7 @@ export default function PricingPage() {
         <div className="space-y-1.5">
           <h2 className="text-xl font-bold">5プラン機能比較表</h2>
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-            2D図面と3Dモデルは独立一覧ではなく「ファイル一覧」に統合され、種別フィルタ（全て / 2D図面 / 3Dモデル）で絞り込めます。保存上限は2Dと3Dの合算（1件=1カウント）で、編集ユーザーの人数に応じて上限枠が増えます。
+            初期ユーザーは全員「編集ユーザー」です。編集ユーザーの人数に応じて、ファイルの保存上限が増えます。
           </p>
         </div>
 

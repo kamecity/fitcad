@@ -6,6 +6,7 @@ import { getAuthenticatedContext } from "@/lib/auth-guard";
 import {
   buildQuotaExceededMessage,
   computeEffectiveQuota,
+  evaluateFileCreationQuota,
   hasCadLicenseRole,
   recalculateTenantAndUserUsage,
 } from "@/lib/quota";
@@ -60,17 +61,10 @@ export async function POST(
   const addBytes = collab.drawing.dataSizeBytes || 0;
   const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
 
-  if (
-    quota.tenantUsedDrawings >= quota.tenantMaxDrawings ||
-    quota.userUsedDrawings >= quota.userEffectiveMaxDrawings
-  ) {
+  const fileLimitCheck = evaluateFileCreationQuota(quota, 1);
+  if (!fileLimitCheck.allowed) {
     return NextResponse.json(
-      {
-        error: buildQuotaExceededMessage(
-          "drawings",
-          `${quota.userEffectiveMaxDrawings}枚`
-        ),
-      },
+      { error: fileLimitCheck.message },
       { status: 400 }
     );
   }

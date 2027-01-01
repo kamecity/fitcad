@@ -52,14 +52,21 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-    let remainingDrawings = quota.isUnlimitedOverride
+    const tenantRemaining = quota.isUnlimitedOverride
       ? Number.MAX_SAFE_INTEGER
-      : Math.min(
-          (quota.tenantMaxFiles ?? Number.MAX_SAFE_INTEGER) - quota.tenantUsedFiles,
-          quota.userAllocatedMaxFiles !== null
-            ? quota.userAllocatedMaxFiles - quota.userUsedFiles
-            : Number.MAX_SAFE_INTEGER
-        );
+      : (quota.tenantMaxFiles ?? Number.MAX_SAFE_INTEGER) - quota.tenantUsedFiles;
+    const userRemaining = quota.isUnlimitedOverride
+      ? Number.MAX_SAFE_INTEGER
+      : quota.userAllocatedMaxFiles !== null
+        ? quota.userAllocatedMaxFiles - quota.userUsedFiles
+        : Number.MAX_SAFE_INTEGER;
+    let remainingDrawings = Math.min(tenantRemaining, userRemaining);
+    let stopReasonMessage =
+      userRemaining <= tenantRemaining && quota.userAllocatedMaxFiles !== null
+        ? `作成者の個人別ファイル上限（${quota.userAllocatedMaxFiles.toLocaleString()}件、全プロジェクトの2D図面と3Dモデル合算）に達しています。`
+        : quota.tenantMaxFiles !== null
+          ? `ワークスペース全体のファイル上限（${quota.tenantMaxFiles.toLocaleString()}件、2D図面と3Dモデル合算）に達しています。`
+          : "ファイル上限に達しています。";
     let remainingDbBytes = Math.min(
       quota.tenantMaxDbBytes - quota.tenantUsedDbBytes,
       quota.userEffectiveMaxDbBytes - quota.userUsedDbBytes
@@ -158,7 +165,10 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
-      remainingDrawings = Math.min(remainingDrawings, projRemaining);
+      if (projRemaining < remainingDrawings) {
+        remainingDrawings = projRemaining;
+        stopReasonMessage = `「${targetProj.project.name}」のプロジェクト別ファイル上限（${projectMaxFiles.toLocaleString()}件、2D図面と3Dモデル合算）に達しています。`;
+      }
     }
 
     let importedCount = 0;
@@ -187,12 +197,7 @@ export async function POST(request: NextRequest) {
       if (remainingDrawings <= 0) {
         quotaStopped = true;
         skippedCount += 1;
-        warnings.push(
-          buildQuotaExceededMessage(
-            "drawings",
-            `${quota.userEffectiveMaxDrawings}枚`
-          )
-        );
+        warnings.push(stopReasonMessage);
         continue;
       }
 

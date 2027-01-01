@@ -2702,19 +2702,28 @@ export function ProjectsClient({
                                 >
                                   {m.canEditCad ? "開く" : "閲覧"}
                                 </Link>
-                                {!isViewerRole && (
-                                  <button
-                                    type="button"
-                                    data-testid={`row-model-share-btn-${m.id}`}
-                                    onClick={() => void openShareModelModal(m)}
-                                    title="共有"
-                                    aria-label="3Dモデル共有"
-                                    className="inline-flex items-center justify-center gap-1 rounded border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 p-1 xl:px-2 xl:py-1 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950"
-                                  >
-                                    <Share2 className="h-3.5 w-3.5 xl:h-3 xl:w-3" />
-                                    <span className="hidden xl:inline">共有</span>
-                                  </button>
-                                )}
+                                {!isViewerRole && (() => {
+                                  const canShareModel =
+                                    !planEntitlements || planEntitlements.modelShareAllowed;
+                                  return (
+                                    <button
+                                      type="button"
+                                      data-testid={`row-model-share-btn-${m.id}`}
+                                      disabled={!canShareModel}
+                                      onClick={() => void openShareModelModal(m)}
+                                      title={
+                                        canShareModel
+                                          ? "共有"
+                                          : "モデル共有はPersonal以上のプランで利用できます"
+                                      }
+                                      aria-label="3Dモデル共有"
+                                      className="inline-flex items-center justify-center gap-1 rounded border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 p-1 xl:px-2 xl:py-1 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                                    >
+                                      <Share2 className="h-3.5 w-3.5 xl:h-3 xl:w-3" />
+                                      <span className="hidden xl:inline">共有</span>
+                                    </button>
+                                  );
+                                })()}
                                 {m.canEditCad && !m.isProtected && (
                                   <button
                                     type="button"
@@ -3049,7 +3058,7 @@ export function ProjectsClient({
             >
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold">
-                  3Dモデル単体共有（{modelShareModal.model.name}）
+                  3Dモデル共有（{modelShareModal.model.name}）
                 </h2>
                 <button
                   type="button"

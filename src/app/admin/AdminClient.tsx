@@ -1002,7 +1002,7 @@ export function AdminClient({
           </div>
           {!planEntitlements?.perProjectQuotaAllowed ? (
             <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-4 text-xs text-slate-500">
-              プロジェクト別上限の割当はTeam以上のプランでご利用いただけます（Basicは個人別上限のみ設定可能です）。
+              プロジェクト別上限の割当はTeam以上のプランでご利用いただけます。Basicではどのプロジェクトに作成しても作成者本人の個人別上限枠を消費し、個人別上限またはワークスペース全体上限の厳しい方で停止します。
             </div>
           ) : projectLimits.length === 0 ? (
             <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 p-4 text-xs text-slate-500">

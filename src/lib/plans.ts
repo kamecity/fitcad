@@ -140,6 +140,9 @@ export interface PublicShowcasePlan {
   name: string;
   kana: string;
   priceDisplay: string;
+  annualPriceDisplay: string;
+  paymentMethodMainLabel: string;
+  paymentMethodSubLabel?: string;
   invoicePaymentLabel: string;
   availableNow: boolean;
   initialUsersLabel: string;
@@ -165,6 +168,8 @@ export interface PublicShowcasePlan {
   folderManagementLabel: string;
   memberManageLabel: string;
   forceLogoutFreezeLabel: string;
+  googleAuthLabel: string;
+  modelShareLabel: string;
   microsoftAuthLabel: string;
   auditLogLabel: string;
   adsLabel: string;
@@ -183,6 +188,8 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     name: "Free",
     kana: "フリー",
     priceDisplay: "無料",
+    annualPriceDisplay: "—",
+    paymentMethodMainLabel: "—",
     invoicePaymentLabel: "—",
     availableNow: true,
     initialUsersLabel: "編集1名",
@@ -207,6 +214,8 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     folderManagementLabel: "—",
     memberManageLabel: "—",
     forceLogoutFreezeLabel: "—",
+    googleAuthLabel: "〇",
+    modelShareLabel: "—",
     microsoftAuthLabel: "—",
     auditLogLabel: "—",
     adsLabel: "あり",
@@ -223,6 +232,9 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     name: "Personal",
     kana: "パーソナル",
     priceDisplay: "準備中",
+    annualPriceDisplay: "準備中",
+    paymentMethodMainLabel: "カード決済",
+    paymentMethodSubLabel: "準備中",
     invoicePaymentLabel: "—",
     availableNow: false,
     initialUsersLabel: "編集1名固定",
@@ -247,6 +259,8 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     folderManagementLabel: "〇",
     memberManageLabel: "—",
     forceLogoutFreezeLabel: "—",
+    googleAuthLabel: "〇",
+    modelShareLabel: "〇",
     microsoftAuthLabel: "—",
     auditLogLabel: "—",
     adsLabel: "なし",
@@ -263,6 +277,9 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     name: "Basic",
     kana: "ベーシック",
     priceDisplay: "準備中",
+    annualPriceDisplay: "準備中",
+    paymentMethodMainLabel: "カード決済",
+    paymentMethodSubLabel: "準備中",
     invoicePaymentLabel: "—",
     availableNow: false,
     initialUsersLabel: "編集2名（追加可）",
@@ -272,7 +289,7 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     cardFilesLabel: "ファイル数 200件まで（1名追加ごと+100件）",
     cardUseCaseLabel: "少人数チームでの図面共有向け",
     fileLimitMainLabel: "200件まで",
-    fileLimitSubLabel: "（1名追加ごと+100件）",
+    fileLimitSubLabel: "1名追加ごと+100件",
     fileLimitSummaryLabel: "200件まで（1名追加ごと+100件）",
     viewerAddLabel: "〇",
     adminOnlyUserLabel: "—",
@@ -288,6 +305,8 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     folderManagementLabel: "〇",
     memberManageLabel: "〇",
     forceLogoutFreezeLabel: "—",
+    googleAuthLabel: "〇",
+    modelShareLabel: "〇",
     microsoftAuthLabel: "—",
     auditLogLabel: "—",
     adsLabel: "なし",
@@ -304,6 +323,9 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     name: "Team",
     kana: "チーム",
     priceDisplay: "準備中",
+    annualPriceDisplay: "準備中",
+    paymentMethodMainLabel: "カード決済",
+    paymentMethodSubLabel: "準備中",
     invoicePaymentLabel: "—",
     availableNow: false,
     initialUsersLabel: "編集10名（追加可）",
@@ -313,10 +335,10 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     cardFilesLabel: "ファイル数 2,000件まで（1名追加ごと+200件）",
     cardUseCaseLabel: "組織利用とアカウント統制向け",
     fileLimitMainLabel: "2,000件まで",
-    fileLimitSubLabel: "（1名追加ごと+200件）",
+    fileLimitSubLabel: "1名追加ごと+200件",
     fileLimitSummaryLabel: "2,000件まで（1名追加ごと+200件）",
     viewerAddLabel: "〇",
-    adminOnlyUserLabel: "1名まで",
+    adminOnlyUserLabel: "1名まで（無料）",
     perEditorLimitLabel: "200件",
     initialTenantTotalLabel: "2,000件",
     drawingsAndStorageLabel: "2,000件（2Dと3D合算）",
@@ -329,6 +351,8 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     folderManagementLabel: "〇",
     memberManageLabel: "〇",
     forceLogoutFreezeLabel: "〇",
+    googleAuthLabel: "〇",
+    modelShareLabel: "〇",
     microsoftAuthLabel: "〇",
     auditLogLabel: "—",
     adsLabel: "なし",
@@ -345,6 +369,9 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     name: "Pro",
     kana: "プロ",
     priceDisplay: "準備中",
+    annualPriceDisplay: "準備中",
+    paymentMethodMainLabel: "カード決済 / 請求書払い",
+    paymentMethodSubLabel: "年額一括で対応予定",
     invoicePaymentLabel: "準備中（年額一括で対応予定）",
     availableNow: false,
     initialUsersLabel: "編集30名（追加可）",
@@ -354,10 +381,10 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     cardFilesLabel: "ファイル数 9,000件まで（1名追加ごと+300件）",
     cardUseCaseLabel: "大規模運用と監査ログ対応向け",
     fileLimitMainLabel: "9,000件まで",
-    fileLimitSubLabel: "（1名追加ごと+300件）",
+    fileLimitSubLabel: "1名追加ごと+300件",
     fileLimitSummaryLabel: "9,000件まで（1名追加ごと+300件）",
     viewerAddLabel: "〇",
-    adminOnlyUserLabel: "無制限",
+    adminOnlyUserLabel: "無制限（無料）",
     perEditorLimitLabel: "300件",
     initialTenantTotalLabel: "9,000件",
     drawingsAndStorageLabel: "9,000件（2Dと3D合算）",
@@ -370,6 +397,8 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     folderManagementLabel: "〇",
     memberManageLabel: "〇",
     forceLogoutFreezeLabel: "〇",
+    googleAuthLabel: "〇",
+    modelShareLabel: "〇",
     microsoftAuthLabel: "〇",
     auditLogLabel: "〇",
     adsLabel: "なし",

@@ -165,6 +165,7 @@ const ALL_DISCIPLINES = new Set<DrawingDiscipline>(
 export function ClashCheckClient({
   user,
   currentUserId,
+  modelShareAllowed = true,
   initialProjectId,
   initialFolderId,
   initialModelId,
@@ -173,6 +174,7 @@ export function ClashCheckClient({
 }: {
   user: NavUserSummary;
   currentUserId: string;
+  modelShareAllowed?: boolean;
   initialProjectId: string | null;
   initialFolderId: string | null;
   initialModelId: string | null;
@@ -912,7 +914,10 @@ export function ClashCheckClient({
         allowComments: json.allowComments,
       });
     } else {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
       setShareState((prev) => ({ ...prev, busy: false }));
+      setShowShareModal(false);
+      setStatusNotice(err.error || "共有リンクの発行に失敗しました。");
     }
   };
 
@@ -949,7 +954,10 @@ export function ClashCheckClient({
         allowComments: json.allowComments,
       });
     } else {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
       setShareState((prev) => ({ ...prev, busy: false }));
+      setShowShareModal(false);
+      setStatusNotice(err.error || "共有リンクの発行に失敗しました。");
     }
   };
 
@@ -1214,8 +1222,14 @@ export function ClashCheckClient({
               <button
                 type="button"
                 data-testid="model-btn-share-qr"
+                disabled={!modelShareAllowed}
+                title={
+                  modelShareAllowed
+                    ? "QR共有"
+                    : "モデル共有はPersonal以上のプランで利用できます"
+                }
                 onClick={() => void openShareModal()}
-                className="inline-flex items-center gap-1 rounded-md border border-blue-400 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-2.5 py-1 font-bold hover:bg-blue-100"
+                className="inline-flex items-center gap-1 rounded-md border border-blue-400 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-2.5 py-1 font-bold hover:bg-blue-100 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-blue-50"
               >
                 <QrCode className="h-3.5 w-3.5" />
                 <span>QR共有</span>

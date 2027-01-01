@@ -131,6 +131,7 @@ import {
   isUserSuspendedInTenant,
   resolveEffectiveAppRole,
   resolveEffectivePlanEntitlements,
+  resolveProjectAllocatedFileLimit,
   resolveUserAllocatedFileLimit,
 } from "../src/lib/plan-entitlements";
 import { evaluateFileCreationQuota, type EffectiveQuotaSummary } from "../src/lib/quota";
@@ -4011,25 +4012,27 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
 
   // 32d. Public pricing page & proxy guard assertions
   const proShowcase = PUBLIC_SHOWCASE_PLANS.find((p) => p.id === "pro");
-  assert.equal(proShowcase?.invoicePaymentLabel, "準備中（年額一括で対応予定）");
+  assert.equal(proShowcase?.paymentMethodMainLabel, "カード決済 / 請求書払い");
+  assert.equal(proShowcase?.paymentMethodSubLabel, "年額一括で対応予定");
   const pricingSrc = fs.readFileSync(
     path.join(process.cwd(), "src/app/(public)/pricing/page.tsx"),
     "utf8"
   );
-  assert.ok(pricingSrc.includes("p.invoicePaymentLabel"));
+  assert.ok(pricingSrc.includes("年額料金"));
+  assert.ok(pricingSrc.includes("お支払い方法"));
   assert.ok(pricingSrc.includes("メンバー追加と削除"));
   assert.ok(pricingSrc.includes("強制ログアウト/一時停止（凍結）"));
-  assert.ok(pricingSrc.includes("Microsoft認証"));
-  assert.ok(pricingSrc.includes("（Entra ID）"));
+  assert.ok(pricingSrc.includes("Google認証"));
+  assert.equal(pricingSrc.includes("Microsoft認証"), false);
   assert.ok(pricingSrc.includes("監査ログ"));
   assert.ok(pricingSrc.includes("フォルダとプロジェクト管理"));
-  assert.ok(pricingSrc.includes("単体共有"));
-  assert.ok(pricingSrc.includes("（リンクとQR）"));
+  assert.ok(pricingSrc.includes("図面共有"));
+  assert.ok(pricingSrc.includes("モデル共有"));
   assert.ok(pricingSrc.includes("一括エクスポート"));
   assert.ok(pricingSrc.includes("多言語対応"));
-  assert.ok(pricingSrc.includes("（9言語）"));
-  assert.ok(pricingSrc.includes("ファイル一覧"));
-  assert.ok(pricingSrc.includes("（2Dと3D統合）"));
+  assert.ok(pricingSrc.includes('subLabel: "9言語"'));
+  assert.ok(pricingSrc.includes("ファイル管理"));
+  assert.equal(pricingSrc.includes("（2Dと3D統合）"), false);
 
   const proxySrc32 = fs.readFileSync(
     path.join(process.cwd(), "src/proxy.ts"),
@@ -4162,12 +4165,12 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(pricingSrc34.includes("閲覧ユーザー"));
   assert.ok(pricingSrc34.includes("管理ユーザー"));
   assert.ok(pricingSrc34.includes("ファイル上限"));
-  assert.ok(pricingSrc34.includes("（2Dと3D合算）"));
-  assert.ok(pricingSrc34.includes("（種別フィルタ対応）"));
-  assert.ok(pricingSrc34.includes("ファイル一覧"));
-  assert.ok(pricingSrc34.includes("（2Dと3D統合）"));
+  assert.equal(pricingSrc34.includes("（2Dと3D合算）"), false);
+  assert.equal(pricingSrc34.includes("（種別フィルタ対応）"), false);
+  assert.ok(pricingSrc34.includes("ファイル管理"));
+  assert.equal(pricingSrc34.includes("（2Dと3D統合）"), false);
   assert.ok(pricingSrc34.includes("text-sm border-collapse"));
-  assert.ok(pricingSrc34.includes("（全て編集ユーザー）"));
+  assert.equal(pricingSrc34.includes("（全て編集ユーザー）"), false);
   assert.ok(pricingSrc34.includes("画像挿入"));
   assert.ok(pricingSrc34.includes("個人別上限の割当"));
   assert.ok(pricingSrc34.includes("プロジェクト別上限の割当"));
@@ -4722,6 +4725,161 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     "utf8"
   );
   assert.ok(pricing36.includes("長期保持とCSV/JSON出力"));
+}
+
+// 37. Tagline, pricing table overhaul, modelShareAllowed gate & Basic creator-consumption rule
+{
+  const read37 = (rel: string) =>
+    fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+
+  // 37a. Tagline updated across header, layout metadata, and ja dictionary
+  assert.ok(read37("src/components/PublicSiteShell.tsx").includes("建築現場での実務特化CAD"));
+  assert.equal(read37("src/components/PublicSiteShell.tsx").includes("実務特化 2D CAD"), false);
+  assert.ok(read37("src/app/layout.tsx").includes("FitCAD | 建築現場での実務特化CAD"));
+  assert.equal(read37("src/app/layout.tsx").includes("実務特化 2D CAD"), false);
+  assert.ok(read37("src/i18n/dictionaries.ts").includes('"app.subtitle": "建築現場での実務特化CAD"'));
+
+  // 37b. Pricing lead copy, new rows, removed muted parentheses & Microsoft認証 moved to manual
+  const pricing37 = read37("src/app/(public)/pricing/page.tsx");
+  assert.ok(
+    pricing37.includes("初期ユーザーは全員「編集ユーザー」です。編集ユーザーの人数に応じて、ファイルの保存上限が増えます。")
+  );
+  assert.ok(pricing37.includes('key: "annual-price"'));
+  assert.ok(pricing37.includes('label: "年額料金"'));
+  assert.ok(pricing37.includes('key: "payment-method"'));
+  assert.ok(pricing37.includes('label: "お支払い方法"'));
+  assert.ok(pricing37.includes('key: "file-management"'));
+  assert.ok(pricing37.includes('label: "ファイル管理"'));
+  assert.ok(pricing37.includes('key: "drawing-share"'));
+  assert.ok(pricing37.includes('label: "図面共有"'));
+  assert.ok(pricing37.includes('key: "model-share"'));
+  assert.ok(pricing37.includes('label: "モデル共有"'));
+  assert.ok(pricing37.includes('key: "google-auth"'));
+  assert.ok(pricing37.includes('label: "Google認証"'));
+  assert.equal(pricing37.includes("Microsoft認証"), false);
+  assert.equal(pricing37.includes("Entra ID"), false);
+  assert.equal(pricing37.includes("請求書払い\","), false);
+  assert.equal(pricing37.includes("（課金対象外）"), false);
+  assert.equal(pricing37.includes('subLabel: "（無料）"'), false);
+
+  // Plan showcase fields: muted subs have no parentheses, adminOnlyUserLabel keeps （無料） in normal text
+  const free37 = PUBLIC_SHOWCASE_PLANS.find((p) => p.id === "free")!;
+  const personal37 = PUBLIC_SHOWCASE_PLANS.find((p) => p.id === "personal")!;
+  const basic37 = PUBLIC_SHOWCASE_PLANS.find((p) => p.id === "basic")!;
+  const team37 = PUBLIC_SHOWCASE_PLANS.find((p) => p.id === "team")!;
+  const pro37 = PUBLIC_SHOWCASE_PLANS.find((p) => p.id === "pro")!;
+
+  assert.equal(free37.annualPriceDisplay, "—");
+  assert.equal(pro37.annualPriceDisplay, "準備中");
+  assert.equal(free37.modelShareLabel, "—");
+  assert.equal(personal37.modelShareLabel, "〇");
+  assert.equal(basic37.modelShareLabel, "〇");
+  assert.equal(team37.modelShareLabel, "〇");
+  assert.equal(pro37.modelShareLabel, "〇");
+  assert.equal(team37.adminOnlyUserLabel, "1名まで（無料）");
+  assert.equal(pro37.adminOnlyUserLabel, "無制限（無料）");
+  for (const p of PUBLIC_SHOWCASE_PLANS) {
+    assert.equal(p.googleAuthLabel, "〇");
+    if (p.fileLimitSubLabel) {
+      assert.equal(p.fileLimitSubLabel.includes("（"), false);
+      assert.equal(p.fileLimitSubLabel.includes("）"), false);
+    }
+    if (p.paymentMethodSubLabel) {
+      assert.equal(p.paymentMethodSubLabel.includes("（"), false);
+      assert.equal(p.paymentMethodSubLabel.includes("）"), false);
+    }
+  }
+
+  // 37c. modelShareAllowed plan gate & API guard
+  assert.equal(CANONICAL_PLAN_SPECS.free.modelShareAllowed, false);
+  assert.equal(CANONICAL_PLAN_SPECS.personal.modelShareAllowed, true);
+  assert.equal(CANONICAL_PLAN_SPECS.basic.modelShareAllowed, true);
+  assert.equal(CANONICAL_PLAN_SPECS.team.modelShareAllowed, true);
+  assert.equal(CANONICAL_PLAN_SPECS.pro.modelShareAllowed, true);
+  assert.equal(CANONICAL_PLAN_SPECS.enterprise.modelShareAllowed, true);
+  assert.equal(
+    resolveEffectivePlanEntitlements({
+      featureFlags: { planControl: { plan: "free", isUnlimitedOverride: true } },
+    }).modelShareAllowed,
+    true
+  );
+  assert.ok(
+    read37("src/app/api/models/[modelId]/share/route.ts").includes(
+      "ctx.planEntitlements.modelShareAllowed"
+    )
+  );
+
+  // 37d. Basic plan creator-consumption rule (no project cap, stricter of personal or workspace stops creation)
+  const basicTenantWithStaleProjCap = {
+    featureFlags: {
+      planControl: {
+        plan: "basic",
+        editorSeats: 2,
+        viewerSeats: 0,
+        extraQuotaUnits: 0,
+        projectFileLimits: { "proj-x": 1 },
+      },
+    },
+  };
+  assert.equal(
+    resolveProjectAllocatedFileLimit(basicTenantWithStaleProjCap, "proj-x"),
+    null
+  );
+  const basicPersonalStricter: EffectiveQuotaSummary = {
+    systemMaxDrawings: 200,
+    systemMaxDbBytes: 100000,
+    tenantMaxDrawings: 200,
+    tenantMaxDbBytes: 100000,
+    tenantHasCustomOverride: false,
+    userEffectiveMaxDrawings: 10,
+    userEffectiveMaxDbBytes: 100000,
+    userAllocatedMaxDrawings: 10,
+    userAllocatedMaxDbBytes: null,
+    tenantUsedDrawings: 50,
+    tenantUsedDrawings2d: 40,
+    tenantUsedModels3d: 10,
+    tenantUsedFiles: 50,
+    tenantMaxFiles: 200,
+    tenantUsedDbBytes: 0,
+    userUsedDrawings: 10,
+    userUsedDrawings2d: 8,
+    userUsedModels3d: 2,
+    userUsedFiles: 10,
+    userAllocatedMaxFiles: 10,
+    userEffectiveMaxFiles: 10,
+    userUsedDbBytes: 0,
+    isUnlimitedOverride: false,
+    billableSeatCount: 2,
+    maxBillableSeats: 2,
+    storageLimitMb: 100,
+    modelLimit: 100,
+    clashCheckMonthlyLimit: null,
+    clashCheckUsedCount: 0,
+    clashCheckMonth: "2027-01",
+  };
+  const userStop37 = evaluateFileCreationQuota(basicPersonalStricter, 1);
+  assert.equal(userStop37.allowed, false);
+  if (!userStop37.allowed) {
+    assert.equal(userStop37.reason, "user_limit");
+    assert.ok(userStop37.message.includes("作成者の個人別ファイル上限"));
+  }
+  const basicTenantStricter: EffectiveQuotaSummary = {
+    ...basicPersonalStricter,
+    tenantUsedFiles: 200,
+    userUsedFiles: 5,
+    userAllocatedMaxFiles: 100,
+  };
+  const tenantStop37 = evaluateFileCreationQuota(basicTenantStricter, 1);
+  assert.equal(tenantStop37.allowed, false);
+  if (!tenantStop37.allowed) {
+    assert.equal(tenantStop37.reason, "tenant_limit");
+  }
+
+  // Manual documents Microsoft認証（Entra ID） and Basic creator-consumption rule
+  const manualRaw37 = read37("src/generated/manual-data.json");
+  assert.ok(manualRaw37.includes("Microsoft認証（Entra ID）"));
+  assert.ok(manualRaw37.includes("作成者消費型"));
+  assert.ok(read37("src/app/admin/AdminClient.tsx").includes("作成者本人の個人別上限枠を消費"));
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");
