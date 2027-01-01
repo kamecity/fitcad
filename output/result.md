@@ -4684,3 +4684,39 @@
   - `/`・`/pricing`・`/partner` × `1280×800` / `390×844` / `360×800` / `320×568` 全12パターンで **`overflowPx <= 0`・`hdrOverflow: 0`・`overlaps: []`・`hasNoPartnerLink: true`**
   - `/pricing` DOM 検証: `tableFontSize: "14px"`、`hasTenantWord: false`、`hasQuotaWord: false`、`hasAllKanji: true`、`hasImageInsert: true`、`hasPerUserLimit: true`、`hasPerProjectLimit: true`、`hasForceLogout: true`
   - `/pricing` 比較表（モバイル3幅）: 内部横スクロール有効（`scrollW: 680` / `clientW: 364, 334, 294`）＋先頭列 `position: sticky`（`left: 13px` 固定）
+
+---
+
+## 90. お問い合わせ転送と専用スレッド隠蔽・`/sysadmin` 6プラン化と表記整理・Pro監査ログ長期保持/出力（`540f3f6` / `fitcad-00061-qvb`）
+
+- **実施日**: 2027-01-01
+- **実装コミット**: `540f3f6`
+- **Cloud Build**: `a5c13ee6-13a0-44f4-b99e-5ad3de3823ef` (`SUCCESS`)
+- **Cloud Run リビジョン**: `fitcad-00061-qvb` (`100%`)
+- **DBスキーマ変更**: なし（既存 `SystemConfig` の `inquiry_meta_v1`・`plan_defaults_v2` 行および `Tenant.featureFlags` を利用）
+
+### 1. 主な変更内容
+1. **お問い合わせ管理（転送・ループ防止・運営アドレス隠蔽・顧客専用スレッド）**:
+   - `src/lib/mailer.ts`: `headers` / `fromOverride` 対応および `isPotentialAutoReplyOrLoop`（送信元一致、`[FitCAD-FORWARD]`、`Auto-Submitted`、`自動応答`、`配信不能` 等）を追加。
+   - `src/lib/inquiry-store.ts`: `SystemConfig`（`inquiry_meta_v1`）で内部メモ、専用スレッドトークン（24バイト乱数 `base64url`）、有効期限、転送設定、転送ログ（`SENT` / `FAILED` / `RECORD_ONLY` / `SKIPPED_LOOP`）を保持。
+   - `/api/public/contact`: 受信保存後にスレッドトークン発行および自動転送通知（ループ防止ヘッダ付き、DBデータ保持）。
+   - `/api/sysadmin/inquiries`・`/api/sysadmin/inquiries/[inquiryId]`・`/api/sysadmin/inquiries/[inquiryId]/reply`: 転送設定、内部メモ、手動転送・転送ログ、返信時のシステム専用送信元からの「返信を記載しました」通知＋専用URLメール（**回答本文および運営側の本来のメールアドレスは非露出**）。
+   - `/inquiry/[token]`（`page.tsx` / `InquiryThreadClient.tsx`）および `/api/public/inquiry/[token]`: ログイン不要の顧客向けスレッド（閲覧と追加連絡）。担当者メール・内部メモ・転送ログは構造上除外。無効/期限切れ時はゼロバイト HTTP `404`、`X-Robots-Tag: noindex, nofollow, noarchive` および `robots.txt` の `Disallow: /inquiry/` を適用。
+2. **`/sysadmin` 6プラン化と `クォータ`/`クオータ` 表記の完全排除**:
+   - `src/lib/sysadmin-plans.ts`・`src/lib/plan-entitlements.ts`・`src/lib/quota.ts`・`src/lib/tenant-contract.ts`・`src/lib/partners.ts`: `Free` / `Personal` / `Basic` / `Team` / `Pro` / `Enterprise` の6区分へ統一（旧名 `Trial`→`Free`、`Mini`→`Personal`、`PERSONAL_MAX`→`Enterprise` を整合マッピング）。`/sysadmin` 全フィルタ・モーダル・第1層規定値（`plan_defaults_v2`）を6区分化。
+   - `src/` 配下全ファイル（`SysadminClient.tsx`, `SettingsClient.tsx`, `ProjectsClient.tsx`, `dictionaries.ts`, `privacy/page.tsx`, `plans.ts`）および `scripts/generate-manual.ts`（`manual-data.json` 再生成）から `クォータ` / `クオータ` を完全排除（`3層クォータ規定値` → `利用上限規定値`、`利用クォータ / 干渉回数` → `利用状況 / 干渉回数` 等）。
+3. **Pro/Enterprise 監査ログの網羅・保持期間・CSV/JSON 出力**:
+   - イベント記録拡充: `AUTH_LOGIN`（`auth/google`）、`AUTH_LOGOUT`（`auth/logout`）、`DRAWING_DELETE`（`drawings/[drawingId]`・`bulk-delete`）、`SHARE_LINK_ISSUE`（`drawings/[drawingId]/share`・`models/[modelId]/share`）を追加（既存の権限・メンバー・強制ログアウト・一時停止と合わせて網羅）。
+   - `src/lib/audit-log-export.ts`・`/api/admin/audit-logs`: 保持期間（`Pro`: 365日、`Enterprise`: 1095日）、カテゴリ分類（`FORCE_LOGOUT`/`SUSPEND` を `security` として `auth` より先に判定）、BOM付きUTF-8 CSV出力および JSON出力を実装。
+   - `AdminClient.tsx`: 保持期間バッジ、カテゴリ絞り込み、キーワード検索、`CSV出力`/`JSON出力` ボタンを追加。`/pricing` の `監査ログ` 行に `（長期保持とCSV/JSON出力）` を反映。
+
+### 2. 検証結果
+- `npx next typegen` / `npm run verify:i18n`（全9言語55キー） / `npx tsc --noEmit` / `npm run lint`（0エラー / 0警告） / `npm run verify:jww` / `npx tsx scripts/verify-model-hierarchy-3d.ts`（Section 36追加・全PASS） / `npm run build`（全86ページ）: **全て PASS**
+- ポリシー監査（差分＋新規ファイル）: 中黒（`・`）追加 `0件`、他社商標 `0件`、`12px`未満フォント `0件`、`src/` 内の `クォータ`/`クオータ` `0件`（Section 36f 検証済み）
+- 本番 HTTP 検証（`fitcad-00061-qvb`）:
+  - `/robots.txt` (`200`, `Disallow: /partner` & `Disallow: /inquiry/`)
+  - `/sitemap.xml` (`200`, `/partner` & `/inquiry` 不含)
+  - `/inquiry/invalid_token_check_1234567890`, `/api/public/inquiry/invalid_token_check_1234567890`, `/api/partner/dashboard`, `/projects`, `/__nonexistent_check__`: 全て `404`, `0 bytes`, `Content-Length: 0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`
+- 本番ヘッドレス Chrome CDP 実測検証（`https://fitcad.app`）:
+  - `/`・`/pricing`・`/partner` × `1280×800` / `390×844` / `360×800` / `320×568` 全12パターンで **`overflowPx <= 0`・`hdrOverflow: 0`・`overlaps: []`・`hasNoPartnerLink: true`**
+  - `/pricing` DOM: `tableFontSize: "14px"`、`hasTenantWord: false`、`hasQuotaWord: false`、`hasAllKanji: true`、`hasImageInsert: true`、`hasPerUserLimit: true`、`hasPerProjectLimit: true`、`hasForceLogout: true`、`hasAuditExportNote: true`
