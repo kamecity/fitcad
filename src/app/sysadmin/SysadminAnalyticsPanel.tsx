@@ -76,7 +76,10 @@ export function SysadminAnalyticsPanel({ onNotice }: Props) {
   }, []);
 
   useEffect(() => {
-    void loadAnalytics(days);
+    const timer = window.setTimeout(() => {
+      void loadAnalytics(days);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [days, loadAnalytics]);
 
   const handleSaveGa4 = async (e: React.FormEvent) => {

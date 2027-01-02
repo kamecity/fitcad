@@ -48,6 +48,7 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/login",
   "/favicon.ico",
   "/icon.svg",
+  "/images/lp-hero-site.jpg",
   "/robots.txt",
   "/sitemap.xml",
 ]);

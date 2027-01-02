@@ -4058,7 +4058,8 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
 
   const lpSrc = readSrc("src/app/(public)/page.tsx");
   assert.ok(lpSrc.includes("overflow-x-clip"));
-  assert.ok(lpSrc.includes("aspect-[420/260]"));
+  assert.ok(lpSrc.includes("lp-hero-site.jpg"));
+  assert.ok(lpSrc.includes("LandingFeatureVisuals"));
 
   const pricingSrc33 = readSrc("src/app/(public)/pricing/page.tsx");
   assert.ok(pricingSrc33.includes("overflow-x-clip"));
@@ -4122,7 +4123,7 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     team: {
       users: "ユーザー数 10名〜",
       files: "ファイル数 2,000件まで（1名追加ごと+200件）",
-      useCase: "組織利用とアカウント統制向け",
+      useCase: "ワークスペース運用とアカウント管理向け",
       fileLimit: "2,000件まで（1名追加ごと+200件）",
     },
     pro: {
@@ -4880,6 +4881,47 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(manualRaw37.includes("Microsoft認証（Entra ID）"));
   assert.ok(manualRaw37.includes("作成者消費型"));
   assert.ok(read37("src/app/admin/AdminClient.tsx").includes("作成者本人の個人別上限枠を消費"));
+}
+
+// 38. Top page LP visuals, removed hero badge/clash SVG, 4 feature thumbnails & workspace copy unification
+{
+  const read38 = (rel: string) =>
+    fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+
+  const heroImgPath = path.join(process.cwd(), "public/images/lp-hero-site.jpg");
+  assert.ok(fs.existsSync(heroImgPath), "public/images/lp-hero-site.jpg must exist");
+  assert.ok(fs.statSync(heroImgPath).size > 10000, "hero image must be non-empty");
+
+  const proxy38 = read38("src/proxy.ts");
+  assert.ok(proxy38.includes('"/images/lp-hero-site.jpg"'));
+
+  const lp38 = read38("src/app/(public)/page.tsx");
+  assert.equal(lp38.includes("建築現場での実務に特化したクラウド 2D CAD"), false);
+  assert.equal(lp38.includes("自動干渉検出"), false);
+  assert.equal(lp38.includes("テナント"), false);
+  assert.equal(lp38.includes("組織"), false);
+  assert.equal(lp38.includes("離脱"), false);
+  assert.equal(lp38.includes("アクセス停止"), false);
+  assert.ok(lp38.includes("/images/lp-hero-site.jpg"));
+  assert.ok(lp38.includes("FeatureThumb2dCad"));
+  assert.ok(lp38.includes("FeatureThumb3dClash"));
+  assert.ok(lp38.includes("FeatureThumbPinComments"));
+  assert.ok(lp38.includes("FeatureThumbQrShare"));
+  assert.ok(
+    lp38.includes("Googleアカウントでかんたん参加、柔軟なメンバー管理と権限設定")
+  );
+  assert.ok(
+    lp38.includes(
+      "個人またはGoogle Workspaceのアカウントのままワークスペースへ参加でき、複数環境の切り替えにも対応しています。データの管理権限はワークスペース側に集約されているため、メンバー構成が変わっても図面や履歴はそのまま引き継がれます。外部共有もアカウント不要で手軽に行え、公開設定も必要に応じて柔軟に切り替えられます。"
+    )
+  );
+
+  for (const plan of PUBLIC_SHOWCASE_PLANS) {
+    assert.equal(plan.cardUseCaseLabel.includes("組織"), false);
+    assert.equal(plan.cardUseCaseLabel.includes("テナント"), false);
+    assert.equal(plan.useCase.includes("組織"), false);
+    assert.equal(plan.useCase.includes("テナント"), false);
+  }
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");
