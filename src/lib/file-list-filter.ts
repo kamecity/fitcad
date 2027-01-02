@@ -1,5 +1,5 @@
 export type FileSearchScope = "all_projects" | "current_project";
-export type FileTypeFilter = "all" | "drawing" | "model";
+export type FileTypeFilter = "all" | "drawing" | "model" | "schedule";
 
 export interface FilterableProject {
   id: string;
@@ -27,6 +27,13 @@ export interface FilterableDrawing {
 export interface FilterableModel {
   id: string;
   name: string;
+  projectId: string | null;
+  folderId: string | null;
+}
+
+export interface FilterableSchedule {
+  id: string;
+  title: string;
   projectId: string | null;
   folderId: string | null;
 }
@@ -157,6 +164,42 @@ export function filterModelsByScopeAndQuery<T extends FilterableModel>(
     const loc = resolveFileLocationLabel(m, opts.projectMap, opts.folderMap);
     return (
       m.name.toLowerCase().includes(q) ||
+      loc.projectName.toLowerCase().includes(q) ||
+      (loc.folderName ? loc.folderName.toLowerCase().includes(q) : false)
+    );
+  });
+}
+
+export function filterSchedulesByScopeAndQuery<T extends FilterableSchedule>(
+  schedules: T[],
+  opts: FileScopeFilterOptions
+): T[] {
+  const q = opts.query.trim().toLowerCase();
+  const hasSelection = Boolean(opts.selectedProjectId || opts.selectedFolderId);
+
+  let scoped: T[];
+  if (opts.scope === "all_projects" || !hasSelection) {
+    scoped = schedules;
+  } else if (opts.selectedProjectId === opts.sharedVirtualProjectId) {
+    return [];
+  } else if (opts.selectedFolderId) {
+    scoped = schedules.filter((s) => s.folderId === opts.selectedFolderId);
+  } else if (opts.selectedProjectId) {
+    scoped = schedules.filter(
+      (s) =>
+        s.projectId === opts.selectedProjectId &&
+        (q.length > 0 ? true : s.folderId === null)
+    );
+  } else {
+    scoped = schedules;
+  }
+
+  if (!q) return scoped;
+
+  return scoped.filter((s) => {
+    const loc = resolveFileLocationLabel(s, opts.projectMap, opts.folderMap);
+    return (
+      s.title.toLowerCase().includes(q) ||
       loc.projectName.toLowerCase().includes(q) ||
       (loc.folderName ? loc.folderName.toLowerCase().includes(q) : false)
     );

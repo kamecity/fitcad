@@ -29,11 +29,16 @@ import {
   isInquiryThreadExpired,
   readInquiryMetaRegistry,
 } from "@/lib/inquiry-store";
+import {
+  getScheduleByShareToken,
+  isScheduleShareValid,
+} from "@/lib/schedule-memos";
 import { mapMembershipRoleToTenantRole } from "@/lib/plans";
 import {
   isSessionRevokedForUser,
   isUserSuspendedInTenant,
   resolveEffectiveAppRole,
+  resolveEffectivePlanEntitlements,
 } from "@/lib/plan-entitlements";
 
 // 公開固定ルート（未ログインでもアクセス可能）
@@ -61,6 +66,7 @@ const MEMBER_EXACT_PATHS = new Set([
   "/projects",
   "/tasks",
   "/clash-check",
+  "/shares",
   "/admin",
   "/settings",
   "/device-settings",
@@ -69,6 +75,10 @@ const MEMBER_EXACT_PATHS = new Set([
 const MEMBER_API_PATTERNS = [
   /^\/api\/projects(\/[A-Za-z0-9_-]+)?$/,
   /^\/api\/tasks$/,
+  /^\/api\/shares$/,
+  /^\/api\/shares\/(drawing|model|schedule)\/[A-Za-z0-9_-]+$/,
+  /^\/api\/schedules$/,
+  /^\/api\/schedules\/[A-Za-z0-9_-]+(\/share)?$/,
   /^\/api\/workspaces(\/(switch|claim-guest))?$/,
   /^\/api\/admin\/audit-logs$/,
   /^\/api\/admin\/project-limits$/,
@@ -126,6 +136,7 @@ function isPublicFixedPath(path: string): boolean {
 
 function isMemberPath(path: string): boolean {
   if (MEMBER_EXACT_PATHS.has(path)) return true;
+  if (/^\/schedules\/[A-Za-z0-9_-]+$/.test(path)) return true;
   if (MEMBER_API_PATTERNS.some((re) => re.test(path))) return true;
   return false;
 }
@@ -345,6 +356,35 @@ export async function proxy(request: NextRequest) {
       return createStealth404Response();
     }
     return NextResponse.next();
+  }
+
+  // 1c-schedule. 工程メモ QR 閲覧専用ビュー (`/v/schedule/[token]`) および公開API (`/api/public/schedule-share/[token]`)
+  const schedulePageMatch = path.match(
+    /^\/v\/schedule\/([A-Za-z0-9_-]{8,128})$/
+  );
+  const scheduleApiMatch = path.match(
+    /^\/api\/public\/schedule-share\/([A-Za-z0-9_-]{8,128})$/
+  );
+  if (schedulePageMatch || scheduleApiMatch) {
+    if (request.method !== "GET") {
+      return createStealth404Response();
+    }
+    const token = schedulePageMatch ? schedulePageMatch[1] : scheduleApiMatch![1];
+    const schedule = await getScheduleByShareToken(token).catch(() => null);
+    if (!schedule || !isScheduleShareValid(schedule)) {
+      return createStealth404Response();
+    }
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: schedule.tenantId },
+      select: { isActive: true },
+    });
+    if (!tenant || !tenant.isActive) {
+      return createStealth404Response();
+    }
+    const res = NextResponse.next();
+    res.headers.set("x-robots-tag", "noindex, nofollow, noarchive");
+    res.headers.set("cache-control", "no-store");
+    return res;
   }
 
   // 2. QR閲覧専用ビュー (`/v/[token]`) および公開共有API (`/api/public/share/[token](/session|/comments(/[id])?)?`)
@@ -720,20 +760,30 @@ export async function proxy(request: NextRequest) {
       tenantRole: baseTenantRole,
     });
 
-    // 管理専用（admin）は図面・3Dモデル・タスクへのアクセス不可（0バイト 404）
+    // 管理専用（admin）は図面・3Dモデル・工程メモ・タスクへのアクセス不可（0バイト 404）
     const isDrawingOrModelPath =
       path === "/projects" ||
       path === "/clash-check" ||
       path === "/tasks" ||
+      path.startsWith("/schedules/") ||
       path.startsWith("/api/projects") ||
       path.startsWith("/api/folders") ||
       path.startsWith("/api/drawings") ||
       path.startsWith("/api/models") ||
+      path.startsWith("/api/schedules") ||
       path === "/api/tasks" ||
       path.startsWith("/api/sync/") ||
       path.startsWith("/api/share/");
     if (effectiveAppRole === "admin" && isDrawingOrModelPath) {
       return createStealth404Response();
+    }
+
+    // 共有管理（`/shares`, `/api/shares*`）は Team 以上のプランで許可
+    if (path === "/shares" || path.startsWith("/api/shares")) {
+      const ent = resolveEffectivePlanEntitlements(effectiveTenant);
+      if (!ent.shareManagementAllowed) {
+        return createStealth404Response();
+      }
     }
 
     // 管理画面（`/admin`, `/api/admin/*`）は admin ロール、または OWNER / ADMIN のみ許可

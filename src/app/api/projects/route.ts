@@ -17,6 +17,7 @@ import {
   serializeClientPlanEntitlements,
 } from "@/lib/plan-entitlements";
 import { computeModelSetMetrics } from "@/lib/model-set-helper";
+import { listSchedulesForTenant } from "@/lib/schedule-memos";
 import { createStealth404Response } from "@/lib/stealth-404";
 
 export async function GET() {
@@ -25,7 +26,7 @@ export async function GET() {
 
   const workProject = await ensureTenantWorkProject(ctx.tenant.id);
 
-  const [projectsRaw, foldersRaw, drawingsRaw, modelSetsRaw, sharedCollabsRaw, tenantUsers, quota, externalApiEnabled] =
+  const [projectsRaw, foldersRaw, drawingsRaw, modelSetsRaw, sharedCollabsRaw, tenantUsers, quota, externalApiEnabled, schedulesRaw] =
     await Promise.all([
       prisma.project.findMany({
         where: { tenantId: ctx.tenant.id, deletedAt: null },
@@ -128,6 +129,7 @@ export async function GET() {
       }),
       computeEffectiveQuota(ctx.tenant, ctx.user),
       isExternalApiEnabledForTenant(ctx.tenant),
+      listSchedulesForTenant(ctx.tenant.id),
     ]);
 
   const accessibleProjectIds = new Set<string>();
@@ -317,6 +319,29 @@ export async function GET() {
     ctx.tenant
   );
 
+  const schedules = schedulesRaw
+    .filter((s) => accessibleProjectIds.has(s.projectId || workProject.id))
+    .map((s) => {
+      const pid = s.projectId || workProject.id;
+      const pAccess = projectAccessMap.get(pid);
+      return {
+        id: s.id,
+        projectId: pid,
+        folderId: s.folderId,
+        title: s.title,
+        startDate: s.startDate,
+        endDate: s.endDate,
+        rowCount: s.rows.length,
+        shareToken: s.shareToken,
+        shareActive: s.shareActive,
+        authorName: s.authorName,
+        canEditCad:
+          ctx.appRole !== "viewer" &&
+          Boolean(pAccess?.canEditCad ?? hasCadLicenseRole(ctx.user.tenantRole)),
+        updatedAt: s.updatedAt,
+      };
+    });
+
   return NextResponse.json({
     hasCadAccess:
       ctx.appRole !== "viewer" && hasCadLicenseRole(ctx.user.tenantRole),
@@ -334,6 +359,7 @@ export async function GET() {
     folders,
     drawings: [...ownDrawings, ...sharedDrawings],
     models,
+    schedules,
     sharedWithMeCount: sharedDrawings.length,
     tenantUsers,
     quota,

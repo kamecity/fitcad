@@ -84,12 +84,27 @@ import {
 import {
   filterDrawingsByScopeAndQuery,
   filterModelsByScopeAndQuery,
+  filterSchedulesByScopeAndQuery,
   resolveFileLocationLabel,
   type FilterableDrawing,
   type FilterableFolder,
   type FilterableModel,
   type FilterableProject,
 } from "../src/lib/file-list-filter";
+import {
+  computeBarGeometry,
+  diffDaysInclusive,
+  isScheduleShareValid,
+  moveBarByDays,
+  resizeBarByDays,
+  sanitizeScheduleForPublicView,
+  sanitizeScheduleRows,
+} from "../src/lib/schedule-memos";
+import {
+  computeShareStatus,
+  filterUnifiedShareItems,
+  type UnifiedShareItem,
+} from "../src/lib/share-management";
 import {
   calculateContractPricingBreakdown,
   isDiscountCurrentlyActive,
@@ -3440,8 +3455,9 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(tablistMatch && !tablistMatch[1].includes("overflow-x-auto"), "Manual tablist must NOT use overflow-x-auto");
 
   const headerSrc = readSrc27("src/components/MemberHeader.tsx");
-  assert.ok(headerSrc.includes('href="/clash-check"'), "Header must keep /clash-check route intact");
-  assert.ok(headerSrc.includes('t("nav.model3d")'), "Header nav must use i18n nav.model3d");
+  assert.equal(headerSrc.includes('href="/clash-check"'), false, "Header must no longer show 3D model link");
+  assert.ok(headerSrc.includes('href="/shares"'), "Header must include 共有管理 link");
+  assert.ok(headerSrc.includes('t("nav.shares")'), "Header nav must use i18n nav.shares");
   assert.ok(!headerSrc.includes("<span>干渉チェック</span>"), "Header nav must no longer display 干渉チェック");
 
   const dictSrc = readSrc27("src/i18n/dictionaries.ts");
@@ -4922,6 +4938,192 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
     assert.equal(plan.useCase.includes("組織"), false);
     assert.equal(plan.useCase.includes("テナント"), false);
   }
+}
+
+// 39. Top menu update (remove 3Dモデル, add 共有管理 for Team+), Schedule Memo (bidirectional bar math & QR viewer), and Share Management
+{
+  const read39 = (rel: string) =>
+    fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+
+  // 39a. Header & plan gates & pricing row
+  const hdr39 = read39("src/components/MemberHeader.tsx");
+  assert.equal(hdr39.includes("nav-clash-check"), false);
+  assert.ok(hdr39.includes("nav-shares"));
+  assert.ok(hdr39.includes("shareManagementAllowed"));
+
+  assert.equal(CANONICAL_PLAN_SPECS.free.shareManagementAllowed, false);
+  assert.equal(CANONICAL_PLAN_SPECS.personal.shareManagementAllowed, false);
+  assert.equal(CANONICAL_PLAN_SPECS.basic.shareManagementAllowed, false);
+  assert.equal(CANONICAL_PLAN_SPECS.team.shareManagementAllowed, true);
+  assert.equal(CANONICAL_PLAN_SPECS.pro.shareManagementAllowed, true);
+  assert.equal(CANONICAL_PLAN_SPECS.enterprise.shareManagementAllowed, true);
+  assert.equal(
+    resolveEffectivePlanEntitlements({
+      featureFlags: { planControl: { plan: "free", isUnlimitedOverride: true } },
+    }).shareManagementAllowed,
+    true
+  );
+
+  const pricing39 = read39("src/app/(public)/pricing/page.tsx");
+  assert.ok(pricing39.includes('key: "share-management"'));
+  assert.ok(pricing39.includes('label: "共有管理"'));
+  assert.equal(PUBLIC_SHOWCASE_PLANS.find((p) => p.id === "free")?.shareManagementLabel, "—");
+  assert.equal(PUBLIC_SHOWCASE_PLANS.find((p) => p.id === "personal")?.shareManagementLabel, "—");
+  assert.equal(PUBLIC_SHOWCASE_PLANS.find((p) => p.id === "basic")?.shareManagementLabel, "—");
+  assert.equal(PUBLIC_SHOWCASE_PLANS.find((p) => p.id === "team")?.shareManagementLabel, "〇");
+  assert.equal(PUBLIC_SHOWCASE_PLANS.find((p) => p.id === "pro")?.shareManagementLabel, "〇");
+
+  // 39b. Schedule memo date & bar manipulation (pure bidirectional math)
+  assert.equal(diffDaysInclusive("2027-01-05", "2027-01-08"), 4);
+  const moved = moveBarByDays({ startDate: "2027-01-05", endDate: "2027-01-08" }, 3);
+  assert.deepEqual(moved, { startDate: "2027-01-08", endDate: "2027-01-11" });
+  assert.equal(diffDaysInclusive(moved.startDate, moved.endDate), 4);
+
+  assert.deepEqual(
+    resizeBarByDays({ startDate: "2027-01-05", endDate: "2027-01-08" }, "left", -2),
+    { startDate: "2027-01-03", endDate: "2027-01-08" }
+  );
+  // Clamping prevents startDate > endDate
+  assert.deepEqual(
+    resizeBarByDays({ startDate: "2027-01-05", endDate: "2027-01-08" }, "left", 10),
+    { startDate: "2027-01-08", endDate: "2027-01-08" }
+  );
+  assert.deepEqual(
+    resizeBarByDays({ startDate: "2027-01-05", endDate: "2027-01-08" }, "right", -10),
+    { startDate: "2027-01-05", endDate: "2027-01-05" }
+  );
+
+  const gIn = computeBarGeometry({ startDate: "2027-01-03", endDate: "2027-01-05" }, "2027-01-01", "2027-01-10");
+  assert.deepEqual(gIn, { startIndex: 2, spanDays: 3, clippedLeft: false, clippedRight: false });
+  const gClip = computeBarGeometry({ startDate: "2026-12-30", endDate: "2027-01-12" }, "2027-01-01", "2027-01-10");
+  assert.deepEqual(gClip, { startIndex: 0, spanDays: 10, clippedLeft: true, clippedRight: true });
+  assert.equal(
+    computeBarGeometry({ startDate: "2027-02-01", endDate: "2027-02-03" }, "2027-01-01", "2027-01-10"),
+    null
+  );
+
+  const sanitizedRows = sanitizeScheduleRows([
+    { id: "r1", title: "足場", startDate: "2027-01-10", endDate: "2027-01-05", color: "invalid" },
+  ]);
+  assert.equal(sanitizedRows[0].endDate, "2027-01-10");
+  assert.equal(sanitizedRows[0].color, "blue");
+
+  const validSch = {
+    id: "sch_1",
+    tenantId: "t1",
+    projectId: null,
+    folderId: null,
+    title: "大井町工程メモ",
+    authorName: "太郎",
+    createdByUserId: "u1",
+    startDate: "2027-01-01",
+    endDate: "2027-01-31",
+    notes: "申し送り",
+    rows: sanitizedRows,
+    shareToken: "tok_schedule_123456",
+    shareActive: true,
+    shareExpiresAt: "2099-01-01T00:00:00.000Z",
+    createdAt: "2027-01-01T00:00:00.000Z",
+    updatedAt: "2027-01-01T00:00:00.000Z",
+    deletedAt: null,
+  };
+  assert.equal(isScheduleShareValid(validSch, new Date("2027-01-02T00:00:00.000Z")), true);
+  assert.equal(isScheduleShareValid({ ...validSch, shareActive: false }), false);
+  assert.equal(isScheduleShareValid({ ...validSch, shareExpiresAt: "2020-01-01T00:00:00.000Z" }), false);
+  assert.equal(isScheduleShareValid({ ...validSch, deletedAt: "2027-01-02T00:00:00.000Z" }), false);
+  const pubSch = sanitizeScheduleForPublicView(validSch);
+  assert.equal("createdByUserId" in pubSch, false);
+  assert.equal("tenantId" in pubSch, false);
+
+  // Pointer Events & tablet touch isolation & out-of-scope guards
+  const ganttSrc = read39("src/components/ScheduleGanttEditor.tsx");
+  assert.ok(ganttSrc.includes("onPointerDown"));
+  assert.ok(ganttSrc.includes("setPointerCapture"));
+  assert.ok(ganttSrc.includes('touchAction: readOnly ? "pan-x pan-y" : "none"'));
+  assert.ok(ganttSrc.includes('touchAction: "pan-x pan-y"'));
+  assert.equal(ganttSrc.includes("出来高"), false);
+  assert.equal(ganttSrc.includes("クリティカルパス"), false);
+  assert.equal(ganttSrc.includes("マスター工程表"), false);
+
+  // 39c. Share management status & filters
+  const now39 = new Date("2027-01-02T00:00:00.000Z");
+  assert.equal(computeShareStatus(true, null, now39), "active");
+  assert.equal(computeShareStatus(true, "2026-12-31T00:00:00.000Z", now39), "expired");
+  assert.equal(computeShareStatus(false, "2099-01-01T00:00:00.000Z", now39), "inactive");
+
+  const shareItems39: UnifiedShareItem[] = [
+    {
+      id: "s1",
+      resourceType: "drawing",
+      resourceId: "d1",
+      resourceName: "1階平面図",
+      label: "現場用",
+      token: "t1",
+      shareUrl: "https://fitcad.app/v/t1",
+      authorName: "佐藤",
+      expiresAt: null,
+      isActive: true,
+      status: "active",
+      allowComments: true,
+      accessCount: 3,
+      updatedAt: "2027-01-02T00:00:00.000Z",
+    },
+    {
+      id: "s2",
+      resourceType: "schedule",
+      resourceId: "sch_1",
+      resourceName: "外構工程メモ",
+      label: "",
+      token: "t2",
+      shareUrl: "https://fitcad.app/v/schedule/t2",
+      authorName: "鈴木",
+      expiresAt: "2026-12-01T00:00:00.000Z",
+      isActive: true,
+      status: "expired",
+      allowComments: null,
+      accessCount: null,
+      updatedAt: "2027-01-01T00:00:00.000Z",
+    },
+  ];
+  assert.deepEqual(
+    filterUnifiedShareItems(shareItems39, { resourceType: "schedule" }).map((i) => i.id),
+    ["s2"]
+  );
+  assert.deepEqual(
+    filterUnifiedShareItems(shareItems39, { status: "active" }).map((i) => i.id),
+    ["s1"]
+  );
+  assert.deepEqual(
+    filterUnifiedShareItems(shareItems39, { query: "鈴木" }).map((i) => i.id),
+    ["s2"]
+  );
+
+  // Schedule filter in file-list-filter
+  const schFiltered = filterSchedulesByScopeAndQuery(
+    [{ id: "sch1", title: "躯体工程", projectId: "p1", folderId: null }],
+    {
+      scope: "all_projects",
+      selectedProjectId: null,
+      selectedFolderId: null,
+      sharedVirtualProjectId: "__SHARED__",
+      query: "躯体",
+      projectMap: new Map([["p1", { id: "p1", name: "渋谷新築" }]]),
+      folderMap: new Map(),
+    }
+  );
+  assert.deepEqual(schFiltered.map((s) => s.id), ["sch1"]);
+
+  // Proxy stealth guards
+  const proxy39 = read39("src/proxy.ts");
+  assert.ok(proxy39.includes('"/shares"'));
+  assert.ok(proxy39.includes("schedulePageMatch"));
+  assert.ok(proxy39.includes("shareManagementAllowed"));
+
+  // Audit log integration in share management API
+  const shareApi39 = read39("src/app/api/shares/[resourceType]/[id]/route.ts");
+  assert.ok(shareApi39.includes("SHARE_REVOKE"));
+  assert.ok(shareApi39.includes("SHARE_EXPIRY_UPDATE"));
+  assert.ok(shareApi39.includes("SHARE_PERMISSION_UPDATE"));
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

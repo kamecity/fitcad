@@ -44,6 +44,7 @@ export async function GET() {
     currentTenantId: ctx.tenant.id,
     currentRole: ctx.membershipRole,
     currentAppRole: ctx.appRole,
+    shareManagementAllowed: ctx.planEntitlements.shareManagementAllowed,
     workspaces: memberships.map((m) => ({
       membershipId: m.id,
       tenantId: m.tenant.id,

@@ -170,6 +170,7 @@ export interface PublicShowcasePlan {
   forceLogoutFreezeLabel: string;
   googleAuthLabel: string;
   modelShareLabel: string;
+  shareManagementLabel: string;
   microsoftAuthLabel: string;
   auditLogLabel: string;
   adsLabel: string;
@@ -216,6 +217,7 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     forceLogoutFreezeLabel: "—",
     googleAuthLabel: "〇",
     modelShareLabel: "—",
+    shareManagementLabel: "—",
     microsoftAuthLabel: "—",
     auditLogLabel: "—",
     adsLabel: "あり",
@@ -261,6 +263,7 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     forceLogoutFreezeLabel: "—",
     googleAuthLabel: "〇",
     modelShareLabel: "〇",
+    shareManagementLabel: "—",
     microsoftAuthLabel: "—",
     auditLogLabel: "—",
     adsLabel: "なし",
@@ -307,6 +310,7 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     forceLogoutFreezeLabel: "—",
     googleAuthLabel: "〇",
     modelShareLabel: "〇",
+    shareManagementLabel: "—",
     microsoftAuthLabel: "—",
     auditLogLabel: "—",
     adsLabel: "なし",
@@ -353,6 +357,7 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     forceLogoutFreezeLabel: "〇",
     googleAuthLabel: "〇",
     modelShareLabel: "〇",
+    shareManagementLabel: "〇",
     microsoftAuthLabel: "〇",
     auditLogLabel: "—",
     adsLabel: "なし",
@@ -399,6 +404,7 @@ export const PUBLIC_SHOWCASE_PLANS: PublicShowcasePlan[] = [
     forceLogoutFreezeLabel: "〇",
     googleAuthLabel: "〇",
     modelShareLabel: "〇",
+    shareManagementLabel: "〇",
     microsoftAuthLabel: "〇",
     auditLogLabel: "〇",
     adsLabel: "なし",

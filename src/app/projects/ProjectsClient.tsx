@@ -7,6 +7,7 @@ import {
   ArrowUpDown,
   Box,
   Briefcase,
+  CalendarDays,
   ChevronRight,
   Copy,
   Download,
@@ -37,6 +38,7 @@ import { formatUpdatedAtJst } from "@/lib/format-jst-date";
 import {
   filterDrawingsByScopeAndQuery,
   filterModelsByScopeAndQuery,
+  filterSchedulesByScopeAndQuery,
   resolveFileLocationLabel,
   type FileSearchScope,
   type FileTypeFilter,
@@ -129,6 +131,21 @@ interface ModelFileRow {
   updatedAt: string;
 }
 
+interface ScheduleFileRow {
+  id: string;
+  projectId: string;
+  folderId: string | null;
+  title: string;
+  startDate: string;
+  endDate: string;
+  rowCount: number;
+  shareToken: string | null;
+  shareActive: boolean;
+  authorName: string;
+  canEditCad: boolean;
+  updatedAt: string;
+}
+
 interface DrawingCollaboratorItem {
   id: string;
   userId: string;
@@ -210,11 +227,21 @@ export function ProjectsClient({
   const [planEntitlements, setPlanEntitlements] =
     useState<ClientPlanEntitlements | null>(initialPlanEntitlements || null);
   const [models, setModels] = useState<ModelFileRow[]>([]);
+  const [schedules, setSchedules] = useState<ScheduleFileRow[]>([]);
+  const [creatingSchedule, setCreatingSchedule] = useState(false);
   const [fileTypeFilter, setFileTypeFilter] = useState<FileTypeFilter>("all");
   const [searchScope, setSearchScope] =
     useState<FileSearchScope>("all_projects");
   const [modelShareModal, setModelShareModal] = useState<{
     model: ModelFileRow;
+    shareUrl: string;
+    qrDataUrl: string;
+    shareActive: boolean;
+    busy: boolean;
+    copied: boolean;
+  } | null>(null);
+  const [scheduleShareModal, setScheduleShareModal] = useState<{
+    schedule: ScheduleFileRow;
     shareUrl: string;
     qrDataUrl: string;
     shareActive: boolean;
@@ -432,6 +459,9 @@ export function ProjectsClient({
       const list = json.drawings || [];
       setDrawings(list);
       setModels(json.models || []);
+      setSchedules(
+        (json as { schedules?: ScheduleFileRow[] }).schedules || []
+      );
       setSharedWithMeCount(
         typeof json.sharedWithMeCount === "number"
           ? json.sharedWithMeCount
@@ -630,6 +660,43 @@ export function ProjectsClient({
     sortDirection,
   ]);
 
+  const visibleSchedules = useMemo(() => {
+    const filtered = filterSchedulesByScopeAndQuery(schedules, {
+      scope: searchScope,
+      selectedProjectId,
+      selectedFolderId,
+      sharedVirtualProjectId: SHARED_VIRTUAL_PROJECT_ID,
+      query: searchQuery,
+      projectMap,
+      folderMap,
+    });
+    const dir = sortDirection === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (sortField === "title") {
+        return (
+          a.title.localeCompare(b.title, "ja", {
+            numeric: true,
+            sensitivity: "base",
+          }) * dir
+        );
+      }
+      return (
+        (new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime()) *
+        dir
+      );
+    });
+  }, [
+    schedules,
+    searchScope,
+    selectedProjectId,
+    selectedFolderId,
+    searchQuery,
+    projectMap,
+    folderMap,
+    sortField,
+    sortDirection,
+  ]);
+
   const hasTreeSelection = Boolean(selectedProjectId || selectedFolderId);
   const showLocationBadge =
     searchScope === "all_projects" ||
@@ -637,13 +704,101 @@ export function ProjectsClient({
     searchQuery.trim().length > 0;
 
   const displayedDrawingRows =
-    fileTypeFilter === "model" ? [] : visibleDrawings;
-  const displayedModelRows = fileTypeFilter === "drawing" ? [] : visibleModels;
-  const totalVisibleFileCount = visibleDrawings.length + visibleModels.length;
+    fileTypeFilter === "all" || fileTypeFilter === "drawing"
+      ? visibleDrawings
+      : [];
+  const displayedModelRows =
+    fileTypeFilter === "all" || fileTypeFilter === "model" ? visibleModels : [];
+  const displayedScheduleRows =
+    fileTypeFilter === "all" || fileTypeFilter === "schedule"
+      ? visibleSchedules
+      : [];
+  const totalVisibleFileCount =
+    visibleDrawings.length + visibleModels.length + visibleSchedules.length;
   const foldersAllowed = planEntitlements
     ? planEntitlements.foldersAllowed
     : maxNonWorkProjects === null || maxNonWorkProjects > 0;
   const isViewerRole = appRole === "viewer";
+
+  const handleCreateScheduleMemo = async () => {
+    if (creatingSchedule) return;
+    setCreatingSchedule(true);
+    try {
+      const targetProjectId =
+        selectedProjectId && selectedProjectId !== SHARED_VIRTUAL_PROJECT_ID
+          ? selectedProjectId
+          : workProjectId || null;
+      const res = await fetch("/api/schedules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: targetProjectId,
+          folderId: selectedFolderId || null,
+        }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { schedule?: { id: string } };
+        if (json.schedule?.id) {
+          router.push(`/schedules/${json.schedule.id}`);
+          return;
+        }
+        await loadProjects();
+      } else {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setStatusMsg(err.error || "工程メモの作成に失敗しました。");
+      }
+    } finally {
+      setCreatingSchedule(false);
+    }
+  };
+
+  const openShareScheduleModal = async (s: ScheduleFileRow) => {
+    setScheduleShareModal({
+      schedule: s,
+      shareUrl: "",
+      qrDataUrl: "",
+      shareActive: s.shareActive,
+      busy: true,
+      copied: false,
+    });
+    const res = await fetch(`/api/schedules/${s.id}/share`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ shareActive: true }),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        shareUrl?: string;
+        qrDataUrl?: string;
+        shareActive?: boolean;
+      };
+      setScheduleShareModal({
+        schedule: s,
+        shareUrl: json.shareUrl || "",
+        qrDataUrl: json.qrDataUrl || "",
+        shareActive: Boolean(json.shareActive),
+        busy: false,
+        copied: false,
+      });
+      await loadProjects();
+    } else {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      setScheduleShareModal(null);
+      setStatusMsg(err.error || "共有リンクの発行に失敗しました。");
+    }
+  };
+
+  const handleDeleteScheduleRow = async (s: ScheduleFileRow) => {
+    if (!window.confirm(`工程メモ「${s.title}」を削除しますか？`)) return;
+    const res = await fetch(`/api/schedules/${s.id}`, { method: "DELETE" });
+    if (res.ok) {
+      setStatusMsg(`工程メモ「${s.title}」を削除しました。`);
+      await loadProjects();
+    } else {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      setStatusMsg(err.error || "工程メモの削除に失敗しました。");
+    }
+  };
 
   const openShareModelModal = async (m: ModelFileRow) => {
     setModelShareModal({
@@ -1801,6 +1956,24 @@ export function ProjectsClient({
                 )}
                 <button
                   type="button"
+                  data-testid="projects-new-schedule-btn"
+                  disabled={!canCreateInCurrentContext || creatingSchedule}
+                  onClick={() => void handleCreateScheduleMemo()}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] whitespace-nowrap rounded-md border border-teal-400 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/60 px-3 py-1.5 text-xs font-bold text-teal-700 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/60 disabled:opacity-40"
+                >
+                  <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+                  <span>{creatingSchedule ? "作成中..." : "新規工程メモ"}</span>
+                </button>
+                <Link
+                  href="/clash-check"
+                  data-testid="projects-new-model-btn"
+                  className="inline-flex items-center gap-1.5 min-h-[36px] whitespace-nowrap rounded-md border border-indigo-400 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/60 px-3 py-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60"
+                >
+                  <Box className="h-3.5 w-3.5 shrink-0" />
+                  <span>新規モデル</span>
+                </Link>
+                <button
+                  type="button"
                   data-testid="projects-new-drawing-btn"
                   disabled={!canCreateInCurrentContext}
                   onClick={openNewDrawingModalWithAutoMeta}
@@ -2314,6 +2487,7 @@ export function ProjectsClient({
                   { id: "all", label: "すべて", count: totalVisibleFileCount },
                   { id: "drawing", label: "2D図面", count: visibleDrawings.length },
                   { id: "model", label: "3Dモデル", count: visibleModels.length },
+                  { id: "schedule", label: "工程メモ", count: visibleSchedules.length },
                 ] as const
               ).map((tab) => {
                 const active = fileTypeFilter === tab.id;
@@ -2336,6 +2510,9 @@ export function ProjectsClient({
                     )}
                     {tab.id === "model" && (
                       <Box className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    {tab.id === "schedule" && (
+                      <CalendarDays className="h-3.5 w-3.5 shrink-0" />
                     )}
                     {tab.id === "all" && (
                       <Layers className="h-3.5 w-3.5 shrink-0" />
@@ -2449,13 +2626,16 @@ export function ProjectsClient({
                 </div>
               )}
               {displayedDrawingRows.length === 0 &&
-              displayedModelRows.length === 0 ? (
+              displayedModelRows.length === 0 &&
+              displayedScheduleRows.length === 0 ? (
                 <div className="min-h-[200px] flex items-center justify-center p-10 text-center text-xs text-slate-500">
                   {searchQuery.trim().length > 0
                     ? "検索条件に一致するファイルが見つかりません。"
                     : fileTypeFilter === "model"
-                      ? "この場所には3Dモデルがありません。「3Dモデル」画面から新規モデルを作成できます。"
-                      : activeSelectedProject && !selectedFolderId
+                      ? "この場所には3Dモデルがありません。「新規モデル」ボタンから作成できます。"
+                      : fileTypeFilter === "schedule"
+                        ? "この場所には工程メモがありません。「新規工程メモ」ボタンから作成できます。"
+                        : activeSelectedProject && !selectedFolderId
                         ? `「${activeSelectedProject.name}」直下にファイルはありません。「新規図面」または「図面取込」、このエリアへのDXF(.dxf) / JWW(.jww)ファイルのドロップで配置できます。`
                         : "この場所にはファイルがありません。「新規図面」または「図面取込」、このエリアへのDXF(.dxf) / JWW(.jww)ファイルのドロップで配置できます。"}
                 </div>
@@ -2618,6 +2798,110 @@ export function ProjectsClient({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {displayedScheduleRows.map((sc) => {
+                        const updatedJst = formatUpdatedAtJst(sc.updatedAt);
+                        const schLoc = resolveFileLocationLabel(
+                          sc,
+                          projectMap,
+                          folderMap
+                        );
+                        return (
+                          <tr
+                            key={`schedule-${sc.id}`}
+                            data-testid={`schedule-row-${sc.id}`}
+                            className="border-t border-slate-100 dark:border-slate-800 bg-teal-50/20 dark:bg-teal-950/10 hover:bg-teal-50/50 dark:hover:bg-teal-950/25 transition"
+                          >
+                            <td className="py-2 pl-2.5 pr-1 align-middle">
+                              <input
+                                type="checkbox"
+                                disabled
+                                aria-label="工程メモ一括選択対象外"
+                                className="h-3.5 w-3.5 rounded border-slate-300 opacity-30"
+                              />
+                            </td>
+                            {showDrawingNumberColumn && (
+                              <td className="py-2 px-1.5 align-middle whitespace-nowrap text-xs text-slate-400">
+                                —
+                              </td>
+                            )}
+                            <td className="py-2 px-1.5 align-middle max-w-[320px]">
+                              <div className="flex flex-col gap-1 min-w-0">
+                                <div className="flex items-center gap-1.5 truncate">
+                                  <span className="inline-flex items-center gap-1 rounded bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-300 px-1.5 py-0.5 text-xs font-bold shrink-0">
+                                    <CalendarDays className="h-3 w-3 shrink-0" />
+                                    <span>工程メモ</span>
+                                  </span>
+                                  <Link
+                                    href={`/schedules/${sc.id}`}
+                                    className="font-bold truncate hover:underline text-slate-900 dark:text-slate-100"
+                                    title={sc.title}
+                                  >
+                                    {sc.title}
+                                  </Link>
+                                </div>
+                                {showLocationBadge && (
+                                  <span
+                                    data-testid={`schedule-location-badge-${sc.id}`}
+                                    title={schLoc.badgeText}
+                                    className="inline-flex items-center gap-1 self-start rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-xs font-medium text-slate-600 dark:text-slate-300 max-w-full"
+                                  >
+                                    <Briefcase className="h-3 w-3 shrink-0 text-slate-500 dark:text-slate-400" />
+                                    <span className="truncate">
+                                      {schLoc.badgeText}
+                                    </span>
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-1.5 px-2 align-middle whitespace-nowrap">
+                              <span className="shrink-0 rounded border border-teal-300 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 px-1.5 py-0.5 text-xs font-bold">
+                                オーナー
+                              </span>
+                            </td>
+                            <td
+                              title={updatedJst.fullTooltip}
+                              className="py-1.5 px-2 align-middle whitespace-nowrap text-xs text-slate-500 font-mono"
+                            >
+                              {updatedJst.display}
+                            </td>
+                            <td className="py-1.5 pr-3 pl-2 align-middle">
+                              <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+                                <Link
+                                  href={`/schedules/${sc.id}`}
+                                  className="rounded bg-teal-600 hover:bg-teal-700 px-2.5 py-1 text-xs font-bold text-white"
+                                >
+                                  {sc.canEditCad ? "開く" : "閲覧"}
+                                </Link>
+                                {!isViewerRole && (
+                                  <button
+                                    type="button"
+                                    data-testid={`row-schedule-share-btn-${sc.id}`}
+                                    onClick={() => void openShareScheduleModal(sc)}
+                                    title="共有"
+                                    aria-label="工程メモ共有"
+                                    className="inline-flex items-center justify-center gap-1 rounded border border-emerald-400 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 p-1 xl:px-2 xl:py-1 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                                  >
+                                    <Share2 className="h-3.5 w-3.5 xl:h-3 xl:w-3" />
+                                    <span className="hidden xl:inline">共有</span>
+                                  </button>
+                                )}
+                                {sc.canEditCad && (
+                                  <button
+                                    type="button"
+                                    data-testid={`row-schedule-delete-btn-${sc.id}`}
+                                    onClick={() => void handleDeleteScheduleRow(sc)}
+                                    title="削除"
+                                    aria-label="工程メモ削除"
+                                    className="inline-flex items-center justify-center rounded border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 p-1 text-xs font-semibold hover:bg-rose-50 dark:hover:bg-rose-950"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                       {displayedModelRows.map((m) => {
                         const updatedJst = formatUpdatedAtJst(m.updatedAt);
                         const modelLoc = resolveFileLocationLabel(
@@ -3104,6 +3388,72 @@ export function ProjectsClient({
                       className="rounded bg-blue-600 hover:bg-blue-700 px-3 py-1.5 text-xs font-bold text-white"
                     >
                       {modelShareModal.copied ? "コピー済" : "コピー"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        {scheduleShareModal && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setScheduleShareModal(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xl space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold">
+                  工程メモ共有（{scheduleShareModal.schedule.title}）
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setScheduleShareModal(null)}
+                  className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  aria-label="閉じる"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              {scheduleShareModal.busy ? (
+                <div className="py-6 text-center text-xs text-slate-500">
+                  共有リンクとQRコードを生成中...
+                </div>
+              ) : (
+                <div className="space-y-3 text-xs">
+                  {scheduleShareModal.qrDataUrl && (
+                    <div className="flex justify-center">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={scheduleShareModal.qrDataUrl}
+                        alt="工程メモ共有QRコード"
+                        className="h-44 w-44 rounded-lg border border-slate-200 bg-white p-1"
+                      />
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <input
+                      readOnly
+                      value={scheduleShareModal.shareUrl}
+                      className="flex-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(
+                          scheduleShareModal.shareUrl
+                        );
+                        setScheduleShareModal((prev) =>
+                          prev ? { ...prev, copied: true } : prev
+                        );
+                      }}
+                      className="rounded bg-blue-600 hover:bg-blue-700 px-3 py-1.5 text-xs font-bold text-white"
+                    >
+                      {scheduleShareModal.copied ? "コピー済" : "コピー"}
                     </button>
                   </div>
                 </div>

@@ -126,6 +126,11 @@ const COMPARISON_ROWS: ComparisonRow[] = [
     getValue: (p) => ({ main: p.modelShareLabel }),
   },
   {
+    key: "share-management",
+    label: "共有管理",
+    getValue: (p) => ({ main: p.shareManagementLabel }),
+  },
+  {
     key: "multi-language",
     label: "多言語対応",
     subLabel: "9言語",

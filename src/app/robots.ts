@@ -15,6 +15,8 @@ export default function robots(): MetadataRoute.Robots {
           "/sysadmin/",
           "/api/",
           "/projects",
+          "/shares",
+          "/schedules/",
           "/admin",
           "/settings",
           "/editor/",

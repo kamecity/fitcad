@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   BookOpen,
-  Box,
   Building2,
   Check,
   CheckSquare,
@@ -13,6 +12,7 @@ import {
   MonitorSmartphone,
   Plus,
   Settings,
+  Share2,
   ShieldCheck,
   User,
   X,
@@ -51,6 +51,7 @@ export function MemberHeader({
     | "projects"
     | "tasks"
     | "clash-check"
+    | "shares"
     | "admin"
     | "settings"
     | "device-settings"
@@ -65,6 +66,7 @@ export function MemberHeader({
   const [fetchedAppRole, setFetchedAppRole] = useState<"editor" | "viewer" | "admin">(
     user.appRole || "editor"
   );
+  const [shareManagementAllowed, setShareManagementAllowed] = useState<boolean>(false);
   const [switching, setSwitching] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [newWsName, setNewWsName] = useState("");
@@ -100,10 +102,14 @@ export function MemberHeader({
         const data = (await res.json()) as {
           currentRole?: "OWNER" | "ADMIN" | "MEMBER";
           currentAppRole?: "editor" | "viewer" | "admin";
+          shareManagementAllowed?: boolean;
           workspaces?: WorkspaceOption[];
         };
         if (data.currentRole) setCurrentRole(data.currentRole);
         if (data.currentAppRole) setFetchedAppRole(data.currentAppRole);
+        if (typeof data.shareManagementAllowed === "boolean") {
+          setShareManagementAllowed(data.shareManagementAllowed);
+        }
         if (Array.isArray(data.workspaces)) setWorkspaces(data.workspaces);
       })
       .catch(() => {});
@@ -252,20 +258,22 @@ export function MemberHeader({
                   <CheckSquare className="h-3.5 w-3.5 shrink-0" />
                   <span>タスク</span>
                 </Link>
-                <Link
-                  href="/clash-check"
-                  title={t("nav.model3d")}
-                  data-testid="nav-clash-check"
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-2 lg:px-2 lg:py-1.5 min-h-[36px] lg:min-h-0 shrink-0 font-medium transition whitespace-nowrap ${
-                    activeRoute === "clash-check"
-                      ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
-                      : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                  }`}
-                >
-                  <Box className="h-3.5 w-3.5 shrink-0" />
-                  <span>{t("nav.model3d")}</span>
-                </Link>
               </>
+            )}
+            {shareManagementAllowed && (
+              <Link
+                href="/shares"
+                data-testid="nav-shares"
+                title={t("nav.shares")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-2 lg:px-2 lg:py-1.5 min-h-[36px] lg:min-h-0 shrink-0 font-medium transition whitespace-nowrap ${
+                  activeRoute === "shares"
+                    ? "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+                    : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
+              >
+                <Share2 className="h-3.5 w-3.5 shrink-0" />
+                <span>{t("nav.shares")}</span>
+              </Link>
             )}
             {isCorpAdmin && (
               <Link
