@@ -146,3 +146,40 @@
   - `1280×800` / `768×1024` / `390×844` / `360×800` / `320×568` 全5幅で `overflowPx <= 0`、`hdrOverflow: 0`、`tableFontSize: "14px"`
   - `hasEntra: false`, `hasForceLogout: false`, `hasFreeze: false`, `hasDelete: false`, `hasMiddleDot: false`, `hasQuota: false`, `hasMemberManage: true`, `hasSessionSuspend: true`
   - `msCells: ["Microsoft認証","—","—","—","〇","〇"]`、`transitCells: ["通信暗号化","〇","〇","〇","〇","〇"]`、`storageCells: ["保存データ暗号化","〇","〇","〇","〇","〇"]`、`shareCells: ["共有管理一覧、公開停止、アクセス制御","—","—","—","〇","〇"]`
+
+
+---
+
+## 95. 2Dリビジョン管理（gzip圧縮・3区分・保存先抽象化）・時限共有・法人共有ポリシー・元線変更アラート・ゲストポータル一元化（`b9d18c3` / `fitcad-00067-hvf`）
+
+- **実施日**: 2027-01-02
+- **実装コミット**: `b9d18c3`（52ファイル、`+4,951 / -418`）
+- **Cloud Build**: `eda44336-110e-43fd-bf73-4f09b0ddf508` (`SUCCESS`)
+- **Cloud Run リビジョン**: `fitcad-00067-hvf` (`100%`)
+- **DBマイグレーション**: `20270102223000_add_revisions_timed_share_and_guest_schedules`（非破壊追加）を本番 Cloud SQL `fitcad:asia-northeast1:fitcad-db`（DB: `fitcad`）へ適用済み（未適用だった `20270102000000_add_analytics_events` とあわせ 19/19 適用済み）。
+
+### 1. 主な実装内容
+1. **DBスキーマ拡張・非破壊マイグレーション（`prisma/schema.prisma`）**:
+   - `DrawingRevision`: `kind`（`AUTO_BACKUP`/`MILESTONE`/`MANUAL_SNAPSHOT`）、`triggerType`、`label`、`isProtected`、`contentHash`、`compressedCadData Bytes?`、`storageBackend`、`storageKey`、`compressedBytes`、`expiresAt`、および `cadData Json?` nullable 化。
+   - `ShareLink` / `ModelSet`: ゲスト閲覧期限（`guestExpiresAt`/`shareGuestExpiresAt`）、3制御フラグ（DL禁止・複製禁止・再共有禁止）、再発行依頼追跡（`reissueRequestedAt`/`reissueRequestCount`）。
+   - `GuestSharedSchedule` テーブル新設（ゲスト端末と共有工程メモの紐づけ）。
+2. **2Dリビジョン管理・gzip圧縮保存・容量枠分離**:
+   - `src/lib/revision-storage.ts`: `gzipSync`/`gunzipSync`＋`FITCAD_REVISION_GCS_BUCKET` 設定時は `GCS_GZIP`、未設定時は `DB_GZIP`（PostgreSQL `bytea`）へ格納するプラガブルアダプタ（`LEGACY_JSON` 互換）。
+   - `src/lib/cad/revisions.ts`: 1時間毎差分時 `AUTO_BACKUP`（7日保持）、共有/出力/復元前 `MILESTONE`、保護付き `MANUAL_SNAPSHOT`（プラン上限ガード）。非保護の通常履歴は「世代数上限以内 かつ 保持期間以内」で古い版から自動削除（有効共有リンク参照中は連動保護）。
+   - `src/lib/quota.ts`: `DrawingRevision` の容量加算を撤去し、過去版がファイル上限枠・容量上限を消費しないよう変更（別ファイル取り出し時のみ1枠消費）。
+   - `src/components/DrawingRevisionsModal.tsx`: 2Dエディタ上部「履歴」ボタンから起動。自動退避は既定折りたたみ。復元時は2D図面とモデルパーツ定義のみ上書きし工程メモは不変。
+3. **時限共有・法人向け共有制御・ワークスペース管理者ポリシー**:
+   - `src/lib/share-policy.ts`: ゲスト閲覧7日制限・ログイン後アカウント期限延長・4項目（DL禁止/複製禁止/再共有禁止/有効期限上限）の既定適用 vs 強制ロック判定。
+   - `src/components/SharePolicySection.tsx` + `src/app/api/admin/share-policy/route.ts`: `/admin` に「外部共有の既定ポリシー」（`Team`以上）を新設。
+   - `src/app/editor/[drawingId]/CadEditorClient.tsx`: QR共有モーダルに7日有効文言・スクリーンショット注意書き・法人制御チェックボックス（管理者固定バッジ付き）・再発行依頼通知/再発行ボタンを統合。
+   - `src/components/ExpiredShareView.tsx` + `src/proxy.ts`: 存在しない・削除済み・手動停止は 0バイト HTTP `404` を厳守。有効リンクの期限切れのみ最小限の案内画面（`noindex, nofollow, noarchive`）で「無料登録して閲覧を続ける」「共有者へ再発行を依頼」を提示。
+4. **元線変更アラート・ゲストポータル一元化**:
+   - `src/lib/cad/source-line-hash.ts` + `ClashCheckClient.tsx`: パーツ保存時に切り出し矩形内ジオメトリハッシュを記録し、元2D図面変更時に警告バナーと確認導線を表示。
+   - `GuestPortalClient.tsx` + `/api/public/guest/overview` + `guest-device.ts` + `LoginClient.tsx` + `auth/google` + `auth/dev-login` + `/api/workspaces/claim-guest`: 2D図面・3Dモデル・工程メモを統合表示（残り日数付き）し、無料アカウント登録時に `scheduleTokens` を含む全履歴を引き継ぎ。
+
+### 2. 検証結果
+- `npx tsx scripts/verify-revisions-and-timed-share.ts`: **ALL 5 CASES PASS**（gzip往復、プラン上限、3区分整理AND条件＋共有保護、共有ポリシー強制ロック＋期限判定、元線変更ハッシュ差分検知）
+- `npx prisma validate` / `npx prisma generate` / `npx next typegen` / `npm run verify:i18n`（9言語56キー） / `npx tsc --noEmit` / `npm run lint`（0エラー・0警告） / `npm run verify:jww` / `npm run build`（全91ルート）: **全て PASS**
+- 本番 HTTP 実測確認（`https://fitcad.app` / `fitcad-00067-hvf`）:
+  - `/` (`200`), `/pricing` (`200`)
+  - `/v/invalid-token-check-000`, `/v/model/invalid-token-check-000`, `/v/schedule/invalid-token-check-000`, `/api/admin/share-policy`, `POST /api/public/share-reissue`（無効トークン）: 全て `404`, `bytes=0`, `Content-Length: 0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`
