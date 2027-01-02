@@ -4036,18 +4036,19 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   );
   assert.ok(pricingSrc.includes("年額料金"));
   assert.ok(pricingSrc.includes("お支払い方法"));
-  assert.ok(pricingSrc.includes("メンバー追加と削除"));
-  assert.ok(pricingSrc.includes("強制ログアウト/一時停止（凍結）"));
+  assert.ok(pricingSrc.includes("メンバー管理"));
+  assert.ok(pricingSrc.includes("セッション管理、一時停止"));
   assert.ok(pricingSrc.includes("Google認証"));
-  assert.equal(pricingSrc.includes("Microsoft認証"), false);
+  assert.ok(pricingSrc.includes("Microsoft認証"));
+  assert.equal(pricingSrc.includes("Entra"), false);
   assert.ok(pricingSrc.includes("監査ログ"));
   assert.ok(pricingSrc.includes("フォルダとプロジェクト管理"));
-  assert.ok(pricingSrc.includes("図面共有"));
+  assert.ok(pricingSrc.includes("QR図面共有"));
   assert.ok(pricingSrc.includes("モデル共有"));
   assert.ok(pricingSrc.includes("一括エクスポート"));
   assert.ok(pricingSrc.includes("多言語対応"));
   assert.ok(pricingSrc.includes('subLabel: "9言語"'));
-  assert.ok(pricingSrc.includes("ファイル管理"));
+  assert.ok(pricingSrc.includes("2D施工図CAD"));
   assert.equal(pricingSrc.includes("（2Dと3D統合）"), false);
 
   const proxySrc32 = fs.readFileSync(
@@ -4184,7 +4185,7 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(pricingSrc34.includes("ファイル上限"));
   assert.equal(pricingSrc34.includes("（2Dと3D合算）"), false);
   assert.equal(pricingSrc34.includes("（種別フィルタ対応）"), false);
-  assert.ok(pricingSrc34.includes("ファイル管理"));
+  assert.ok(pricingSrc34.includes("作図、設計、共有"));
   assert.equal(pricingSrc34.includes("（2Dと3D統合）"), false);
   assert.ok(pricingSrc34.includes("text-sm border-collapse"));
   assert.equal(pricingSrc34.includes("（全て編集ユーザー）"), false);
@@ -4765,16 +4766,17 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(pricing37.includes('label: "年額料金"'));
   assert.ok(pricing37.includes('key: "payment-method"'));
   assert.ok(pricing37.includes('label: "お支払い方法"'));
-  assert.ok(pricing37.includes('key: "file-management"'));
-  assert.ok(pricing37.includes('label: "ファイル管理"'));
+  assert.ok(pricing37.includes('key: "cad-2d"'));
+  assert.ok(pricing37.includes('label: "2D施工図CAD"'));
   assert.ok(pricing37.includes('key: "drawing-share"'));
-  assert.ok(pricing37.includes('label: "図面共有"'));
+  assert.ok(pricing37.includes('label: "QR図面共有"'));
   assert.ok(pricing37.includes('key: "model-share"'));
   assert.ok(pricing37.includes('label: "モデル共有"'));
   assert.ok(pricing37.includes('key: "google-auth"'));
   assert.ok(pricing37.includes('label: "Google認証"'));
-  assert.equal(pricing37.includes("Microsoft認証"), false);
-  assert.equal(pricing37.includes("Entra ID"), false);
+  assert.ok(pricing37.includes('key: "microsoft-auth"'));
+  assert.ok(pricing37.includes('label: "Microsoft認証"'));
+  assert.equal(pricing37.includes("Entra"), false);
   assert.equal(pricing37.includes("請求書払い\","), false);
   assert.equal(pricing37.includes("（課金対象外）"), false);
   assert.equal(pricing37.includes('subLabel: "（無料）"'), false);
@@ -5124,6 +5126,46 @@ const ALL_DISC = new Set<DrawingDiscipline>(DISCIPLINE_OPTIONS.map((d) => d.valu
   assert.ok(shareApi39.includes("SHARE_REVOKE"));
   assert.ok(shareApi39.includes("SHARE_EXPIRY_UPDATE"));
   assert.ok(shareApi39.includes("SHARE_PERMISSION_UPDATE"));
+}
+
+// 40. Pricing page 4-category grouping, Microsoft auth restored (no Entra), encryption rows & softened wording
+{
+  const read40 = (rel: string) =>
+    fs.readFileSync(path.join(process.cwd(), rel), "utf8");
+  const pricing40 = read40("src/app/(public)/pricing/page.tsx");
+
+  // Categories
+  assert.ok(pricing40.includes('title: "作図、設計、共有"'));
+  assert.ok(pricing40.includes('title: "ワークスペース、運用管理"'));
+  assert.ok(pricing40.includes('title: "認証、セキュリティ"'));
+  assert.ok(pricing40.includes('title: "基本仕様、サポート"'));
+
+  // Added / updated rows
+  assert.ok(pricing40.includes('label: "2D施工図CAD"'));
+  assert.ok(pricing40.includes('label: "3Dモデルと干渉チェック"'));
+  assert.ok(pricing40.includes('label: "工程メモ"'));
+  assert.ok(pricing40.includes('subLabel: "簡易スケジュール"'));
+  assert.ok(pricing40.includes('label: "ピン留めコメント"'));
+  assert.ok(pricing40.includes('label: "QR図面共有"'));
+  assert.ok(pricing40.includes('subLabel: "一覧、公開停止、アクセス制御"'));
+  assert.ok(pricing40.includes('label: "メンバー管理"'));
+  assert.ok(pricing40.includes('subLabel: "追加、引き継ぎ"'));
+  assert.ok(pricing40.includes('label: "セッション管理、一時停止"'));
+  assert.ok(pricing40.includes('label: "Microsoft認証"'));
+  assert.ok(pricing40.includes('label: "通信暗号化"'));
+  assert.ok(pricing40.includes('label: "保存データ暗号化"'));
+
+  // Disallowed direct/technical words absent on /pricing
+  assert.equal(pricing40.includes("Entra"), false);
+  assert.equal(pricing40.includes("強制ログアウト"), false);
+  assert.equal(pricing40.includes("凍結"), false);
+  assert.equal(pricing40.includes("削除"), false);
+  assert.equal(pricing40.includes("・"), false);
+
+  // Confirm Microsoft auth backend & UI remain active
+  assert.ok(read40("src/app/login/LoginClient.tsx").includes("login-microsoft-btn"));
+  assert.ok(read40("src/app/api/auth/microsoft/route.ts").includes("verifyFirebaseIdToken"));
+  assert.ok(read40("src/lib/firebase-client.ts").includes("signInWithMicrosoftMinimalScope"));
 }
 
 console.log("ALL_MODEL_HIERARCHY_3D_TESTS_PASSED");

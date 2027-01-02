@@ -25,6 +25,12 @@ interface ComparisonRow {
   getValue: (plan: (typeof PUBLIC_SHOWCASE_PLANS)[number]) => ComparisonCellValue;
 }
 
+interface ComparisonCategory {
+  id: string;
+  title: string;
+  rows: ComparisonRow[];
+}
+
 function splitParenthetical(value: string): ComparisonCellValue {
   const m = value.match(/^([^（]+)（(.+)）$/);
   if (m) {
@@ -33,141 +39,210 @@ function splitParenthetical(value: string): ComparisonCellValue {
   return { main: value };
 }
 
-const COMPARISON_ROWS: ComparisonRow[] = [
+const COMPARISON_CATEGORIES: ComparisonCategory[] = [
   {
-    key: "monthly-price",
-    label: "月額料金",
-    getValue: (p) => ({ main: p.priceDisplay }),
+    id: "pricing-capacity",
+    title: "料金、ユーザー数、ファイル上限",
+    rows: [
+      {
+        key: "monthly-price",
+        label: "月額料金",
+        getValue: (p) => ({ main: p.priceDisplay }),
+      },
+      {
+        key: "annual-price",
+        label: "年額料金",
+        getValue: (p) => ({ main: p.annualPriceDisplay }),
+      },
+      {
+        key: "payment-method",
+        label: "お支払い方法",
+        getValue: (p) => ({
+          main: p.paymentMethodMainLabel,
+          sub: p.paymentMethodSubLabel,
+        }),
+      },
+      {
+        key: "initial-users",
+        label: "初期ユーザー数",
+        getValue: (p) => ({ main: p.initialEditorsLabel }),
+      },
+      {
+        key: "editor-users",
+        label: "編集ユーザー追加",
+        getValue: (p) => ({ main: p.editorAddLabel }),
+      },
+      {
+        key: "viewer-users",
+        label: "閲覧ユーザー追加",
+        getValue: (p) => ({ main: p.viewerAddLabel }),
+      },
+      {
+        key: "admin-only-users",
+        label: "管理ユーザー追加",
+        getValue: (p) => ({ main: p.adminOnlyUserLabel }),
+      },
+      {
+        key: "file-limit",
+        label: "ファイル上限",
+        getValue: (p) => ({
+          main: p.fileLimitMainLabel,
+          sub: p.fileLimitSubLabel,
+        }),
+      },
+      {
+        key: "pool-management",
+        label: "ファイル枠の共有",
+        getValue: (p) => ({ main: p.poolManagementLabel }),
+      },
+      {
+        key: "per-user-limit-alloc",
+        label: "個人別上限の割当",
+        getValue: (p) => ({ main: p.perUserLimitAllocLabel }),
+      },
+      {
+        key: "per-project-limit-alloc",
+        label: "プロジェクト別上限の割当",
+        getValue: (p) => ({ main: p.perProjectLimitAllocLabel }),
+      },
+      {
+        key: "extra-quota-option",
+        label: "ファイル枠の追加オプション",
+        getValue: (p) => splitParenthetical(p.extraQuotaOptionLabel),
+      },
+    ],
   },
   {
-    key: "annual-price",
-    label: "年額料金",
-    getValue: (p) => ({ main: p.annualPriceDisplay }),
+    id: "cad-design-share",
+    title: "作図、設計、共有",
+    rows: [
+      {
+        key: "cad-2d",
+        label: "2D施工図CAD",
+        subLabel: "DXF / JWW / PDF入出力",
+        getValue: () => ({ main: "〇" }),
+      },
+      {
+        key: "model-3d-clash",
+        label: "3Dモデルと干渉チェック",
+        getValue: () => ({ main: "〇" }),
+      },
+      {
+        key: "schedule-memo",
+        label: "工程メモ",
+        subLabel: "簡易スケジュール",
+        getValue: () => ({ main: "〇" }),
+      },
+      {
+        key: "pin-comments",
+        label: "ピン留めコメント",
+        getValue: () => ({ main: "〇" }),
+      },
+      {
+        key: "drawing-share",
+        label: "QR図面共有",
+        getValue: () => ({ main: "〇" }),
+      },
+      {
+        key: "model-share",
+        label: "モデル共有",
+        getValue: (p) => ({ main: p.modelShareLabel }),
+      },
+      {
+        key: "image-insert",
+        label: "画像挿入",
+        getValue: (p) => ({ main: p.imageInsertLabel }),
+      },
+      {
+        key: "bulk-export",
+        label: "一括エクスポート",
+        getValue: () => ({ main: "〇" }),
+      },
+    ],
   },
   {
-    key: "payment-method",
-    label: "お支払い方法",
-    getValue: (p) => ({
-      main: p.paymentMethodMainLabel,
-      sub: p.paymentMethodSubLabel,
-    }),
+    id: "workspace-operations",
+    title: "ワークスペース、運用管理",
+    rows: [
+      {
+        key: "folder-project",
+        label: "フォルダとプロジェクト管理",
+        getValue: (p) => ({ main: p.folderManagementLabel }),
+      },
+      {
+        key: "share-management",
+        label: "共有管理",
+        subLabel: "一覧、公開停止、アクセス制御",
+        getValue: (p) => ({ main: p.shareManagementLabel }),
+      },
+      {
+        key: "member-manage",
+        label: "メンバー管理",
+        subLabel: "追加、引き継ぎ",
+        getValue: (p) => ({ main: p.memberManageLabel }),
+      },
+      {
+        key: "session-suspend",
+        label: "セッション管理、一時停止",
+        getValue: (p) => ({ main: p.forceLogoutFreezeLabel }),
+      },
+    ],
   },
   {
-    key: "initial-users",
-    label: "初期ユーザー数",
-    getValue: (p) => ({ main: p.initialEditorsLabel }),
+    id: "auth-security",
+    title: "認証、セキュリティ",
+    rows: [
+      {
+        key: "google-auth",
+        label: "Google認証",
+        getValue: (p) => ({ main: p.googleAuthLabel }),
+      },
+      {
+        key: "microsoft-auth",
+        label: "Microsoft認証",
+        getValue: (p) => ({ main: p.microsoftAuthLabel }),
+      },
+      {
+        key: "transit-encryption",
+        label: "通信暗号化",
+        getValue: () => ({ main: "〇" }),
+      },
+      {
+        key: "storage-encryption",
+        label: "保存データ暗号化",
+        getValue: () => ({ main: "〇" }),
+      },
+      {
+        key: "audit-log",
+        label: "監査ログ",
+        getValue: (p) =>
+          p.auditLogLabel === "〇"
+            ? { main: "〇", sub: "長期保持とCSV/JSON出力" }
+            : { main: p.auditLogLabel },
+      },
+    ],
   },
   {
-    key: "editor-users",
-    label: "編集ユーザー追加",
-    getValue: (p) => ({ main: p.editorAddLabel }),
-  },
-  {
-    key: "viewer-users",
-    label: "閲覧ユーザー追加",
-    getValue: (p) => ({ main: p.viewerAddLabel }),
-  },
-  {
-    key: "admin-only-users",
-    label: "管理ユーザー追加",
-    getValue: (p) => ({ main: p.adminOnlyUserLabel }),
-  },
-  {
-    key: "file-limit",
-    label: "ファイル上限",
-    getValue: (p) => ({
-      main: p.fileLimitMainLabel,
-      sub: p.fileLimitSubLabel,
-    }),
-  },
-  {
-    key: "pool-management",
-    label: "ファイル枠の共有",
-    getValue: (p) => ({ main: p.poolManagementLabel }),
-  },
-  {
-    key: "per-user-limit-alloc",
-    label: "個人別上限の割当",
-    getValue: (p) => ({ main: p.perUserLimitAllocLabel }),
-  },
-  {
-    key: "per-project-limit-alloc",
-    label: "プロジェクト別上限の割当",
-    getValue: (p) => ({ main: p.perProjectLimitAllocLabel }),
-  },
-  {
-    key: "extra-quota-option",
-    label: "ファイル枠の追加オプション",
-    getValue: (p) => splitParenthetical(p.extraQuotaOptionLabel),
-  },
-  {
-    key: "image-insert",
-    label: "画像挿入",
-    getValue: (p) => ({ main: p.imageInsertLabel }),
-  },
-  {
-    key: "file-management",
-    label: "ファイル管理",
-    getValue: () => ({ main: "〇" }),
-  },
-  {
-    key: "bulk-export",
-    label: "一括エクスポート",
-    getValue: () => ({ main: "〇" }),
-  },
-  {
-    key: "drawing-share",
-    label: "図面共有",
-    getValue: () => ({ main: "〇" }),
-  },
-  {
-    key: "model-share",
-    label: "モデル共有",
-    getValue: (p) => ({ main: p.modelShareLabel }),
-  },
-  {
-    key: "share-management",
-    label: "共有管理",
-    getValue: (p) => ({ main: p.shareManagementLabel }),
-  },
-  {
-    key: "multi-language",
-    label: "多言語対応",
-    subLabel: "9言語",
-    getValue: () => ({ main: "〇" }),
-  },
-  {
-    key: "folder-project",
-    label: "フォルダとプロジェクト管理",
-    getValue: (p) => ({ main: p.folderManagementLabel }),
-  },
-  {
-    key: "member-manage",
-    label: "メンバー追加と削除",
-    getValue: (p) => ({ main: p.memberManageLabel }),
-  },
-  {
-    key: "force-logout-freeze",
-    label: "強制ログアウト/一時停止（凍結）",
-    getValue: (p) => ({ main: p.forceLogoutFreezeLabel }),
-  },
-  {
-    key: "google-auth",
-    label: "Google認証",
-    getValue: (p) => ({ main: p.googleAuthLabel }),
-  },
-  {
-    key: "audit-log",
-    label: "監査ログ",
-    getValue: (p) =>
-      p.auditLogLabel === "〇"
-        ? { main: "〇", sub: "長期保持とCSV/JSON出力" }
-        : { main: p.auditLogLabel },
-  },
-  {
-    key: "ads",
-    label: "広告表示",
-    getValue: (p) => ({ main: p.adsLabel }),
+    id: "basic-support",
+    title: "基本仕様、サポート",
+    rows: [
+      {
+        key: "multi-language",
+        label: "多言語対応",
+        subLabel: "9言語",
+        getValue: () => ({ main: "〇" }),
+      },
+      {
+        key: "ads",
+        label: "広告表示",
+        getValue: (p) => ({ main: p.adsLabel }),
+      },
+      {
+        key: "support",
+        label: "サポート体制",
+        getValue: () => ({ main: "FAQ / 自動操作マニュアル" }),
+      },
+    ],
   },
 ];
 
@@ -312,7 +387,7 @@ export default function PricingPage() {
               編集ユーザー
             </div>
             <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-              図面と3Dモデルの作成、編集、削除が可能
+              図面と3Dモデルの作成、編集、管理が可能
               <span className="block text-slate-500 dark:text-slate-400">
                 人数に応じて上限枠が増える
               </span>
@@ -395,52 +470,63 @@ export default function PricingPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {COMPARISON_ROWS.map((row) => (
-                <tr key={row.key} data-testid={`pricing-row-${row.key}`}>
-                  <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-3 text-sm font-semibold leading-snug">
-                    <div>{row.label}</div>
-                    {row.subLabel && (
-                      <div className="font-normal text-slate-500 dark:text-slate-400">
-                        {row.subLabel}
-                      </div>
-                    )}
-                  </td>
-                  {PUBLIC_SHOWCASE_PLANS.map((p) => {
-                    const cell = row.getValue(p);
-                    const isCircle = cell.main.startsWith("〇");
-                    const isDash = cell.main === "—";
-                    return (
-                      <td
-                        key={`${row.key}-${p.id}`}
-                        className={`p-3 text-sm leading-snug min-w-[100px] ${
-                          isCircle
-                            ? "font-bold text-emerald-700 dark:text-emerald-400"
-                            : isDash
-                              ? "text-slate-400"
-                              : "font-medium"
-                        }`}
-                      >
-                        <div>{cell.main}</div>
-                        {cell.sub && (
+              {COMPARISON_CATEGORIES.map((category) => (
+                <React.Fragment key={category.id}>
+                  <tr
+                    data-testid={`pricing-category-${category.id}`}
+                    className="bg-slate-100 dark:bg-slate-800/80"
+                  >
+                    <th
+                      scope="colgroup"
+                      colSpan={6}
+                      className="border-y border-slate-200 dark:border-slate-700 px-3 py-2.5 text-left text-sm font-bold text-slate-900 dark:text-slate-100"
+                    >
+                      <span className="sticky left-3 inline-block">
+                        {category.title}
+                      </span>
+                    </th>
+                  </tr>
+                  {category.rows.map((row) => (
+                    <tr key={row.key} data-testid={`pricing-row-${row.key}`}>
+                      <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-3 text-sm font-semibold leading-snug">
+                        <div>{row.label}</div>
+                        {row.subLabel && (
                           <div className="font-normal text-slate-500 dark:text-slate-400">
-                            {cell.sub}
+                            {row.subLabel}
                           </div>
                         )}
                       </td>
-                    );
-                  })}
-                </tr>
+                      {PUBLIC_SHOWCASE_PLANS.map((p) => {
+                        const cell = row.getValue(p);
+                        const isCircle = cell.main.startsWith("〇");
+                        const isDash = cell.main === "—";
+                        const isSupportText = row.key === "support";
+                        return (
+                          <td
+                            key={`${row.key}-${p.id}`}
+                            className={`p-3 text-sm leading-snug min-w-[100px] ${
+                              isCircle
+                                ? "font-bold text-emerald-700 dark:text-emerald-400"
+                                : isDash
+                                  ? "text-slate-400"
+                                  : isSupportText
+                                    ? "text-slate-500 dark:text-slate-400"
+                                    : "font-medium"
+                            }`}
+                          >
+                            <div>{cell.main}</div>
+                            {cell.sub && (
+                              <div className="font-normal text-slate-500 dark:text-slate-400">
+                                {cell.sub}
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </React.Fragment>
               ))}
-              <tr>
-                <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-3 text-sm font-semibold">
-                  サポート体制
-                </td>
-                {PUBLIC_SHOWCASE_PLANS.map((p) => (
-                  <td key={`sup-${p.id}`} className="p-3 text-sm text-slate-500 leading-snug">
-                    FAQ / 自動操作マニュアル
-                  </td>
-                ))}
-              </tr>
             </tbody>
           </table>
         </div>
