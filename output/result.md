@@ -110,3 +110,39 @@
   - `/shares`, `/api/shares`, `/schedules/sch_nonexistent_check`, `/api/schedules`, `/v/schedule/invalid_token_check_123456`, `/api/public/schedule-share/invalid_token_check_123456`, `/projects`, `/__nonexistent_check__`: 全て `404`, `0 bytes`, `Content-Length: 0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`
 - 本番ヘッドレス Chrome CDP 実測検証（`https://fitcad.app/pricing`）:
   - `1280×800` / `390×844` / `360×800` / `320×568` 全4幅で `overflowPx <= 0`、`hdrOverflow: 0`、`tableFontSize: "14px"`、`shareRowCells: ["共有管理", "—", "—", "—", "〇", "〇"]`
+
+---
+
+## 94. `/pricing` 比較表カテゴリ整理・`Microsoft認証` 復帰・暗号化行追加・表現整理（`a14d88d` / `fitcad-00066-4hp`）
+
+- **実施日**: 2027-01-02
+- **実装コミット**: `a14d88d`（2ファイル、`+307 / -179`）
+- **Cloud Build**: `dd76f31c-f24e-44af-8588-98187b1feb32` (`SUCCESS`)
+- **Cloud Run リビジョン**: `fitcad-00066-4hp` (`100%`)
+- **DBスキーマ変更**: なし
+
+### 1. Microsoft認証の現状確認（切り分け結果）
+- ログイン画面・認証API・認証基盤すべてに実装が残っていることを確認（削除コミットは存在しない）:
+  - `src/app/login/LoginClient.tsx`: `handleMicrosoftLogin` および `login-microsoft-btn`（「Microsoftアカウントでログイン（チーム以上）」）
+  - `src/app/api/auth/microsoft/route.ts`: `POST /api/auth/microsoft`（`verifyFirebaseIdToken` ＋ `microsoftAuthAllowed`＝`Team`以上チェック ＋ 監査ログ）
+  - `src/lib/firebase-client.ts`: `signInWithMicrosoftMinimalScope()`（`OAuthProvider("microsoft.com")`）
+  - `src/lib/plan-entitlements.ts`: `microsoftAuthAllowed`（`Team`/`Pro`/`Enterprise`: `true`、`Free`/`Personal`/`Basic`: `false`）
+- 先の料金表整理（コミット `1814a43`）で `/pricing` の表示行のみ外れていたため、料金表の「認証、セキュリティ」カテゴリに `Microsoft認証` 行のみ復帰させた（`Entra ID` 等の技術説明はマニュアル側を維持）。
+
+### 2. 比較表のカテゴリ整理と文言修正（`src/app/(public)/pricing/page.tsx`）
+- カテゴリ見出し行（`colSpan={6}`＋モバイル横スクロール時の左端 `sticky` ラベル）で以下5グループへ整理（中黒を一切使用せず読点区切り）:
+  1. **料金、ユーザー数、ファイル上限**（既存の月額料金・年額料金・お支払い方法・初期/追加ユーザー数・ファイル上限・共有/割当・追加オプションを保持）
+  2. **作図、設計、共有**（`2D施工図CAD`［`DXF / JWW / PDF入出力`］、`3Dモデルと干渉チェック`、`工程メモ`［`簡易スケジュール`］、`ピン留めコメント`、`QR図面共有`、`モデル共有`、`画像挿入`、`一括エクスポート`）
+  3. **ワークスペース、運用管理**（`フォルダとプロジェクト管理`、`共有管理`［`一覧、公開停止、アクセス制御`／`Team`以上`〇`］、`メンバー管理`［`追加、引き継ぎ`／旧「メンバー追加と削除」から改称］、`セッション管理、一時停止`［旧「強制ログアウト/一時停止（凍結）」から改称］）
+  4. **認証、セキュリティ**（`Google認証`、`Microsoft認証`［復帰／`Team`以上`〇`］、`通信暗号化`［新規・全`〇`］、`保存データ暗号化`［新規・全`〇`］、`監査ログ`）
+  5. **基本仕様、サポート**（`多言語対応`［`9言語`］、`広告表示`、`サポート体制`）
+- ユーザー種別カード上の `編集ユーザー` 説明文も「作成、編集、管理が可能」へ整理し、`/pricing` 上から `Entra` / `強制ログアウト` / `凍結` / `削除` をゼロ化。
+
+### 3. 検証結果
+- `npx next typegen` / `npm run verify:i18n`（全9言語56キー） / `npx tsc --noEmit` / `npm run lint`（0エラー / 0警告） / `npm run verify:jww` / `npx tsx scripts/verify-model-hierarchy-3d.ts`（Section 32d/34b/37b更新＋Section 40追加・全PASS） / `npm run build`（全89ページ）: **全て PASS**
+- ポリシー監査（`git diff`）: UI中黒（`・`）`0件`、`クォータ`/`クオータ` `0件`、他社商標 `0件`、`12px`未満フォント `0件`
+- 本番 HTTP 検証（`fitcad-00066-4hp`）: `/pricing` (`200`), `/` (`200`), `/__nonexistent_check__` (`404`, `0 bytes`, `noindex, nofollow, noarchive`, `no-store`)
+- 本番ヘッドレス Chrome CDP 実測検証（`https://fitcad.app/pricing`）:
+  - `1280×800` / `768×1024` / `390×844` / `360×800` / `320×568` 全5幅で `overflowPx <= 0`、`hdrOverflow: 0`、`tableFontSize: "14px"`
+  - `hasEntra: false`, `hasForceLogout: false`, `hasFreeze: false`, `hasDelete: false`, `hasMiddleDot: false`, `hasQuota: false`, `hasMemberManage: true`, `hasSessionSuspend: true`
+  - `msCells: ["Microsoft認証","—","—","—","〇","〇"]`、`transitCells: ["通信暗号化","〇","〇","〇","〇","〇"]`、`storageCells: ["保存データ暗号化","〇","〇","〇","〇","〇"]`、`shareCells: ["共有管理一覧、公開停止、アクセス制御","—","—","—","〇","〇"]`
