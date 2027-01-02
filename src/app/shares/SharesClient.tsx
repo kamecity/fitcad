@@ -297,6 +297,28 @@ export function SharesClient({ user }: { user: NavUserSummary }) {
                               {item.label}
                             </div>
                           )}
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {item.disableDownload && (
+                              <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-xs text-slate-700 dark:text-slate-300">
+                                DL禁止
+                              </span>
+                            )}
+                            {item.disableCopy && (
+                              <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-xs text-slate-700 dark:text-slate-300">
+                                複製禁止
+                              </span>
+                            )}
+                            {item.disableReshare && (
+                              <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-xs text-slate-700 dark:text-slate-300">
+                                再共有禁止
+                              </span>
+                            )}
+                            {item.reissueRequestedAt && (
+                              <span className="rounded bg-rose-100 dark:bg-rose-950 px-1.5 py-0.5 text-xs font-bold text-rose-700 dark:text-rose-300">
+                                再発行依頼あり
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-2.5 px-3 whitespace-nowrap">
                           <span className="inline-flex items-center gap-1 rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-semibold text-slate-700 dark:text-slate-200">

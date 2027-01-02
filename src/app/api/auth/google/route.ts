@@ -37,6 +37,7 @@ export async function POST(request: NextRequest) {
       partnerSlug?: string;
       claimDrawingTokens?: string[];
       claimModelTokens?: string[];
+      claimScheduleTokens?: string[];
     };
     if (!body?.idToken) {
       return NextResponse.json({ error: "Missing idToken" }, { status: 400 });
@@ -401,10 +402,15 @@ export async function POST(request: NextRequest) {
     if (guestToken) {
       await mergeGuestDeviceIntoUser(guestToken, user).catch(() => {});
     }
-    if (body.claimDrawingTokens?.length || body.claimModelTokens?.length) {
+    if (
+      body.claimDrawingTokens?.length ||
+      body.claimModelTokens?.length ||
+      body.claimScheduleTokens?.length
+    ) {
       await claimLocalShareTokensForUser(user.id, routing.targetTenantId, {
         drawingTokens: body.claimDrawingTokens,
         modelTokens: body.claimModelTokens,
+        scheduleTokens: body.claimScheduleTokens,
       }).catch(() => {});
     }
 

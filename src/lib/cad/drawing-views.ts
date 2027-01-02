@@ -284,6 +284,10 @@ export interface DrawingViewDefinition {
   sourceLibraryPartId?: string;
   /** どのモデルからライブラリ登録されたかの識別子 */
   createdFromModelId?: string;
+  /** 元2D図面の切り出し領域内線分ハッシュ（元線変更アラート用） */
+  sourceGeometryHash?: string;
+  /** 元2D図面の最終更新日時スナップショット */
+  sourceDrawingUpdatedAt?: string;
 }
 
 export const DRAWING_VIEW_KIND_OPTIONS: {
@@ -849,6 +853,14 @@ export function normalizeDrawingViews(
       typeof obj.createdFromModelId === "string" && obj.createdFromModelId.trim()
         ? obj.createdFromModelId.trim().slice(0, 120)
         : undefined;
+    const sourceGeometryHash =
+      typeof obj.sourceGeometryHash === "string" && obj.sourceGeometryHash.trim()
+        ? obj.sourceGeometryHash.trim().slice(0, 64)
+        : undefined;
+    const sourceDrawingUpdatedAt =
+      typeof obj.sourceDrawingUpdatedAt === "string" && obj.sourceDrawingUpdatedAt.trim()
+        ? obj.sourceDrawingUpdatedAt.trim().slice(0, 64)
+        : undefined;
 
     out.push({
       id: viewId,
@@ -884,6 +896,8 @@ export function normalizeDrawingViews(
       ...(wallHeightMm !== undefined ? { wallHeightMm } : {}),
       ...(sourceLibraryPartId ? { sourceLibraryPartId } : {}),
       ...(createdFromModelId ? { createdFromModelId } : {}),
+      ...(sourceGeometryHash ? { sourceGeometryHash } : {}),
+      ...(sourceDrawingUpdatedAt ? { sourceDrawingUpdatedAt } : {}),
     });
   }
 

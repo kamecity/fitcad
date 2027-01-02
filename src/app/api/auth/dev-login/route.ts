@@ -36,6 +36,7 @@ export async function POST(request: NextRequest) {
   let directSelect = false;
   let claimDrawingTokens: string[] = [];
   let claimModelTokens: string[] = [];
+  let claimScheduleTokens: string[] = [];
   try {
     const body = (await request.json().catch(() => ({}))) as {
       preset?: "personal" | "corporate_sysadmin";
@@ -46,6 +47,7 @@ export async function POST(request: NextRequest) {
       directSelect?: boolean;
       claimDrawingTokens?: string[];
       claimModelTokens?: string[];
+      claimScheduleTokens?: string[];
     };
     if (body?.preset === "corporate_sysadmin") {
       preset = "corporate_sysadmin";
@@ -70,6 +72,9 @@ export async function POST(request: NextRequest) {
     }
     if (Array.isArray(body?.claimModelTokens)) {
       claimModelTokens = body.claimModelTokens;
+    }
+    if (Array.isArray(body?.claimScheduleTokens)) {
+      claimScheduleTokens = body.claimScheduleTokens;
     }
   } catch {
     // default personal
@@ -317,10 +322,15 @@ export async function POST(request: NextRequest) {
   if (guestToken) {
     await mergeGuestDeviceIntoUser(guestToken, devUser).catch(() => {});
   }
-  if (claimDrawingTokens.length || claimModelTokens.length) {
+  if (
+    claimDrawingTokens.length ||
+    claimModelTokens.length ||
+    claimScheduleTokens.length
+  ) {
     await claimLocalShareTokensForUser(devUser.id, routing.targetTenantId, {
       drawingTokens: claimDrawingTokens,
       modelTokens: claimModelTokens,
+      scheduleTokens: claimScheduleTokens,
     }).catch(() => {});
   }
 

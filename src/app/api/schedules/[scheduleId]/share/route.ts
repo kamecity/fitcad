@@ -10,6 +10,11 @@ import {
   updateScheduleMemo,
 } from "@/lib/schedule-memos";
 import { appendTenantAuditLog } from "@/lib/plan-entitlements";
+import {
+  GUEST_SHARE_DAYS,
+  readTenantExternalSharePolicy,
+  resolveEffectiveShareSettings,
+} from "@/lib/share-policy";
 
 export async function POST(
   request: NextRequest,
@@ -32,28 +37,37 @@ export async function POST(
     shareActive?: boolean;
     rotateToken?: boolean;
     expiresInDays?: number | null;
-    expiresAt?: string | null;
+    disableDownload?: boolean;
+    disableCopy?: boolean;
+    disableReshare?: boolean;
   };
 
   const nextActive =
     typeof body.shareActive === "boolean" ? body.shareActive : true;
 
-  let nextExpiresAt = current.shareExpiresAt;
-  if (body.expiresInDays === null || body.expiresInDays === 0) {
-    nextExpiresAt = null;
-  } else if (
-    typeof body.expiresInDays === "number" &&
-    body.expiresInDays > 0
-  ) {
-    nextExpiresAt = new Date(
-      Date.now() + body.expiresInDays * 86400 * 1000
-    ).toISOString();
-  } else if (body.expiresAt !== undefined) {
-    nextExpiresAt =
-      body.expiresAt && !Number.isNaN(new Date(body.expiresAt).getTime())
-        ? new Date(body.expiresAt).toISOString()
-        : null;
-  }
+  const policy = readTenantExternalSharePolicy(
+    ctx.tenant.featureFlags,
+    ctx.planEntitlements
+  );
+  const effective = resolveEffectiveShareSettings({
+    requested: {
+      disableDownload:
+        typeof body.disableDownload === "boolean"
+          ? body.disableDownload
+          : Boolean(current.shareDisableDownload),
+      disableCopy:
+        typeof body.disableCopy === "boolean"
+          ? body.disableCopy
+          : Boolean(current.shareDisableCopy),
+      disableReshare:
+        typeof body.disableReshare === "boolean"
+          ? body.disableReshare
+          : Boolean(current.shareDisableReshare),
+      expiresInDays: body.expiresInDays,
+    },
+    policy,
+    entitlements: ctx.planEntitlements,
+  });
 
   const nextToken =
     body.rotateToken || !current.shareToken
@@ -63,7 +77,16 @@ export async function POST(
   const updated = await updateScheduleMemo(ctx.tenant.id, scheduleId, {
     shareToken: nextToken,
     shareActive: nextActive,
-    shareExpiresAt: nextExpiresAt,
+    shareExpiresAt: nextActive
+      ? effective.expiresAt.toISOString()
+      : current.shareExpiresAt,
+    shareGuestExpiresAt: nextActive
+      ? effective.guestExpiresAt.toISOString()
+      : (current.shareGuestExpiresAt ?? null),
+    shareDisableDownload: effective.disableDownload,
+    shareDisableCopy: effective.disableCopy,
+    shareDisableReshare: effective.disableReshare,
+    ...(nextActive ? { shareReissueRequestedAt: null } : {}),
   });
   if (!updated) return createStealth404Response();
 
@@ -80,7 +103,7 @@ export async function POST(
     action: updated.shareActive ? "SHARE_LINK_ISSUE" : "SHARE_REVOKE",
     targetType: "schedule",
     targetId: scheduleId,
-    summary: `工程メモ「${updated.title}」の共有設定を更新（${updated.shareActive ? "有効" : "停止"}）`,
+    summary: `工程メモ「${updated.title}」の共有設定を更新（${updated.shareActive ? `有効 期限:${effective.expiresInDays}日 ゲスト:${GUEST_SHARE_DAYS}日` : "停止"}）`,
   });
 
   return NextResponse.json({
@@ -88,6 +111,12 @@ export async function POST(
     shareToken: updated.shareToken,
     shareActive: updated.shareActive,
     shareExpiresAt: updated.shareExpiresAt,
+    shareGuestExpiresAt: updated.shareGuestExpiresAt ?? null,
+    shareDisableDownload: Boolean(updated.shareDisableDownload),
+    shareDisableCopy: Boolean(updated.shareDisableCopy),
+    shareDisableReshare: Boolean(updated.shareDisableReshare),
+    sharePolicyAllowed: ctx.planEntitlements.sharePolicyAllowed,
+    sharePolicy: policy,
     shareUrl,
     qrDataUrl,
   });

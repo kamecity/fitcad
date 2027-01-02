@@ -19,6 +19,7 @@ import {
   EyeOff,
   FileText,
   Frame,
+  History,
   ImagePlus,
   Lock,
   Maximize,
@@ -48,6 +49,7 @@ import {
   FloatingTextEditorOverlay,
   type InlineTextEditSession,
 } from "@/components/FloatingTextEditorOverlay";
+import { DrawingRevisionsModal } from "@/components/DrawingRevisionsModal";
 import { computeClampedCursorOverlayPosition } from "@/lib/cad/cursor-overlay";
 import {
   CommentsListDrawer,
@@ -625,9 +627,26 @@ export function CadEditorClient({
       pinnedRevisionNo: number | null;
       isActive: boolean;
       allowComments?: boolean;
+      disableDownload?: boolean;
+      disableCopy?: boolean;
+      disableReshare?: boolean;
+      expiresAt?: string | null;
+      guestExpiresAt?: string | null;
+      reissueRequestedAt?: string | null;
+      reissueRequestCount?: number;
     }>
   >([]);
+  const [sharePolicyAllowed, setSharePolicyAllowed] = useState(false);
+  const [sharePolicy, setSharePolicy] = useState<{
+    disableDownload: { value: boolean; locked: boolean };
+    disableCopy: { value: boolean; locked: boolean };
+    disableReshare: { value: boolean; locked: boolean };
+    maxExpiresDays: { defaultDays: number; maxDays: number; locked: boolean };
+  } | null>(null);
+  const [shareExpiryDaysInput, setShareExpiryDaysInput] = useState("7");
+  const [shareControlBusy, setShareControlBusy] = useState(false);
   const [showShareQrModal, setShowShareQrModal] = useState(false);
+  const [showRevisionsModal, setShowRevisionsModal] = useState(false);
   const [shareQrBusy, setShareQrBusy] = useState(false);
   const [shareQrDataUrl, setShareQrDataUrl] = useState<string>("");
   const [shareQrCopied, setShareQrCopied] = useState(false);
@@ -756,17 +775,24 @@ export function CadEditorClient({
     const res = await fetch(`/api/drawings/${drawingId}/share`);
     if (!res.ok) return;
     const json = (await res.json()) as {
-      links: Array<{
-        id: string;
-        token: string;
-        label: string;
-        url: string;
-        pinnedRevisionNo: number | null;
-        isActive: boolean;
-      }>;
+      sharePolicyAllowed?: boolean;
+      sharePolicy?: {
+        disableDownload: { value: boolean; locked: boolean };
+        disableCopy: { value: boolean; locked: boolean };
+        disableReshare: { value: boolean; locked: boolean };
+        maxExpiresDays: { defaultDays: number; maxDays: number; locked: boolean };
+      };
+      links: typeof shareLinks;
     };
-    const activeLinks = json.links.filter((l) => l.isActive);
+    const activeLinks = (json.links || []).filter((l) => l.isActive);
     setShareLinks(activeLinks);
+    if (typeof json.sharePolicyAllowed === "boolean") {
+      setSharePolicyAllowed(json.sharePolicyAllowed);
+    }
+    if (json.sharePolicy) {
+      setSharePolicy(json.sharePolicy);
+      setShareExpiryDaysInput(String(json.sharePolicy.maxExpiresDays.defaultDays));
+    }
   }, [drawingId]);
 
   useEffect(() => {
@@ -4748,8 +4774,21 @@ export function CadEditorClient({
       const res = await fetch(`/api/drawings/${drawingId}/share`);
       let activeList: typeof shareLinks = [];
       if (res.ok) {
-        const json = (await res.json()) as { links?: typeof shareLinks };
+        const json = (await res.json()) as {
+          sharePolicyAllowed?: boolean;
+          sharePolicy?: typeof sharePolicy;
+          links?: typeof shareLinks;
+        };
         activeList = (json.links || []).filter((l) => l.isActive);
+        if (typeof json.sharePolicyAllowed === "boolean") {
+          setSharePolicyAllowed(json.sharePolicyAllowed);
+        }
+        if (json.sharePolicy) {
+          setSharePolicy(json.sharePolicy);
+          setShareExpiryDaysInput(
+            String(json.sharePolicy.maxExpiresDays.defaultDays)
+          );
+        }
       }
       if (activeList.length === 0 && canEditCad) {
         const createRes = await fetch(`/api/drawings/${drawingId}/share`, {
@@ -5347,11 +5386,21 @@ export function CadEditorClient({
               </button>
               <button
                 type="button"
+                data-testid="editor-revisions-btn"
+                onClick={() => setShowRevisionsModal(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-700"
+                title="版管理と履歴（スナップショット保存 復元 別ファイル取出し）"
+              >
+                <History className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">履歴</span>
+              </button>
+              <button
+                type="button"
                 data-testid="editor-save-btn"
                 disabled={saving}
                 onClick={() => void handleSaveDrawing()}
                 className="rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1.5 font-bold text-white disabled:opacity-50"
-                title="図面を上書き保存します（確定版を残す場合は図面一覧から複製して保護をONにしてください）"
+                title="図面を上書き保存します（確定版を残す場合は「履歴」から版を保存してください）"
               >
                 {saving ? "保存中..." : "保存"}
               </button>
@@ -8867,6 +8916,16 @@ export function CadEditorClient({
                         await refreshShareLinks();
                       }
                     }
+                    if (canEditCad) {
+                      await fetch(`/api/drawings/${drawingId}/revisions`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          action: "milestone_export",
+                          exportFormat: "PDF",
+                        }),
+                      }).catch(() => {});
+                    }
                     await exportCadDocumentToPdf({
                       doc: effectiveDoc,
                       printConfig: printCfg,
@@ -8921,6 +8980,14 @@ export function CadEditorClient({
               <div className="flex items-center gap-1.5 font-bold text-xs text-slate-700 dark:text-slate-200">
                 <QrCode className="h-3.5 w-3.5 text-emerald-600" />
                 <span>QR / リンク共有</span>
+              </div>
+              <div className="rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                <div className="font-semibold">
+                  ゲスト閲覧は7日間有効（無料アカウント作成で期限延長、複製で無期限保存）
+                </div>
+                <div className="text-amber-800/90 dark:text-amber-300/90">
+                  ブラウザの仕様上、スクリーンショットや画面録画までは完全に防止できません。
+                </div>
               </div>
 
               {shareQrBusy ? (
@@ -8982,6 +9049,183 @@ export function CadEditorClient({
                         className="h-4 w-4 rounded border-slate-300 accent-emerald-600"
                       />
                     </label>
+                  )}
+
+                  {canEditCad && shareLinks[0].reissueRequestedAt && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3 py-2">
+                      <span className="text-xs font-bold text-rose-700 dark:text-rose-300">
+                        再発行依頼あり
+                      </span>
+                      <button
+                        type="button"
+                        disabled={shareControlBusy}
+                        onClick={async () => {
+                          setShareControlBusy(true);
+                          try {
+                            const days = Math.max(
+                              1,
+                              Number(shareExpiryDaysInput) ||
+                                sharePolicy?.maxExpiresDays.defaultDays ||
+                                7
+                            );
+                            const r = await fetch(`/api/share/${shareLinks[0].id}`, {
+                              method: "PATCH",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                isActive: true,
+                                extendFromNow: true,
+                                expiresInDays: days,
+                              }),
+                            });
+                            if (r.ok) {
+                              await refreshShareLinks();
+                              setStatusNotice(`共有リンクを再発行しました（${days}日間有効）。`);
+                            }
+                          } finally {
+                            setShareControlBusy(false);
+                          }
+                        }}
+                        className="rounded-lg bg-rose-600 hover:bg-rose-700 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-50"
+                      >
+                        再発行（期限延長）
+                      </button>
+                    </div>
+                  )}
+
+                  {canEditCad && sharePolicyAllowed && sharePolicy && (
+                    <div
+                      data-testid="share-modal-policy-controls"
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 space-y-2"
+                    >
+                      <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        法人向け共有制御
+                      </div>
+                      {(
+                        [
+                          {
+                            key: "disableDownload",
+                            label: "ダウンロード禁止",
+                            checked: Boolean(shareLinks[0].disableDownload),
+                          },
+                          {
+                            key: "disableCopy",
+                            label: "複製禁止",
+                            checked: Boolean(shareLinks[0].disableCopy),
+                          },
+                          {
+                            key: "disableReshare",
+                            label: "再共有禁止",
+                            checked: Boolean(shareLinks[0].disableReshare),
+                          },
+                        ] as const
+                      ).map((ctrl) => {
+                        const locked = sharePolicy[ctrl.key].locked;
+                        return (
+                          <label
+                            key={ctrl.key}
+                            className="flex items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="flex items-center gap-1.5">
+                              <span>{ctrl.label}</span>
+                              {locked && (
+                                <span className="rounded bg-amber-100 dark:bg-amber-950 px-1.5 py-0.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                                  管理者固定
+                                </span>
+                              )}
+                            </span>
+                            <input
+                              type="checkbox"
+                              disabled={locked || shareControlBusy}
+                              checked={ctrl.checked}
+                              onChange={async (e) => {
+                                setShareControlBusy(true);
+                                try {
+                                  const r = await fetch(
+                                    `/api/share/${shareLinks[0].id}`,
+                                    {
+                                      method: "PATCH",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({
+                                        [ctrl.key]: e.target.checked,
+                                      }),
+                                    }
+                                  );
+                                  if (r.ok) {
+                                    await refreshShareLinks();
+                                  }
+                                } finally {
+                                  setShareControlBusy(false);
+                                }
+                              }}
+                              className="h-4 w-4 rounded border-slate-300 accent-blue-600 disabled:opacity-50"
+                            />
+                          </label>
+                        );
+                      })}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-800 text-xs">
+                        <span className="flex items-center gap-1.5">
+                          <span>有効期限（上限 {sharePolicy.maxExpiresDays.maxDays} 日）</span>
+                          {sharePolicy.maxExpiresDays.locked && (
+                            <span className="rounded bg-amber-100 dark:bg-amber-950 px-1.5 py-0.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                              管理者固定
+                            </span>
+                          )}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min={1}
+                            max={sharePolicy.maxExpiresDays.maxDays}
+                            disabled={
+                              sharePolicy.maxExpiresDays.locked || shareControlBusy
+                            }
+                            value={shareExpiryDaysInput}
+                            onChange={(e) => setShareExpiryDaysInput(e.target.value)}
+                            className="w-16 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-right text-xs disabled:opacity-50"
+                          />
+                          <span>日</span>
+                          {!sharePolicy.maxExpiresDays.locked && (
+                            <button
+                              type="button"
+                              disabled={shareControlBusy}
+                              onClick={async () => {
+                                setShareControlBusy(true);
+                                try {
+                                  const days = Math.max(
+                                    1,
+                                    Math.min(
+                                      sharePolicy.maxExpiresDays.maxDays,
+                                      Number(shareExpiryDaysInput) ||
+                                        sharePolicy.maxExpiresDays.defaultDays
+                                    )
+                                  );
+                                  const r = await fetch(
+                                    `/api/share/${shareLinks[0].id}`,
+                                    {
+                                      method: "PATCH",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({
+                                        expiresInDays: days,
+                                        extendFromNow: true,
+                                      }),
+                                    }
+                                  );
+                                  if (r.ok) {
+                                    await refreshShareLinks();
+                                    setStatusNotice(`共有有効期限を ${days} 日間に更新しました。`);
+                                  }
+                                } finally {
+                                  setShareControlBusy(false);
+                                }
+                              }}
+                              className="rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              期限を更新
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
                   )}
 
                   {canEditCad && ownershipKind === "OWNER" && (
@@ -9172,6 +9416,23 @@ export function CadEditorClient({
             setShowJwwExportModal(false);
             setStatusNotice(
               `JWW形式（${paperSize} / ${scale}）をダウンロードしました。`
+            );
+          }}
+        />
+      )}
+
+      {/* Modal: 2D Drawing Revisions & Snapshots */}
+      {showRevisionsModal && (
+        <DrawingRevisionsModal
+          drawingId={drawingId}
+          drawingTitle={title}
+          canEdit={canEditCad}
+          isDrawingProtected={isProtected}
+          onClose={() => setShowRevisionsModal(false)}
+          onRestored={({ cadData, currentRevisionNo }) => {
+            setDoc(cadData as unknown as CadDocument);
+            setStatusNotice(
+              `過去版から復元しました（現在 Rev.${currentRevisionNo} / 工程メモは変更されていません）。`
             );
           }}
         />

@@ -41,6 +41,24 @@ export async function POST(
   const isCrossTenantCopy = source.tenantId !== ctx.tenant.id;
   const dataSizeBytes = source.dataSizeBytes || 0;
 
+  // 他ワークスペースの共有図面で「複製禁止」が有効な場合はブロック
+  if (isCrossTenantCopy) {
+    const blockedShare = await prisma.shareLink.findFirst({
+      where: {
+        drawingId: source.id,
+        isActive: true,
+        disableCopy: true,
+      },
+      select: { id: true },
+    });
+    if (blockedShare) {
+      return NextResponse.json(
+        { error: "共有元の設定により、この図面の複製は禁止されています。" },
+        { status: 403 }
+      );
+    }
+  }
+
   const body = (await request.json().catch(() => ({}))) as {
     targetProjectId?: string | null;
     targetFolderId?: string | null;
@@ -158,10 +176,15 @@ export async function POST(
       data: {
         drawingId: d.id,
         revisionNo: 1,
+        kind: "MANUAL_SNAPSHOT",
+        triggerType: "MANUAL",
+        label: isCrossTenantCopy ? "取込初期版" : "複製初期版",
         comment: isCrossTenantCopy
-          ? `他者共有「${source.title}」から自アカウントへ同期共有コピー`
+          ? `他者共有「${source.title}」から自アカウントへ独立コピー`
           : `「${source.title}」からコピー作成`,
+        isProtected: false,
         cadData: source.cadData as object,
+        storageBackend: "LEGACY_JSON",
         dataSizeBytes,
         createdById: ctx.user.id,
       },

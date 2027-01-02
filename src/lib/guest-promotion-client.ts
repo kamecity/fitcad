@@ -29,9 +29,13 @@ interface GuestPromotionStore {
   displayName?: string;
   drawingTokens: string[];
   modelTokens: string[];
+  scheduleTokens: string[];
 }
 
+export type GuestViewResourceType = "drawing" | "model" | "schedule";
+
 export interface GuestViewHistoryEntry {
+  resourceType?: GuestViewResourceType;
   token: string;
   title: string;
   drawingNumber: string;
@@ -42,6 +46,7 @@ export interface GuestViewHistoryEntry {
 export function recordGuestShareVisitInLocalStorage(opts: {
   drawingToken?: string;
   modelToken?: string;
+  scheduleToken?: string;
   displayName?: string;
 }): void {
   if (typeof window === "undefined") return;
@@ -54,13 +59,18 @@ export function recordGuestShareVisitInLocalStorage(opts: {
     const modelSet = new Set(
       Array.isArray(parsed.modelTokens) ? parsed.modelTokens : []
     );
+    const scheduleSet = new Set(
+      Array.isArray(parsed.scheduleTokens) ? parsed.scheduleTokens : []
+    );
     if (opts.drawingToken) drawingSet.add(opts.drawingToken);
     if (opts.modelToken) modelSet.add(opts.modelToken);
+    if (opts.scheduleToken) scheduleSet.add(opts.scheduleToken);
 
     const next: GuestPromotionStore = {
       displayName: opts.displayName || parsed.displayName || "",
       drawingTokens: Array.from(drawingSet).slice(-30),
       modelTokens: Array.from(modelSet).slice(-30),
+      scheduleTokens: Array.from(scheduleSet).slice(-30),
     };
     window.localStorage.setItem(
       GUEST_PROMOTION_STORAGE_KEY,
@@ -72,6 +82,7 @@ export function recordGuestShareVisitInLocalStorage(opts: {
 }
 
 export function recordGuestViewHistory(entry: {
+  resourceType?: GuestViewResourceType;
   token: string;
   title: string;
   drawingNumber: string;
@@ -79,10 +90,14 @@ export function recordGuestViewHistory(entry: {
 }): void {
   if (typeof window === "undefined" || !entry.token) return;
   try {
+    const resourceType: GuestViewResourceType = entry.resourceType || "drawing";
     const current = readGuestViewHistory();
-    const filtered = current.filter((item) => item.token !== entry.token);
+    const filtered = current.filter(
+      (item) => !(item.token === entry.token && (item.resourceType || "drawing") === resourceType)
+    );
     const next: GuestViewHistoryEntry[] = [
       {
+        resourceType,
         token: entry.token,
         title: entry.title,
         drawingNumber: entry.drawingNumber,
@@ -90,7 +105,7 @@ export function recordGuestViewHistory(entry: {
         viewedAt: new Date().toISOString(),
       },
       ...filtered,
-    ].slice(0, 30);
+    ].slice(0, 40);
     window.localStorage.setItem(
       GUEST_VIEW_HISTORY_STORAGE_KEY,
       JSON.stringify(next)

@@ -9,6 +9,16 @@ import {
   updateScheduleMemo,
 } from "@/lib/schedule-memos";
 import { computeShareStatus } from "@/lib/share-management";
+import { DAY_MS, GUEST_SHARE_DAYS } from "@/lib/share-policy";
+
+function computeGuestExpiresAtFromAccountExpiry(
+  accountExpiry: Date | null,
+  now = new Date()
+): Date {
+  const guestCap = new Date(now.getTime() + GUEST_SHARE_DAYS * DAY_MS);
+  if (!accountExpiry) return guestCap;
+  return accountExpiry.getTime() < guestCap.getTime() ? accountExpiry : guestCap;
+}
 
 function parseNextExpiry(
   body: { expiresAt?: string | null; expiresInDays?: number | null },
@@ -94,12 +104,23 @@ export async function PATCH(
         ? body.allowComments
         : link.allowComments;
 
+    const expiryUpdated =
+      (link.expiresAt?.toISOString() ?? null) !==
+      (parsedExpiry?.toISOString() ?? null);
+    const reactivated = !link.isActive && nextActive;
+
     const updated = await prisma.shareLink.update({
       where: { id: link.id },
       data: {
         isActive: nextActive,
         expiresAt: parsedExpiry,
         allowComments: nextAllowComments,
+        ...(expiryUpdated || reactivated
+          ? {
+              guestExpiresAt: computeGuestExpiresAtFromAccountExpiry(parsedExpiry),
+              reissueRequestedAt: null,
+            }
+          : {}),
       },
     });
 
@@ -179,12 +200,23 @@ export async function PATCH(
         ? body.allowComments
         : model.allowComments;
 
+    const expiryUpdated =
+      (model.shareExpiresAt?.toISOString() ?? null) !==
+      (parsedExpiry?.toISOString() ?? null);
+    const reactivated = !model.shareActive && nextActive;
+
     const updated = await prisma.modelSet.update({
       where: { id: model.id },
       data: {
         shareActive: nextActive,
         shareExpiresAt: parsedExpiry,
         allowComments: nextAllowComments,
+        ...(expiryUpdated || reactivated
+          ? {
+              shareGuestExpiresAt: computeGuestExpiresAtFromAccountExpiry(parsedExpiry),
+              shareReissueRequestedAt: null,
+            }
+          : {}),
       },
     });
 
@@ -251,10 +283,20 @@ export async function PATCH(
   const nextActive =
     typeof body.isActive === "boolean" ? body.isActive : schedule.shareActive;
   const nextExpiryIso = parsedExpiry ? parsedExpiry.toISOString() : null;
+  const expiryUpdated = schedule.shareExpiresAt !== nextExpiryIso;
+  const reactivated = !schedule.shareActive && nextActive;
 
   const updated = await updateScheduleMemo(ctx.tenant.id, schedule.id, {
     shareActive: nextActive,
     shareExpiresAt: nextExpiryIso,
+    ...(expiryUpdated || reactivated
+      ? {
+          shareGuestExpiresAt: computeGuestExpiresAtFromAccountExpiry(
+            parsedExpiry
+          ).toISOString(),
+          shareReissueRequestedAt: null,
+        }
+      : {}),
   });
   if (!updated) return createStealth404Response();
 

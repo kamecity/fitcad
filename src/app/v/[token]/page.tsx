@@ -1,12 +1,20 @@
-import type { Viewport } from "next";
+import type { Metadata, Viewport } from "next";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import { getAuthenticatedContext } from "@/lib/auth-guard";
 import {
   applyDynamicFrameMetadata,
   type CadDocument,
   type PaperSize,
 } from "@/lib/cad/types";
+import { readRevisionPayload } from "@/lib/revision-storage";
+import { evaluateShareAccessState } from "@/lib/share-policy";
+import { ExpiredShareView } from "@/components/ExpiredShareView";
 import { PublicQrViewerClient } from "./PublicQrViewerClient";
+
+export const metadata: Metadata = {
+  robots: { index: false, follow: false, noarchive: true },
+};
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -24,12 +32,8 @@ export default async function PublicShareViewerPage(context: {
     context.searchParams,
   ]);
 
-  const share = await prisma.shareLink.findFirst({
-    where: {
-      token,
-      isActive: true,
-      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-    },
+  const share = await prisma.shareLink.findUnique({
+    where: { token },
     include: {
       drawing: {
         include: {
@@ -43,14 +47,37 @@ export default async function PublicShareViewerPage(context: {
     },
   });
 
-  // 無効トークン・有効期限切れ・削除済図面は、ログイン画面やHTMLエラーを出さず 0バイト 404 を返す
+  // 存在しない・手動停止・削除済図面・非アクティブワークスペースは 0バイト 404
   if (
     !share ||
+    !share.isActive ||
     !share.drawing ||
     share.drawing.deletedAt !== null ||
     !share.drawing.tenant.isActive
   ) {
     notFound();
+  }
+
+  const ctx = await getAuthenticatedContext();
+  const accessState = evaluateShareAccessState({
+    isActive: share.isActive,
+    expiresAt: share.expiresAt,
+    guestExpiresAt: share.guestExpiresAt,
+    createdAt: share.createdAt,
+    isAuthenticated: Boolean(ctx),
+  });
+  if (accessState === "not_found") {
+    notFound();
+  }
+  if (accessState !== "active") {
+    return (
+      <ExpiredShareView
+        resourceType="drawing"
+        token={token}
+        canExtendWithFreeAccount={accessState === "guest_expired_can_extend"}
+        returnPath={`/v/${token}`}
+      />
+    );
   }
 
   let rawCadData = share.drawing.cadData as unknown as CadDocument;
@@ -69,7 +96,10 @@ export default async function PublicShareViewerPage(context: {
       include: { createdBy: { select: { displayName: true } } },
     });
     if (rev) {
-      rawCadData = rev.cadData as unknown as CadDocument;
+      const payload = await readRevisionPayload(rev);
+      if (payload?.cadData) {
+        rawCadData = payload.cadData;
+      }
       displayRevNo = rev.revisionNo;
       effectiveDate = rev.createdAt;
       effectiveAuthor = rev.createdBy?.displayName || effectiveAuthor;
@@ -105,6 +135,15 @@ export default async function PublicShareViewerPage(context: {
       initialFocusCommentId={
         typeof sp.commentId === "string" ? sp.commentId : undefined
       }
+      initialShareControls={{
+        disableDownload: share.disableDownload,
+        disableCopy: share.disableCopy,
+        disableReshare: share.disableReshare,
+        expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
+        guestExpiresAt: share.guestExpiresAt
+          ? share.guestExpiresAt.toISOString()
+          : null,
+      }}
       initialDrawing={
         share.passcodeHash
           ? null

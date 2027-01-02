@@ -1,6 +1,10 @@
 import crypto from "node:crypto";
 import type { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import {
+  readScheduleMemoRegistry,
+  writeScheduleMemoRegistry,
+} from "@/lib/schedule-memos";
 
 export const GUEST_COOKIE_NAME = "fitcad_guest_token";
 const GUEST_COOKIE_MAX_AGE = 60 * 60 * 24 * 180; // 180 days
@@ -47,47 +51,69 @@ export function attachGuestCookie(response: NextResponse, token: string): void {
 export async function mergeGuestDeviceIntoUser(
   guestToken: string | undefined,
   user: { id: string; tenantId: string; displayName: string }
-): Promise<{ mergedComments: number; mergedReplies: number; mergedDrawings: number }> {
+): Promise<{
+  mergedComments: number;
+  mergedReplies: number;
+  mergedDrawings: number;
+  mergedModels: number;
+  mergedSchedules: number;
+}> {
   const guest = await findGuestDeviceByToken(guestToken);
   if (!guest) {
-    return { mergedComments: 0, mergedReplies: 0, mergedDrawings: 0 };
+    return {
+      mergedComments: 0,
+      mergedReplies: 0,
+      mergedDrawings: 0,
+      mergedModels: 0,
+      mergedSchedules: 0,
+    };
   }
 
-  const [commentRes, replyRes, modelCommentRes, modelReplyRes, sharedItems, sharedModels] =
-    await Promise.all([
-      prisma.drawingComment.updateMany({
-        where: { guestDeviceId: guest.id, authorId: null },
-        data: { authorId: user.id },
-      }),
-      prisma.drawingCommentReply.updateMany({
-        where: { guestDeviceId: guest.id, authorId: null },
-        data: { authorId: user.id },
-      }),
-      prisma.modelComment.updateMany({
-        where: { guestDeviceId: guest.id, authorId: null },
-        data: { authorId: user.id },
-      }),
-      prisma.modelCommentReply.updateMany({
-        where: { guestDeviceId: guest.id, authorId: null },
-        data: { authorId: user.id },
-      }),
-      prisma.guestSharedDrawing.findMany({
-        where: { guestDeviceId: guest.id },
-        include: {
-          drawing: {
-            select: { id: true, tenantId: true, deletedAt: true },
-          },
+  const [
+    commentRes,
+    replyRes,
+    modelCommentRes,
+    modelReplyRes,
+    sharedItems,
+    sharedModels,
+    sharedSchedules,
+  ] = await Promise.all([
+    prisma.drawingComment.updateMany({
+      where: { guestDeviceId: guest.id, authorId: null },
+      data: { authorId: user.id },
+    }),
+    prisma.drawingCommentReply.updateMany({
+      where: { guestDeviceId: guest.id, authorId: null },
+      data: { authorId: user.id },
+    }),
+    prisma.modelComment.updateMany({
+      where: { guestDeviceId: guest.id, authorId: null },
+      data: { authorId: user.id },
+    }),
+    prisma.modelCommentReply.updateMany({
+      where: { guestDeviceId: guest.id, authorId: null },
+      data: { authorId: user.id },
+    }),
+    prisma.guestSharedDrawing.findMany({
+      where: { guestDeviceId: guest.id },
+      include: {
+        drawing: {
+          select: { id: true, tenantId: true, deletedAt: true },
         },
-      }),
-      prisma.guestSharedModel.findMany({
-        where: { guestDeviceId: guest.id },
-        include: {
-          modelSet: {
-            select: { id: true, tenantId: true, deletedAt: true },
-          },
+      },
+    }),
+    prisma.guestSharedModel.findMany({
+      where: { guestDeviceId: guest.id },
+      include: {
+        modelSet: {
+          select: { id: true, tenantId: true, deletedAt: true },
         },
-      }),
-    ]);
+      },
+    }),
+    prisma.guestSharedSchedule.findMany({
+      where: { guestDeviceId: guest.id },
+    }),
+  ]);
 
   let mergedDrawings = 0;
   for (const item of sharedItems) {
@@ -111,6 +137,7 @@ export async function mergeGuestDeviceIntoUser(
     }
   }
 
+  let mergedModels = 0;
   for (const item of sharedModels) {
     if (!item.modelSet || item.modelSet.deletedAt !== null) continue;
     if (item.modelSet.tenantId !== user.tenantId) {
@@ -128,6 +155,28 @@ export async function mergeGuestDeviceIntoUser(
           role: "VIEWER_COMMENTER",
         },
       });
+      mergedModels++;
+    }
+  }
+
+  let mergedSchedules = 0;
+  if (sharedSchedules.length > 0) {
+    const reg = await readScheduleMemoRegistry();
+    let dirty = false;
+    for (const item of sharedSchedules) {
+      const sc = reg.byId[item.scheduleId];
+      if (!sc || sc.deletedAt) continue;
+      if (sc.tenantId === user.tenantId) continue;
+      const viewers = new Set(sc.sharedViewerUserIds || []);
+      if (!viewers.has(user.id)) {
+        viewers.add(user.id);
+        sc.sharedViewerUserIds = Array.from(viewers);
+        dirty = true;
+        mergedSchedules++;
+      }
+    }
+    if (dirty) {
+      await writeScheduleMemoRegistry(reg);
     }
   }
 
@@ -144,19 +193,30 @@ export async function mergeGuestDeviceIntoUser(
     mergedComments: commentRes.count + modelCommentRes.count,
     mergedReplies: replyRes.count + modelReplyRes.count,
     mergedDrawings,
+    mergedModels,
+    mergedSchedules,
   };
 }
 
 /**
- * 非会員がブラウザ localStorage に保持していた共有トークン（図面 / 2.5Dモデル）をログイン後に自動紐付けする
+ * 非会員がブラウザ localStorage に保持していた共有トークン（図面 / 3Dモデル / 工程メモ）をログイン後に自動紐付けする
  */
 export async function claimLocalShareTokensForUser(
   userId: string,
   activeTenantId: string,
-  tokens: { drawingTokens?: string[]; modelTokens?: string[] }
-): Promise<{ claimedDrawings: number; claimedModels: number }> {
+  tokens: {
+    drawingTokens?: string[];
+    modelTokens?: string[];
+    scheduleTokens?: string[];
+  }
+): Promise<{
+  claimedDrawings: number;
+  claimedModels: number;
+  claimedSchedules: number;
+}> {
   let claimedDrawings = 0;
   let claimedModels = 0;
+  let claimedSchedules = 0;
 
   const dTokens = (tokens.drawingTokens || []).filter(
     (t) => typeof t === "string" && t.length >= 8 && t.length <= 128
@@ -218,5 +278,33 @@ export async function claimLocalShareTokensForUser(
     }
   }
 
-  return { claimedDrawings, claimedModels };
+  const sTokens = (tokens.scheduleTokens || []).filter(
+    (t) => typeof t === "string" && t.length >= 8 && t.length <= 128
+  );
+  if (sTokens.length > 0) {
+    const reg = await readScheduleMemoRegistry();
+    let dirty = false;
+    for (const tok of sTokens) {
+      const id = reg.idByShareToken[tok];
+      if (!id) continue;
+      const sc = reg.byId[id];
+      if (!sc || sc.deletedAt || !sc.shareActive) continue;
+      if (sc.shareExpiresAt && new Date(sc.shareExpiresAt).getTime() < Date.now()) {
+        continue;
+      }
+      if (sc.tenantId === activeTenantId) continue;
+      const viewers = new Set(sc.sharedViewerUserIds || []);
+      if (!viewers.has(userId)) {
+        viewers.add(userId);
+        sc.sharedViewerUserIds = Array.from(viewers);
+        dirty = true;
+        claimedSchedules++;
+      }
+    }
+    if (dirty) {
+      await writeScheduleMemoRegistry(reg);
+    }
+  }
+
+  return { claimedDrawings, claimedModels, claimedSchedules };
 }

@@ -31,7 +31,6 @@ import {
 } from "@/lib/inquiry-store";
 import {
   getScheduleByShareToken,
-  isScheduleShareValid,
 } from "@/lib/schedule-memos";
 import { mapMembershipRoleToTenantRole } from "@/lib/plans";
 import {
@@ -349,13 +348,14 @@ export async function proxy(request: NextRequest) {
       !modelShare ||
       !modelShare.shareActive ||
       modelShare.deletedAt !== null ||
-      !modelShare.tenant.isActive ||
-      (modelShare.shareExpiresAt &&
-        modelShare.shareExpiresAt.getTime() < Date.now())
+      !modelShare.tenant.isActive
     ) {
       return createStealth404Response();
     }
-    return NextResponse.next();
+    const modelRes = NextResponse.next();
+    modelRes.headers.set("x-robots-tag", "noindex, nofollow, noarchive");
+    modelRes.headers.set("cache-control", "no-store");
+    return modelRes;
   }
 
   // 1c-schedule. 工程メモ QR 閲覧専用ビュー (`/v/schedule/[token]`) および公開API (`/api/public/schedule-share/[token]`)
@@ -371,7 +371,8 @@ export async function proxy(request: NextRequest) {
     }
     const token = schedulePageMatch ? schedulePageMatch[1] : scheduleApiMatch![1];
     const schedule = await getScheduleByShareToken(token).catch(() => null);
-    if (!schedule || !isScheduleShareValid(schedule)) {
+    // 存在しない・削除済み・手動停止は 0バイト 404。有効リンクの期限切れのみ案内画面を通す。
+    if (!schedule || schedule.deletedAt || !schedule.shareActive) {
       return createStealth404Response();
     }
     const tenant = await prisma.tenant.findUnique({
@@ -387,11 +388,11 @@ export async function proxy(request: NextRequest) {
     return res;
   }
 
-  // 2. QR閲覧専用ビュー (`/v/[token]`) および公開共有API (`/api/public/share/[token](/session|/comments(/[id])?)?`)
-  // 無効トークン・期限切れ・削除済図面の場合は proxy 層で直接 0バイト 404 を返す（RSC HTML ボディを出さない）
+  // 2. QR閲覧専用ビュー (`/v/[token]`) および公開共有API (`/api/public/share/[token](/session|/comments(/[id])?|/request-reissue)?`)
+  // 存在しないトークン・手動停止・削除済図面・非アクティブワークスペースは proxy 層で直接 0バイト 404 を返す
   const qrPageMatch = path.match(/^\/v\/([A-Za-z0-9_-]{8,128})$/);
   const qrApiMatch = path.match(
-    /^\/api\/public\/share\/([A-Za-z0-9_-]{8,128})(\/session|\/comments(\/[A-Za-z0-9_-]+)?)?$/
+    /^\/api\/public\/share\/([A-Za-z0-9_-]{8,128})(\/session|\/request-reissue|\/comments(\/[A-Za-z0-9_-]+)?)?$/
   );
   if (qrPageMatch || qrApiMatch) {
     if (qrApiMatch) {
@@ -399,7 +400,10 @@ export async function proxy(request: NextRequest) {
       if (!subPath && request.method !== "POST") {
         return createStealth404Response();
       }
-      if (subPath === "/session" && request.method !== "POST") {
+      if (
+        (subPath === "/session" || subPath === "/request-reissue") &&
+        request.method !== "POST"
+      ) {
         return createStealth404Response();
       }
       if (
@@ -422,7 +426,6 @@ export async function proxy(request: NextRequest) {
       where: { token },
       select: {
         isActive: true,
-        expiresAt: true,
         drawing: {
           select: {
             deletedAt: true,
@@ -436,9 +439,19 @@ export async function proxy(request: NextRequest) {
       !share.isActive ||
       !share.drawing ||
       share.drawing.deletedAt !== null ||
-      !share.drawing.tenant.isActive ||
-      (share.expiresAt && share.expiresAt.getTime() < Date.now())
+      !share.drawing.tenant.isActive
     ) {
+      return createStealth404Response();
+    }
+    const qrRes = NextResponse.next();
+    qrRes.headers.set("x-robots-tag", "noindex, nofollow, noarchive");
+    qrRes.headers.set("cache-control", "no-store");
+    return qrRes;
+  }
+
+  // 2a. 統合再発行依頼API (`/api/public/share-reissue`) はルート側で実在チェック（無効は0バイト404）
+  if (path === "/api/public/share-reissue") {
+    if (request.method !== "POST") {
       return createStealth404Response();
     }
     return NextResponse.next();

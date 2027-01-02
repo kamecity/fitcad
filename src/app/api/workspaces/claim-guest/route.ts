@@ -15,12 +15,19 @@ export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => ({}))) as {
     drawingTokens?: string[];
     modelTokens?: string[];
+    scheduleTokens?: string[];
   };
 
   const guestToken = request.cookies.get(GUEST_COOKIE_NAME)?.value;
   const cookieMerged = guestToken
     ? await mergeGuestDeviceIntoUser(guestToken, ctx.user)
-    : { mergedComments: 0, mergedReplies: 0, mergedDrawings: 0 };
+    : {
+        mergedComments: 0,
+        mergedReplies: 0,
+        mergedDrawings: 0,
+        mergedModels: 0,
+        mergedSchedules: 0,
+      };
 
   const localClaimed = await claimLocalShareTokensForUser(
     ctx.user.id,
@@ -28,6 +35,9 @@ export async function POST(request: NextRequest) {
     {
       drawingTokens: Array.isArray(body.drawingTokens) ? body.drawingTokens : [],
       modelTokens: Array.isArray(body.modelTokens) ? body.modelTokens : [],
+      scheduleTokens: Array.isArray(body.scheduleTokens)
+        ? body.scheduleTokens
+        : [],
     }
   );
 
@@ -35,6 +45,8 @@ export async function POST(request: NextRequest) {
     ok: true,
     mergedComments: cookieMerged.mergedComments,
     mergedDrawings: cookieMerged.mergedDrawings + localClaimed.claimedDrawings,
-    mergedModels: localClaimed.claimedModels,
+    mergedModels: cookieMerged.mergedModels + localClaimed.claimedModels,
+    mergedSchedules:
+      cookieMerged.mergedSchedules + localClaimed.claimedSchedules,
   });
 }

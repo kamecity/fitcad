@@ -19,6 +19,7 @@ interface GuestPromotionStore {
   displayName?: string;
   drawingTokens?: string[];
   modelTokens?: string[];
+  scheduleTokens?: string[];
 }
 
 interface WorkspaceSelectionItem {
@@ -36,22 +37,26 @@ interface WorkspaceSelectionItem {
 function readGuestPromotionTokens(): {
   drawingTokens: string[];
   modelTokens: string[];
+  scheduleTokens: string[];
 } {
   if (typeof window === "undefined") {
-    return { drawingTokens: [], modelTokens: [] };
+    return { drawingTokens: [], modelTokens: [], scheduleTokens: [] };
   }
   try {
     const raw = window.localStorage.getItem(GUEST_PROMOTION_STORAGE_KEY);
-    if (!raw) return { drawingTokens: [], modelTokens: [] };
+    if (!raw) return { drawingTokens: [], modelTokens: [], scheduleTokens: [] };
     const parsed = JSON.parse(raw) as GuestPromotionStore;
     return {
       drawingTokens: Array.isArray(parsed.drawingTokens)
         ? parsed.drawingTokens
         : [],
       modelTokens: Array.isArray(parsed.modelTokens) ? parsed.modelTokens : [],
+      scheduleTokens: Array.isArray(parsed.scheduleTokens)
+        ? parsed.scheduleTokens
+        : [],
     };
   } catch {
-    return { drawingTokens: [], modelTokens: [] };
+    return { drawingTokens: [], modelTokens: [], scheduleTokens: [] };
   }
 }
 
@@ -196,6 +201,7 @@ export function LoginClient({
           partnerSlug: partnerSlug || undefined,
           claimDrawingTokens: guestTokens.drawingTokens,
           claimModelTokens: guestTokens.modelTokens,
+          claimScheduleTokens: guestTokens.scheduleTokens,
         }),
       });
       const data = (await res.json()) as {
@@ -275,6 +281,7 @@ export function LoginClient({
           partnerSlug: partnerSlug || undefined,
           claimDrawingTokens: guestTokens.drawingTokens,
           claimModelTokens: guestTokens.modelTokens,
+          claimScheduleTokens: guestTokens.scheduleTokens,
         }),
       });
       const data = (await res.json()) as {

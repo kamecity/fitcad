@@ -70,9 +70,17 @@ export async function GET(request: NextRequest) {
       shareUrl: `${origin}/v/${s.token}`,
       authorName: s.drawing.createdBy.displayName,
       expiresAt: expiresIso,
+      guestExpiresAt: s.guestExpiresAt ? s.guestExpiresAt.toISOString() : null,
       isActive: s.isActive,
       status: computeShareStatus(s.isActive, expiresIso, now),
       allowComments: s.allowComments,
+      disableDownload: s.disableDownload,
+      disableCopy: s.disableCopy,
+      disableReshare: s.disableReshare,
+      reissueRequestedAt: s.reissueRequestedAt
+        ? s.reissueRequestedAt.toISOString()
+        : null,
+      reissueRequestCount: s.reissueRequestCount,
       accessCount: s.accessCount,
       updatedAt: s.updatedAt.toISOString(),
     });
@@ -91,9 +99,19 @@ export async function GET(request: NextRequest) {
       shareUrl: `${origin}/v/model/${m.shareToken}`,
       authorName: m.createdBy.displayName,
       expiresAt: expiresIso,
+      guestExpiresAt: m.shareGuestExpiresAt
+        ? m.shareGuestExpiresAt.toISOString()
+        : null,
       isActive: m.shareActive,
       status: computeShareStatus(m.shareActive, expiresIso, now),
       allowComments: m.allowComments,
+      disableDownload: m.shareDisableDownload,
+      disableCopy: m.shareDisableCopy,
+      disableReshare: m.shareDisableReshare,
+      reissueRequestedAt: m.shareReissueRequestedAt
+        ? m.shareReissueRequestedAt.toISOString()
+        : null,
+      reissueRequestCount: m.shareReissueRequestCount,
       accessCount: null,
       updatedAt: m.updatedAt.toISOString(),
     });
@@ -111,9 +129,15 @@ export async function GET(request: NextRequest) {
       shareUrl: `${origin}/v/schedule/${sc.shareToken}`,
       authorName: sc.authorName,
       expiresAt: sc.shareExpiresAt,
+      guestExpiresAt: sc.shareGuestExpiresAt ?? null,
       isActive: sc.shareActive,
       status: computeShareStatus(sc.shareActive, sc.shareExpiresAt, now),
       allowComments: null,
+      disableDownload: Boolean(sc.shareDisableDownload),
+      disableCopy: Boolean(sc.shareDisableCopy),
+      disableReshare: Boolean(sc.shareDisableReshare),
+      reissueRequestedAt: sc.shareReissueRequestedAt ?? null,
+      reissueRequestCount: sc.shareReissueRequestCount ?? 0,
       accessCount: null,
       updatedAt: sc.updatedAt,
     });

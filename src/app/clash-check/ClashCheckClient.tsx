@@ -41,6 +41,10 @@ import {
   buildLibraryTemplateFromPart,
 } from "@/lib/cad/model-parts-isolation";
 import {
+  attachSourceGeometryHashToView,
+  detectSourceLineChangesForViews,
+} from "@/lib/cad/source-line-hash";
+import {
   build25DScene,
   DISCIPLINE_OPTIONS,
   DRAWING_KIND_OPTIONS,
@@ -817,6 +821,18 @@ export function ClashCheckClient({
     [loadedDrawings]
   );
 
+  const sourceLineChanges = useMemo(() => {
+    const cadMap: Record<string, ModelDrawingInput["cadData"]> = {};
+    const allViews: DrawingViewDefinition[] = [];
+    for (const d of loadedDrawings) {
+      cadMap[d.id] = d.cadData;
+      for (const v of d.drawingViews || []) {
+        allViews.push(v);
+      }
+    }
+    return detectSourceLineChangesForViews(allViews, cadMap);
+  }, [loadedDrawings]);
+
   const filteredCreateDrawings = useMemo(() => {
     const q = createDrawingSearch.trim().toLowerCase();
     return catalogDrawings.filter((d) => {
@@ -1319,6 +1335,32 @@ export function ClashCheckClient({
         </div>
       )}
 
+      {sourceLineChanges.length > 0 && (
+        <div
+          data-testid="source-line-change-alert"
+          className="shrink-0 w-full bg-amber-50 dark:bg-amber-950/60 border-b border-amber-300 dark:border-amber-800 px-4 py-1.5 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2"
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+            <span>
+              元2D図面の線分が変更されています（{sourceLineChanges.length}件のモデルパーツ）
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const first = sourceLineChanges[0];
+              if (first) {
+                openPartsManager(first.sourceDrawingId, first.viewId, true);
+              }
+            }}
+            className="rounded border border-amber-500 bg-white dark:bg-slate-900 px-2.5 py-0.5 text-xs font-bold text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50"
+          >
+            モデルパーツ管理で確認
+          </button>
+        </div>
+      )}
+
       {statusNotice && (
         <div className="shrink-0 w-full bg-emerald-50 dark:bg-emerald-950/60 border-b border-emerald-200 dark:border-emerald-800 px-4 py-1 text-xs text-emerald-800 dark:text-emerald-200 flex items-center justify-between">
           <span>{statusNotice}</span>
@@ -1379,8 +1421,11 @@ export function ClashCheckClient({
                   setSavingPreModel(true);
                   try {
                     const partsByDrawing: Record<string, DrawingViewDefinition[]> = {};
+                    const nowIso = new Date().toISOString();
                     for (const d of loadedDrawings) {
-                      partsByDrawing[d.id] = d.drawingViews || [];
+                      partsByDrawing[d.id] = (d.drawingViews || []).map((v) =>
+                        attachSourceGeometryHashToView(v, d.cadData, nowIso)
+                      );
                     }
                     const res = await fetch(`/api/models/${activeModel.id}`, {
                       method: "PATCH",

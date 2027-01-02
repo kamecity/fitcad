@@ -78,6 +78,13 @@ export interface ScheduleMemoRecord {
   shareToken: string | null;
   shareActive: boolean;
   shareExpiresAt: string | null;
+  shareGuestExpiresAt?: string | null;
+  shareDisableDownload?: boolean;
+  shareDisableCopy?: boolean;
+  shareDisableReshare?: boolean;
+  shareReissueRequestedAt?: string | null;
+  shareReissueRequestCount?: number;
+  sharedViewerUserIds?: string[];
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -282,6 +289,10 @@ export function sanitizeScheduleForPublicView(record: ScheduleMemoRecord) {
     notes: record.notes,
     rows: record.rows,
     shareExpiresAt: record.shareExpiresAt,
+    shareGuestExpiresAt: record.shareGuestExpiresAt ?? null,
+    shareDisableDownload: Boolean(record.shareDisableDownload),
+    shareDisableCopy: Boolean(record.shareDisableCopy),
+    shareDisableReshare: Boolean(record.shareDisableReshare),
     updatedAt: record.updatedAt,
   };
 }
@@ -300,6 +311,12 @@ export function isScheduleShareValid(
     return false;
   }
   return true;
+}
+
+export function isScheduleShareLinkActive(
+  record: ScheduleMemoRecord | null | undefined
+): boolean {
+  return Boolean(record && !record.deletedAt && record.shareActive && record.shareToken);
 }
 
 export async function readScheduleMemoRegistry(): Promise<ScheduleMemoRegistry> {
@@ -435,6 +452,13 @@ export async function createScheduleMemo(input: {
     shareToken: null,
     shareActive: false,
     shareExpiresAt: null,
+    shareGuestExpiresAt: null,
+    shareDisableDownload: false,
+    shareDisableCopy: false,
+    shareDisableReshare: false,
+    shareReissueRequestedAt: null,
+    shareReissueRequestCount: 0,
+    sharedViewerUserIds: [],
     createdAt: nowIso,
     updatedAt: nowIso,
     deletedAt: null,
@@ -459,6 +483,13 @@ export async function updateScheduleMemo(
     shareToken: string | null;
     shareActive: boolean;
     shareExpiresAt: string | null;
+    shareGuestExpiresAt: string | null;
+    shareDisableDownload: boolean;
+    shareDisableCopy: boolean;
+    shareDisableReshare: boolean;
+    shareReissueRequestedAt: string | null;
+    shareReissueRequestCount: number;
+    sharedViewerUserIds: string[];
     deletedAt: string | null;
   }>
 ): Promise<ScheduleMemoRecord | null> {
@@ -520,6 +551,34 @@ export async function updateScheduleMemo(
       patch.shareExpiresAt !== undefined
         ? patch.shareExpiresAt
         : current.shareExpiresAt,
+    shareGuestExpiresAt:
+      patch.shareGuestExpiresAt !== undefined
+        ? patch.shareGuestExpiresAt
+        : (current.shareGuestExpiresAt ?? null),
+    shareDisableDownload:
+      patch.shareDisableDownload !== undefined
+        ? patch.shareDisableDownload
+        : Boolean(current.shareDisableDownload),
+    shareDisableCopy:
+      patch.shareDisableCopy !== undefined
+        ? patch.shareDisableCopy
+        : Boolean(current.shareDisableCopy),
+    shareDisableReshare:
+      patch.shareDisableReshare !== undefined
+        ? patch.shareDisableReshare
+        : Boolean(current.shareDisableReshare),
+    shareReissueRequestedAt:
+      patch.shareReissueRequestedAt !== undefined
+        ? patch.shareReissueRequestedAt
+        : (current.shareReissueRequestedAt ?? null),
+    shareReissueRequestCount:
+      patch.shareReissueRequestCount !== undefined
+        ? patch.shareReissueRequestCount
+        : (current.shareReissueRequestCount ?? 0),
+    sharedViewerUserIds:
+      patch.sharedViewerUserIds !== undefined
+        ? patch.sharedViewerUserIds
+        : (current.sharedViewerUserIds ?? []),
     deletedAt:
       patch.deletedAt !== undefined ? patch.deletedAt : current.deletedAt,
     updatedAt: new Date().toISOString(),

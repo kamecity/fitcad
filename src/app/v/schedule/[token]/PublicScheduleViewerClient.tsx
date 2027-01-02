@@ -1,13 +1,20 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
+import Link from "next/link";
 import { ScheduleGanttEditor } from "@/components/ScheduleGanttEditor";
+import {
+  recordGuestShareVisitInLocalStorage,
+  recordGuestViewHistory,
+} from "@/lib/guest-promotion-client";
 import type { ScheduleMemoRow } from "@/lib/schedule-memos";
 
 export function PublicScheduleViewerClient({
+  shareToken,
   schedule,
   workspaceName,
 }: {
+  shareToken?: string;
   schedule: {
     id: string;
     title: string;
@@ -21,6 +28,24 @@ export function PublicScheduleViewerClient({
   };
   workspaceName: string;
 }) {
+  useEffect(() => {
+    if (!shareToken) return;
+    // ゲスト端末クッキー発行および閲覧記録を登録
+    fetch(`/api/public/schedule-share/${shareToken}`, {
+      credentials: "include",
+    }).catch(() => {});
+    recordGuestShareVisitInLocalStorage({
+      scheduleToken: shareToken,
+    });
+    recordGuestViewHistory({
+      resourceType: "schedule",
+      token: shareToken,
+      title: schedule.title,
+      drawingNumber: "",
+      companyName: workspaceName,
+    });
+  }, [shareToken, schedule.title, workspaceName]);
+
   return (
     <div className="min-h-screen overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3">
@@ -34,7 +59,15 @@ export function PublicScheduleViewerClient({
               工程メモ（閲覧専用）
             </span>
           </div>
-          <span className="text-xs text-slate-500 truncate">{workspaceName}</span>
+          <div className="flex items-center gap-3">
+            <Link
+              href="/guest"
+              className="text-xs font-semibold text-blue-600 hover:underline whitespace-nowrap"
+            >
+              ゲスト共有ポータル
+            </Link>
+            <span className="text-xs text-slate-500 truncate">{workspaceName}</span>
+          </div>
         </div>
       </header>
 

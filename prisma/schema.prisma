@@ -439,6 +439,7 @@ model GuestDevice {
 
   sharedAccess        GuestSharedDrawing[]
   sharedModels        GuestSharedModel[]
+  sharedSchedules     GuestSharedSchedule[]
   comments            DrawingComment[]
   replies             DrawingCommentReply[]
   modelComments       ModelComment[]
@@ -459,6 +460,12 @@ model ModelSet {
   shareToken             String?        @unique
   shareActive            Boolean        @default(false)
   shareExpiresAt         DateTime?
+  shareGuestExpiresAt    DateTime?
+  shareDisableDownload   Boolean        @default(false)
+  shareDisableCopy       Boolean        @default(false)
+  shareDisableReshare    Boolean        @default(false)
+  shareReissueRequestedAt DateTime?
+  shareReissueRequestCount Int          @default(0)
   allowComments          Boolean        @default(true)
   clashSummaryJson       Json           @default("[]")
   lastClashCheckedAt     DateTime?
@@ -576,37 +583,56 @@ model DrawingCollaborator {
 }
 
 model DrawingRevision {
-  id            String   @id @default(cuid())
-  drawingId     String
-  revisionNo    Int
-  comment       String   @default("")
-  cadData       Json
-  dataSizeBytes Int      @default(0)
-  createdById   String?
-  createdAt     DateTime @default(now())
+  id                String    @id @default(cuid())
+  drawingId         String
+  revisionNo        Int
+  kind              String    @default("MANUAL_SNAPSHOT") // AUTO_BACKUP | MILESTONE | MANUAL_SNAPSHOT
+  triggerType       String    @default("MANUAL") // AUTO_HOURLY | BEFORE_SHARE | BEFORE_EXPORT | MANUAL | BEFORE_RESTORE
+  label             String    @default("")
+  comment           String    @default("")
+  isProtected       Boolean   @default(false)
+  contentHash       String    @default("")
+  cadData           Json?
+  compressedCadData Bytes?
+  storageBackend    String    @default("DB_GZIP") // DB_GZIP | GCS_GZIP | LEGACY_JSON
+  storageKey        String?
+  compressedBytes   Int       @default(0)
+  dataSizeBytes     Int       @default(0)
+  expiresAt         DateTime?
+  createdById       String?
+  createdAt         DateTime  @default(now())
 
-  drawing       Drawing  @relation(fields: [drawingId], references: [id], onDelete: Cascade)
-  createdBy     User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  drawing           Drawing   @relation(fields: [drawingId], references: [id], onDelete: Cascade)
+  createdBy         User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
 
   @@unique([drawingId, revisionNo])
+  @@index([drawingId, kind, createdAt])
+  @@index([drawingId, isProtected])
 }
 
 model ShareLink {
-  id               String    @id @default(cuid())
-  drawingId        String
-  token            String    @unique
-  label            String    @default("")
-  pinnedRevisionNo Int?      // null = 最新版に自動追従, 数値 = 指定リビジョン（Rev）で固定表示
-  passcodeHash     String?
-  expiresAt        DateTime?
-  isActive         Boolean   @default(true)
-  allowComments    Boolean   @default(true)
-  accessCount      Int       @default(0)
-  lastAccessedAt   DateTime?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  id                  String    @id @default(cuid())
+  drawingId           String
+  token               String    @unique
+  label               String    @default("")
+  pinnedRevisionNo    Int?      // null = 最新版に自動追従, 数値 = 指定リビジョン（Rev）で固定表示
+  passcodeHash        String?
+  expiresAt           DateTime?
+  guestExpiresAt      DateTime?
+  isActive            Boolean   @default(true)
+  allowComments       Boolean   @default(true)
+  disableDownload     Boolean   @default(false)
+  disableCopy         Boolean   @default(false)
+  disableReshare      Boolean   @default(false)
+  createdByUserId     String?
+  reissueRequestedAt  DateTime?
+  reissueRequestCount Int       @default(0)
+  accessCount         Int       @default(0)
+  lastAccessedAt      DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
-  drawing          Drawing   @relation(fields: [drawingId], references: [id], onDelete: Cascade)
+  drawing             Drawing   @relation(fields: [drawingId], references: [id], onDelete: Cascade)
 }
 
 model SyncChangeLog {
@@ -675,6 +701,20 @@ model GuestSharedModel {
 
   @@unique([guestDeviceId, modelSetId])
   @@index([modelSetId])
+}
+
+model GuestSharedSchedule {
+  id            String      @id @default(cuid())
+  guestDeviceId String
+  scheduleId    String
+  shareToken    String
+  lastViewedAt  DateTime    @default(now())
+  createdAt     DateTime    @default(now())
+
+  guestDevice   GuestDevice @relation(fields: [guestDeviceId], references: [id], onDelete: Cascade)
+
+  @@unique([guestDeviceId, scheduleId])
+  @@index([scheduleId])
 }
 
 model ModelSetCollaborator {

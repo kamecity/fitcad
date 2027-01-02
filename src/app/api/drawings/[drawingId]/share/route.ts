@@ -7,6 +7,13 @@ import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { resolveAuthenticatedDrawingAccess } from "@/lib/drawing-access";
 import { createStealth404Response } from "@/lib/stealth-404";
 import { appendTenantAuditLog } from "@/lib/plan-entitlements";
+import type { CadDocument } from "@/lib/cad/types";
+import { createDrawingRevisionRecord } from "@/lib/cad/revisions";
+import {
+  GUEST_SHARE_DAYS,
+  readTenantExternalSharePolicy,
+  resolveEffectiveShareSettings,
+} from "@/lib/share-policy";
 
 function hashPasscode(passcode: string): string {
   return crypto
@@ -49,6 +56,10 @@ export async function GET(
   });
 
   const origin = resolvePublicOrigin(request);
+  const policy = readTenantExternalSharePolicy(
+    ctx.tenant.featureFlags,
+    ctx.planEntitlements
+  );
 
   const links = await Promise.all(
     shareLinks.map(async (s) => {
@@ -66,8 +77,14 @@ export async function GET(
         qrDataUrl,
         hasPasscode: Boolean(s.passcodeHash),
         expiresAt: s.expiresAt,
+        guestExpiresAt: s.guestExpiresAt,
         isActive: s.isActive,
         allowComments: s.allowComments,
+        disableDownload: s.disableDownload,
+        disableCopy: s.disableCopy,
+        disableReshare: s.disableReshare,
+        reissueRequestedAt: s.reissueRequestedAt,
+        reissueRequestCount: s.reissueRequestCount,
         accessCount: s.accessCount,
       };
     })
@@ -76,6 +93,9 @@ export async function GET(
   return NextResponse.json({
     currentRevisionNo: accessInfo.drawing.currentRevisionNo,
     canManageShare: accessInfo.access.canEditCad,
+    sharePolicyAllowed: ctx.planEntitlements.sharePolicyAllowed,
+    sharePolicy: policy,
+    guestShareDays: GUEST_SHARE_DAYS,
     links,
   });
 }
@@ -103,18 +123,81 @@ export async function POST(
   }
 
   const drawing = accessInfo.drawing;
+
+  // 元共有図面が再共有禁止で複製されたファイルの場合、再共有をブロック
+  if (drawing.sourceDrawingId) {
+    const blockedSourceShare = await prisma.shareLink.findFirst({
+      where: {
+        drawingId: drawing.sourceDrawingId,
+        disableReshare: true,
+      },
+      select: { id: true },
+    });
+    if (blockedSourceShare) {
+      return NextResponse.json(
+        { error: "このファイルは共有元の設定により再共有が禁止されています。" },
+        { status: 403 }
+      );
+    }
+  }
+
   const body = (await request.json().catch(() => ({}))) as {
     label?: string;
     passcode?: string;
     expiresInDays?: number | null;
     allowComments?: boolean;
+    disableDownload?: boolean;
+    disableCopy?: boolean;
+    disableReshare?: boolean;
+    pinCurrentRevision?: boolean;
   };
 
+  // ワークスペースの外部共有ポリシーを適用（強制ロック項目は上書き不可）
+  const policy = readTenantExternalSharePolicy(
+    ctx.tenant.featureFlags,
+    ctx.planEntitlements
+  );
+  const effective = resolveEffectiveShareSettings({
+    requested: {
+      disableDownload: body.disableDownload,
+      disableCopy: body.disableCopy,
+      disableReshare: body.disableReshare,
+      expiresInDays: body.expiresInDays,
+    },
+    policy,
+    entitlements: ctx.planEntitlements,
+  });
+
+  // 外部共有発行直前に節目保存（MILESTONE）を作成し、共有有効期間中は自動削除から連動保護
+  const viewsRow = await prisma.drawing.findUnique({
+    where: { id: drawing.id },
+    select: { drawingViewsJson: true },
+  });
+  const milestoneResult = await createDrawingRevisionRecord({
+    tenantId: ctx.tenant.id,
+    drawingId: drawing.id,
+    createdById: ctx.user.id,
+    kind: "MILESTONE",
+    triggerType: "BEFORE_SHARE",
+    label: "共有発行前",
+    comment: "外部共有リンク発行前の節目保存",
+    isProtected: false,
+    cadData: drawing.cadData as unknown as CadDocument,
+    drawingViewsJson: viewsRow?.drawingViewsJson ?? [],
+    entitlements: ctx.planEntitlements,
+  }).catch((err) => {
+    console.warn("[share POST] milestone revision warning:", err);
+    return null;
+  });
+
+  const pinnedRevisionNo =
+    body.pinCurrentRevision === true && milestoneResult && milestoneResult.ok
+      ? milestoneResult.revision.revisionNo
+      : milestoneResult && milestoneResult.ok
+        ? milestoneResult.revision.revisionNo
+        : null;
+
   const token = crypto.randomBytes(16).toString("base64url");
-  const expiresAt =
-    typeof body.expiresInDays === "number" && body.expiresInDays > 0
-      ? new Date(Date.now() + body.expiresInDays * 24 * 60 * 60 * 1000)
-      : null;
   const passcodeHash = body.passcode?.trim()
     ? hashPasscode(body.passcode.trim())
     : null;
@@ -126,11 +209,16 @@ export async function POST(
       drawingId: drawing.id,
       token,
       label: (body.label || `${drawing.title} 共有QR`).trim(),
-      pinnedRevisionNo: null,
+      pinnedRevisionNo: body.pinCurrentRevision === false ? null : pinnedRevisionNo,
       passcodeHash,
-      expiresAt,
+      expiresAt: effective.expiresAt,
+      guestExpiresAt: effective.guestExpiresAt,
       isActive: true,
       allowComments,
+      disableDownload: effective.disableDownload,
+      disableCopy: effective.disableCopy,
+      disableReshare: effective.disableReshare,
+      createdByUserId: ctx.user.id,
     },
   });
 
@@ -144,7 +232,7 @@ export async function POST(
     action: "SHARE_LINK_ISSUE",
     targetType: "drawing",
     targetId: drawing.id,
-    summary: `2D図面「${drawing.title}」の共有リンクを発行`,
+    summary: `2D図面「${drawing.title}」の共有リンクを発行（期限:${effective.expiresInDays}日 / ゲスト:${GUEST_SHARE_DAYS}日）`,
   });
 
   return NextResponse.json({
@@ -158,8 +246,14 @@ export async function POST(
       qrDataUrl,
       hasPasscode: Boolean(created.passcodeHash),
       expiresAt: created.expiresAt,
+      guestExpiresAt: created.guestExpiresAt,
       isActive: created.isActive,
       allowComments: created.allowComments,
+      disableDownload: created.disableDownload,
+      disableCopy: created.disableCopy,
+      disableReshare: created.disableReshare,
+      reissueRequestedAt: created.reissueRequestedAt,
+      reissueRequestCount: created.reissueRequestCount,
       accessCount: created.accessCount,
     },
   });

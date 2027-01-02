@@ -14,7 +14,10 @@ import {
   type Vec3,
 } from "@/lib/cad/model-25d";
 import { runClashCheckInWorker } from "@/lib/cad/clash-worker-client";
-import { recordGuestShareVisitInLocalStorage } from "@/lib/guest-promotion-client";
+import {
+  recordGuestShareVisitInLocalStorage,
+  recordGuestViewHistory,
+} from "@/lib/guest-promotion-client";
 import {
   computeFitCamera3D,
   type Camera3D,
@@ -126,6 +129,13 @@ export function PublicModelViewerClient({ token }: { token: string }) {
       recordGuestShareVisitInLocalStorage({
         modelToken: token,
         displayName: json.guestDisplayName || "",
+      });
+      recordGuestViewHistory({
+        resourceType: "model",
+        token,
+        title: json.modelSet.name,
+        drawingNumber: "",
+        companyName: json.modelSet.tenantName || "",
       });
     }
     const sc = build25DScene(

@@ -26,6 +26,10 @@ import {
   type DrawingKind,
 } from "@/lib/cad/model-25d";
 import { normalizeDrawingViews } from "@/lib/cad/drawing-views";
+import {
+  createDrawingRevisionRecord,
+  maybeCreateAutoBackupRevision,
+} from "@/lib/cad/revisions";
 
 export async function GET(
   _request: NextRequest,
@@ -40,7 +44,21 @@ export async function GET(
     include: {
       createdBy: { select: { displayName: true } },
       revisions: {
-        include: { createdBy: { select: { displayName: true } } },
+        select: {
+          id: true,
+          revisionNo: true,
+          kind: true,
+          triggerType: true,
+          label: true,
+          comment: true,
+          isProtected: true,
+          storageBackend: true,
+          compressedBytes: true,
+          dataSizeBytes: true,
+          expiresAt: true,
+          createdAt: true,
+          createdBy: { select: { displayName: true } },
+        },
         orderBy: { revisionNo: "desc" },
       },
       shareLinks: {
@@ -112,8 +130,15 @@ export async function GET(
       revisions: drawing.revisions.map((r) => ({
         id: r.id,
         revisionNo: r.revisionNo,
+        kind: r.kind,
+        triggerType: r.triggerType,
+        label: r.label,
         comment: r.comment,
+        isProtected: r.isProtected,
+        storageBackend: r.storageBackend,
+        compressedBytes: r.compressedBytes,
         dataSizeBytes: r.dataSizeBytes,
+        expiresAt: r.expiresAt,
         authorName: r.createdBy?.displayName ?? "",
         createdAt: r.createdAt,
       })),
@@ -361,9 +386,7 @@ export async function PATCH(
   const nextBytes = Buffer.byteLength(JSON.stringify(nextCad), "utf8");
 
   const quota = await computeEffectiveQuota(ctx.tenant, ctx.user);
-  const deltaBytes = body.saveAsNewRevision
-    ? nextBytes * 2 - drawing.dataSizeBytes
-    : nextBytes - drawing.dataSizeBytes;
+  const deltaBytes = nextBytes - drawing.dataSizeBytes;
 
   if (
     deltaBytes > 0 &&
@@ -385,9 +408,8 @@ export async function PATCH(
     .update(JSON.stringify(nextCad))
     .digest("hex");
 
-  const nextRevNo = body.saveAsNewRevision
-    ? drawing.currentRevisionNo + 1
-    : drawing.currentRevisionNo;
+  // 通常保存・自動保存は常に最新版を上書き（リビジョン番号は増やさない）
+  const nextRevNo = drawing.currentRevisionNo;
 
   const nextDrawingKind =
     body.drawingKind !== undefined && isValidDrawingKind(body.drawingKind)
@@ -501,19 +523,6 @@ export async function PATCH(
       },
     });
 
-    if (body.saveAsNewRevision && body.cadData) {
-      await tx.drawingRevision.create({
-        data: {
-          drawingId: d.id,
-          revisionNo: nextRevNo,
-          comment: (body.revisionComment || `第${nextRevNo}版 保存`).trim(),
-          cadData: nextCad as unknown as object,
-          dataSizeBytes: nextBytes,
-          createdById: ctx.user.id,
-        },
-      });
-    }
-
     await tx.syncChangeLog.create({
       data: {
         tenantId: ctx.tenant.id,
@@ -526,6 +535,36 @@ export async function PATCH(
 
     return d;
   });
+
+  let savedRevisionNo = updated.currentRevisionNo;
+  if (body.saveAsNewRevision && body.cadData) {
+    const res = await createDrawingRevisionRecord({
+      tenantId: ctx.tenant.id,
+      drawingId: drawing.id,
+      createdById: ctx.user.id,
+      kind: "MANUAL_SNAPSHOT",
+      triggerType: "MANUAL",
+      label: (body.revisionComment || "").trim().slice(0, 80) || "手動保存",
+      comment: (body.revisionComment || "手動スナップショット").trim(),
+      isProtected: true,
+      cadData: nextCad,
+      drawingViewsJson: nextDrawingViews ?? drawing.drawingViewsJson,
+      entitlements: ctx.planEntitlements,
+    });
+    if (res.ok) {
+      savedRevisionNo = res.revision.revisionNo;
+    }
+  } else if (body.cadData) {
+    // 通常保存時は1時間経過＋内容変更時のみ AUTO_BACKUP（保険）を作成
+    await maybeCreateAutoBackupRevision({
+      tenantId: ctx.tenant.id,
+      drawingId: drawing.id,
+      createdById: ctx.user.id,
+      cadData: nextCad,
+      drawingViewsJson: nextDrawingViews ?? drawing.drawingViewsJson,
+      entitlements: ctx.planEntitlements,
+    });
+  }
 
   await recalculateTenantAndUserUsage(ctx.tenant.id, ctx.user.id);
 
@@ -564,7 +603,7 @@ export async function PATCH(
 
   return NextResponse.json({
     ok: true,
-    currentRevisionNo: updated.currentRevisionNo,
+    currentRevisionNo: savedRevisionNo,
     drawingViews: normalizeDrawingViews(
       updated.drawingViewsJson,
       drawing.id,

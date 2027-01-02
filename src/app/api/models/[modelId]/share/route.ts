@@ -7,6 +7,11 @@ import { getAuthenticatedContext } from "@/lib/auth-guard";
 import { createStealth404Response } from "@/lib/stealth-404";
 import { resolveModelPublicOrigin } from "@/lib/model-set-helper";
 import { appendTenantAuditLog } from "@/lib/plan-entitlements";
+import {
+  GUEST_SHARE_DAYS,
+  readTenantExternalSharePolicy,
+  resolveEffectiveShareSettings,
+} from "@/lib/share-policy";
 
 export async function POST(
   request: NextRequest,
@@ -38,6 +43,9 @@ export async function POST(
     allowComments?: boolean;
     rotateToken?: boolean;
     expiresInDays?: number | null;
+    disableDownload?: boolean;
+    disableCopy?: boolean;
+    disableReshare?: boolean;
   };
 
   const nextActive =
@@ -47,12 +55,29 @@ export async function POST(
       ? body.allowComments
       : modelSet.allowComments;
 
-  const nextExpiresAt =
-    body.expiresInDays === null || body.expiresInDays === 0
-      ? null
-      : typeof body.expiresInDays === "number" && body.expiresInDays > 0
-        ? new Date(Date.now() + body.expiresInDays * 86400 * 1000)
-        : modelSet.shareExpiresAt;
+  const policy = readTenantExternalSharePolicy(
+    ctx.tenant.featureFlags,
+    ctx.planEntitlements
+  );
+  const effective = resolveEffectiveShareSettings({
+    requested: {
+      disableDownload:
+        typeof body.disableDownload === "boolean"
+          ? body.disableDownload
+          : modelSet.shareDisableDownload,
+      disableCopy:
+        typeof body.disableCopy === "boolean"
+          ? body.disableCopy
+          : modelSet.shareDisableCopy,
+      disableReshare:
+        typeof body.disableReshare === "boolean"
+          ? body.disableReshare
+          : modelSet.shareDisableReshare,
+      expiresInDays: body.expiresInDays,
+    },
+    policy,
+    entitlements: ctx.planEntitlements,
+  });
 
   const nextToken =
     body.rotateToken || !modelSet.shareToken
@@ -65,7 +90,14 @@ export async function POST(
       shareToken: nextToken,
       shareActive: nextActive,
       allowComments: nextAllowComments,
-      shareExpiresAt: nextExpiresAt,
+      shareExpiresAt: nextActive ? effective.expiresAt : modelSet.shareExpiresAt,
+      shareGuestExpiresAt: nextActive
+        ? effective.guestExpiresAt
+        : modelSet.shareGuestExpiresAt,
+      shareDisableDownload: effective.disableDownload,
+      shareDisableCopy: effective.disableCopy,
+      shareDisableReshare: effective.disableReshare,
+      ...(nextActive ? { shareReissueRequestedAt: null } : {}),
     },
   });
 
@@ -82,7 +114,7 @@ export async function POST(
     action: "SHARE_LINK_ISSUE",
     targetType: "model",
     targetId: modelSet.id,
-    summary: `3Dモデル「${modelSet.name}」の共有設定を更新（${updated.shareActive ? "有効" : "停止"}）`,
+    summary: `3Dモデル「${modelSet.name}」の共有設定を更新（${updated.shareActive ? `有効 期限:${effective.expiresInDays}日 ゲスト:${GUEST_SHARE_DAYS}日` : "停止"}）`,
   });
 
   return NextResponse.json({
@@ -91,6 +123,12 @@ export async function POST(
     shareActive: updated.shareActive,
     allowComments: updated.allowComments,
     shareExpiresAt: updated.shareExpiresAt,
+    shareGuestExpiresAt: updated.shareGuestExpiresAt,
+    shareDisableDownload: updated.shareDisableDownload,
+    shareDisableCopy: updated.shareDisableCopy,
+    shareDisableReshare: updated.shareDisableReshare,
+    sharePolicyAllowed: ctx.planEntitlements.sharePolicyAllowed,
+    sharePolicy: policy,
     shareUrl,
     qrDataUrl,
   });

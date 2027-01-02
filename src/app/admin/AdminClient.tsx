@@ -13,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { MemberHeader, type NavUserSummary } from "@/components/MemberHeader";
+import { SharePolicySection } from "@/components/SharePolicySection";
 import type { EffectiveQuotaSummary } from "@/lib/quota";
 import type {
   AppMemberRole,
@@ -1228,6 +1229,10 @@ export function AdminClient({
             );
           })()}
         </section>
+
+        <SharePolicySection
+          allowed={Boolean(planEntitlements?.sharePolicyAllowed)}
+        />
       </main>
     </div>
   );

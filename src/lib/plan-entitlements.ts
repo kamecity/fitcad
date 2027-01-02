@@ -62,6 +62,11 @@ export interface CanonicalPlanSpec {
   auditLogAllowed: boolean;
   auditLogRetentionDays: number;
   auditLogExportAllowed: boolean;
+  revisionNormalMaxCount: number;
+  revisionNormalRetentionDays: number;
+  revisionProtectedMaxCount: number | null;
+  sharePolicyAllowed: boolean;
+  shareMaxExpiresDays: number;
   showsAds: boolean;
 }
 
@@ -98,6 +103,11 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     auditLogAllowed: false,
     auditLogRetentionDays: 0,
     auditLogExportAllowed: false,
+    revisionNormalMaxCount: 3,
+    revisionNormalRetentionDays: 7,
+    revisionProtectedMaxCount: 0,
+    sharePolicyAllowed: false,
+    shareMaxExpiresDays: 30,
     showsAds: true,
   },
   personal: {
@@ -123,6 +133,11 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     auditLogAllowed: false,
     auditLogRetentionDays: 0,
     auditLogExportAllowed: false,
+    revisionNormalMaxCount: 5,
+    revisionNormalRetentionDays: 30,
+    revisionProtectedMaxCount: 1,
+    sharePolicyAllowed: false,
+    shareMaxExpiresDays: 90,
     showsAds: false,
   },
   basic: {
@@ -148,6 +163,11 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     auditLogAllowed: false,
     auditLogRetentionDays: 0,
     auditLogExportAllowed: false,
+    revisionNormalMaxCount: 10,
+    revisionNormalRetentionDays: 30,
+    revisionProtectedMaxCount: 2,
+    sharePolicyAllowed: false,
+    shareMaxExpiresDays: 90,
     showsAds: false,
   },
   team: {
@@ -173,6 +193,11 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     auditLogAllowed: false,
     auditLogRetentionDays: 0,
     auditLogExportAllowed: false,
+    revisionNormalMaxCount: 20,
+    revisionNormalRetentionDays: 90,
+    revisionProtectedMaxCount: 5,
+    sharePolicyAllowed: true,
+    shareMaxExpiresDays: 90,
     showsAds: false,
   },
   pro: {
@@ -198,6 +223,11 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     auditLogAllowed: true,
     auditLogRetentionDays: 365,
     auditLogExportAllowed: true,
+    revisionNormalMaxCount: 30,
+    revisionNormalRetentionDays: 180,
+    revisionProtectedMaxCount: 10,
+    sharePolicyAllowed: true,
+    shareMaxExpiresDays: 180,
     showsAds: false,
   },
   enterprise: {
@@ -223,6 +253,11 @@ export const CANONICAL_PLAN_SPECS: Record<CanonicalPlanId, CanonicalPlanSpec> = 
     auditLogAllowed: true,
     auditLogRetentionDays: 1095,
     auditLogExportAllowed: true,
+    revisionNormalMaxCount: 50,
+    revisionNormalRetentionDays: 365,
+    revisionProtectedMaxCount: 30,
+    sharePolicyAllowed: true,
+    shareMaxExpiresDays: 180,
     showsAds: false,
   },
 };
@@ -471,6 +506,11 @@ export interface EffectivePlanEntitlements {
   auditLogAllowed: boolean;
   auditLogRetentionDays: number;
   auditLogExportAllowed: boolean;
+  revisionNormalMaxCount: number;
+  revisionNormalRetentionDays: number;
+  revisionProtectedMaxCount: number | null;
+  sharePolicyAllowed: boolean;
+  shareMaxExpiresDays: number;
   bulkExportAllowed: true;
   singleShareAllowed: true;
   multiLanguageAllowed: true;
@@ -503,6 +543,11 @@ export function resolveEffectivePlanEntitlements(
       auditLogAllowed: true,
       auditLogRetentionDays: 1095,
       auditLogExportAllowed: true,
+      revisionNormalMaxCount: 50,
+      revisionNormalRetentionDays: 365,
+      revisionProtectedMaxCount: null,
+      sharePolicyAllowed: true,
+      shareMaxExpiresDays: 365,
       bulkExportAllowed: true,
       singleShareAllowed: true,
       multiLanguageAllowed: true,
@@ -529,6 +574,11 @@ export function resolveEffectivePlanEntitlements(
     auditLogAllowed: spec.auditLogAllowed,
     auditLogRetentionDays: spec.auditLogRetentionDays,
     auditLogExportAllowed: spec.auditLogExportAllowed,
+    revisionNormalMaxCount: spec.revisionNormalMaxCount,
+    revisionNormalRetentionDays: spec.revisionNormalRetentionDays,
+    revisionProtectedMaxCount: spec.revisionProtectedMaxCount,
+    sharePolicyAllowed: spec.sharePolicyAllowed,
+    shareMaxExpiresDays: spec.shareMaxExpiresDays,
     bulkExportAllowed: true,
     singleShareAllowed: true,
     multiLanguageAllowed: true,
@@ -727,6 +777,11 @@ export function serializeClientPlanEntitlements(
     auditLogAllowed: ent.auditLogAllowed,
     auditLogRetentionDays: ent.auditLogRetentionDays,
     auditLogExportAllowed: ent.auditLogExportAllowed,
+    revisionNormalMaxCount: ent.revisionNormalMaxCount,
+    revisionNormalRetentionDays: ent.revisionNormalRetentionDays,
+    revisionProtectedMaxCount: ent.revisionProtectedMaxCount,
+    sharePolicyAllowed: ent.sharePolicyAllowed,
+    shareMaxExpiresDays: ent.shareMaxExpiresDays,
     bulkExportAllowed: true as const,
     singleShareAllowed: true as const,
     multiLanguageAllowed: true as const,

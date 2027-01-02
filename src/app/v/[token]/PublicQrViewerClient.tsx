@@ -62,11 +62,19 @@ export function PublicQrViewerClient({
   token,
   requiresPasscode,
   initialFocusCommentId,
+  initialShareControls,
   initialDrawing,
 }: {
   token: string;
   requiresPasscode: boolean;
   initialFocusCommentId?: string;
+  initialShareControls?: {
+    disableDownload: boolean;
+    disableCopy: boolean;
+    disableReshare: boolean;
+    expiresAt: string | null;
+    guestExpiresAt: string | null;
+  };
   initialDrawing: SharedDrawingPayload | null;
 }) {
   const {
@@ -799,7 +807,11 @@ export function PublicQrViewerClient({
             <span>図面一覧</span>
           </Link>
 
-          {isAuthenticated ? (
+          {initialShareControls?.disableCopy ? (
+            <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-500 shrink-0">
+              複製不可
+            </span>
+          ) : isAuthenticated ? (
             <button
               type="button"
               data-testid="viewer-save-to-account-btn"

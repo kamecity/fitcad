@@ -11,9 +11,15 @@ export interface UnifiedShareItem {
   shareUrl: string;
   authorName: string;
   expiresAt: string | null;
+  guestExpiresAt?: string | null;
   isActive: boolean;
   status: ShareLinkStatus;
   allowComments: boolean | null; // null = 工程メモなど閲覧専用固定
+  disableDownload?: boolean;
+  disableCopy?: boolean;
+  disableReshare?: boolean;
+  reissueRequestedAt?: string | null;
+  reissueRequestCount?: number;
   accessCount: number | null;
   updatedAt: string;
 }

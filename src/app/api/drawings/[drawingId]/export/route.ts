@@ -10,6 +10,7 @@ import {
 } from "@/lib/cad/types";
 import { exportCadToDxfBuffer, exportCadToJwwBuffer } from "@/lib/cad/jww-dxf";
 import { resolveTargetProjectWithAccess } from "@/lib/projects-access";
+import { createDrawingRevisionRecord } from "@/lib/cad/revisions";
 
 const VALID_A_PAPERS: PaperSize[] = ["A1", "A2", "A3", "A4"];
 
@@ -52,6 +53,25 @@ export async function GET(
   const format = (
     request.nextUrl.searchParams.get("format") || "dxf"
   ).toLowerCase();
+
+  // ファイル出力（DXF / JWW）直前に節目保存（MILESTONE）を作成（失敗しても出力は阻害しない）
+  if (ctx.appRole !== "viewer" && ctx.appRole !== "admin") {
+    await createDrawingRevisionRecord({
+      tenantId: ctx.tenant.id,
+      drawingId: drawing.id,
+      createdById: ctx.user.id,
+      kind: "MILESTONE",
+      triggerType: "BEFORE_EXPORT",
+      label: `${format.toUpperCase()}出力前`,
+      comment: `${format.toUpperCase()}出力前の節目保存`,
+      isProtected: false,
+      cadData: drawing.cadData as unknown as CadDocument,
+      drawingViewsJson: drawing.drawingViewsJson,
+      entitlements: ctx.planEntitlements,
+    }).catch((err) => {
+      console.warn("[export] milestone revision warning:", err);
+    });
+  }
 
   // JWWダウンロード時ダイアログの一時指定（または個人設定の既定出力用紙・縮尺）を適用
   const requestedPaper = request.nextUrl.searchParams.get("paperSize");

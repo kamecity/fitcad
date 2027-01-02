@@ -3,11 +3,14 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createStealth404Response } from "@/lib/stealth-404";
+import { getAuthenticatedContext } from "@/lib/auth-guard";
 import {
   applyDynamicFrameMetadata,
   type CadDocument,
   type PaperSize,
 } from "@/lib/cad/types";
+import { readRevisionPayload } from "@/lib/revision-storage";
+import { evaluateShareAccessState } from "@/lib/share-policy";
 
 function hashPasscode(passcode: string): string {
   return crypto
@@ -36,16 +39,37 @@ export async function POST(
     },
   });
 
-  // 無効・期限切れ・削除済トークンはステルス0バイト404応答
+  // 無効・手動停止・削除済トークンはステルス0バイト404応答
   if (
     !share ||
     !share.isActive ||
     !share.drawing ||
     share.drawing.deletedAt !== null ||
-    !share.drawing.tenant.isActive ||
-    (share.expiresAt && share.expiresAt.getTime() < Date.now())
+    !share.drawing.tenant.isActive
   ) {
     return createStealth404Response();
+  }
+
+  const ctx = await getAuthenticatedContext();
+  const accessState = evaluateShareAccessState({
+    isActive: share.isActive,
+    expiresAt: share.expiresAt,
+    guestExpiresAt: share.guestExpiresAt,
+    createdAt: share.createdAt,
+    isAuthenticated: Boolean(ctx),
+  });
+  if (accessState === "not_found") {
+    return createStealth404Response();
+  }
+  if (accessState !== "active") {
+    // 機密情報（図面名・会社名・本体データ）を一切返さない最小レスポンス
+    return NextResponse.json(
+      {
+        expired: true,
+        canExtendWithFreeAccount: accessState === "guest_expired_can_extend",
+      },
+      { status: 410 }
+    );
   }
 
   const body = (await request.json().catch(() => ({}))) as {
@@ -62,7 +86,7 @@ export async function POST(
     }
   }
 
-  // 版固定QRの場合は該当リビジョンのcadDataを参照、最新版追従の場合は現在のdrawing.cadDataを参照
+  // 版固定QRの場合は該当リビジョン（gzip圧縮含む）を展開して参照
   let rawCadData = share.drawing.cadData as unknown as CadDocument;
   let displayRevNo = share.drawing.currentRevisionNo;
   let effectiveDate: Date = share.drawing.updatedAt;
@@ -79,7 +103,10 @@ export async function POST(
       include: { createdBy: { select: { displayName: true } } },
     });
     if (rev) {
-      rawCadData = rev.cadData as unknown as CadDocument;
+      const payload = await readRevisionPayload(rev);
+      if (payload?.cadData) {
+        rawCadData = payload.cadData;
+      }
       displayRevNo = rev.revisionNo;
       effectiveDate = rev.createdAt;
       effectiveAuthor = rev.createdBy?.displayName || effectiveAuthor;
@@ -109,6 +136,13 @@ export async function POST(
   return NextResponse.json({
     requiresPasscode: false,
     validPasscode: true,
+    shareControls: {
+      disableDownload: share.disableDownload,
+      disableCopy: share.disableCopy,
+      disableReshare: share.disableReshare,
+      expiresAt: share.expiresAt,
+      guestExpiresAt: share.guestExpiresAt,
+    },
     drawing: {
       title: share.drawing.title,
       drawingNumber: share.drawing.drawingNumber,
