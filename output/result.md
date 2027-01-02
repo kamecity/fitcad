@@ -74,3 +74,39 @@
   - `/`・`/pricing` × `1280×800` / `390×844` / `360×800` / `320×568` 全8パターンで **`overflowPx <= 0`・`hdrOverflow: 0`**
   - `/` 全4幅で `heroComplete: true`, `heroNaturalW: 1248`, `heroNaturalH: 832`, `thumbs: [true, true, true, true]`, `hasOldBadge: false`, `hasOldClash: false`, `hasNewHeading: true`, `hasNewBody: true`, `hasTenantWord: false`, `hasOrgWord: false`, `hasSuspendWord: false`, `hasLeaveWord: false`
   - `/pricing` 全4幅で `hasOrgWord: false`, `hasTenantWord: false`
+
+---
+
+## 93. 上部メニュー整理・工程メモ新設・共有管理（`Team`以上）新設（`81080b2` / `fitcad-00065-2mx`）
+
+- **実施日**: 2027-01-02
+- **実装コミット**: `81080b2`（29ファイル、`+4,073 / -26`）
+- **Cloud Build**: `475f58f5-532f-461c-9bbf-c35cd6843e6b` (`SUCCESS`)
+- **Cloud Run リビジョン**: `fitcad-00065-2mx` (`100%`)
+- **DBスキーマ変更**: なし（工程メモは既存 `SystemConfig` の `schedule_memos_v1` 行に保持）
+
+### 1. 主な変更内容
+1. **上部メニューの整理（`src/components/MemberHeader.tsx`、`src/app/api/workspaces/route.ts`、`src/i18n/dictionaries.ts`）**:
+   - 上部ナビゲーションから `3Dモデル`（`/clash-check`）を削除し、ファイル一覧（`/projects`）の `新規モデル` ボタン・各モデル行から開く導線へ統一。
+   - 上部ナビゲーションに `共有管理`（`/shares`、`nav.shares` 全9言語56キー同期）を追加（`shareManagementAllowed`＝`Team` 以上で表示）。
+2. **「工程メモ」機能の新設**:
+   - `src/lib/schedule-memos.ts`: UTC基準の安全な日付演算（`diffDaysInclusive` / `moveBarByDays` / `resizeBarByDays` / `computeBarGeometry` / `sanitizeScheduleRows` / `isScheduleShareValid` / `sanitizeScheduleForPublicView`）、5色バー定義、ゼロマイグレーション永続化（`schedule_memos_v1`）。依存線・クリティカルパス・出来高・マスター変換は一切含まない軽量設計。
+   - API: `src/app/api/schedules/route.ts`、`src/app/api/schedules/[scheduleId]/route.ts`、`src/app/api/schedules/[scheduleId]/share/route.ts`、`src/app/api/public/schedule-share/[token]/route.ts`。
+   - UI: `src/components/ScheduleGanttEditor.tsx`（左ペイン固定幅・横スクロールなし［作業内容・着手日・完了日・色・上下移動・削除］、右ペイン横スクロールタイムライン［Pointer Events 統一、空白マス新規配置、バー中央ドラッグ移動、広めヒット領域の左右端リサイズハンドル、バー上 `touch-action: none` とバー外 `touch-action: pan-x pan-y` 分離］、モバイル縦積み対応）、`src/app/schedules/[scheduleId]/`（工事名称インライン編集、作成者自動設定、全体期間、全体メモ欄、QR共有モーダル）、`src/app/v/schedule/[token]/`（ログイン不要・閲覧専用ビュー）。
+   - `/projects` 統合: `src/lib/file-list-filter.ts`（`filterSchedulesByScopeAndQuery`、`schedule` タブ）、`src/app/api/projects/route.ts`、`ProjectsClient.tsx`（`新規工程メモ`、`新規モデル`、`工程メモ` タブ・一覧行・共有QRモーダル）。
+3. **「共有管理」機能の新設（対象プラン: `Team` 以上）**:
+   - `src/lib/plan-entitlements.ts`: `shareManagementAllowed`（`Free`/`Personal`/`Basic`: `false`、`Team`/`Pro`/`Enterprise` および無制限オーバーライド: `true`）。
+   - `src/lib/share-management.ts`、`src/app/api/shares/route.ts`、`src/app/api/shares/[resourceType]/[id]/route.ts`、`src/app/shares/`（`page.tsx` / `SharesClient.tsx`）: 2D図面・3Dモデル・工程メモの全共有リンク横断一覧、種別/公開ステータス（有効・期限切れ・無効）/キーワード絞り込み、ワンクリック公開停止・再有効化、有効期限変更、コメント権限切替。
+   - 監査ログ連携: `SHARE_REVOKE`、`SHARE_EXPIRY_UPDATE`、`SHARE_PERMISSION_UPDATE`、`SHARE_UPDATE` を既存監査ログへ記録。
+   - 料金表（`src/lib/plans.ts`、`src/app/(public)/pricing/page.tsx`）に `共有管理` 行（`Free`/`Personal`/`Basic`: `—`、`Team`/`Pro`: `〇`）を追加。
+   - ステルス制御（`src/proxy.ts`、`src/app/robots.ts`）: `/shares`・`/api/shares*`（未認可および非対象プラン）、`/schedules/*`・`/api/schedules*`（未認可および `admin` 専用）、`/v/schedule/[token]`・`/api/public/schedule-share/[token]`（無効・期限切れ・停止済み）を0バイト HTTP `404` で遮断。
+   - マニュアル（`scripts/generate-manual.ts`、`src/generated/manual-data.json` `sig=940d8a5420a9`）に `工程メモの作成と共有` と `共有管理（Team以上）` を追記。
+
+### 2. 検証結果
+- `npx tsx scripts/generate-manual.ts` / `npx next typegen` / `npm run verify:i18n`（全9言語56キー） / `npx tsc --noEmit` / `npm run lint`（0エラー / 0警告） / `npm run verify:jww` / `npx tsx scripts/verify-model-hierarchy-3d.ts`（Section 27更新＋Section 39追加・全PASS） / `npm run build`（全89ページ）: **全て PASS**
+- ポリシー監査（`git diff` ＋ 新規15ファイル）: UI中黒（`・`）`0件`、`クォータ`/`クオータ` `0件`、他社商標 `0件`、`12px`未満フォント `0件`
+- 本番 HTTP 検証（`fitcad-00065-2mx`）:
+  - `/` (`200`), `/pricing` (`200`), `/robots.txt` (`200`, `Disallow: /shares` & `Disallow: /schedules/`), `/sitemap.xml` (`200`, `/shares` & `/schedules` 不含)
+  - `/shares`, `/api/shares`, `/schedules/sch_nonexistent_check`, `/api/schedules`, `/v/schedule/invalid_token_check_123456`, `/api/public/schedule-share/invalid_token_check_123456`, `/projects`, `/__nonexistent_check__`: 全て `404`, `0 bytes`, `Content-Length: 0`, `x-robots-tag: noindex, nofollow, noarchive`, `cache-control: no-store`, `set-cookie: null`
+- 本番ヘッドレス Chrome CDP 実測検証（`https://fitcad.app/pricing`）:
+  - `1280×800` / `390×844` / `360×800` / `320×568` 全4幅で `overflowPx <= 0`、`hdrOverflow: 0`、`tableFontSize: "14px"`、`shareRowCells: ["共有管理", "—", "—", "—", "〇", "〇"]`
